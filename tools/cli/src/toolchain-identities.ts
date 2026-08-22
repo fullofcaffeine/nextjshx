@@ -8,7 +8,7 @@
 export const NEXTJSHX_VERSION = "0.0.0-development";
 export const HAXE_VERSION = "4.3.7";
 export const NEXT_VERSION = "16.2.12";
-export const REACT_VERSION = "19.2.7";
+export const REACT_VERSION = "19.2.8";
 export const TYPESCRIPT_VERSION = "6.0.2";
 export const GENES_TS_IDENTITY =
   "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644";

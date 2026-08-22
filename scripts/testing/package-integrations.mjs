@@ -137,7 +137,7 @@ try {
   wrongRechartsVersion.integrations[rechartsIndex].version = "3.8.0";
   expectFailure(
     () => verifyPackageIntegrationDocument(wrongRechartsVersion, ROOT),
-    "expected 3.8.0, found 3.8.1",
+    "expected 3.8.0, found 3.10.1",
   );
 
   const missingExport = cloned(document);

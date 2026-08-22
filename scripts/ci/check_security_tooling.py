@@ -100,8 +100,8 @@ ENVIRONMENT_BOUNDARIES_TSCONFIG = (
 SERVER_FUNCTIONS_TSCONFIG = ROOT / "tests/server-functions/next-app/tsconfig.json"
 CACHE_BOUNDARIES_TSCONFIG = ROOT / "tests/cache-boundaries/next-app/tsconfig.json"
 EXPECTED_ACTIONS = {
-    "actions/checkout": "9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",
-    "actions/setup-node": "249970729cb0ef3589644e2896645e5dc5ba9c38",
+    "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "actions/setup-node": "820762786026740c76f36085b0efc47a31fe5020",
 }
 EXPECTED_GITLEAKS_VERSION = "8.30.0"
 EXPECTED_BEADS_VERSION = "1.1.0"
@@ -129,7 +129,7 @@ EXPECTED_NEXTJSHX_OUTPUT = {
     "jsxRuntime": "automatic",
 }
 EXPECTED_AJV_VERSION = "8.20.0"
-EXPECTED_ESLINT_VERSION = "10.7.0"
+EXPECTED_ESLINT_VERSION = "10.9.0"
 EXPECTED_REACT_HOOKS_ESLINT_VERSION = "7.1.1"
 EXPECTED_TYPESCRIPT_ESLINT_PARSER_VERSION = "8.64.0"
 EXPECTED_NEXT_VERSION = "16.2.12"
@@ -137,15 +137,16 @@ EXPECTED_NEXT_UPSTREAM_VERSION = "16.3.0-canary.87"
 EXPECTED_NUQS_VERSION = "2.9.1"
 EXPECTED_DND_KIT_HELPERS_VERSION = "0.5.0"
 EXPECTED_DND_KIT_REACT_VERSION = "0.5.0"
-EXPECTED_RECHARTS_VERSION = "3.8.1"
+EXPECTED_RECHARTS_VERSION = "3.10.1"
 EXPECTED_REDUX_TOOLKIT_VERSION = "2.10.1"
-EXPECTED_IMMER_VERSION = "10.2.0"
+EXPECTED_REDUX_TOOLKIT_IMMER_VERSION = "10.2.0"
+EXPECTED_RECHARTS_IMMER_VERSION = "11.1.18"
 EXPECTED_PACKAGE_VERSION_PATTERN = (
     r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
-EXPECTED_PLAYWRIGHT_VERSION = "1.61.1"
-EXPECTED_REACT_VERSION = "19.2.7"
+EXPECTED_PLAYWRIGHT_VERSION = "1.62.1"
+EXPECTED_REACT_VERSION = "19.2.8"
 EXPECTED_TYPESCRIPT_VERSION = "6.0.2"
 EXPECTED_TYPESCRIPT_SPEC = "npm:@typescript/typescript6@6.0.2"
 EXPECTED_GENES_TOOLING_VERSION = "0.5.0"
@@ -161,11 +162,11 @@ EXPECTED_POSTCSS_VERSION = "8.5.23"
 EXPECTED_LIGHTNINGCSS_VERSION = "1.32.0"
 EXPECTED_BRACE_EXPANSION_VERSION = "5.0.9"
 EXPECTED_FAST_URI_VERSION = "3.1.5"
-EXPECTED_NANOID_VERSION = "3.3.17"
+EXPECTED_NANOID_VERSION = "3.3.18"
 EXPECTED_SHARP_VERSION = "0.35.3"
 EXPECTED_NODE_TYPES_VERSION = "20.19.24"
-EXPECTED_REACT_TYPES_VERSION = "19.2.17"
-EXPECTED_REACT_DOM_TYPES_VERSION = "19.2.3"
+EXPECTED_REACT_TYPES_VERSION = "19.2.18"
+EXPECTED_REACT_DOM_TYPES_VERSION = "19.2.4"
 EXPECTED_GENES_VERSION = "1.50.0"
 EXPECTED_GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644"
 EXPECTED_HELDER_VERSION = "0.3.1"
@@ -1181,7 +1182,7 @@ def validate_package_contract() -> None:
         or showcase_ui_package.get("dependencies")
         != {
             "@radix-ui/react-dialog": "1.1.19",
-            "@radix-ui/react-separator": "1.1.11",
+            "@radix-ui/react-separator": "1.1.15",
             "@radix-ui/react-slot": "1.3.0",
             "class-variance-authority": "0.7.1",
             "clsx": "2.1.1",
@@ -1941,7 +1942,10 @@ def validate_package_contract() -> None:
         "node_modules/recharts/node_modules/@reduxjs/toolkit": (
             EXPECTED_REDUX_TOOLKIT_VERSION
         ),
-        "node_modules/immer": EXPECTED_IMMER_VERSION,
+        "node_modules/recharts/node_modules/@reduxjs/toolkit/node_modules/immer": (
+            EXPECTED_REDUX_TOOLKIT_IMMER_VERSION
+        ),
+        "node_modules/recharts/node_modules/immer": EXPECTED_RECHARTS_IMMER_VERSION,
         "node_modules/typescript": EXPECTED_TYPESCRIPT_VERSION,
         "node_modules/typescript/node_modules/@typescript/old": (
             EXPECTED_TYPESCRIPT_VERSION

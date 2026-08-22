@@ -312,8 +312,8 @@ function fixtureRoot(): string {
     },
     dependencies: {
       next: "16.2.12",
-      react: "19.2.7",
-      "react-dom": "19.2.7",
+      react: "19.2.8",
+      "react-dom": "19.2.8",
     },
     devDependencies: {
       typescript: "6.0.2",
@@ -360,8 +360,8 @@ function fixtureRoot(): string {
   });
   for (const [name, version] of [
     ["next", "16.2.12"],
-    ["react", "19.2.7"],
-    ["react-dom", "19.2.7"],
+    ["react", "19.2.8"],
+    ["react-dom", "19.2.8"],
     ["typescript", "6.0.2"],
   ] as const) {
     writeJson(path.join(root, "node_modules", name, "package.json"), {

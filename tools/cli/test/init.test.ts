@@ -49,8 +49,8 @@ function fixtureRoot(options: { readonly nativePage?: boolean } = {}): string {
     scripts: {},
     dependencies: {
       next: "16.2.12",
-      react: "19.2.7",
-      "react-dom": "19.2.7",
+      react: "19.2.8",
+      "react-dom": "19.2.8",
     },
     devDependencies: { typescript: "6.0.2" },
   });
@@ -230,8 +230,8 @@ test("setup supports a workspace-contained sibling Haxe source root without clai
       scripts: {},
       dependencies: {
         next: "16.2.12",
-        react: "19.2.7",
-        "react-dom": "19.2.7",
+        react: "19.2.8",
+        "react-dom": "19.2.8",
       },
       devDependencies: { typescript: "6.0.2" },
     });
@@ -364,8 +364,8 @@ test("init fails before mutation when required capabilities or package scripts a
       scripts: ["next dev"],
       dependencies: {
         next: "16.2.12",
-        react: "19.2.7",
-        "react-dom": "19.2.7",
+        react: "19.2.8",
+        "react-dom": "19.2.8",
       },
       devDependencies: { typescript: "6.0.2" },
     };
@@ -633,8 +633,8 @@ test("init preserves native routes, scripts, executable config, and conflicting 
       },
       dependencies: {
         next: "16.2.12",
-        react: "19.2.7",
-        "react-dom": "19.2.7",
+        react: "19.2.8",
+        "react-dom": "19.2.8",
       },
       devDependencies: { typescript: "6.0.2" },
     });

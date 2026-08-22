@@ -85,17 +85,17 @@ const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
 const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
 const TYPESCRIPT_VERSION = "6.0.2";
-const PLAYWRIGHT_VERSION = "1.61.1";
+const PLAYWRIGHT_VERSION = "1.62.1";
 const EXPECTED_VERSIONS = new Map([
   ["next", "16.2.12"],
-  ["react", "19.2.7"],
-  ["react-dom", "19.2.7"],
+  ["react", "19.2.8"],
+  ["react-dom", "19.2.8"],
   ["typescript", TYPESCRIPT_VERSION],
   ["lightningcss", "1.32.0"],
   ["postcss", "8.5.23"],
   ["@types/node", "20.19.24"],
-  ["@types/react", "19.2.17"],
-  ["@types/react-dom", "19.2.3"],
+  ["@types/react", "19.2.18"],
+  ["@types/react-dom", "19.2.4"],
   ["playwright-core", PLAYWRIGHT_VERSION],
 ]);
 const SUPPORTED_NODE_VERSIONS = new Set(["20.9.0", "20.19.3", "24.18.0"]);

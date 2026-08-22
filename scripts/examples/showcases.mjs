@@ -31,8 +31,8 @@ const COMMAND_ENV = Object.freeze({
 const BASE_SHOWCASE_DEPENDENCIES = Object.freeze({
   "@nextjshx/showcase-ui": "0.0.0",
   next: "16.2.12",
-  react: "19.2.7",
-  "react-dom": "19.2.7",
+  react: "19.2.8",
+  "react-dom": "19.2.8",
 });
 
 const SHOWCASES = Object.freeze([
@@ -99,8 +99,8 @@ const SHOWCASES = Object.freeze([
       "@mdx-js/react": "3.1.1",
       "@next/mdx": "16.2.12",
       ...BASE_SHOWCASE_DEPENDENCIES,
-      "react-is": "19.2.7",
-      recharts: "3.8.1",
+      "react-is": "19.2.8",
+      recharts: "3.10.1",
       "rehype-pretty-code": "0.14.5",
       "rehype-slug": "6.0.0",
       "remark-gfm": "4.0.1",
@@ -419,7 +419,7 @@ async function verifySourceContracts() {
     "./textarea",
     "./theme.css",
   ]);
-  assert.deepEqual(uiPackage.peerDependencies, { react: "19.2.7", "react-dom": "19.2.7" });
+  assert.deepEqual(uiPackage.peerDependencies, { react: "19.2.8", "react-dom": "19.2.8" });
 
   for (const showcase of SHOWCASES) {
     const packageValue = await readJson(path.join(showcase.directory, "package.json"));

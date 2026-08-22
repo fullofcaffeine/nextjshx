@@ -78,10 +78,10 @@ const EXPECTED_VERSIONS = new Map([
   ["@tailwindcss/cli", "4.3.3"],
   ["next", "16.2.12"],
   ["nuqs", "2.9.1"],
-  ["react", "19.2.7"],
-  ["react-dom", "19.2.7"],
-  ["react-is", "19.2.7"],
-  ["recharts", "3.8.1"],
+  ["react", "19.2.8"],
+  ["react-dom", "19.2.8"],
+  ["react-is", "19.2.8"],
+  ["recharts", "3.10.1"],
   ["typescript", "6.0.2"],
   ["tailwindcss", "4.3.3"],
 ]);
@@ -232,10 +232,10 @@ async function sourceProof({ exactNode = false } = {}) {
     "@nextjshx/showcase-ui": "0.0.0",
     next: "16.2.12",
     nuqs: "2.9.1",
-    react: "19.2.7",
-    "react-dom": "19.2.7",
-    "react-is": "19.2.7",
-    recharts: "3.8.1",
+    react: "19.2.8",
+    "react-dom": "19.2.8",
+    "react-is": "19.2.8",
+    recharts: "3.10.1",
   });
   assert.deepEqual(packageValue.devDependencies, {
     "@tailwindcss/cli": "4.3.3",
@@ -253,8 +253,25 @@ async function sourceProof({ exactNode = false } = {}) {
     "2.10.1",
     "Recharts must retain the strict-TypeScript-compatible Redux Toolkit resolution",
   );
-  const rechartsImmer = await readJson(path.join(ROOT, "node_modules/immer/package.json"));
-  assert.equal(rechartsImmer.version, "10.2.0", "Recharts compatibility pin lost Immer 10.2.0");
+  const rechartsToolkitImmer = await readJson(
+    path.join(
+      ROOT,
+      "node_modules/recharts/node_modules/@reduxjs/toolkit/node_modules/immer/package.json",
+    ),
+  );
+  assert.equal(
+    rechartsToolkitImmer.version,
+    "10.2.0",
+    "Recharts compatibility pin lost Redux Toolkit's Immer 10.2.0",
+  );
+  const rechartsImmer = await readJson(
+    path.join(ROOT, "node_modules/recharts/node_modules/immer/package.json"),
+  );
+  assert.equal(
+    rechartsImmer.version,
+    "11.1.18",
+    "Recharts direct Immer resolution drifted",
+  );
   assert.equal("exports" in packageValue, false, "Haxe-first Todo package retained native implementation exports");
   assert.deepEqual(packageValue.scripts, {
     styles: "tailwindcss -i styles/app.css -o public/styles.css --minify",

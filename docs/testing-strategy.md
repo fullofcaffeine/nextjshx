@@ -312,7 +312,7 @@ runner self-test deliberately verifies nonzero and timeout propagation.
 Quarantined evidence cannot support a public compatibility claim.
 
 The dependency gate also protects the reviewed host toolchain, not only Haxe
-source. The current lock keeps React and React DOM at 19.2.7, the TypeScript
+source. The current lock keeps React and React DOM at 19.2.8, the TypeScript
 compatibility wrapper on compiler core 6.0.2, and the audited override of
 PostCSS to 8.5.23. `npm run security:audit` rejects
 moderate-or-higher findings, while the pinned production fixture proves those
@@ -923,7 +923,7 @@ the Haxe layer improves route, codec, cache, and mutation authoring without a
 parallel runtime.
 
 `npm run test:example:todoapp:e2e` is the separate browser layer. Pinned
-`@playwright/test` 1.61.1 runs fourteen tests with `fullyParallel: false`, one
+`@playwright/test` 1.62.1 runs fourteen tests with `fullyParallel: false`, one
 worker, and zero retries. Every test creates a lowercase run ID, an owner-only
 `.nextjshx/runs/<id>` directory and TSV, a run-scoped cache key/tag, a fresh
 loopback port, and a new `next start` process, then removes only that run's

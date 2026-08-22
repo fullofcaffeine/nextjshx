@@ -481,9 +481,9 @@
     {
       "id": "recharts",
       "package": "recharts",
-      "version": "3.8.1",
+      "version": "3.10.1",
       "license": "MIT",
-      "integrity": "sha512-mwzmO1s9sFL0TduUpwndxCUNoXsBw3u3E/0+A+cLcrSfQitSG62L32N69GhqUrrT5qKcAE3pCGVINC6pqkBBQg==",
+      "integrity": "sha512-QXFrvt6IVcw7eeZCoyXTwkIJAX3Dv1nyVhMicXJ47GsGDDpcN8z6o644DibE9XjpBTThtsomLKnTV6lc+cVFUA==",
       "repository": "https://github.com/recharts/recharts",
       "categories": [
         "visual-component"
@@ -501,7 +501,7 @@
         {
           "specifier": "recharts",
           "declaration": "types/index.d.ts",
-          "declarationSha256": "e99285f74c22ad823c0b9fac55316b84144e15eb91830034badd9eb0fafe71bf",
+          "declarationSha256": "4fb7ce879ffdf88f5fd8f3eaedc43059e32d71c8b21e1585a97d47c2e686ac25",
           "requiredExports": [
             "Bar",
             "BarChart",

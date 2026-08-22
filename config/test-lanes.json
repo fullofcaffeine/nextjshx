@@ -87,7 +87,7 @@
         {
           "kind": "real-consumer",
           "source": "Strict TypeScript 6.0.2 and public Next/React declarations",
-          "pin": "TypeScript 6.0.2; Next 16.2.12; React 19.2.7"
+          "pin": "TypeScript 6.0.2; Next 16.2.12; React 19.2.8"
         }
       ],
       "selectorOwnership": "Haxe, macro, binding, and generated-shape owners select focused diagnostics plus declared target/build consumers.",
@@ -277,7 +277,7 @@
         {
           "kind": "pinned-differential",
           "source": "Public React declarations and official React Hooks lint",
-          "pin": "React 19.2.7"
+          "pin": "React 19.2.8"
         },
         {
           "kind": "real-consumer",
@@ -358,7 +358,7 @@
         {
           "kind": "real-consumer",
           "source": "Zero-retry Playwright against next start with fatal browser diagnostics",
-          "pin": "Playwright 1.61.1"
+          "pin": "Playwright 1.62.1"
         }
       ],
       "selectorOwnership": "Browser lanes are selected only where the complete browser is the lowest faithful observer; all remain full backstop evidence.",
@@ -481,7 +481,7 @@
         {
           "kind": "pinned-differential",
           "source": "Installed public declarations, package exports, exact integrity records, and support_matrix.json",
-          "pin": "Haxe 4.3.7; Genes 1.50.0; TypeScript 6.0.2; Next 16.2.12; React 19.2.7"
+          "pin": "Haxe 4.3.7; Genes 1.50.0; TypeScript 6.0.2; Next 16.2.12; React 19.2.8"
         },
         {
           "kind": "real-consumer",

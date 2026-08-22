@@ -241,8 +241,8 @@ function verifyToolchainAndSources() {
   assert.equal(packageValue.packageManager, "npm@10.8.2");
   assert.deepEqual(packageValue.dependencies, {
     next: "16.2.12",
-    react: "19.2.7",
-    "react-dom": "19.2.7",
+    react: "19.2.8",
+    "react-dom": "19.2.8",
   });
   assert.deepEqual(packageValue.devDependencies, { typescript: "6.0.2" });
   const tsconfigSource = fs.readFileSync(TSCONFIG, "utf8");

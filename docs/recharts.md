@@ -1,6 +1,6 @@
 # Typed planning charts with Recharts
 
-NextJsHx integrates Recharts `3.8.1` for one practical result: application code
+NextJsHx integrates Recharts `3.10.1` for one practical result: application code
 can render a responsive two-series stacked bar from a closed Haxe model, and a
 misspelled data key or malformed row fails before TSX exists. Recharts remains
 the chart runtime. The Haxe layer narrows its very broad chart API to the shape
@@ -30,11 +30,11 @@ repeating string keys.
 
 ## Reviewed package contract
 
-The runtime is exactly `recharts` `3.8.1`, MIT licensed, from
+The runtime is exactly `recharts` `3.10.1`, MIT licensed, from
 <https://github.com/recharts/recharts>. The root lock records integrity
-`sha512-mwzmO1s9sFL0TduUpwndxCUNoXsBw3u3E/0+A+cLcrSfQitSG62L32N69GhqUrrT5qKcAE3pCGVINC6pqkBBQg==`.
+`sha512-QXFrvt6IVcw7eeZCoyXTwkIJAX3Dv1nyVhMicXJ47GsGDDpcN8z6o644DibE9XjpBTThtsomLKnTV6lc+cVFUA==`.
 The reviewed public declaration is `types/index.d.ts`, with SHA-256
-`e99285f74c22ad823c0b9fac55316b84144e15eb91830034badd9eb0fafe71bf`.
+`4fb7ce879ffdf88f5fd8f3eaedc43059e32d71c8b21e1585a97d47c2e686ac25`.
 
 The supported named exports are deliberately limited to:
 
@@ -45,17 +45,18 @@ The supported named exports are deliberately limited to:
 - `YAxis`.
 
 Recharts requires `react-is` to match the application React version. The
-example therefore pins both `react` and `react-is` to `19.2.7`; the latter has
+example therefore pins both `react` and `react-is` to `19.2.8`; the latter has
 lock integrity
-`sha512-kZFnouyVv7eP/Phmrlo9FK+zcAdriZJvzxXHF1Sl1P377WSGe2G/JxVolhTrB/jeV47lKImhNUsijjHAAbcl/A==`.
+`sha512-s5un28nYxKJw5gvUHyW5PCC28CvBqLu9r3cWgzHT4Vo/5fqqkFcdRYsGcKf50WMPpjjFZS5d76fn3YCo2njKwQ==`.
 
 There is one temporary transitive compatibility constraint. Recharts accepts
 any Redux Toolkit `2.x`, but the newest resolution currently selects Redux
-Toolkit `2.12.0` and Immer `11.1.15`. Immer's declaration adds an optional
+Toolkit `2.12.0` and Immer `11.1.18`. Immer's declaration adds an optional
 global `Iterator.from`, which conflicts with TypeScript `6.0.2` when strict
 library checking is enabled. The repository pins the compatible, still
 supported Redux Toolkit `2.10.1`, which uses Immer `10.2.0`, through npm
-`overrides`. Recharts declares that version valid, and strict checking stays
+`overrides`. Recharts declares that version valid. Its separate direct Immer
+dependency remains at `11.1.18`, and strict checking stays
 enabled. Remove this override only after an executable clean-install probe
 shows that the current transitive declarations agree with TypeScript 6; do not
 replace it with `skipLibCheck`.

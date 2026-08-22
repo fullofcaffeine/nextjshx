@@ -11,7 +11,7 @@ Repository status: **foundation-only**. A declared version is a reproducible tar
 | Component | Exact baseline | Notes |
 | --- | --- | --- |
 | Next.js stable | 16.2.12 (16.2.x) | Required package lane; Node >=20.9.0. |
-| React / React DOM | 19.2.7 / 19.2.7 | React 19 primary lane. |
+| React / React DOM | 19.2.8 / 19.2.8 | React 19 primary lane. |
 | TypeScript | 6.0.2 | Pinned to the exact version shared by the observed genes-ts and Next.js source manifests; Next stable accepts workspace-owned TypeScript. |
 | Haxe | 4.3.7 | Pinned by `.haxerc`. |
 | genes-ts | 1.50.0 at `603ed8349775f86438a8b5be99cafa1a36544644` | The exact immutable v1.50.0 commit preserves Haxe-checked HXX, direct JSX, strict boundary types, declarations, source maps, TypeScript 5/6/7, and classic JavaScript. It adds a small compiler-data helper that lets trusted macros return private bytes to a development host before publication. It also retains the generic closed CSS Module imports, module-level React components, typed JavaScript Array operations, and other compiler improvements from earlier releases. NextJsHx consumes these generic capabilities and keeps only Next.js graph, adapter, route, and error policy here. The full Genes release suite passed on the exact release commit. NextJsHx also checks the exact pin through Haxe, strict TypeScript, production Next builds, server behavior, and browser behavior. |
