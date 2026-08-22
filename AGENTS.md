@@ -450,8 +450,15 @@ bd prime                # Refresh Beads context
   the verification performed. For a generalized upstream fix, name the
   downstream development context without coupling the implementation to it.
 - A task request authorizes scoped working-tree changes, not unrelated commits,
-  Git pushes, Dolt pushes, releases, visibility changes, or sibling-repository
-  mutations. Follow explicit user and repository authority for those actions.
+  Git pushes, Dolt pushes, visibility changes, or sibling-repository mutations.
+  Follow explicit user and repository authority for those actions.
+- When a release is part of the active work, run the documented release process
+  after its required checks pass. Do not ask for a second confirmation. Do not
+  add a separate approval input or approval environment. Starting the release
+  workflow is the release action. Stop only when the release version or scope is
+  unclear, a required check fails, credentials are missing, or the operation
+  could replace or move an existing release. After the workflow finishes,
+  verify the exact tag, commit, files, checksums, and published destination.
 - Never publish secrets, credentials, private vulnerability details, personal
   data, or machine-local absolute paths in Git, generated artifacts, logs, or
   Beads records.

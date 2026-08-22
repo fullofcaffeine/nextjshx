@@ -119,3 +119,9 @@ includes its source commit, URL, version, SHA-256, and lockfile integrity. Do
 not replace it with a registry version, moving Git reference, local `file:`
 dependency, or copied source. Read `docs/genes-tooling-distribution.md` before
 changing this dependency or its release process.
+
+When a release is part of the active work, run the documented release process
+after its required checks pass. Do not ask for a second confirmation. Starting
+the release workflow is the release action. Do not add a separate approval
+input or approval environment. Verify the exact tag, commit, files, checksums,
+and published destination after the workflow finishes.
