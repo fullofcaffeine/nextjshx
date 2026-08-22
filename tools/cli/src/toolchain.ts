@@ -53,9 +53,7 @@ export interface ToolchainOptions {
 }
 
 export type ToolchainFaultPoint =
-  | "after-staging"
-  | "after-backup"
-  | "after-publish";
+  "after-staging" | "after-backup" | "after-publish";
 
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -159,9 +157,7 @@ function haxePackages(
         continue;
       }
       const source = readFileSync(absolute, "utf8");
-      const match = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;/m.exec(
-        source,
-      );
+      const match = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;/m.exec(source);
       if (match === null) {
         if (
           /\bclass\s+[A-Za-z_][A-Za-z0-9_]*\b/.test(source) &&
@@ -197,27 +193,32 @@ function haxePackages(
 function workspaceProvidesNextJsHx(
   discovery: NextProjectDiscovery,
 ): string | null {
-  const manifest = path.join(discovery.workspaceRoot, "package.json");
-  const source = path.join(discovery.workspaceRoot, "src");
-  if (!existsSync(manifest) || !existsSync(source)) {
-    return null;
-  }
-  try {
-    const decoded: unknown = JSON.parse(readFileSync(manifest, "utf8"));
-    if (
-      typeof decoded === "object" &&
-      decoded !== null &&
-      !Array.isArray(decoded) &&
-      (decoded as Record<string, unknown>).name === "nextjshx" &&
-      lstatSync(source).isDirectory() &&
-      !lstatSync(source).isSymbolicLink()
-    ) {
-      return portable(path.relative(discovery.packageRoot, source));
+  let candidate = discovery.packageRoot;
+  while (true) {
+    const manifest = path.join(candidate, "package.json");
+    const source = path.join(candidate, "src");
+    if (existsSync(manifest) && existsSync(source)) {
+      try {
+        const decoded: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+        const sourceStats = lstatSync(source);
+        if (
+          typeof decoded === "object" &&
+          decoded !== null &&
+          !Array.isArray(decoded) &&
+          (decoded as Record<string, unknown>).name === "nextjshx" &&
+          sourceStats.isDirectory() &&
+          !sourceStats.isSymbolicLink()
+        ) {
+          return portable(path.relative(discovery.packageRoot, source));
+        }
+      } catch {
+        // Continue upward. A malformed unrelated package is not a local library.
+      }
     }
-  } catch {
-    // An invalid workspace package is not accepted as an implicit source library.
+    const parent = path.dirname(candidate);
+    if (parent === candidate) return null;
+    candidate = parent;
   }
-  return null;
 }
 
 function adapterPlanSource(): string {
@@ -285,9 +286,7 @@ function toolchainFiles(
   const sessionHxml = [
     GENERATED_HEADER,
     "-lib genes-ts",
-    ...(localLibrary === null
-      ? ["-lib nextjshx"]
-      : [`-cp ${localLibrary}`]),
+    ...(localLibrary === null ? ["-lib nextjshx"] : [`-cp ${localLibrary}`]),
     ...config.haxe.sourceRoots.map((root) => `-cp ${root}`),
     `-cp ${TOOLCHAIN_DIRECTORY}/src`,
     "--main nextjshx_toolchain.Main",
@@ -549,7 +548,11 @@ export function ensureCompilerToolchain(
     for (const [relative, content] of files) {
       const absolute = path.join(staging, ...relative.split("/"));
       mkdirSync(path.dirname(absolute), { recursive: true, mode: 0o700 });
-      writeFileSync(absolute, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      writeFileSync(absolute, content, {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+      });
     }
     writeFileSync(
       path.join(staging, "manifest.json"),

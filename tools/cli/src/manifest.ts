@@ -6,19 +6,31 @@ import {
   outputProfileFingerprint,
 } from "./config.js";
 import { ownershipFailure } from "./ownership-diagnostic.js";
-import { validateOutputPath } from "./ownership-path.js";
+import {
+  validateOutputPath,
+  validatePortableProjectPath,
+} from "./ownership-path.js";
 
 export const OUTPUT_MANIFEST_PROTOCOL = "nextjshx.generated-output";
-export const OUTPUT_MANIFEST_VERSION = 2 as const;
+export const OUTPUT_MANIFEST_VERSION = 3 as const;
+export const PROFILE_OUTPUT_MANIFEST_VERSION = 2 as const;
 export const LEGACY_OUTPUT_MANIFEST_VERSION = 1 as const;
 export const OUTPUT_MANIFEST_SCHEMA_ID =
-  "https://nextjshx.dev/schemas/generated-output-manifest-v2.json";
+  "https://nextjshx.dev/schemas/generated-output-manifest-v3.json";
 
 export interface GeneratedOutputRecord {
   readonly path: string;
   readonly kind: string;
   readonly source: string;
   readonly sha256: string;
+}
+
+/** Exact Genes-owned files captured after one successful Haxe generation. */
+export interface GeneratedCompilerOutputRecord {
+  readonly path: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly mode: number;
 }
 
 export interface GeneratedOutputManifest {
@@ -29,6 +41,7 @@ export interface GeneratedOutputManifest {
   readonly genesVersion: string;
   readonly outputProfile: OutputProfile;
   readonly outputProfileFingerprint: string;
+  readonly compilerOutputs: readonly GeneratedCompilerOutputRecord[];
   readonly outputs: readonly GeneratedOutputRecord[];
 }
 
@@ -42,6 +55,17 @@ export interface GeneratedOutputIdentity {
 type JsonObject = Record<string, unknown>;
 
 const MANIFEST_KEYS = [
+  "compilerOutputs",
+  "generation",
+  "genesVersion",
+  "nextVersion",
+  "outputProfile",
+  "outputProfileFingerprint",
+  "outputs",
+  "protocol",
+  "version",
+];
+const PROFILE_MANIFEST_KEYS = [
   "generation",
   "genesVersion",
   "nextVersion",
@@ -69,10 +93,10 @@ const OUTPUT_PROFILE_KEYS = [
   "sourcesContent",
 ];
 const OUTPUT_KEYS = ["kind", "path", "sha256", "source"];
+const COMPILER_OUTPUT_KEYS = ["mode", "path", "sha256", "sizeBytes"];
 const SHA256 = /^[0-9a-f]{64}$/;
 const OUTPUT_KIND = /^[a-z][a-z0-9-]*$/;
-const OUTPUT_SOURCE =
-  /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const OUTPUT_SOURCE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const TOOL_VERSION = /^[^\s\u0000-\u001f]{1,256}$/;
 
 function objectValue(value: unknown, subject: string): JsonObject {
@@ -89,7 +113,11 @@ function objectValue(value: unknown, subject: string): JsonObject {
   return value as JsonObject;
 }
 
-function closedKeys(value: JsonObject, allowed: readonly string[], subject: string): void {
+function closedKeys(
+  value: JsonObject,
+  allowed: readonly string[],
+  subject: string,
+): void {
   const allowedSet = new Set(allowed);
   const unknown = Object.keys(value)
     .filter((key) => !allowedSet.has(key))
@@ -106,7 +134,11 @@ function closedKeys(value: JsonObject, allowed: readonly string[], subject: stri
   }
 }
 
-function requiredKeys(value: JsonObject, required: readonly string[], subject: string): void {
+function requiredKeys(
+  value: JsonObject,
+  required: readonly string[],
+  subject: string,
+): void {
   const missing = required.filter((key) => !Object.hasOwn(value, key)).sort();
   if (missing.length > 0) {
     ownershipFailure(
@@ -121,7 +153,11 @@ function requiredKeys(value: JsonObject, required: readonly string[], subject: s
 }
 
 function stringValue(value: unknown, subject: string): string {
-  if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.trim() !== value
+  ) {
     ownershipFailure(
       "NXHX-OWNERSHIP-MANIFEST-0001",
       `${subject} must be a non-empty string without surrounding whitespace.`,
@@ -177,33 +213,30 @@ function parseOutputProfile(value: unknown, subject: string): OutputProfile {
     );
   }
   return Object.freeze({
-    language: profileLiteral(
-      profile.language,
-      `${subject}.language`,
-      ["typescript", "javascript"] as const,
-    ),
-    intent: profileLiteral(
-      profile.intent,
-      `${subject}.intent`,
-      ["reviewable", "optimized"] as const,
-    ),
+    language: profileLiteral(profile.language, `${subject}.language`, [
+      "typescript",
+      "javascript",
+    ] as const),
+    intent: profileLiteral(profile.intent, `${subject}.intent`, [
+      "reviewable",
+      "optimized",
+    ] as const),
     profileVersion: 1,
-    sourceMaps: profileLiteral(
-      profile.sourceMaps,
-      `${subject}.sourceMaps`,
-      ["external", "inline", "none"] as const,
-    ),
+    sourceMaps: profileLiteral(profile.sourceMaps, `${subject}.sourceMaps`, [
+      "external",
+      "inline",
+      "none",
+    ] as const),
     sourcesContent: profile.sourcesContent,
     declarations: profileLiteral(
       profile.declarations,
       `${subject}.declarations`,
       ["public", "all", "none"] as const,
     ),
-    jsxRuntime: profileLiteral(
-      profile.jsxRuntime,
-      `${subject}.jsxRuntime`,
-      ["automatic", "classic"] as const,
-    ),
+    jsxRuntime: profileLiteral(profile.jsxRuntime, `${subject}.jsxRuntime`, [
+      "automatic",
+      "classic",
+    ] as const),
   });
 }
 
@@ -246,29 +279,142 @@ function outputRecord(value: unknown, index: number): GeneratedOutputRecord {
     );
   }
   return Object.freeze({
-    path: validateOutputPath(stringValue(record.path, `${subject}.path`), `${subject}.path`),
+    path: validateOutputPath(
+      stringValue(record.path, `${subject}.path`),
+      `${subject}.path`,
+    ),
     kind,
     source,
     sha256,
   });
 }
 
+function compilerOutputRecord(
+  value: unknown,
+  index: number,
+): GeneratedCompilerOutputRecord {
+  const subject = `$.compilerOutputs[${index}]`;
+  const record = objectValue(value, subject);
+  closedKeys(record, COMPILER_OUTPUT_KEYS, subject);
+  requiredKeys(record, COMPILER_OUTPUT_KEYS, subject);
+  const sha256 = stringValue(record.sha256, `${subject}.sha256`);
+  if (!SHA256.test(sha256)) {
+    ownershipFailure(
+      "NXHX-OWNERSHIP-MANIFEST-0001",
+      `${subject}.sha256 is not a lowercase SHA-256 digest.`,
+      `${subject}.sha256`,
+      "64 lowercase hexadecimal characters",
+      sha256,
+      "Regenerate the compiler-output record from a successful Haxe build.",
+    );
+  }
+  if (
+    !Number.isSafeInteger(record.sizeBytes) ||
+    (record.sizeBytes as number) < 0
+  ) {
+    ownershipFailure(
+      "NXHX-OWNERSHIP-MANIFEST-0001",
+      `${subject}.sizeBytes must be a non-negative safe integer.`,
+      `${subject}.sizeBytes`,
+      "the exact generated file size",
+      JSON.stringify(record.sizeBytes),
+      "Regenerate the compiler-output record from a successful Haxe build.",
+    );
+  }
+  if (
+    !Number.isSafeInteger(record.mode) ||
+    (record.mode as number) < 0 ||
+    (record.mode as number) > 0o777
+  ) {
+    ownershipFailure(
+      "NXHX-OWNERSHIP-MANIFEST-0001",
+      `${subject}.mode must be a portable file mode from 0 through 0777.`,
+      `${subject}.mode`,
+      "the exact generated file mode",
+      JSON.stringify(record.mode),
+      "Regenerate the compiler-output record from a successful Haxe build.",
+    );
+  }
+  return Object.freeze({
+    path: validatePortableProjectPath(
+      stringValue(record.path, `${subject}.path`),
+      `${subject}.path`,
+      false,
+    ),
+    sha256,
+    sizeBytes: record.sizeBytes as number,
+    mode: record.mode as number,
+  });
+}
+
+function canonicalCompilerOutputs(
+  values: readonly GeneratedCompilerOutputRecord[],
+  requireCanonical = false,
+): readonly GeneratedCompilerOutputRecord[] {
+  const parsed = values.map((value, index) =>
+    compilerOutputRecord(value, index),
+  );
+  if (requireCanonical) {
+    for (let index = 1; index < parsed.length; index += 1) {
+      const previous = parsed[index - 1] as GeneratedCompilerOutputRecord;
+      const current = parsed[index] as GeneratedCompilerOutputRecord;
+      if (Buffer.from(previous.path).compare(Buffer.from(current.path)) >= 0) {
+        ownershipFailure(
+          "NXHX-OWNERSHIP-MANIFEST-0001",
+          "Compiler outputs are not in canonical bytewise path order.",
+          current.path,
+          "strictly increasing bytewise paths",
+          `previous path ${previous.path}`,
+          "Restore the manifest written by a successful generation.",
+        );
+      }
+    }
+  }
+  const outputs = requireCanonical
+    ? parsed
+    : parsed.sort((left, right) =>
+        Buffer.from(left.path).compare(Buffer.from(right.path)),
+      );
+  let previous: string | null = null;
+  const portable = new Set<string>();
+  for (const output of outputs) {
+    const folded = output.path.toLowerCase();
+    if (portable.has(folded) || previous === output.path) {
+      ownershipFailure(
+        "NXHX-OWNERSHIP-DUPLICATE-0005",
+        `The manifest contains a duplicate compiler output path: ${output.path}.`,
+        output.path,
+        "one unique portable compiler output path",
+        output.path,
+        "Regenerate the manifest from one complete Genes output tree.",
+      );
+    }
+    portable.add(folded);
+    previous = output.path;
+  }
+  return Object.freeze(outputs);
+}
+
 function legacyManifestGeneration(
   outputs: readonly GeneratedOutputIdentity[],
 ): string {
   const canonical = [...outputs]
-    .sort((left, right) => Buffer.from(left.path).compare(Buffer.from(right.path)))
+    .sort((left, right) =>
+      Buffer.from(left.path).compare(Buffer.from(right.path)),
+    )
     .map((output) => `${output.path}\0${output.sha256}\n`)
     .join("");
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
-export function manifestGeneration(
+function profileManifestGeneration(
   outputProfileFingerprintValue: string,
   outputs: readonly GeneratedOutputIdentity[],
 ): string {
   const canonical = [...outputs]
-    .sort((left, right) => Buffer.from(left.path).compare(Buffer.from(right.path)))
+    .sort((left, right) =>
+      Buffer.from(left.path).compare(Buffer.from(right.path)),
+    )
     .map((output) => `${output.path}\0${output.sha256}\n`)
     .join("");
   return createHash("sha256")
@@ -276,7 +422,34 @@ export function manifestGeneration(
     .digest("hex");
 }
 
-function assertCanonicalOutputs(outputs: readonly GeneratedOutputRecord[]): void {
+export function manifestGeneration(
+  outputProfileFingerprintValue: string,
+  outputs: readonly GeneratedOutputIdentity[],
+  compilerOutputs: readonly GeneratedCompilerOutputRecord[] = [],
+): string {
+  const canonical = [...outputs]
+    .sort((left, right) =>
+      Buffer.from(left.path).compare(Buffer.from(right.path)),
+    )
+    .map((output) => `${output.path}\0${output.sha256}\n`)
+    .join("");
+  const compilerCanonical = canonicalCompilerOutputs(compilerOutputs)
+    .map(
+      (output) =>
+        `${output.path}\0${output.sha256}\0${output.sizeBytes}\0${output.mode}\n`,
+    )
+    .join("");
+  return createHash("sha256")
+    .update(
+      `${outputProfileFingerprintValue}\nadapters\n${canonical}compiler\n${compilerCanonical}`,
+      "utf8",
+    )
+    .digest("hex");
+}
+
+function assertCanonicalOutputs(
+  outputs: readonly GeneratedOutputRecord[],
+): void {
   const identities = new Map<string, string>();
   let previous: string | null = null;
   for (const output of outputs) {
@@ -317,10 +490,13 @@ export function createGeneratedOutputManifest(
   genesVersion: string,
   outputProfile: OutputProfile,
   outputs: readonly GeneratedOutputIdentity[],
+  compilerOutputs: readonly GeneratedCompilerOutputRecord[] = [],
 ): GeneratedOutputManifest {
   const canonical = outputs
     .map((output, index) => outputRecord(output, index))
-    .sort((left, right) => Buffer.from(left.path).compare(Buffer.from(right.path)));
+    .sort((left, right) =>
+      Buffer.from(left.path).compare(Buffer.from(right.path)),
+    );
   assertCanonicalOutputs(canonical);
   const validatedNextVersion = stringValue(nextVersion, "nextVersion");
   const validatedGenesVersion = stringValue(genesVersion, "genesVersion");
@@ -342,36 +518,46 @@ export function createGeneratedOutputManifest(
     "outputProfile",
   );
   const fingerprint = outputProfileFingerprint(validatedOutputProfile);
+  const canonicalCompiler = canonicalCompilerOutputs(compilerOutputs);
   return Object.freeze({
     protocol: OUTPUT_MANIFEST_PROTOCOL,
     version: OUTPUT_MANIFEST_VERSION,
-    generation: manifestGeneration(fingerprint, canonical),
+    generation: manifestGeneration(fingerprint, canonical, canonicalCompiler),
     nextVersion: validatedNextVersion,
     genesVersion: validatedGenesVersion,
     outputProfile: validatedOutputProfile,
     outputProfileFingerprint: fingerprint,
+    compilerOutputs: canonicalCompiler,
     outputs: Object.freeze(canonical),
   });
 }
 
-export function parseGeneratedOutputManifest(decoded: unknown): GeneratedOutputManifest {
+export function parseGeneratedOutputManifest(
+  decoded: unknown,
+): GeneratedOutputManifest {
   const manifest = objectValue(decoded, "$");
   requiredKeys(manifest, ["version"], "$");
   if (
     manifest.version !== OUTPUT_MANIFEST_VERSION &&
+    manifest.version !== PROFILE_OUTPUT_MANIFEST_VERSION &&
     manifest.version !== LEGACY_OUTPUT_MANIFEST_VERSION
   ) {
     ownershipFailure(
       "NXHX-OWNERSHIP-VERSION-0002",
       `Manifest version ${JSON.stringify(manifest.version)} is not supported.`,
       "$.version",
-      `the integer ${LEGACY_OUTPUT_MANIFEST_VERSION} or ${OUTPUT_MANIFEST_VERSION}`,
+      `the integer ${LEGACY_OUTPUT_MANIFEST_VERSION}, ${PROFILE_OUTPUT_MANIFEST_VERSION}, or ${OUTPUT_MANIFEST_VERSION}`,
       JSON.stringify(manifest.version),
       "Use a compatible CLI or explicitly migrate the manifest before touching live outputs.",
     );
   }
   const legacy = manifest.version === LEGACY_OUTPUT_MANIFEST_VERSION;
-  const manifestKeys = legacy ? LEGACY_MANIFEST_KEYS : MANIFEST_KEYS;
+  const profileOnly = manifest.version === PROFILE_OUTPUT_MANIFEST_VERSION;
+  const manifestKeys = legacy
+    ? LEGACY_MANIFEST_KEYS
+    : profileOnly
+      ? PROFILE_MANIFEST_KEYS
+      : MANIFEST_KEYS;
   closedKeys(manifest, manifestKeys, "$");
   requiredKeys(manifest, manifestKeys, "$");
   if (manifest.protocol !== OUTPUT_MANIFEST_PROTOCOL) {
@@ -396,6 +582,24 @@ export function parseGeneratedOutputManifest(decoded: unknown): GeneratedOutputM
   }
   const outputs = manifest.outputs.map(outputRecord);
   assertCanonicalOutputs(outputs);
+  const compilerOutputs =
+    legacy || profileOnly
+      ? Object.freeze([])
+      : canonicalCompilerOutputs(
+          Array.isArray(manifest.compilerOutputs)
+            ? manifest.compilerOutputs.map((value, index) =>
+                compilerOutputRecord(value, index),
+              )
+            : ownershipFailure(
+                "NXHX-OWNERSHIP-MANIFEST-0001",
+                "$.compilerOutputs must be an array.",
+                "$.compilerOutputs",
+                "a canonical compiler-output record array",
+                typeof manifest.compilerOutputs,
+                "Restore the complete manifest rather than inferring compiler ownership from live files.",
+              ),
+          true,
+        );
   const generation = stringValue(manifest.generation, "$.generation");
   const outputProfile = legacy
     ? DEFAULT_OUTPUT_PROFILE
@@ -422,7 +626,9 @@ export function parseGeneratedOutputManifest(decoded: unknown): GeneratedOutputM
   }
   const expectedGeneration = legacy
     ? legacyManifestGeneration(outputs)
-    : manifestGeneration(fingerprint, outputs);
+    : profileOnly
+      ? profileManifestGeneration(fingerprint, outputs)
+      : manifestGeneration(fingerprint, outputs, compilerOutputs);
   if (!SHA256.test(generation) || generation !== expectedGeneration) {
     ownershipFailure(
       "NXHX-OWNERSHIP-GENERATION-0011",
@@ -448,21 +654,25 @@ export function parseGeneratedOutputManifest(decoded: unknown): GeneratedOutputM
   return Object.freeze({
     protocol: OUTPUT_MANIFEST_PROTOCOL,
     version: OUTPUT_MANIFEST_VERSION,
-    generation: manifestGeneration(fingerprint, outputs),
+    generation: manifestGeneration(fingerprint, outputs, compilerOutputs),
     nextVersion,
     genesVersion,
     outputProfile,
     outputProfileFingerprint: fingerprint,
+    compilerOutputs,
     outputs: Object.freeze(outputs),
   });
 }
 
-export function encodeGeneratedOutputManifest(manifest: GeneratedOutputManifest): string {
+export function encodeGeneratedOutputManifest(
+  manifest: GeneratedOutputManifest,
+): string {
   const canonical = createGeneratedOutputManifest(
     manifest.nextVersion,
     manifest.genesVersion,
     manifest.outputProfile,
     manifest.outputs,
+    manifest.compilerOutputs,
   );
   if (canonical.generation !== manifest.generation) {
     ownershipFailure(

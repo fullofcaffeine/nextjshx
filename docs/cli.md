@@ -432,84 +432,57 @@ classification fails with `NXHX-CLI-BUILD-0009`. A single symlink inside
 nextjshx dev [--config <path>] [-- <Next dev flags>]
 ```
 
-### Shared Genes session status
+### What `dev` owns
 
-Setup now prepares the target-free HXML input that the shared Genes development
-session needs. NextJsHx macros can also return adapter and boundary plans as
-private compiler data. These plans are bytes that only the host can read while
-it checks one new generated result.
+`dev` combines the shared Genes development session with one ordinary
+`next dev` process. Each tool keeps a clear job:
 
-The current `dev` command does not yet use that session. It keeps the existing
-tested watcher, Haxe server, and generated-file update path. The first Genes
-session release accepts only one external Haxe library and requires that
-library's inputs to be inside the application root. A normal installed
-NextJsHx application needs both `genes-ts` and `nextjshx`, usually outside that
-root. Genes owns the reusable fix. NextJsHx will adopt it after a released
-session supports this normal library layout. The framework does not add a
-private workaround or silently use a weaker file check in the meantime.
+- Genes reads HXML inputs, watches files, runs Haxe, and safely publishes one
+  complete generated result.
+- NextJsHx checks routes, boundaries, adapter ownership, and the exact Next.js
+  files for that result.
+- Next.js remains the only owner of App Router compilation, browser updates,
+  React Fast Refresh, and framework runtime behavior.
 
-`dev` is the single long-running owner for Haxe generation and one native
-`next dev` process. It performs an initial generation before starting Next,
-then watches the configured Haxe graph and lets Next remain the only owner of
-App Router recompilation, HMR, and React Fast Refresh. It does not add a second
-browser reload protocol or rewrite Server and Client Component semantics.
+Setup creates a target-free HXML file for the shared session. During each
+build, NextJsHx macros return their adapter and boundary plans directly to the
+host. These private values are not written as temporary application files.
+
+The session builds each revision in a private directory. NextJsHx checks the
+complete candidate before any public file changes. Genes then publishes the
+compiler output, Next adapters, and ownership records together. A rejected
+revision cannot leave a mixture of old and new generated files.
 
 On macOS with the reviewed Next 16.2.12 pin, a bare `nextjshx dev` selects
-Next's supported Webpack backend. A reduced Next-only control showed that the
-default Turbopack watcher could stop invalidating even a handwritten
-`app/page.tsx`; polling and semantic adapter changes did not restore it, while
-the same native edit and the full Haxe edit/error/recovery loop refreshed under
-Webpack. The fallback is exact-version and platform scoped and must be
-reevaluated with the next compatibility pin. An explicit `--turbopack`,
-`--turbo`, or `--webpack` is always preserved byte-for-byte, and other
-platforms retain Next's default backend.
+Next's supported Webpack backend. A Next-only test found that Turbopack missed
+a change to `app/page.tsx` on this exact setup. Webpack detected the same
+native and Haxe edits. This fallback applies only to this Next version on
+macOS. An explicit `--turbopack`, `--turbo`, or `--webpack` always wins. Other
+platforms keep Next's default backend.
 
-The watch graph is derived from the real build inputs rather than a hard-coded
-`src/` directory. It follows nested HXML files, `-cp`/`--class-path`,
-`-resource`, scoped `haxe_libraries/*.hxml`, the nearest `.haxerc`, package and
-lock files, `nextjshx.config.json`, and optional `haxe.extraInputs`. Ordinary
-`.hx` edits reuse the current compiler identity. HXML, config, resource,
-library, lock, or declared extra-input changes recompute the identity, replace
-the watch graph, and restart only the invocation-owned Haxe compiler server.
+The watch list comes from the real HXML and project configuration. It includes
+source roots, resources, libraries, package files, the lockfile, `.haxerc`, and
+declared `haxe.extraInputs`.
 
-Filesystem bursts are debounced and serialized. If files change while Haxe is
-compiling, the active compile is never overlapped or cancelled halfway through
-publication; all pending events collapse into exactly one newest-state pass.
-An identity-changing event outranks an ordinary source event. This avoids both
-concurrent writes to genes-ts output and the common watcher race where the last
-edit in a burst is silently lost.
+Genes groups quick file changes into one newest build. It never overlaps Haxe
+compiles. It also checks the filesystem regularly, so a missed operating-system
+notification cannot silently lose an edit.
 
-Native filesystem notifications remain the low-latency path, but they are not
-treated as a correctness oracle: a bounded 250 ms metadata reconciliation pass
-detects an event coalesced or dropped by the platform watcher. After a successful
-compile, the CLI computes a deterministic digest for each adapter's transitive
-graph of generated relative imports and embeds it in that generated convention
-entry's provenance comment. A changed Haxe body or shared generated dependency
-therefore produces a normal content update at every affected manifest-owned
-Next entry; an unrelated generated module leaves that adapter byte-identical.
-This avoids relying on an imported `src-gen` inode after genes-ts rewrites it in
-place without touching, replaying, or transiently rewriting live files. Next
-remains the sole compiler and Fast Refresh owner. The generated-tree scan rejects
-links and special files and is capped at 10,000 files and 128 MiB.
+The session owns one private Haxe compiler server. Normal source edits reuse
+that server. Changes to compiler inputs restart it. If the server fails, Genes
+uses a bounded direct compile and can create a new server on a later edit.
 
-Each invocation reserves a fresh loopback-only compiler port and never attaches
-to an unknown existing server. When `haxe` resolves to Lix's Node shim, dev
-reads the nearest pinned `.haxerc` and uses the matching real compiler binary
-for Haxe's native `--wait`/`--connect` protocol; the shim remains valid for
-direct compilation but injects protocol arguments that are incompatible with
-the native server. If the exact real compiler cannot be resolved, the server
-cannot start, or a connection fails, the affected generation falls back to a
-bounded direct compile and reports that decision. A later edit may establish a
-fresh owned server again.
+`dev` can start from an existing accepted generation. Manifest version 3 lists
+every compiler file and every Next adapter with exact hashes. Startup checks
+that list again before it hands the files to Genes. Extra, missing, edited, or
+linked files are rejected.
 
-An initial Haxe failure starts Next only when the existing generated tree and
-every manifest-owned adapter are an exact verified last-good state with no
-active publication journal. Otherwise dev fails with `NXHX-CLI-DEV-0010` and
-does not expose a stale or partially owned application. After startup, a Haxe
-syntax or type failure leaves that exact last-good tree and the one Next
-process alive; the next valid edit publishes normally and reports `Haxe
-recovered`. Raw tool output is streamed with stable `[haxe]`, `[next]`, and
-`[nextjshx]` prefixes.
+Older manifests do not contain the compiler-file list. Run `nextjshx generate`
+once to create version 3 before you use the new development session.
+
+After startup, a Haxe syntax or type error keeps the exact last working files
+and the same Next process alive. Fixing the source publishes the next complete
+result. Tool output uses stable `[haxe]`, `[next]`, and `[nextjshx]` prefixes.
 
 Reviewed Next 16.2.12 dev flags pass through byte-for-byte only after `--`:
 `--turbopack`/`--turbo` or `--webpack`, `-p`/`--port`,
@@ -521,27 +494,20 @@ bundlers, positional input, invalid ports, and unknown flags fail closed.
 `--experimental-upload-trace` is blocked because Next warns that the trace can
 contain sensitive project data.
 
-`SIGINT`, `SIGTERM`, `SIGHUP`, or Next exit closes the watcher, aborts the active worker,
-and terminates only the compiler and Next process groups created by this
-invocation, with a bounded `SIGTERM` to `SIGKILL` escalation. It never kills an
-unrelated Haxe or Next process by name.
+Pressing Ctrl-C stops the session. The `SIGTERM` and `SIGHUP` system signals do
+the same. A Next.js exit also starts cleanup. The command stops only the Haxe
+and Next.js processes that it created. It never kills unrelated processes by
+name.
 
 Positive example: edit a Haxe Server Component, make a syntax error, and fix
 it. The page Fast Refreshes after the first edit, remains on byte-identical
 last-good generated output during the error, and Fast Refreshes again after
 the fix without restarting Next.
 
-Negative example: a naive `haxe --watch & next dev` shell script can overlap
-two Haxe compiles, expose partially rewritten generated modules, reuse a stale
-global compiler server, lose an edit received during compilation, or orphan a
-child on Ctrl-C. While building this repository, a live fixture also showed
-that Lix's Node Haxe shim cannot speak the native `--wait`/`--connect` protocol
-unchanged. On macOS, the same fixture reproduced both a dropped Haxe source
-notification and Turbopack missing the completed bytes of a rapidly rewritten
-generated module. The owned native-binary resolution, reconciled serialized
-dirty loop, implementation-graph adapter fingerprint, last-good verification, and process-group
-cleanup address those observed failure modes rather than hiding them behind
-test retries.
+Negative example: `haxe --watch & next dev` can overlap compiles or expose a
+half-written result. It can also lose a quick edit or leave a child process
+running. The shared session prevents those failures and keeps the previous
+accepted result until the complete replacement passes.
 
 Maintained styled examples compose the same command with Tailwind's own watcher:
 
@@ -564,11 +530,10 @@ boundary in the script itself:
 }
 ```
 
-Then `npm run dev -- -p 3100` uses the reviewed platform default and forwards
-the appended port to Next without requiring a second separator from the
-developer. An explicit bundler remains available after that separator. The future
-`nextjshx setup` workflow proposes this script only when it can preserve an
-existing package script and show the change explicitly.
+Then `npm run dev -- -p 3100` uses the reviewed platform default. It forwards
+the port to Next.js without a second separator. You can also choose a bundler
+after that separator. `nextjshx setup` proposes this script only when it can
+preserve an existing package script and show the exact change.
 
 ## Machine-readable output
 

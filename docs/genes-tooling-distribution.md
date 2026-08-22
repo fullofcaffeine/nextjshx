@@ -15,12 +15,25 @@ checksum provides a second, independent check of the downloaded bytes.
 
 The reviewed archive is now available:
 
-- package: `@genes-ts/tooling` version `0.2.0`;
-- Genes source commit: `603ed8349775f86438a8b5be99cafa1a36544644`;
-- release: [`tooling-v0.2.0`](https://github.com/fullofcaffeine/genes-ts/releases/tag/tooling-v0.2.0);
-- archive: [`genes-ts-tooling-0.2.0.tgz`](https://github.com/fullofcaffeine/genes-ts/releases/download/tooling-v0.2.0/genes-ts-tooling-0.2.0.tgz);
-- SHA-256: `7ac3754cedc24f4aaf75d30e29fc9972f593c998af2a3e0fda8dd2c234eb76e6`;
-- npm integrity: `sha512-A5fg4R6xoU/G8Z44vVO6yLzAXPYwKz+GjVnTpRCLQHqbkPuh5A+N0OSuK+iNm0o3dPBfxyMbntgh+ku4KOWQOQ==`.
+- package: `@genes-ts/tooling` version `0.5.0`.
+- Genes source commit: `33cfd69892e0bd4090d1a6814870031713054192`.
+- release: [`tooling-v0.5.0`](https://github.com/fullofcaffeine/genes-ts/releases/tag/tooling-v0.5.0).
+- archive: [`genes-ts-tooling-0.5.0.tgz`](https://github.com/fullofcaffeine/genes-ts/releases/download/tooling-v0.5.0/genes-ts-tooling-0.5.0.tgz).
+- SHA-256: `1b64885214371f7d987f60f9b9974303e22fdf150b64cb0e3a0ba680ba3221c6`.
+- npm integrity: `sha512-x3db9dMduNOyP4BEeqLlTmujsnDfUcjQjoZiH3LOwRgrIB1Ti8EINHhaVnQX9e6nZFgnaIoG7P0fWhLAahlT+w==`.
+- clean install: Node.js `24.18.0` with npm `11.18.0`.
+
+Version `0.5.0` supplies the complete shared-session handoff that NextJsHx
+uses. Genes can check an existing generated app before it takes control of
+those files. It can also watch complete input trees that a host declares.
+
+The supported session API returns the exact files that the Genes compiler
+owns. It also rejects an unexpected file before NextJsHx publishes a build.
+The release keeps the existing ordered support for Haxe libraries outside the
+application directory.
+
+The release workflow also checked the archive with npm 10 on Node.js 20.9.0.
+Public session events do not contain machine-specific absolute paths.
 
 GitHub marks this release as immutable. This means that GitHub does not permit
 changes to the release or its files. The lockfile also checks the archive bytes
@@ -51,14 +64,14 @@ bytes.
   a Git repository.
 
 The dependency uses a remote archive URL. It does not use a
-registry version such as `@genes-ts/tooling@0.2.0`.
+registry version such as `@genes-ts/tooling@0.5.0`.
 
 The dependency has this exact form:
 
 ```json
 {
   "devDependencies": {
-    "@genes-ts/tooling": "https://github.com/fullofcaffeine/genes-ts/releases/download/tooling-v0.2.0/genes-ts-tooling-0.2.0.tgz"
+    "@genes-ts/tooling": "https://github.com/fullofcaffeine/genes-ts/releases/download/tooling-v0.5.0/genes-ts-tooling-0.5.0.tgz"
   }
 }
 ```
@@ -94,7 +107,7 @@ or a URL whose bytes can change.
 ## What users and agents must do
 
 1. Do not run `npm publish` for `@genes-ts/tooling`.
-2. Do not add `@genes-ts/tooling@0.2.0` as a registry dependency.
+2. Do not add `@genes-ts/tooling@0.5.0` as a registry dependency.
 3. Do not change the exact archive URL without a reviewed release update.
 4. Do not copy the Genes tooling implementation into this repository.
 5. Keep NextJsHx-specific behavior in NextJsHx.

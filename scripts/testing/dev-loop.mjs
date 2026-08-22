@@ -11,10 +11,14 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../..",
+);
 const FIXTURE = path.join(ROOT, "tests/fixtures/next-stable");
 const SOURCE = path.join(FIXTURE, "haxe/app/HaxePage.hx");
 const GLOBAL_CSS = path.join(FIXTURE, "app/globals.css");
+const CONFIG = path.join(FIXTURE, "nextjshx.config.json");
 const GENERATED_SOURCE = path.join(FIXTURE, "src-gen/app/HaxePage.tsx");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const LINKED_PACKAGES = ["next", "react", "react-dom", "typescript"];
@@ -23,6 +27,28 @@ const SECOND_MARKER = "DEV-LOOP-TWO";
 const THIRD_MARKER = "DEV-LOOP-THREE";
 const ORIGINAL_CSS_COLOR = "rgb(12, 34, 56)";
 const EDITED_CSS_COLOR = "rgb(67, 89, 101)";
+const DEVELOPMENT_CONFIG = `${JSON.stringify(
+  {
+    $schema: "https://nextjshx.dev/schemas/config-v2.json",
+    schemaVersion: 2,
+    appRoot: "app",
+    haxe: { sourceRoots: ["haxe"], generatedRoot: "src-gen" },
+    next: { package: "next", typedRoutes: true },
+    output: {
+      manifest: ".nextjshx/manifest.json",
+      format: "project",
+      language: "typescript",
+      intent: "reviewable",
+      profileVersion: 1,
+      sourceMaps: "external",
+      sourcesContent: true,
+      declarations: "public",
+      jsxRuntime: "automatic",
+    },
+  },
+  null,
+  2,
+)}\n`;
 const GENERATED_ADAPTERS = [
   "app/@modal/(.)photo/[id]/page.tsx",
   "app/@modal/default.tsx",
@@ -37,7 +63,6 @@ const GENERATED_ADAPTERS = [
   "app/special/not-found/not-found.tsx",
   "proxy.ts",
 ];
-const UNCHANGED_ADAPTER_COUNT = GENERATED_ADAPTERS.length - 1;
 const COMMAND_ENV = {
   ...process.env,
   CI: "1",
@@ -47,7 +72,11 @@ const COMMAND_ENV = {
 
 async function run(command, args, cwd = ROOT) {
   await new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env: COMMAND_ENV, stdio: "inherit" });
+    const child = spawn(command, args, {
+      cwd,
+      env: COMMAND_ENV,
+      stdio: "inherit",
+    });
     child.once("error", reject);
     child.once("exit", (code, signal) => {
       if (code === 0) {
@@ -59,23 +88,8 @@ async function run(command, args, cwd = ROOT) {
   });
 }
 
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") {
-      return false;
-    }
-    throw error;
-  }
-}
-
-function ownedHaxeServerPids(value) {
-  return new Set(
-    [...value.matchAll(/isolated Haxe server ready with pid (\d+) \(/g)]
-      .map((match) => Number(match[1])),
-  );
+function acceptedGeneration(value) {
+  return /\[nextjshx\] generation \d+ ready \(\d+ changed files?\)/.test(value);
 }
 
 async function reservePort() {
@@ -85,9 +99,12 @@ async function reservePort() {
     server.listen(0, "127.0.0.1", resolve);
   });
   const address = server.address();
-  assert(address !== null && typeof address !== "string", "could not reserve a loopback port");
+  assert(
+    address !== null && typeof address !== "string",
+    "could not reserve a loopback port",
+  );
   await new Promise((resolve, reject) =>
-    server.close((error) => error === undefined ? resolve() : reject(error)),
+    server.close((error) => (error === undefined ? resolve() : reject(error))),
   );
   return address.port;
 }
@@ -95,7 +112,9 @@ async function reservePort() {
 async function browserExecutable() {
   const configured = process.env.NEXTJSHX_CHROME;
   if (configured !== undefined && !path.isAbsolute(configured)) {
-    throw new Error("NEXTJSHX_CHROME must be an absolute browser executable path");
+    throw new Error(
+      "NEXTJSHX_CHROME must be an absolute browser executable path",
+    );
   }
   const candidates = [
     configured,
@@ -115,17 +134,22 @@ async function browserExecutable() {
       }
     }
   }
-  throw new Error("no system Chrome/Chromium found; set NEXTJSHX_CHROME to its absolute path");
+  throw new Error(
+    "no system Chrome/Chromium found; set NEXTJSHX_CHROME to its absolute path",
+  );
 }
 
 async function removeGeneratedState() {
   await Promise.all([
     fs.rm(path.join(FIXTURE, "src-gen"), { recursive: true, force: true }),
+    fs.rm(path.join(FIXTURE, ".genes"), { recursive: true, force: true }),
     fs.rm(path.join(FIXTURE, ".next"), { recursive: true, force: true }),
     fs.rm(path.join(FIXTURE, ".nextjshx"), { recursive: true, force: true }),
     fs.rm(path.join(FIXTURE, "next-env.d.ts"), { force: true }),
     fs.rm(path.join(FIXTURE, "tsconfig.tsbuildinfo"), { force: true }),
-    ...GENERATED_ADAPTERS.map((relative) => fs.rm(path.join(FIXTURE, relative), { force: true })),
+    ...GENERATED_ADAPTERS.map((relative) =>
+      fs.rm(path.join(FIXTURE, relative), { force: true }),
+    ),
   ]);
   for (const relative of [
     "app/api/echo/[id]",
@@ -185,13 +209,17 @@ async function filesUnder(candidate) {
     throw error;
   }
   if (stats.isSymbolicLink()) {
-    throw new Error(`generated-state digest encountered a symlink: ${candidate}`);
+    throw new Error(
+      `generated-state digest encountered a symlink: ${candidate}`,
+    );
   }
   if (stats.isFile()) {
     return [candidate];
   }
   if (!stats.isDirectory()) {
-    throw new Error(`generated-state digest encountered a special file: ${candidate}`);
+    throw new Error(
+      `generated-state digest encountered a special file: ${candidate}`,
+    );
   }
   const result = [];
   for (const entry of await fs.readdir(candidate, { withFileTypes: true })) {
@@ -220,14 +248,23 @@ async function lastGoodDigest() {
 }
 
 async function adapterDigests() {
-  return new Map(await Promise.all(GENERATED_ADAPTERS.map(async (relative) => [
-    relative,
-    crypto.createHash("sha256").update(await fs.readFile(path.join(FIXTURE, relative))).digest("hex"),
-  ])));
+  return new Map(
+    await Promise.all(
+      GENERATED_ADAPTERS.map(async (relative) => [
+        relative,
+        crypto
+          .createHash("sha256")
+          .update(await fs.readFile(path.join(FIXTURE, relative)))
+          .digest("hex"),
+      ]),
+    ),
+  );
 }
 
 function changedAdapters(before, after) {
-  return GENERATED_ADAPTERS.filter((relative) => before.get(relative) !== after.get(relative));
+  return GENERATED_ADAPTERS.filter(
+    (relative) => before.get(relative) !== after.get(relative),
+  );
 }
 
 async function eventually(label, condition, timeoutMs = 30_000) {
@@ -243,7 +280,9 @@ async function eventually(label, condition, timeoutMs = 30_000) {
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(`${label} did not complete within ${timeoutMs}ms${lastError === null ? "" : `: ${lastError.message}`}`);
+  throw new Error(
+    `${label} did not complete within ${timeoutMs}ms${lastError === null ? "" : `: ${lastError.message}`}`,
+  );
 }
 
 async function stopDev(child, exitPromise) {
@@ -256,7 +295,10 @@ async function stopDev(child, exitPromise) {
     return await Promise.race([
       exitPromise,
       new Promise((_, reject) => {
-        cleanupTimer = setTimeout(() => reject(new Error("dev cleanup exceeded 8 seconds")), 8_000);
+        cleanupTimer = setTimeout(
+          () => reject(new Error("dev cleanup exceeded 8 seconds")),
+          8_000,
+        );
       }),
     ]);
   } finally {
@@ -268,6 +310,7 @@ async function stopDev(child, exitPromise) {
 
 let originalSource = null;
 let originalCss = null;
+let originalConfig = null;
 let createdLinks = [];
 let browser = null;
 let dev = null;
@@ -277,11 +320,22 @@ let output = "";
 try {
   originalSource = await fs.readFile(SOURCE, "utf8");
   originalCss = await fs.readFile(GLOBAL_CSS, "utf8");
-  assert(originalSource.includes(ORIGINAL_MARKER), "dev fixture marker drifted");
-  assert(originalCss.includes(ORIGINAL_CSS_COLOR), "dev fixture CSS marker drifted");
+  originalConfig = await fs.readFile(CONFIG, "utf8");
+  assert(
+    originalSource.includes(ORIGINAL_MARKER),
+    "dev fixture marker drifted",
+  );
+  assert(
+    originalCss.includes(ORIGINAL_CSS_COLOR),
+    "dev fixture CSS marker drifted",
+  );
+  await fs.writeFile(CONFIG, DEVELOPMENT_CONFIG, "utf8");
   await removeGeneratedState();
   createdLinks = await linkDependencies();
-  await run(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "runtime"]);
+  await run(process.execPath, [
+    "tools/cli/scripts/ensure-build.mjs",
+    "runtime",
+  ]);
   const port = await reservePort();
   dev = spawn(
     process.execPath,
@@ -299,18 +353,22 @@ try {
       process.stdout.write(chunk);
     });
   }
-  await eventually("Next dev readiness", async () => {
-    if (dev.exitCode !== null || dev.signalCode !== null) {
-      throw new Error(`dev exited before readiness:\n${output}`);
-    }
-    const response = await fetch(`http://127.0.0.1:${port}/haxe`, {
-      signal: AbortSignal.timeout(1_500),
-    });
-    return response.ok;
-  // This one bound includes both the initial Haxe generation and Next's lazy
-  // cold route compilation. The macOS pin uses the supported webpack fallback;
-  // edit/recovery checks remain at 30 s with no retries.
-  }, 90_000);
+  await eventually(
+    "Next dev readiness",
+    async () => {
+      if (dev.exitCode !== null || dev.signalCode !== null) {
+        throw new Error(`dev exited before readiness:\n${output}`);
+      }
+      const response = await fetch(`http://127.0.0.1:${port}/haxe`, {
+        signal: AbortSignal.timeout(1_500),
+      });
+      return response.ok;
+      // This one bound includes both the initial Haxe generation and Next's lazy
+      // cold route compilation. The macOS pin uses the supported webpack fallback;
+      // edit/recovery checks remain at 30 s with no retries.
+    },
+    90_000,
+  );
 
   browser = await chromium.launch({
     executablePath: await browserExecutable(),
@@ -318,7 +376,10 @@ try {
     args: ["--disable-dev-shm-usage", "--no-sandbox"],
   });
   const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${port}/haxe`, { waitUntil: "networkidle", timeout: 20_000 });
+  await page.goto(`http://127.0.0.1:${port}/haxe`, {
+    waitUntil: "networkidle",
+    timeout: 20_000,
+  });
   const copy = page.locator("#haxe-page p");
   const styledHeader = page.locator("#nextjshx-fixture");
   assert.equal(await copy.textContent(), ORIGINAL_MARKER);
@@ -336,12 +397,20 @@ try {
     originalCss.replace(ORIGINAL_CSS_COLOR, EDITED_CSS_COLOR),
     "utf8",
   );
-  await eventually("browser CSS update through Next dev", async () =>
-    await styledHeader.evaluate((element) => getComputedStyle(element).color) === EDITED_CSS_COLOR,
+  await eventually(
+    "browser CSS update through Next dev",
+    async () =>
+      (await styledHeader.evaluate(
+        (element) => getComputedStyle(element).color,
+      )) === EDITED_CSS_COLOR,
   );
   await fs.writeFile(GLOBAL_CSS, originalCss, "utf8");
-  await eventually("browser CSS restoration through Next dev", async () =>
-    await styledHeader.evaluate((element) => getComputedStyle(element).color) === ORIGINAL_CSS_COLOR,
+  await eventually(
+    "browser CSS restoration through Next dev",
+    async () =>
+      (await styledHeader.evaluate(
+        (element) => getComputedStyle(element).color,
+      )) === ORIGINAL_CSS_COLOR,
   );
 
   const initialAdapters = await adapterDigests();
@@ -349,9 +418,7 @@ try {
   const beforeSecond = output.length;
   await fs.writeFile(SOURCE, secondSource, "utf8");
   await eventually("valid Haxe generation", async () =>
-    output.slice(beforeSecond).includes(
-      `[nextjshx] generation published (1 changed, ${UNCHANGED_ADAPTER_COUNT} unchanged)`,
-    ),
+    acceptedGeneration(output.slice(beforeSecond)),
   );
   await eventually("valid generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(SECOND_MARKER),
@@ -362,8 +429,9 @@ try {
     ["app/haxe/page.tsx"],
     "one Haxe page edit should invalidate only its reachable Next adapter",
   );
-  await eventually("browser Fast Refresh after a valid Haxe edit", async () =>
-    await copy.textContent() === SECOND_MARKER,
+  await eventually(
+    "browser Fast Refresh after a valid Haxe edit",
+    async () => (await copy.textContent()) === SECOND_MARKER,
   );
   const lastGood = await lastGoodDigest();
 
@@ -375,19 +443,25 @@ try {
   const beforeFailure = output.length;
   await fs.writeFile(SOURCE, brokenSource, "utf8");
   await eventually("raw Haxe compile failure", async () =>
-    output.slice(beforeFailure).includes("NXHX-CLI-HAXE-0003"),
+    output.slice(beforeFailure).includes("HAXE_COMPILE_FAILED"),
   );
   assert.equal(dev.exitCode, null, "Haxe failure terminated the dev owner");
-  assert.equal(await copy.textContent(), SECOND_MARKER, "browser left the last-good Haxe tree");
-  assert.equal(await lastGoodDigest(), lastGood, "failed Haxe compile mutated last-good generated bytes");
+  assert.equal(
+    await copy.textContent(),
+    SECOND_MARKER,
+    "browser left the last-good Haxe tree",
+  );
+  assert.equal(
+    await lastGoodDigest(),
+    lastGood,
+    "failed Haxe compile mutated last-good generated bytes",
+  );
 
   const thirdSource = originalSource.replace(ORIGINAL_MARKER, THIRD_MARKER);
   const beforeRecovery = output.length;
   await fs.writeFile(SOURCE, thirdSource, "utf8");
   await eventually("Haxe recovery", async () =>
-    output.slice(beforeRecovery).includes(
-      `Haxe recovered; generation published (1 changed, ${UNCHANGED_ADAPTER_COUNT} unchanged)`,
-    ),
+    acceptedGeneration(output.slice(beforeRecovery)),
   );
   await eventually("recovered generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(THIRD_MARKER),
@@ -398,16 +472,15 @@ try {
     ["app/haxe/page.tsx"],
     "Haxe recovery should invalidate only its reachable Next adapter",
   );
-  await eventually("browser Fast Refresh after Haxe recovery", async () =>
-    await copy.textContent() === THIRD_MARKER,
+  await eventually(
+    "browser Fast Refresh after Haxe recovery",
+    async () => (await copy.textContent()) === THIRD_MARKER,
   );
 
   const beforeRestoration = output.length;
   await fs.writeFile(SOURCE, originalSource, "utf8");
   await eventually("fixture restoration generation", async () =>
-    output.slice(beforeRestoration).includes(
-      `[nextjshx] generation published (1 changed, ${UNCHANGED_ADAPTER_COUNT} unchanged)`,
-    ),
+    acceptedGeneration(output.slice(beforeRestoration)),
   );
   await eventually("restored generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(ORIGINAL_MARKER),
@@ -418,28 +491,85 @@ try {
     ["app/haxe/page.tsx"],
     "fixture restoration should invalidate only its reachable Next adapter",
   );
-  await eventually("fixture restoration rebuild", async () =>
-    await copy.textContent() === ORIGINAL_MARKER,
+  await eventually(
+    "fixture restoration rebuild",
+    async () => (await copy.textContent()) === ORIGINAL_MARKER,
   );
-  const ownedHaxePids = ownedHaxeServerPids(output);
-  assert.equal(ownedHaxePids.size, 1, "the integration fixture should own exactly one Haxe server");
+  assert.equal(
+    [...output.matchAll(/\[nextjshx\] shared Haxe compiler is ready/g)].length,
+    1,
+    "the integration fixture should start one shared Haxe compiler",
+  );
+  const beforeRestart = await lastGoodDigest();
   const stopped = await stopDev(dev, devExit);
-  assert.equal(stopped.code, 143, `SIGTERM should produce exit 143, received ${stopped.code ?? stopped.signal}`);
-  await eventually("owned Haxe server cleanup", async () => {
-    return [...ownedHaxePids].every((pid) => !processAlive(pid));
-  }, 8_000);
-  await eventually("Next dev listener cleanup", async () => {
-    try {
-      await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(250) });
-      return false;
-    } catch {
-      return true;
-    }
-  }, 8_000);
+  assert.equal(
+    stopped.code,
+    143,
+    `SIGTERM should produce exit 143, received ${stopped.code ?? stopped.signal}`,
+  );
+  await eventually(
+    "Next dev listener cleanup",
+    async () => {
+      try {
+        await fetch(`http://127.0.0.1:${port}/`, {
+          signal: AbortSignal.timeout(250),
+        });
+        return false;
+      } catch {
+        return true;
+      }
+    },
+    8_000,
+  );
+  dev = null;
+  devExit = null;
+
+  const restartPort = await reservePort();
+  output = "";
+  dev = spawn(
+    process.execPath,
+    [CLI, "dev", "--", "-H", "127.0.0.1", "-p", String(restartPort)],
+    { cwd: FIXTURE, env: COMMAND_ENV, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  devExit = new Promise((resolve, reject) => {
+    dev.once("error", reject);
+    dev.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  for (const stream of [dev.stdout, dev.stderr]) {
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk) => {
+      output += chunk;
+      process.stdout.write(chunk);
+    });
+  }
+  await eventually(
+    "Next dev readiness from the existing generation",
+    async () => {
+      if (dev.exitCode !== null || dev.signalCode !== null) {
+        throw new Error(`restarted dev exited before readiness:\n${output}`);
+      }
+      const response = await fetch(`http://127.0.0.1:${restartPort}/haxe`, {
+        signal: AbortSignal.timeout(1_500),
+      });
+      return response.ok;
+    },
+    90_000,
+  );
+  assert.equal(
+    await lastGoodDigest(),
+    beforeRestart,
+    "starting from an accepted generation must not rewrite generated files",
+  );
+  const restarted = await stopDev(dev, devExit);
+  assert.equal(
+    restarted.code,
+    143,
+    `restarted dev should exit with 143, received ${restarted.code ?? restarted.signal}`,
+  );
   dev = null;
   devExit = null;
   console.log(
-    "[dev-loop] OK: one command handled native CSS updates and Haxe Fast Refresh, retained exact last-good bytes on a Haxe error, recovered, and cleaned up",
+    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error, recovered, reused the accepted generation without rewriting it, and cleaned up",
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);
@@ -456,6 +586,9 @@ try {
   }
   if (dev !== null && devExit !== null) {
     await stopDev(dev, devExit).catch(() => undefined);
+  }
+  if (originalConfig !== null) {
+    await fs.writeFile(CONFIG, originalConfig, "utf8");
   }
   await removeGeneratedState();
   await removeCreatedLinks(createdLinks);

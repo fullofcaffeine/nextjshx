@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://nextjshx.dev/schemas/generated-output-manifest-v2.json",
-  "title": "NextJsHx generated-output ownership manifest",
+  "$id": "https://nextjshx.dev/schemas/generated-output-manifest-v3.json",
+  "title": "NextJsHx generated output ownership manifest",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,6 +12,7 @@
     "genesVersion",
     "outputProfile",
     "outputProfileFingerprint",
+    "compilerOutputs",
     "outputs"
   ],
   "properties": {
@@ -19,7 +20,7 @@
       "const": "nextjshx.generated-output"
     },
     "version": {
-      "const": 2
+      "const": 3
     },
     "generation": {
       "$ref": "#/$defs/sha256"
@@ -35,6 +36,12 @@
     },
     "outputProfileFingerprint": {
       "$ref": "#/$defs/sha256"
+    },
+    "compilerOutputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/compilerOutput"
+      }
     },
     "outputs": {
       "type": "array",
@@ -78,54 +85,32 @@
       ],
       "properties": {
         "language": {
-          "enum": [
-            "typescript",
-            "javascript"
-          ]
+          "enum": ["typescript", "javascript"]
         },
         "intent": {
-          "enum": [
-            "reviewable",
-            "optimized"
-          ]
+          "enum": ["reviewable", "optimized"]
         },
         "profileVersion": {
           "const": 1
         },
         "sourceMaps": {
-          "enum": [
-            "external",
-            "inline",
-            "none"
-          ]
+          "enum": ["external", "inline", "none"]
         },
         "sourcesContent": {
           "type": "boolean"
         },
         "declarations": {
-          "enum": [
-            "public",
-            "all",
-            "none"
-          ]
+          "enum": ["public", "all", "none"]
         },
         "jsxRuntime": {
-          "enum": [
-            "automatic",
-            "classic"
-          ]
+          "enum": ["automatic", "classic"]
         }
       }
     },
     "output": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "path",
-        "kind",
-        "source",
-        "sha256"
-      ],
+      "required": ["path", "kind", "source", "sha256"],
       "properties": {
         "path": {
           "$ref": "#/$defs/portableTypescriptPath"
@@ -139,6 +124,32 @@
         },
         "sha256": {
           "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "compilerOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "sizeBytes", "mode"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*[\\u0000-\\u001F<>:\"|?*]).+$"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "mode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 511
         }
       }
     }

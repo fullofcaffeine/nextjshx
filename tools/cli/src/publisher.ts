@@ -1387,10 +1387,7 @@ function stageAndBackUp(
     `${transactionDirectory(journal.transactionId)}/backup/outputs`,
   );
   for (const change of journal.changes) {
-    if (
-      change.intendedSha256 !== null &&
-      change.disposition !== "unchanged"
-    ) {
+    if (change.intendedSha256 !== null && change.disposition !== "unchanged") {
       const content = contentByPath.get(change.path);
       if (content === undefined) {
         publicationFailure(
@@ -1583,6 +1580,7 @@ export async function publishGeneratedOutputs(
       nextVersion: options.nextVersion,
       genesVersion: options.genesVersion,
       outputProfile: options.outputProfile,
+      compilerOutputs: options.compilerOutputs ?? [],
       outputs: formatted,
     };
     preflight =

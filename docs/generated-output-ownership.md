@@ -5,7 +5,7 @@ valid adapter plan and correct rendered bytes do not grant permission to write
 an application file. The pure ownership preflight must succeed before the
 transactional publisher performs any live mutation.
 
-## Manifest v2
+## Manifest v3
 
 The machine-readable contract is
 [generated-output-manifest.schema.json](../schemas/generated-output-manifest.schema.json).
@@ -14,7 +14,7 @@ The configured `.nextjshx/manifest.json` has this canonical shape:
 ```json
 {
   "protocol": "nextjshx.generated-output",
-  "version": 2,
+  "version": 3,
   "generation": "64-lowercase-hex-characters",
   "nextVersion": "16.2.12",
   "genesVersion": "1.37.1+commit",
@@ -28,6 +28,14 @@ The configured `.nextjshx/manifest.json` has this canonical shape:
     "jsxRuntime": "automatic"
   },
   "outputProfileFingerprint": "64-lowercase-hex-characters",
+  "compilerOutputs": [
+    {
+      "path": "src-gen/index.tsx",
+      "sha256": "64-lowercase-hex-characters",
+      "sizeBytes": 1234,
+      "mode": 420
+    }
+  ],
   "outputs": [
     {
       "path": "src/app/todos/[id]/page.tsx",
@@ -42,17 +50,27 @@ The configured `.nextjshx/manifest.json` has this canonical shape:
 Output records are sorted bytewise by project-relative path. Paths differing
 only by case are rejected for cross-filesystem safety.
 `outputProfileFingerprint` is the SHA-256 of the normalized output profile.
-`generation` is the SHA-256 of that profile fingerprint followed by each
-sorted `path`, a NUL byte, its recorded digest, and a newline. It therefore
-identifies the complete profile-and-path-to-bytes state without depending on
-JSON whitespace, source names, or array input order. Unknown protocol versions,
+`compilerOutputs` records each Genes-owned file after Haxe succeeds. The mode
+value `420` is decimal for the usual `0644` file mode. This exact list lets the
+development session reject edited, missing, or newly added compiler files.
+It does not transfer those files to NextJsHx ownership. Genes remains their
+owner and publisher.
+
+`generation` includes the profile, adapter records, and compiler-output
+records. It identifies the complete generated state without depending on JSON
+whitespace, source names, or array input order. Unknown protocol versions,
 unknown keys, duplicates, non-canonical ordering, mismatched profile
 fingerprints, and inconsistent generation digests fail closed.
 
-Manifest v1 remains readable for the bounded config-v1 migration window. It is
-validated with its original digest algorithm and normalized in memory to the
-legacy TypeScript/reviewable profile. Reading never rewrites it; the next
-ordinary successful publication records manifest v2 transactionally.
+Manifest v1 and v2 remain readable during migration. They do not contain the
+exact compiler file list, so they cannot authorize the first handoff to the
+shared Genes development session. Run `nextjshx generate` once to create a v3
+manifest before `nextjshx dev`. Reading an old manifest never rewrites it.
+
+`nextjshx clean` removes the verified Next adapter set and writes an empty
+manifest. It also clears `compilerOutputs` from that manifest. The compiler
+files can remain on disk under Genes ownership, but `dev` must build a fresh
+accepted application result before it starts Next.js.
 
 A missing manifest means NextJsHx owns no live output. A malformed manifest is
 preserved for inspection and is never treated like a missing manifest.

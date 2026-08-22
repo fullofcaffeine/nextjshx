@@ -17,23 +17,41 @@ import path from "node:path";
 
 import ts from "typescript";
 
+import type {
+  AdmittedArtifact,
+  AdmissionResult,
+  JsonValue,
+  ValidationTree,
+} from "@genes-ts/tooling/session";
+import {
+  assertCandidateContainsOnlyOwnedFiles,
+  readGenesOutput,
+} from "@genes-ts/tooling/session";
+
 import {
   type AdapterIntent,
   type AdapterPlan,
   readAdapterPlan,
 } from "./adapter-plan.js";
 import { type BoundaryPlan, readBoundaryPlan } from "./boundary-plan.js";
-import { effectiveHaxeDefines, effectiveOutputProfile } from "./config.js";
+import {
+  effectiveHaxeDefines,
+  effectiveOutputProfile,
+  outputProfileFingerprint,
+} from "./config.js";
 import {
   mdxComponentsOutputPathForAppRoot,
   proxyOutputPathForAppRoot,
   renderAdapterPlan,
 } from "./adapter-renderer.js";
 import { CliDiagnosticError, cliFailure } from "./cli-diagnostic.js";
+import { parseCompilerDataPlans } from "./compiler-data-plans.js";
 import { adapterImplementationDigests } from "./dev-generated-tree.js";
 import { type NextProjectDiscovery, discoverNextProject } from "./discovery.js";
 import {
+  encodeGeneratedOutputManifest,
   parseGeneratedOutputManifest,
+  type GeneratedCompilerOutputRecord,
   type GeneratedOutputManifest,
 } from "./manifest.js";
 import { inspectNextClientArtifacts } from "./next-client-artifacts.js";
@@ -162,6 +180,13 @@ export interface LastGoodGeneratedTree {
   readonly manifestGeneration: string | null;
   readonly generatedEntries: number;
 }
+
+/** A structured candidate rejection that the shared Genes session can report. */
+export type DevelopmentAdmissionDiagnostic = Readonly<{
+  code: string;
+  message: string;
+  details?: readonly JsonValue[];
+}>;
 
 export interface GenerateCommandOptions extends CommandBaseOptions {
   readonly validate?: boolean;
@@ -1602,9 +1627,7 @@ function requireCurrentGeneratedTree(
       "generated adapter tree and ownership manifest",
       "every planned output and the configured output profile classified unchanged against the verified manifest",
       [
-        ...changed.map(
-          (change) => `${change.disposition}:${change.path}`,
-        ),
+        ...changed.map((change) => `${change.disposition}:${change.path}`),
         ...(!manifestCurrent ? manifestDrift : []),
       ].join(", "),
       "Run nextjshx generate, review the transaction result, then rerun this validation command.",
@@ -1615,8 +1638,9 @@ function requireCurrentGeneratedTree(
 async function formattedPlanOutputs(
   context: ProjectContext,
   plan: AdapterPlan,
+  generatedRootOverride?: string,
 ): Promise<readonly PlannedGeneratedOutput[]> {
-  const rendered = renderPlanOutputs(context, plan);
+  const rendered = renderPlanOutputs(context, plan, generatedRootOverride);
   return Object.freeze(
     await Promise.all(rendered.map((output) => formatGeneratedOutput(output))),
   );
@@ -1625,8 +1649,10 @@ async function formattedPlanOutputs(
 function renderPlanOutputs(
   context: ProjectContext,
   plan: AdapterPlan,
+  generatedRootOverride?: string,
 ): readonly PlannedGeneratedOutput[] {
-  const generatedRoot = context.discovery.configuredPaths?.generatedRoot;
+  const generatedRoot =
+    generatedRootOverride ?? context.discovery.configuredPaths?.generatedRoot;
   if (generatedRoot === undefined) {
     cliFailure(
       "NXHX-CLI-PLAN-0004",
@@ -1643,6 +1669,7 @@ function renderPlanOutputs(
       generatedRoot,
       context.discovery.appRootRelative,
       plan,
+      context.discovery.configuredPaths?.generatedRoot,
     );
     return renderAdapterPlan(context.discovery.appRootRelative, plan, {
       implementationDigests,
@@ -1658,6 +1685,193 @@ function renderPlanOutputs(
         : "unknown generated-graph failure",
       "Remove unsafe generated entries, align implementation imports with genes-ts output, and regenerate.",
     );
+  }
+}
+
+function admissionDiagnostic(error: unknown): DevelopmentAdmissionDiagnostic {
+  if (error instanceof CliDiagnosticError) {
+    return Object.freeze({
+      code: error.diagnostic.code,
+      message: error.diagnostic.message,
+      details: Object.freeze([
+        `Subject: ${error.diagnostic.subject}`,
+        `Expected: ${error.diagnostic.expected}`,
+        `Actual: ${error.diagnostic.actual}`,
+        `Fix: ${error.diagnostic.resolution}`,
+      ]),
+    });
+  }
+  return Object.freeze({
+    code: "NXHX-CLI-DEV-0010",
+    message:
+      error instanceof Error
+        ? error.message
+        : "NextJsHx could not validate the generated candidate.",
+  });
+}
+
+function recoveredDevelopmentArtifacts(
+  context: ProjectContext,
+  tree: ValidationTree,
+): readonly AdmittedArtifact[] {
+  const manifestPath = relativeManifestPath(context);
+  const manifestFile = tree.extraFiles.find(
+    (file) => file.logicalPath === manifestPath,
+  );
+  if (manifestFile === undefined) {
+    throw new Error(
+      "the checked existing generation has no NextJsHx ownership manifest",
+    );
+  }
+  const manifest = parseGeneratedOutputManifest(
+    JSON.parse(readFileSync(manifestFile.physicalPath, "utf8")),
+  );
+  if (
+    manifest.nextVersion !== context.discovery.nextPackage.installedVersion ||
+    manifest.genesVersion !== GENES_TS_IDENTITY ||
+    manifest.outputProfileFingerprint !==
+      outputProfileFingerprint(effectiveOutputProfile(context.config))
+  ) {
+    throw new Error(
+      "the checked existing generation uses a different Next, Genes, or output profile",
+    );
+  }
+  const expected = new Map(
+    manifest.outputs.map((output) => [output.path, output.sha256] as const),
+  );
+  expected.set(manifestPath, manifestFile.digest);
+  if (expected.size !== tree.extraFiles.length) {
+    throw new Error(
+      "the checked existing generation names a different NextJsHx file set",
+    );
+  }
+  for (const file of tree.extraFiles) {
+    const digest = expected.get(file.logicalPath);
+    if (digest === undefined || digest !== file.digest) {
+      throw new Error(
+        `the checked existing NextJsHx file changed: ${file.logicalPath}`,
+      );
+    }
+  }
+  return Object.freeze(
+    tree.extraFiles.map((file) => {
+      const stats = lstatSync(file.physicalPath);
+      if (stats.isSymbolicLink() || !stats.isFile()) {
+        throw new Error(
+          `the checked existing file is not a real file: ${file.logicalPath}`,
+        );
+      }
+      return Object.freeze({
+        path: file.logicalPath,
+        content: readFileSync(file.physicalPath),
+        mode: stats.mode & 0o777,
+      });
+    }),
+  );
+}
+
+/**
+ * Record the exact Genes files produced by one successful Haxe compilation.
+ *
+ * The physical tree can be a private development candidate. `logicalRoot`
+ * names where the same bytes will live after publication.
+ */
+function compilerOutputRecords(
+  projectRoot: string,
+  physicalRoot: string,
+  logicalRoot: string,
+  ownerIdentity: string,
+): readonly GeneratedCompilerOutputRecord[] {
+  const root = path.resolve(projectRoot);
+  const logical = path.isAbsolute(logicalRoot)
+    ? path.resolve(logicalRoot)
+    : path.resolve(root, ...logicalRoot.split("/"));
+  if (!containedBy(root, logical)) {
+    throw new Error("the Genes output root leaves the project");
+  }
+  const inventory = readGenesOutput(physicalRoot, ownerIdentity, true);
+  if (inventory === null) {
+    throw new Error("Genes did not produce its required output inventory");
+  }
+  assertCandidateContainsOnlyOwnedFiles(inventory);
+  return Object.freeze(
+    [...inventory.files, inventory.manifestFile]
+      .map((file) => {
+        return Object.freeze({
+          path: path
+            .relative(root, path.join(logical, file.relativePath))
+            .split(path.sep)
+            .join("/"),
+          sha256: file.digest,
+          sizeBytes: file.sizeBytes,
+          mode: file.mode,
+        });
+      })
+      .sort((left, right) =>
+        Buffer.from(left.path).compare(Buffer.from(right.path)),
+      ),
+  );
+}
+
+/**
+ * Check one private Genes candidate and return the complete Next.js adapter set.
+ *
+ * The shared session owns publication. This function owns only NextJsHx policy:
+ * it reads the private compiler plans, checks route and toolchain contracts,
+ * renders adapters against the private implementation tree, and returns those
+ * adapters plus the NextJsHx ownership manifest as one admitted file set.
+ */
+export async function admitDevelopmentCandidate(
+  options: CommandBaseOptions,
+  tree: ValidationTree,
+): Promise<AdmissionResult<DevelopmentAdmissionDiagnostic>> {
+  try {
+    const context = projectContext(options);
+    if (tree.kind === "recovered-live") {
+      return Object.freeze({
+        ok: true,
+        artifacts: recoveredDevelopmentArtifacts(context, tree),
+      });
+    }
+    const plans = parseCompilerDataPlans(tree.compilerData);
+    verifyPlanToolchain(context, plans.adapter);
+    validateParallelSlotDefaults(context, plans.adapter);
+    const outputs = await formattedPlanOutputs(
+      context,
+      plans.adapter,
+      tree.physicalRoot,
+    );
+    const preflight = preflightGeneratedOutputs({
+      projectRoot: context.discovery.packageRoot,
+      manifestPath: relativeManifestPath(context),
+      allowedOutputRoots: [context.discovery.appRootRelative],
+      allowedOutputFiles: exactConventionOutputFiles(context),
+      nextVersion: plans.adapter.toolchain.next,
+      genesVersion: plans.adapter.toolchain.genesTs,
+      outputProfile: effectiveOutputProfile(context.config),
+      compilerOutputs: compilerOutputRecords(
+        context.discovery.packageRoot,
+        tree.physicalRoot,
+        tree.logicalOutputRoot,
+        path.posix.basename(tree.entryLogicalPath),
+      ),
+      outputs,
+    });
+    const artifacts: AdmittedArtifact[] = outputs.map((output) =>
+      Object.freeze({ path: output.path, content: output.content }),
+    );
+    artifacts.push(
+      Object.freeze({
+        path: relativeManifestPath(context),
+        content: encodeGeneratedOutputManifest(preflight.intendedManifest),
+      }),
+    );
+    return Object.freeze({
+      ok: true,
+      artifacts: Object.freeze(artifacts),
+    });
+  } catch (error) {
+    return Object.freeze({ ok: false, diagnostic: admissionDiagnostic(error) });
   }
 }
 
@@ -1677,6 +1891,44 @@ function exactConventionOutputFiles(
   );
   return Object.freeze(
     [proxy, mdxComponents].filter((value): value is string => value !== null),
+  );
+}
+
+function currentCompilerOutputRecords(
+  context: ProjectContext,
+): readonly GeneratedCompilerOutputRecord[] {
+  const generatedRoot = context.discovery.configuredPaths?.generatedRoot;
+  if (generatedRoot === undefined) {
+    throw new Error("the configured Genes output root is unavailable");
+  }
+  return compilerOutputRecords(
+    context.discovery.packageRoot,
+    generatedRoot,
+    generatedRoot,
+    `index.${
+      effectiveOutputProfile(context.config).language === "typescript"
+        ? "tsx"
+        : "jsx"
+    }`,
+  );
+}
+
+function sameCompilerOutputs(
+  left: readonly GeneratedCompilerOutputRecord[],
+  right: readonly GeneratedCompilerOutputRecord[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((record, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        record.path === other.path &&
+        record.sha256 === other.sha256 &&
+        record.sizeBytes === other.sizeBytes &&
+        record.mode === other.mode
+      );
+    })
   );
 }
 
@@ -1730,6 +1982,7 @@ export async function runGenerateCommand(
     nextVersion: plan.toolchain.next,
     genesVersion: plan.toolchain.genesTs,
     outputProfile: effectiveOutputProfile(context.config),
+    compilerOutputs: currentCompilerOutputRecords(context),
     outputs,
     ...(validate
       ? {
@@ -1847,6 +2100,7 @@ export async function runCleanCommand(
     nextVersion: manifest.nextVersion,
     genesVersion: manifest.genesVersion,
     outputProfile: manifest.outputProfile,
+    compilerOutputs: Object.freeze([]),
     outputs: Object.freeze([]),
     ...(options.faultInjector === undefined
       ? {}
@@ -1888,6 +2142,7 @@ export async function runOwnershipTransferCommand(
     nextVersion: plan.toolchain.next,
     genesVersion: plan.toolchain.genesTs,
     outputProfile: effectiveOutputProfile(context.config),
+    compilerOutputs: currentCompilerOutputRecords(context),
     outputs,
     transfer: Object.freeze({
       operation: options.operation,
@@ -1927,6 +2182,7 @@ export async function runTypecheckCommand(
     nextVersion: plan.toolchain.next,
     genesVersion: plan.toolchain.genesTs,
     outputProfile: effectiveOutputProfile(context.config),
+    compilerOutputs: currentCompilerOutputRecords(context),
     outputs,
   });
   requireCurrentGeneratedTree(
@@ -2325,6 +2581,7 @@ export async function runRoutesCommand(
       nextVersion: plan.toolchain.next,
       genesVersion: plan.toolchain.genesTs,
       outputProfile: effectiveOutputProfile(context.config),
+      compilerOutputs: currentCompilerOutputRecords(context),
       outputs,
     });
     requireCurrentGeneratedTree(
@@ -2557,6 +2814,7 @@ function inspectManifestCheck(context: ProjectContext): DoctorCheck {
       nextVersion: manifest.nextVersion,
       genesVersion: manifest.genesVersion,
       outputProfile: manifest.outputProfile,
+      compilerOutputs: manifest.compilerOutputs,
       outputs: manifest.outputs.map((output) => ({
         path: output.path,
         kind: output.kind,
@@ -2637,6 +2895,21 @@ export function verifyLastGoodGeneratedTree(
       });
     }
     const manifest = readManifest(context);
+    if (
+      manifest !== null &&
+      manifest.compilerOutputs.length > 0 &&
+      !sameCompilerOutputs(
+        manifest.compilerOutputs,
+        currentCompilerOutputRecords(context),
+      )
+    ) {
+      return Object.freeze({
+        ok: false,
+        reason: "the generated Genes tree differs from its ownership record",
+        manifestGeneration: manifest.generation,
+        generatedEntries: generated.entries,
+      });
+    }
     return Object.freeze({
       ok: manifest !== null,
       reason: manifest === null ? "ownership manifest disappeared" : "verified",
@@ -2715,9 +2988,7 @@ function planDoctorChecks(
     return Object.freeze([
       doctorCheck(
         "NXHX-DOCTOR-PLAN-0010",
-        residualPlans.length === 0
-          ? "pass"
-          : "fail",
+        residualPlans.length === 0 ? "pass" : "fail",
         "Haxe adapter plan",
         `${plan.intents.length} canonical intent(s); genes-ts ${plan.toolchain.genesTs}; ` +
           `${residualPlans.length} stale plan artifact(s); ` +
@@ -3079,6 +3350,7 @@ export async function runBuildCommand(
     nextVersion: verificationPlan.toolchain.next,
     genesVersion: verificationPlan.toolchain.genesTs,
     outputProfile: effectiveOutputProfile(context.config),
+    compilerOutputs: currentCompilerOutputRecords(context),
     outputs: verificationOutputs,
   });
   requireCurrentGeneratedTree(

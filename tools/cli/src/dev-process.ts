@@ -7,7 +7,6 @@ import {
   readFileSync,
   realpathSync,
 } from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -62,21 +61,28 @@ class LineEmitter {
   }
 
   write(chunk: Buffer): void {
-    const normalized = `${this.#pending}${chunk.toString("utf8")}`.replaceAll("\r\n", "\n");
+    const normalized = `${this.#pending}${chunk.toString("utf8")}`.replaceAll(
+      "\r\n",
+      "\n",
+    );
     const lines = normalized.split(/[\n\r]/);
     this.#pending = lines.pop() ?? "";
     for (const line of lines) {
-      this.#emit(Object.freeze({ source: this.#source, channel: this.#channel, line }));
+      this.#emit(
+        Object.freeze({ source: this.#source, channel: this.#channel, line }),
+      );
     }
   }
 
   end(): void {
     if (this.#pending.length > 0) {
-      this.#emit(Object.freeze({
-        source: this.#source,
-        channel: this.#channel,
-        line: this.#pending,
-      }));
+      this.#emit(
+        Object.freeze({
+          source: this.#source,
+          channel: this.#channel,
+          line: this.#pending,
+        }),
+      );
       this.#pending = "";
     }
   }
@@ -86,11 +92,21 @@ function exitCode(code: number | null, signal: NodeJS.Signals | null): number {
   if (code !== null) {
     return code;
   }
-  return signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : signal === "SIGTERM" ? 143 : 1;
+  return signal === "SIGINT"
+    ? 130
+    : signal === "SIGHUP"
+      ? 129
+      : signal === "SIGTERM"
+        ? 143
+        : 1;
 }
 
 function killOwnedGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+  if (
+    child.pid === undefined ||
+    child.exitCode !== null ||
+    child.signalCode !== null
+  ) {
     return;
   }
   try {
@@ -150,11 +166,13 @@ export function startManagedProcess(
       resolve(Object.freeze(result));
     };
     child.once("error", (error) => {
-      emit(Object.freeze({
-        source: request.source,
-        channel: "stderr",
-        line: `cannot start process: ${error.message}`,
-      }));
+      emit(
+        Object.freeze({
+          source: request.source,
+          channel: "stderr",
+          line: `cannot start process: ${error.message}`,
+        }),
+      );
       settle({ code: 1, signal: null });
     });
     child.once("exit", (code, signal) => {
@@ -192,33 +210,20 @@ export function startManagedProcess(
   });
 }
 
-async function reservePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (typeof address !== "object" || address === null) {
-    server.close();
-    throw new Error("cannot reserve an isolated Haxe server port");
-  }
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => error === undefined ? resolve() : reject(error)),
-  );
-  return address.port;
-}
-
 function executableOnPath(command: string, cwd: string): string | null {
   const candidates: string[] = [];
   if (path.isAbsolute(command)) {
     candidates.push(command);
-  } else if (command.includes(path.sep) || (path.sep === "\\" && command.includes("/"))) {
+  } else if (
+    command.includes(path.sep) ||
+    (path.sep === "\\" && command.includes("/"))
+  ) {
     candidates.push(path.resolve(cwd, command));
   } else {
-    const extensions = process.platform === "win32"
-      ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";")
-      : [""];
+    const extensions =
+      process.platform === "win32"
+        ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";")
+        : [""];
     for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
       if (directory.length === 0) {
         continue;
@@ -246,10 +251,15 @@ function nodeHaxeShim(file: string): boolean {
   try {
     const prefix = readFileSync(file).subarray(0, 8_192).toString("utf8");
     const segments = file.split(path.sep);
-    const nodeBin = segments.some((segment, index) =>
-      segment === "node_modules" && segments[index + 1] === ".bin",
+    const nodeBin = segments.some(
+      (segment, index) =>
+        segment === "node_modules" && segments[index + 1] === ".bin",
     );
-    return nodeBin || prefix.startsWith("#!/usr/bin/env node") || prefix.includes("haxeshim");
+    return (
+      nodeBin ||
+      prefix.startsWith("#!/usr/bin/env node") ||
+      prefix.includes("haxeshim")
+    );
   } catch {
     return false;
   }
@@ -281,16 +291,25 @@ function nativeHaxeFromProject(cwd: string): string | null {
   } catch {
     return null;
   }
-  if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) {
+  if (
+    typeof decoded !== "object" ||
+    decoded === null ||
+    Array.isArray(decoded)
+  ) {
     return null;
   }
   const record = decoded as Record<string, unknown>;
-  if (typeof record.version !== "string" || !/^[A-Za-z0-9._+-]+$/.test(record.version)) {
+  if (
+    typeof record.version !== "string" ||
+    !/^[A-Za-z0-9._+-]+$/.test(record.version)
+  ) {
     return null;
   }
   const home = os.homedir();
   for (const base of [path.join(home, "haxe"), path.join(home, ".haxe")]) {
-    for (const name of process.platform === "win32" ? ["haxe.exe", "haxe"] : ["haxe"]) {
+    for (const name of process.platform === "win32"
+      ? ["haxe.exe", "haxe"]
+      : ["haxe"]) {
       const candidate = path.join(base, "versions", record.version, name);
       try {
         const stats = lstatSync(candidate);
@@ -310,88 +329,39 @@ function nativeHaxeFromProject(cwd: string): string | null {
   return null;
 }
 
-function haxeServerCommand(command: ToolCommand, cwd: string): ToolCommand {
+/**
+ * Resolve the real Haxe compiler behind a project command or Lix Node shim.
+ *
+ * Genes DevelopmentSession needs the native executable so it can own one
+ * private `--wait` server. Returning an absolute path also prevents a later
+ * PATH change from silently selecting a different compiler.
+ */
+export function resolveNativeHaxeCommand(
+  command: ToolCommand,
+  cwd: string,
+): ToolCommand {
   const executable = executableOnPath(command.command, cwd);
-  if (executable === null || !nodeHaxeShim(executable)) {
-    return command;
+  if (executable === null) {
+    throw new Error(
+      `cannot resolve the Haxe command on PATH: ${command.command}`,
+    );
+  }
+  if (!nodeHaxeShim(executable)) {
+    return Object.freeze({
+      command: executable,
+      argsPrefix: Object.freeze([...command.argsPrefix]),
+    });
   }
   if (command.argsPrefix.length > 0) {
-    throw new Error("cannot safely translate a Haxe Node shim with custom prefix arguments to server mode");
+    throw new Error(
+      "cannot safely translate a Haxe Node shim with custom prefix arguments to server mode",
+    );
   }
   const native = nativeHaxeFromProject(cwd);
   if (native === null) {
-    throw new Error("the Haxe command is a Node shim and no real compiler binary matches the nearest .haxerc");
+    throw new Error(
+      "the Haxe command is a Node shim and no real compiler binary matches the nearest .haxerc",
+    );
   }
   return Object.freeze({ command: native, argsPrefix: Object.freeze([]) });
-}
-
-async function probeHaxeServer(
-  command: ToolCommand,
-  endpoint: string,
-  cwd: string,
-): Promise<boolean> {
-  return await new Promise<boolean>((resolve) => {
-    const child = spawn(
-      command.command,
-      [...command.argsPrefix, "--connect", endpoint, "-version"],
-      { cwd, env: { ...process.env, NO_COLOR: "1" }, shell: false, stdio: "ignore" },
-    );
-    let complete = false;
-    const finish = (ready: boolean): void => {
-      if (complete) {
-        return;
-      }
-      complete = true;
-      clearTimeout(timeout);
-      resolve(ready);
-    };
-    const timeout = setTimeout(() => {
-      child.kill("SIGKILL");
-      finish(false);
-    }, 500);
-    child.once("error", () => finish(false));
-    child.once("exit", (code) => finish(code === 0));
-  });
-}
-
-export interface OwnedHaxeServer extends ManagedDevProcess {
-  readonly endpoint: string;
-  readonly compilerCommand: ToolCommand;
-}
-
-export async function startOwnedHaxeServer(
-  command: ToolCommand,
-  cwd: string,
-  emit: DevOutputEmitter,
-): Promise<OwnedHaxeServer> {
-  const port = await reservePort();
-  const endpoint = `127.0.0.1:${port}`;
-  const compilerCommand = haxeServerCommand(command, cwd);
-  const processHandle = startManagedProcess(
-    {
-      command: compilerCommand.command,
-      args: [...compilerCommand.argsPrefix, "--wait", endpoint],
-      cwd,
-      source: "haxe",
-    },
-    emit,
-  );
-  const deadline = Date.now() + 4_000;
-  while (Date.now() < deadline) {
-    const outcome = await Promise.race([
-      processHandle.exit.then(() => "exit" as const),
-      probeHaxeServer(compilerCommand, endpoint, cwd).then((ready) =>
-        ready ? "ready" as const : "retry" as const,
-      ),
-    ]);
-    if (outcome === "ready") {
-      return Object.freeze({ ...processHandle, endpoint, compilerCommand });
-    }
-    if (outcome === "exit") {
-      throw new Error("owned Haxe compilation server exited during startup");
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 50));
-  }
-  await processHandle.stop();
-  throw new Error("owned Haxe compilation server did not become ready within 4 seconds");
 }

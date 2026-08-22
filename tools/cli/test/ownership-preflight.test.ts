@@ -62,7 +62,10 @@ function identity(fixture: OwnedFixture): GeneratedOutputIdentity {
   };
 }
 
-function writeOwnedState(root: string, fixtures: readonly OwnedFixture[]): string {
+function writeOwnedState(
+  root: string,
+  fixtures: readonly OwnedFixture[],
+): string {
   for (const fixture of fixtures) {
     const target = path.join(root, ...fixture.path.split("/"));
     mkdirSync(path.dirname(target), { recursive: true });
@@ -115,10 +118,9 @@ test("allows one exact convention file without granting its sibling directory", 
       result.changes.map((change) => [change.path, change.disposition]),
       [["src/proxy.ts", "create"]],
     );
-    assert.deepEqual(
-      result.allowedOutputFiles,
-      [path.join(result.projectRoot, "src/proxy.ts")],
-    );
+    assert.deepEqual(result.allowedOutputFiles, [
+      path.join(result.projectRoot, "src/proxy.ts"),
+    ]);
 
     expectDiagnostic(
       () =>
@@ -161,7 +163,8 @@ test("blocks an unowned native MDX registry at the exact root convention path", 
       path: "mdx-components.tsx",
       kind: "mdx-components-adapter",
       source: "fixture.AtlasMdxComponents.components",
-      content: "export const useMDXComponents = AtlasMdxComponents.components;\n",
+      content:
+        "export const useMDXComponents = AtlasMdxComponents.components;\n",
     };
     const permitted = preflightGeneratedOutputs(
       options(root, [registry], ["app"], ["mdx-components.tsx"]),
@@ -281,10 +284,14 @@ function expectDiagnostic(
   assert.fail(`expected ${code}`);
 }
 
-test("creates deterministic canonical schema-v2 manifest bytes", () => {
-  const decodedSchema: unknown = JSON.parse(readFileSync(MANIFEST_SCHEMA_PATH, "utf8"));
+test("creates deterministic canonical schema-v3 manifest bytes", () => {
+  const decodedSchema: unknown = JSON.parse(
+    readFileSync(MANIFEST_SCHEMA_PATH, "utf8"),
+  );
   assert(
-    typeof decodedSchema === "object" && decodedSchema !== null && !Array.isArray(decodedSchema),
+    typeof decodedSchema === "object" &&
+      decodedSchema !== null &&
+      !Array.isArray(decodedSchema),
     "manifest schema is a JSON object",
   );
   const schema = decodedSchema as AnySchemaObject;
@@ -295,18 +302,51 @@ test("creates deterministic canonical schema-v2 manifest bytes", () => {
     "1.37.1+test",
     DEFAULT_OUTPUT_PROFILE,
     [second, first],
+    [
+      {
+        path: "src-gen/index.ts",
+        sha256: sha256("export const value = true;\n"),
+        sizeBytes: 27,
+        mode: 0o644,
+      },
+      {
+        path: "src-gen/.genes-output-index.manifest",
+        sha256: sha256("genes output manifest\n"),
+        sizeBytes: 22,
+        mode: 0o644,
+      },
+    ],
   );
   const encoded = encodeGeneratedOutputManifest(manifest);
   const parsed = parseGeneratedOutputManifest(JSON.parse(encoded));
-  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(schema);
+  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
+    schema,
+  );
 
   assert.deepEqual(
     parsed.outputs.map((output) => output.path),
     ["src/app/a/page.tsx", "src/app/z/page.tsx"],
   );
   assert.match(parsed.generation, /^[0-9a-f]{64}$/);
+  assert.deepEqual(
+    parsed.compilerOutputs.map((output) => output.path),
+    ["src-gen/.genes-output-index.manifest", "src-gen/index.ts"],
+  );
   assert.equal(encodeGeneratedOutputManifest(parsed), encoded);
-  assert.equal(validate(JSON.parse(encoded)), true, JSON.stringify(validate.errors));
+  assert.equal(
+    validate(JSON.parse(encoded)),
+    true,
+    JSON.stringify(validate.errors),
+  );
+
+  const reordered = JSON.parse(encoded) as {
+    compilerOutputs: unknown[];
+  };
+  reordered.compilerOutputs.reverse();
+  expectDiagnostic(
+    () => parseGeneratedOutputManifest(reordered),
+    "NXHX-OWNERSHIP-MANIFEST-0001",
+  );
 });
 
 test("profile policy participates in manifest identity and legacy manifests migrate in memory", () => {
@@ -348,16 +388,13 @@ test("profile policy participates in manifest identity and legacy manifests migr
     outputs: [output],
   };
   const migrated = parseGeneratedOutputManifest(legacy);
-  assert.equal(migrated.version, 2);
+  assert.equal(migrated.version, 3);
   assert.deepEqual(migrated.outputProfile, DEFAULT_OUTPUT_PROFILE);
   assert.equal(
     migrated.outputProfileFingerprint,
     reviewableManifest.outputProfileFingerprint,
   );
-  assert.equal(
-    JSON.parse(encodeGeneratedOutputManifest(migrated)).version,
-    2,
-  );
+  assert.equal(JSON.parse(encodeGeneratedOutputManifest(migrated)).version, 3);
 });
 
 test("plans new files without creating targets or control data", () => {
@@ -374,7 +411,10 @@ test("plans new files without creating targets or control data", () => {
       ]),
     );
     assert.equal(result.previousManifest, null);
-    assert.deepEqual(result.changes.map((change) => change.disposition), ["create"]);
+    assert.deepEqual(
+      result.changes.map((change) => change.disposition),
+      ["create"],
+    );
     assert.equal(existsSync(path.join(root, "src/app/page.tsx")), false);
     assert.equal(existsSync(path.join(root, MANIFEST_PATH)), false);
   } finally {
@@ -422,10 +462,19 @@ test("classifies verified create, update, unchanged, and remove states", () => {
         ["src/app/d/page.tsx", "remove"],
       ],
     );
-    assert.equal(readFileSync(path.join(root, "src/app/b/page.tsx"), "utf8"), "before\n");
-    assert.equal(readFileSync(path.join(root, "src/app/d/page.tsx"), "utf8"), "stale\n");
+    assert.equal(
+      readFileSync(path.join(root, "src/app/b/page.tsx"), "utf8"),
+      "before\n",
+    );
+    assert.equal(
+      readFileSync(path.join(root, "src/app/d/page.tsx"), "utf8"),
+      "stale\n",
+    );
     assert.equal(existsSync(path.join(root, "src/app/c/page.tsx")), false);
-    assert.equal(readFileSync(path.join(root, MANIFEST_PATH), "utf8"), manifestBytes);
+    assert.equal(
+      readFileSync(path.join(root, MANIFEST_PATH), "utf8"),
+      manifestBytes,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -462,7 +511,11 @@ test("rejects modified and missing owned outputs before planning changes", () =>
   const modifiedRoot = fixtureRoot();
   try {
     writeOwnedState(modifiedRoot, [
-      { path: "src/app/page.tsx", content: "owned\n", source: "fixture.HomePage" },
+      {
+        path: "src/app/page.tsx",
+        content: "owned\n",
+        source: "fixture.HomePage",
+      },
     ]);
     const target = path.join(modifiedRoot, "src/app/page.tsx");
     writeFileSync(target, "hand edited\n", "utf8");
@@ -482,14 +535,19 @@ test("rejects modified and missing owned outputs before planning changes", () =>
     );
     assert.equal(error.diagnostic.expected, sha256("owned\n"));
     assert.equal(error.diagnostic.actual, sha256("hand edited\n"));
-    assert.equal(existsSync(path.join(modifiedRoot, "src/app/new/page.tsx")), false);
+    assert.equal(
+      existsSync(path.join(modifiedRoot, "src/app/new/page.tsx")),
+      false,
+    );
   } finally {
     rmSync(modifiedRoot, { recursive: true, force: true });
   }
 
   const missingRoot = fixtureRoot();
   try {
-    writeOwnedState(missingRoot, [{ path: "src/app/page.tsx", content: "owned\n" }]);
+    writeOwnedState(missingRoot, [
+      { path: "src/app/page.tsx", content: "owned\n" },
+    ]);
     rmSync(path.join(missingRoot, "src/app/page.tsx"), { force: true });
     expectDiagnostic(
       () => preflightGeneratedOutputs(options(missingRoot, [])),
@@ -590,8 +648,12 @@ test("rejects unknown and internally inconsistent manifests", () => {
     ]);
     const manifestPath = path.join(root, MANIFEST_PATH);
     const unknownVersion = JSON.parse(encoded) as Record<string, unknown>;
-    unknownVersion.version = 3;
-    writeFileSync(manifestPath, `${JSON.stringify(unknownVersion, null, 2)}\n`, "utf8");
+    unknownVersion.version = 4;
+    writeFileSync(
+      manifestPath,
+      `${JSON.stringify(unknownVersion, null, 2)}\n`,
+      "utf8",
+    );
     expectDiagnostic(
       () => preflightGeneratedOutputs(options(root, [])),
       "NXHX-OWNERSHIP-VERSION-0002",
@@ -599,7 +661,11 @@ test("rejects unknown and internally inconsistent manifests", () => {
 
     const badGeneration = JSON.parse(encoded) as Record<string, unknown>;
     badGeneration.generation = "0".repeat(64);
-    writeFileSync(manifestPath, `${JSON.stringify(badGeneration, null, 2)}\n`, "utf8");
+    writeFileSync(
+      manifestPath,
+      `${JSON.stringify(badGeneration, null, 2)}\n`,
+      "utf8",
+    );
     expectDiagnostic(
       () => preflightGeneratedOutputs(options(root, [])),
       "NXHX-OWNERSHIP-GENERATION-0011",
@@ -609,57 +675,62 @@ test("rejects unknown and internally inconsistent manifests", () => {
   }
 });
 
-test("rejects symlink targets, parent traversal, and allowlisted roots", {
-  skip: process.platform === "win32",
-}, () => {
-  const outside = fixtureRoot();
-  const targetRoot = fixtureRoot();
-  const parentRoot = fixtureRoot();
-  const allowedRoot = fixtureRoot();
-  try {
-    const outsideFile = path.join(outside, "native.tsx");
-    writeFileSync(outsideFile, "outside\n", "utf8");
-    symlinkSync(outsideFile, path.join(targetRoot, "src/app/page.tsx"));
-    expectDiagnostic(
-      () =>
-        preflightGeneratedOutputs(
-          options(targetRoot, [
-            {
-              path: "src/app/page.tsx",
-              kind: "app-page-adapter",
-              source: "fixture.Page",
-              content: "generated\n",
-            },
-          ]),
-        ),
-      "NXHX-OWNERSHIP-SYMLINK-0006",
-    );
+test(
+  "rejects symlink targets, parent traversal, and allowlisted roots",
+  {
+    skip: process.platform === "win32",
+  },
+  () => {
+    const outside = fixtureRoot();
+    const targetRoot = fixtureRoot();
+    const parentRoot = fixtureRoot();
+    const allowedRoot = fixtureRoot();
+    try {
+      const outsideFile = path.join(outside, "native.tsx");
+      writeFileSync(outsideFile, "outside\n", "utf8");
+      symlinkSync(outsideFile, path.join(targetRoot, "src/app/page.tsx"));
+      expectDiagnostic(
+        () =>
+          preflightGeneratedOutputs(
+            options(targetRoot, [
+              {
+                path: "src/app/page.tsx",
+                kind: "app-page-adapter",
+                source: "fixture.Page",
+                content: "generated\n",
+              },
+            ]),
+          ),
+        "NXHX-OWNERSHIP-SYMLINK-0006",
+      );
 
-    symlinkSync(outside, path.join(parentRoot, "src/app/linked"), "dir");
-    expectDiagnostic(
-      () =>
-        preflightGeneratedOutputs(
-          options(parentRoot, [
-            {
-              path: "src/app/linked/page.tsx",
-              kind: "app-page-adapter",
-              source: "fixture.LinkedPage",
-              content: "generated\n",
-            },
-          ]),
-        ),
-      "NXHX-OWNERSHIP-SYMLINK-0006",
-    );
+      symlinkSync(outside, path.join(parentRoot, "src/app/linked"), "dir");
+      expectDiagnostic(
+        () =>
+          preflightGeneratedOutputs(
+            options(parentRoot, [
+              {
+                path: "src/app/linked/page.tsx",
+                kind: "app-page-adapter",
+                source: "fixture.LinkedPage",
+                content: "generated\n",
+              },
+            ]),
+          ),
+        "NXHX-OWNERSHIP-SYMLINK-0006",
+      );
 
-    symlinkSync(outside, path.join(allowedRoot, "generated"), "dir");
-    expectDiagnostic(
-      () => preflightGeneratedOutputs(options(allowedRoot, [], ["generated"])),
-      "NXHX-OWNERSHIP-SYMLINK-0006",
-    );
-  } finally {
-    rmSync(outside, { recursive: true, force: true });
-    rmSync(targetRoot, { recursive: true, force: true });
-    rmSync(parentRoot, { recursive: true, force: true });
-    rmSync(allowedRoot, { recursive: true, force: true });
-  }
-});
+      symlinkSync(outside, path.join(allowedRoot, "generated"), "dir");
+      expectDiagnostic(
+        () =>
+          preflightGeneratedOutputs(options(allowedRoot, [], ["generated"])),
+        "NXHX-OWNERSHIP-SYMLINK-0006",
+      );
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(targetRoot, { recursive: true, force: true });
+      rmSync(parentRoot, { recursive: true, force: true });
+      rmSync(allowedRoot, { recursive: true, force: true });
+    }
+  },
+);

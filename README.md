@@ -114,6 +114,11 @@ tree. A warm compiler server keeps typed modules in memory; successful
 compilations publish one closed plan, while a failed compilation leaves the
 exact last-good Next application running.
 
+The reusable loop comes from `@genes-ts/tooling`. Genes reads HXML, watches
+inputs, runs Haxe, and publishes complete generated results. NextJsHx adds only
+its route, boundary, adapter, and Next.js checks. This shared design can also
+serve other Haxe-to-JavaScript or Haxe-to-TypeScript projects.
+
 Examples of deliberately early feedback:
 
 | Edit | Haxe/NextJsHx result | Downstream work avoided on failure |

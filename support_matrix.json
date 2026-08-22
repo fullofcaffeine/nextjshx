@@ -1,7 +1,7 @@
 {
   "$schema": "./schemas/support-matrix.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-08-11",
+  "updated": "2026-08-22",
   "releaseStatus": "foundation-only",
   "evidencePolicy": {
     "stablePackageLane": "required",
@@ -18,10 +18,7 @@
         "codename": "Krypton",
         "observedOn": "2026-07-16"
       },
-      "ciVersions": [
-        "20.9.0",
-        "24.18.0"
-      ]
+      "ciVersions": ["20.9.0", "24.18.0"]
     },
     "haxe": {
       "version": "4.3.7",
@@ -33,12 +30,12 @@
     },
     "genesTooling": {
       "name": "@genes-ts/tooling",
-      "version": "0.2.0",
-      "sourceCommit": "603ed8349775f86438a8b5be99cafa1a36544644",
-      "releaseUrl": "https://github.com/fullofcaffeine/genes-ts/releases/tag/tooling-v0.2.0",
-      "archiveUrl": "https://github.com/fullofcaffeine/genes-ts/releases/download/tooling-v0.2.0/genes-ts-tooling-0.2.0.tgz",
-      "sha256": "7ac3754cedc24f4aaf75d30e29fc9972f593c998af2a3e0fda8dd2c234eb76e6",
-      "npmIntegrity": "sha512-A5fg4R6xoU/G8Z44vVO6yLzAXPYwKz+GjVnTpRCLQHqbkPuh5A+N0OSuK+iNm0o3dPBfxyMbntgh+ku4KOWQOQ==",
+      "version": "0.5.0",
+      "sourceCommit": "33cfd69892e0bd4090d1a6814870031713054192",
+      "releaseUrl": "https://github.com/fullofcaffeine/genes-ts/releases/tag/tooling-v0.5.0",
+      "archiveUrl": "https://github.com/fullofcaffeine/genes-ts/releases/download/tooling-v0.5.0/genes-ts-tooling-0.5.0.tgz",
+      "sha256": "1b64885214371f7d987f60f9b9974303e22fdf150b64cb0e3a0ba680ba3221c6",
+      "npmIntegrity": "sha512-x3db9dMduNOyP4BEeqLlTmujsnDfUcjQjoZiH3LOwRgrIB1Ti8EINHhaVnQX9e6nZFgnaIoG7P0fWhLAahlT+w==",
       "registryStatus": "not-published"
     }
   },
@@ -106,14 +103,8 @@
         "typescript": "6.0.2",
         "haxe": "4.3.7",
         "genesTs": "1.50.0",
-        "node": [
-          "20.9.0",
-          "24.18.0"
-        ],
-        "bundlers": [
-          "turbopack",
-          "webpack"
-        ]
+        "node": ["20.9.0", "24.18.0"],
+        "bundlers": ["turbopack", "webpack"]
       },
       "commands": {
         "implemented": [
@@ -140,9 +131,7 @@
         "typescript": "6.0.2",
         "haxe": "4.3.7",
         "genesTs": "1.50.0",
-        "node": [
-          "24.18.0"
-        ],
+        "node": ["24.18.0"],
         "bundlers": []
       },
       "commands": {
@@ -150,9 +139,7 @@
           "npm run support:require-upstream",
           "npm run drift:next:upstream"
         ],
-        "planned": [
-          "npm run test:fixture:next-upstream"
-        ]
+        "planned": ["npm run test:fixture:next-upstream"]
       },
       "completionIssue": "nxhx-f34.1.6"
     }
@@ -160,14 +147,8 @@
   "sourceOracles": {
     "genesTs": {
       "environmentVariable": "NEXTJSHX_GENES_TS_DIR",
-      "candidates": [
-        "../genes"
-      ],
-      "requiredFiles": [
-        "haxelib.json",
-        "package.json",
-        ".haxerc"
-      ],
+      "candidates": ["../genes"],
+      "requiredFiles": ["haxelib.json", "package.json", ".haxerc"],
       "identity": {
         "name": "genes-ts",
         "version": "1.50.0",
@@ -178,13 +159,8 @@
     },
     "nextUpstream": {
       "environmentVariable": "NEXTJSHX_NEXT_UPSTREAM_DIR",
-      "candidates": [
-        "../nextjs",
-        "../next.js"
-      ],
-      "requiredFiles": [
-        "packages/next/package.json"
-      ],
+      "candidates": ["../nextjs", "../next.js"],
+      "requiredFiles": ["packages/next/package.json"],
       "identity": {
         "version": "16.3.0-canary.87",
         "commit": "491f78099c3ea23be14e66c6d848b50204590e90",

@@ -9,6 +9,7 @@ import {
 import path from "node:path";
 
 import {
+  type GeneratedCompilerOutputRecord,
   type GeneratedOutputManifest,
   type GeneratedOutputRecord,
   createGeneratedOutputManifest,
@@ -56,6 +57,8 @@ export interface OwnershipPreflightOptions {
   readonly nextVersion: string;
   readonly genesVersion: string;
   readonly outputProfile: OutputProfile;
+  /** Exact compiler files captured by the successful Haxe generation. */
+  readonly compilerOutputs?: readonly GeneratedCompilerOutputRecord[];
   readonly outputs: readonly PlannedGeneratedOutput[];
 }
 
@@ -157,7 +160,9 @@ function assertSafeComponents(
   }
   const relative = path.relative(root, absolute);
   const segments = relative === "" ? [] : relative.split(path.sep);
-  const stop = includeTarget ? segments.length : Math.max(segments.length - 1, 0);
+  const stop = includeTarget
+    ? segments.length
+    : Math.max(segments.length - 1, 0);
   let current = root;
   for (let index = 0; index < stop; index += 1) {
     current = path.join(current, segments[index] as string);
@@ -190,7 +195,10 @@ function assertSafeComponents(
   return includeTarget && segments.length > 0 ? lstatIfPresent(absolute) : null;
 }
 
-function canonicalAllowedRoots(root: string, configured: readonly string[]): readonly CanonicalRoot[] {
+function canonicalAllowedRoots(
+  root: string,
+  configured: readonly string[],
+): readonly CanonicalRoot[] {
   if (configured.length === 0) {
     ownershipFailure(
       "NXHX-OWNERSHIP-ROOT-0012",
@@ -206,7 +214,11 @@ function canonicalAllowedRoots(root: string, configured: readonly string[]): rea
     const relative =
       entry === ""
         ? ""
-        : validatePortableProjectPath(entry, `allowedOutputRoots[${index}]`, false);
+        : validatePortableProjectPath(
+            entry,
+            `allowedOutputRoots[${index}]`,
+            false,
+          );
     const folded = relative.toLowerCase();
     if (identities.has(folded)) {
       ownershipFailure(
@@ -353,7 +365,11 @@ function contentSha256(content: string | Uint8Array, target: string): string {
 }
 
 function manifestFile(root: string, relative: string): string {
-  const validated = validatePortableProjectPath(relative, "manifestPath", false);
+  const validated = validatePortableProjectPath(
+    relative,
+    "manifestPath",
+    false,
+  );
   if (!validated.startsWith(".nextjshx/") || !validated.endsWith(".json")) {
     ownershipFailure(
       "NXHX-OWNERSHIP-MANIFEST-0001",
@@ -492,7 +508,10 @@ export function preflightOwnershipTransfer(
     options.allowedOutputFiles ?? [],
   );
   const absoluteManifest = manifestFile(root, options.manifestPath);
-  const transferPath = validateOutputPath(request.path, "ownership transfer path");
+  const transferPath = validateOutputPath(
+    request.path,
+    "ownership transfer path",
+  );
   const intendedManifest = createGeneratedOutputManifest(
     options.nextVersion,
     options.genesVersion,
@@ -503,6 +522,7 @@ export function preflightOwnershipTransfer(
       source: output.source,
       sha256: contentSha256(output.content, output.path),
     })),
+    options.compilerOutputs ?? [],
   );
   const previousManifest = readPreviousManifest(absoluteManifest);
   const previousByPath = new Map(
@@ -564,10 +584,9 @@ export function preflightOwnershipTransfer(
     );
   }
 
-  const allPaths = [...new Set([
-    ...previousByPath.keys(),
-    ...intendedByPath.keys(),
-  ])].sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
+  const allPaths = [
+    ...new Set([...previousByPath.keys(), ...intendedByPath.keys()]),
+  ].sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
   const changes: OutputPreflightChange[] = [];
   for (const outputPath of allPaths) {
     const previous = previousByPath.get(outputPath);
@@ -594,12 +613,7 @@ export function preflightOwnershipTransfer(
         );
       }
       changes.push(
-        outputChange(
-          intended,
-          "unchanged",
-          previous.sha256,
-          intended.sha256,
-        ),
+        outputChange(intended, "unchanged", previous.sha256, intended.sha256),
       );
       continue;
     }
@@ -735,6 +749,7 @@ export function preflightGeneratedOutputs(
     options.genesVersion,
     options.outputProfile,
     intendedRecords,
+    options.compilerOutputs ?? [],
   );
   const previousManifest = readPreviousManifest(absoluteManifest);
   const previousByPath = new Map(
@@ -807,7 +822,9 @@ export function preflightGeneratedOutputs(
       changes.push(outputChange(previous, "remove", previous.sha256, null));
     }
   }
-  changes.sort((left, right) => Buffer.from(left.path).compare(Buffer.from(right.path)));
+  changes.sort((left, right) =>
+    Buffer.from(left.path).compare(Buffer.from(right.path)),
+  );
 
   return Object.freeze({
     projectRoot: root,

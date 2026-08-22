@@ -152,6 +152,7 @@ export {
   type BoundaryWarning,
   type CommandBaseOptions,
   type CommandRuntime,
+  type DevelopmentAdmissionDiagnostic,
   type DevelopmentProject,
   type DoctorCheck,
   type DoctorCheckCode,
@@ -221,7 +222,6 @@ export {
 export {
   type DevCommandOptions,
   type DevCommandResult,
-  type DevGenerationRequest,
   type DevRuntime,
   type DevShutdownSignal,
   type DevSignalSource,
@@ -230,11 +230,6 @@ export {
   validatedNextDevArguments,
 } from "./dev.js";
 export {
-  SerializedDirtyLoop,
-  type SerializedDirtyLoopOptions,
-  type SerializedDirtyLoopState,
-} from "./dev-loop.js";
-export {
   type DevOutputChannel,
   type DevOutputEmitter,
   type DevOutputEvent,
@@ -242,9 +237,7 @@ export {
   type DevProcessExit,
   type ManagedDevProcess,
   type ManagedProcessRequest,
-  type OwnedHaxeServer,
   startManagedProcess,
-  startOwnedHaxeServer,
 } from "./dev-process.js";
 export {
   type HaxeWatchPlan,

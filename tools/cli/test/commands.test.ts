@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -16,6 +17,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import type { CandidateFile, ValidationTree } from "@genes-ts/tooling/session";
+
 import {
   CliDiagnosticError,
   type AdapterIntent,
@@ -29,6 +32,7 @@ import {
   PublicationDiagnosticError,
   parseAdapterPlan,
   parseBoundaryPlan,
+  parseGeneratedOutputManifest,
   runCli,
   runBoundariesCommand,
   runBuildCommand,
@@ -38,7 +42,9 @@ import {
   runOwnershipTransferCommand,
   runRoutesCommand,
   runTypecheckCommand,
+  verifyLastGoodGeneratedTree,
 } from "../src/index.js";
+import { admitDevelopmentCandidate } from "../src/commands.js";
 
 const PLAN_DEFINE = "nextjshx.adapter-plan-output=";
 const BOUNDARY_PLAN_DEFINE = "nextjshx.boundary-plan-output=";
@@ -60,6 +66,7 @@ interface FakeToolchain {
   nextBuildOutput: string;
   routeParityExit: number;
   typescriptExit: number;
+  readonly genesFiles: Set<string>;
   readonly requests: ProcessRequest[];
 }
 
@@ -369,8 +376,12 @@ function success(): ProcessResult {
   return Object.freeze({ exitCode: 0, stdout: "", stderr: "" });
 }
 
-function writeGeneratedImplementations(root: string, value: AdapterPlan): void {
+function writeGeneratedImplementations(
+  root: string,
+  value: AdapterPlan,
+): readonly string[] {
   const generatedRoot = path.resolve(root, "src-gen");
+  const files: string[] = [];
   for (const intent of value.intents) {
     const outputPath =
       intent.kind === "proxy"
@@ -392,7 +403,32 @@ function writeGeneratedImplementations(root: string, value: AdapterPlan): void {
       `export class ${intent.implementation.symbol} { static ${intent.source.fieldName} = () => null; }\n`,
       "utf8",
     );
+    files.push(path.relative(generatedRoot, file).split(path.sep).join("/"));
   }
+  return Object.freeze(files);
+}
+
+function writeGenesOutputManifest(
+  root: string,
+  ownerIdentity: string,
+  files: readonly string[],
+): void {
+  const readable = ownerIdentity.slice(0, 48);
+  const digest = createHash("sha256").update(ownerIdentity).digest("hex");
+  const manifestName = `.genes-output-${readable}-${digest}.manifest`;
+  const entries = [...new Set(files)].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
+  writeFileSync(
+    path.join(root, "src-gen", manifestName),
+    [
+      "genes-output-manifest-v2",
+      `owner-base64:${Buffer.from(ownerIdentity).toString("base64")}`,
+      ...entries,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
 }
 
 function runtimeFor(state: FakeToolchain): CommandRuntime {
@@ -445,13 +481,30 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
           state.boundaryPlan,
         );
         if (!request.args.includes("--no-output") && state.emitGeneratedRoot) {
-          mkdirSync(path.join(request.cwd, "src-gen"), { recursive: true });
+          const generatedRoot = path.join(request.cwd, "src-gen");
+          mkdirSync(generatedRoot, { recursive: true });
+          for (const previous of state.genesFiles) {
+            rmSync(path.join(generatedRoot, ...previous.split("/")), {
+              force: true,
+            });
+          }
           writeFileSync(
-            path.join(request.cwd, "src-gen/main.ts"),
+            path.join(generatedRoot, "index.tsx"),
             "export const generatedByHaxe = true;\n",
             "utf8",
           );
-          writeGeneratedImplementations(request.cwd, state.plan);
+          const implementations = writeGeneratedImplementations(
+            request.cwd,
+            state.plan,
+          );
+          writeGenesOutputManifest(request.cwd, "index.tsx", [
+            "index.tsx",
+            ...implementations,
+          ]);
+          state.genesFiles.clear();
+          for (const file of ["index.tsx", ...implementations]) {
+            state.genesFiles.add(file);
+          }
         }
         return success();
       }
@@ -538,6 +591,7 @@ function stateFor(value: AdapterPlan): FakeToolchain {
     nextBuildOutput: "▲ Next.js 16.2.12\n  Running TypeScript ...\n",
     routeParityExit: 0,
     typescriptExit: 0,
+    genesFiles: new Set<string>(),
     requests: [],
   };
 }
@@ -545,6 +599,138 @@ function stateFor(value: AdapterPlan): FakeToolchain {
 function read(root: string, relative: string): string {
   return readFileSync(path.join(root, ...relative.split("/")), "utf8");
 }
+
+function candidateFile(root: string, relative: string): CandidateFile {
+  const physicalPath = path.join(root, ...relative.split("/"));
+  return Object.freeze({
+    logicalPath: relative,
+    physicalPath,
+    digest: createHash("sha256")
+      .update(readFileSync(physicalPath))
+      .digest("hex"),
+  });
+}
+
+function recoveredTree(
+  root: string,
+  extraPaths: readonly string[],
+): ValidationTree {
+  return Object.freeze({
+    kind: "recovered-live",
+    revision: null,
+    logicalOutputRoot: "src-gen",
+    physicalRoot: path.join(root, "src-gen"),
+    entryLogicalPath: "src-gen/index.tsx",
+    manifestDigest: "0".repeat(64),
+    files: Object.freeze([]),
+    extraFiles: Object.freeze(
+      extraPaths.map((relative) => candidateFile(root, relative)),
+    ),
+    compilerData: Object.freeze([]),
+  });
+}
+
+test("development recovery accepts only the exact last-good NextJsHx files", async () => {
+  const root = fixtureRoot();
+  try {
+    const state = stateFor(simplePlan("Recovery"));
+    await runGenerateCommand({
+      start: root,
+      runtime: runtimeFor(state),
+      validate: false,
+    });
+    const manifestPath = ".nextjshx/manifest.json";
+    const manifest = parseGeneratedOutputManifest(
+      JSON.parse(read(root, manifestPath)),
+    );
+    assert(manifest.compilerOutputs.length > 0);
+    assert.equal(verifyLastGoodGeneratedTree({ start: root }).ok, true);
+    const unexpectedCompilerOutput = path.join(root, "src-gen/unexpected.ts");
+    writeFileSync(
+      unexpectedCompilerOutput,
+      "export const stale = true;\n",
+      "utf8",
+    );
+    const changedCompilerTree = verifyLastGoodGeneratedTree({ start: root });
+    assert.equal(changedCompilerTree.ok, false);
+    assert.match(
+      changedCompilerTree.reason,
+      /unowned file: unexpected\.ts/,
+    );
+    rmSync(unexpectedCompilerOutput, { force: true });
+
+    const exactPaths = Object.freeze([
+      ...manifest.outputs.map((output) => output.path),
+      manifestPath,
+    ]);
+
+    const accepted = await admitDevelopmentCandidate(
+      { start: root, runtime: runtimeFor(state) },
+      recoveredTree(root, exactPaths),
+    );
+    assert.equal(accepted.ok, true);
+    if (accepted.ok) {
+      assert.deepEqual(
+        accepted.artifacts?.map((artifact) => artifact.path).sort(),
+        [...exactPaths].sort(),
+      );
+    }
+
+    const missing = await admitDevelopmentCandidate(
+      { start: root, runtime: runtimeFor(state) },
+      recoveredTree(root, [manifestPath]),
+    );
+    assert.equal(missing.ok, false);
+    if (!missing.ok) {
+      assert.equal(missing.diagnostic.code, "NXHX-CLI-DEV-0010");
+      assert.match(missing.diagnostic.message, /different NextJsHx file set/);
+    }
+
+    const ownedOutput = manifest.outputs[0];
+    assert(ownedOutput !== undefined);
+    writeFileSync(
+      path.join(root, ...ownedOutput.path.split("/")),
+      "// edited after the last successful generation\n",
+      "utf8",
+    );
+    const edited = await admitDevelopmentCandidate(
+      { start: root, runtime: runtimeFor(state) },
+      recoveredTree(root, exactPaths),
+    );
+    assert.equal(edited.ok, false);
+    if (!edited.ok) {
+      assert.equal(edited.diagnostic.code, "NXHX-CLI-DEV-0010");
+      assert.match(edited.diagnostic.message, /file changed/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("generation rejects an unowned neighbor in the Genes output tree", async () => {
+  const root = fixtureRoot();
+  try {
+    const state = stateFor(simplePlan("Owned"));
+    const runtime = runtimeFor(state);
+    await runGenerateCommand({ start: root, runtime, validate: false });
+    const manifestPath = path.join(root, ".nextjshx/manifest.json");
+    const manifestBefore = readFileSync(manifestPath);
+    const neighbor = path.join(root, "src-gen/native-neighbor.ts");
+    writeFileSync(neighbor, "export const native = true;\n", "utf8");
+
+    await assert.rejects(
+      runGenerateCommand({ start: root, runtime, validate: false }),
+      /unowned file: native-neighbor\.ts/,
+    );
+    assert.equal(
+      readFileSync(neighbor, "utf8"),
+      "export const native = true;\n",
+    );
+    assert.deepEqual(readFileSync(manifestPath), manifestBefore);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("generate reports create/update/unchanged/remove after full validation", async () => {
   const root = fixtureRoot();
@@ -825,7 +1011,11 @@ test("clean transactionally removes verified outputs and retains native siblings
     assert.equal(readFileSync(native, "utf8"), "export const native = true;\n");
     const manifest = JSON.parse(
       readFileSync(path.join(root, ".nextjshx/manifest.json"), "utf8"),
-    ) as { readonly outputs: readonly unknown[] };
+    ) as {
+      readonly compilerOutputs: readonly unknown[];
+      readonly outputs: readonly unknown[];
+    };
+    assert.deepEqual(manifest.compilerOutputs, []);
     assert.deepEqual(manifest.outputs, []);
 
     const repeated = await runCleanCommand({ start: root, runtime });
@@ -1030,14 +1220,14 @@ test("build runs doctor, clean generation, publication, framework validation, Ne
 
     assert.equal(result.doctor, "passed");
     assert.equal(result.cleanedGeneratedEntries, 3);
-    assert.equal(result.generatedEntries, 2);
+    assert.equal(result.generatedEntries, 3);
     assert.equal(result.generation.publication.action, "published");
     assert.equal(result.nextBuild, "passed");
     assert.equal(result.verifiedOutputs, 1);
     assert.match(result.manifestGeneration, /^[0-9a-f]{64}$/);
     assert.deepEqual(result.nextArguments, ["--profile"]);
     assert.equal(
-      read(root, "src-gen/main.ts"),
+      read(root, "src-gen/index.tsx"),
       "export const generatedByHaxe = true;\n",
     );
     assert.deepEqual(
@@ -1367,7 +1557,10 @@ test("typecheck refuses a profile change until its manifest is published", async
       (error) => {
         assert(error instanceof CliDiagnosticError);
         assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
-        assert.match(error.diagnostic.actual, /profile:[0-9a-f]{12}->[0-9a-f]{12}/);
+        assert.match(
+          error.diagnostic.actual,
+          /profile:[0-9a-f]{12}->[0-9a-f]{12}/,
+        );
         return true;
       },
     );

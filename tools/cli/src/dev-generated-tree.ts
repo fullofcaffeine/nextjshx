@@ -1,10 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
@@ -38,7 +33,9 @@ function safeGeneratedRoot(root: string): string {
   }
   const stats = lstatSync(absolute);
   if (stats.isSymbolicLink() || !stats.isDirectory()) {
-    throw new Error(`development generated root is ${stats.isSymbolicLink() ? "a symbolic link" : "not a directory"}: ${absolute}`);
+    throw new Error(
+      `development generated root is ${stats.isSymbolicLink() ? "a symbolic link" : "not a directory"}: ${absolute}`,
+    );
   }
   return absolute;
 }
@@ -56,30 +53,39 @@ export function snapshotGeneratedTree(root: string): GeneratedTreeSnapshot {
   }
   let bytes = 0;
   const visit = (directory: string): void => {
-    for (const child of readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
-      Buffer.from(left.name).compare(Buffer.from(right.name)),
+    for (const child of readdirSync(directory, { withFileTypes: true }).sort(
+      (left, right) => Buffer.from(left.name).compare(Buffer.from(right.name)),
     )) {
       const absolute = path.join(directory, child.name);
       const stats = lstatSync(absolute);
       if (stats.isSymbolicLink()) {
-        throw new Error(`development generated tree contains a symbolic link: ${absolute}`);
+        throw new Error(
+          `development generated tree contains a symbolic link: ${absolute}`,
+        );
       }
       if (stats.isDirectory()) {
         visit(absolute);
         continue;
       }
       if (!stats.isFile()) {
-        throw new Error(`development generated tree contains a special filesystem entry: ${absolute}`);
+        throw new Error(
+          `development generated tree contains a special filesystem entry: ${absolute}`,
+        );
       }
       const content = readFileSync(absolute);
       bytes += content.byteLength;
       if (files.size + 1 > MAX_GENERATED_FILES || bytes > MAX_GENERATED_BYTES) {
-        throw new Error("development generated tree exceeds the 10,000-file or 128 MiB safety bound");
+        throw new Error(
+          "development generated tree exceeds the 10,000-file or 128 MiB safety bound",
+        );
       }
-      files.set(path.relative(absoluteRoot, absolute), Object.freeze({
-        sha256: digest(content),
-        content,
-      }));
+      files.set(
+        path.relative(absoluteRoot, absolute),
+        Object.freeze({
+          sha256: digest(content),
+          content,
+        }),
+      );
     }
   };
   visit(absoluteRoot);
@@ -89,8 +95,12 @@ export function snapshotGeneratedTree(root: string): GeneratedTreeSnapshot {
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx"] as const;
 
 function moduleIdentity(candidate: string): string {
-  const extension = MODULE_EXTENSIONS.find((suffix) => candidate.endsWith(suffix));
-  return extension === undefined ? candidate : candidate.slice(0, -extension.length);
+  const extension = MODULE_EXTENSIONS.find((suffix) =>
+    candidate.endsWith(suffix),
+  );
+  return extension === undefined
+    ? candidate
+    : candidate.slice(0, -extension.length);
 }
 
 function resolveModule(
@@ -100,18 +110,26 @@ function resolveModule(
   return modules.get(identity) ?? modules.get(path.join(identity, "index"));
 }
 
-function adapterOutputPath(appRootRelative: string, kind: string, targetPath: string): string {
+function adapterOutputPath(
+  appRootRelative: string,
+  kind: string,
+  targetPath: string,
+): string {
   if (kind === "proxy") {
     const output = proxyOutputPathForAppRoot(appRootRelative);
     if (output === null) {
-      throw new Error(`unsupported App Router root for proxy.ts: ${appRootRelative}`);
+      throw new Error(
+        `unsupported App Router root for proxy.ts: ${appRootRelative}`,
+      );
     }
     return output;
   }
   if (kind === "mdx-components") {
     const output = mdxComponentsOutputPathForAppRoot(appRootRelative);
     if (output === null) {
-      throw new Error(`unsupported App Router root for mdx-components.tsx: ${appRootRelative}`);
+      throw new Error(
+        `unsupported App Router root for mdx-components.tsx: ${appRootRelative}`,
+      );
     }
     return output;
   }
@@ -129,8 +147,10 @@ export function adapterImplementationDigests(
   generatedRoot: string,
   appRootRelative: string,
   plan: AdapterPlan,
+  logicalGeneratedRoot = generatedRoot,
 ): ReadonlyMap<string, string> {
   const root = path.resolve(projectRoot);
+  const logicalRoot = path.resolve(logicalGeneratedRoot);
   const snapshot = snapshotGeneratedTree(generatedRoot);
   const modules = new Map<string, string>();
   for (const relative of snapshot.files.keys()) {
@@ -152,21 +172,27 @@ export function adapterImplementationDigests(
     }
     const state = snapshot.files.get(relative);
     if (state === undefined) {
-      throw new Error(`generated dependency disappeared from its snapshot: ${relative}`);
+      throw new Error(
+        `generated dependency disappeared from its snapshot: ${relative}`,
+      );
     }
     const absolute = path.resolve(snapshot.root, relative);
-    const imported = ts.preProcessFile(state.content.toString("utf8"), true, true)
-      .importedFiles
-      .map((entry) => entry.fileName)
+    const imported = ts
+      .preProcessFile(state.content.toString("utf8"), true, true)
+      .importedFiles.map((entry) => entry.fileName)
       .filter((specifier) => specifier.startsWith("."))
       .flatMap((specifier) => {
-        const identity = moduleIdentity(path.resolve(path.dirname(absolute), specifier));
+        const identity = moduleIdentity(
+          path.resolve(path.dirname(absolute), specifier),
+        );
         const dependency = resolveModule(modules, identity);
         return dependency === undefined ? [] : [dependency];
       });
-    const result = Object.freeze([...new Set(imported)].sort((left, right) =>
-      Buffer.from(left).compare(Buffer.from(right)),
-    ));
+    const result = Object.freeze(
+      [...new Set(imported)].sort((left, right) =>
+        Buffer.from(left).compare(Buffer.from(right)),
+      ),
+    );
     dependencies.set(relative, result);
     return result;
   };
@@ -178,11 +204,27 @@ export function adapterImplementationDigests(
       intent.kind,
       intent.targetPath,
     );
-    const implementation = moduleIdentity(path.resolve(
+    const logicalImplementation = path.resolve(
       root,
       path.dirname(output.split("/").join(path.sep)),
       intent.implementation.modulePath,
-    ));
+    );
+    const relativeImplementation = path.relative(
+      logicalRoot,
+      logicalImplementation,
+    );
+    if (
+      path.isAbsolute(relativeImplementation) ||
+      relativeImplementation === ".." ||
+      relativeImplementation.startsWith(`..${path.sep}`)
+    ) {
+      throw new Error(
+        `adapter implementation module leaves the generated output: ${intent.implementation.modulePath}`,
+      );
+    }
+    const implementation = moduleIdentity(
+      path.resolve(snapshot.root, relativeImplementation),
+    );
     const entry = resolveModule(modules, implementation);
     if (entry === undefined) {
       throw new Error(

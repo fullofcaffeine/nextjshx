@@ -910,20 +910,29 @@ async function verifyBuild(bundlerFlag) {
   await verifyToolchain();
   await verifyAuthoredTypes();
   const firstCssPreparation = await prepareStableCssModule();
-  const repeatedCssPreparation = await prepareStableCssModule();
-  assert.deepEqual(
-    repeatedCssPreparation,
-    firstCssPreparation,
-    "the CSS Module preparation changed bytes without an input change",
-  );
   await verifyCssModuleMissingField();
+  // Genes must compile into a tree that contains only compiler-owned files.
+  // The CSS processor publishes its separate host artifacts after compilation.
+  await fs.rm(GENERATED, { recursive: true, force: true });
   await run(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "runtime"]);
   const createdLinks = await linkWorkspaceDependencies();
   try {
     await run(
       process.execPath,
-      [CLI_BIN, "generate", "--config", "nextjshx-css-modules.config.json"],
+      [
+        CLI_BIN,
+        "generate",
+        "--config",
+        "nextjshx-css-modules.config.json",
+        "--no-check",
+      ],
       { cwd: FIXTURE },
+    );
+    const repeatedCssPreparation = await prepareStableCssModule();
+    assert.deepEqual(
+      repeatedCssPreparation,
+      firstCssPreparation,
+      "the CSS Module preparation changed bytes without an input change",
     );
     await run(process.execPath, [NEXT_BIN, "build", ".", bundlerFlag], {
       cwd: FIXTURE,

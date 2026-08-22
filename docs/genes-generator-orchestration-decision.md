@@ -52,7 +52,7 @@ separately versioned `@genes-ts/tooling` package:
   directory, asks the host to check the complete result, and replaces the last
   working files only after that check passes.
 
-Version `0.2.0` and its framework-neutral test data are available in the
+Version `0.5.0` and its framework-neutral test data are available in the
 immutable GitHub Release archive recorded in
 [Genes tooling distribution](genes-tooling-distribution.md). The package is not
 published to the npm registry.
@@ -62,13 +62,18 @@ release. Setup creates a target-free HXML file, and the macros can return their
 plans as private compiler data. This is the safe bridge into the shared
 session.
 
-The current `dev` command still uses its existing tested loop. The first shared
-session accepts only one external Haxe library and requires its inputs to be
-inside the application root. A normal installed application needs both
-`genes-ts` and `nextjshx`, usually outside that root. Genes owns the reusable
-fix. NextJsHx will switch its `dev` command after a released session supports
-that normal layout. See [Genes tooling distribution](genes-tooling-distribution.md)
-for the exact package identity and source rules.
+The `dev` command now uses the shared session. NextJsHx supplies only its
+framework checks, Next adapter files, and ownership record. Genes owns HXML
+reading, file watching, serialized Haxe builds, the compiler server, and safe
+publication of each complete accepted result.
+
+The handoff can also import one existing accepted generation. NextJsHx records
+every compiler file in manifest version 3, then Genes checks those files again
+before it accepts them. This lets `next dev` start without an unnecessary
+first rewrite while still rejecting stale or edited generated files.
+
+See [Genes tooling distribution](genes-tooling-distribution.md) for the exact
+package identity and source rules.
 
 ## Why this work exists
 
@@ -249,13 +254,11 @@ and a deterministic identity. It must not know `next.config.*`,
 `wordpress-hx.json`, an App Router root, a plugin root, or a package manager.
 
 The watcher should combine native notifications with a polling snapshot so a
-coalesced or lost operating-system event cannot lose an edit. The scheduling
-primitive should generalize NextJsHx
-[`SerializedDirtyLoop`](../tools/cli/src/dev-loop.ts): it accepts a
-caller-defined cause and an associative merge function, permits at most one
-active run, and guarantees one newest-state run after changes received during
-the active run. NextJsHx may merge `source < identity`; WordPressHx may merge
-changed path sets. The generic primitive must not encode either vocabulary.
+lost operating-system event cannot lose an edit. The scheduling primitive was
+first proved by the former NextJsHx-local development loop. The shared Genes
+version accepts host-defined change reasons, permits one active build, and
+guarantees one newest-state build after changes received during that build.
+The generic primitive must not contain framework-specific terms.
 
 ### 3. Owned Haxe wait server
 

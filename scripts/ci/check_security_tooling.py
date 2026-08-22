@@ -148,14 +148,14 @@ EXPECTED_PLAYWRIGHT_VERSION = "1.61.1"
 EXPECTED_REACT_VERSION = "19.2.7"
 EXPECTED_TYPESCRIPT_VERSION = "6.0.2"
 EXPECTED_TYPESCRIPT_SPEC = "npm:@typescript/typescript6@6.0.2"
-EXPECTED_GENES_TOOLING_VERSION = "0.2.0"
+EXPECTED_GENES_TOOLING_VERSION = "0.5.0"
 EXPECTED_GENES_TOOLING_URL = (
     "https://github.com/fullofcaffeine/genes-ts/releases/download/"
-    "tooling-v0.2.0/genes-ts-tooling-0.2.0.tgz"
+    "tooling-v0.5.0/genes-ts-tooling-0.5.0.tgz"
 )
 EXPECTED_GENES_TOOLING_INTEGRITY = (
-    "sha512-A5fg4R6xoU/G8Z44vVO6yLzAXPYwKz+GjVnTpRCLQHqbkPuh5A+N0OSuK+iNm0o3"
-    "dPBfxyMbntgh+ku4KOWQOQ=="
+    "sha512-x3db9dMduNOyP4BEeqLlTmujsnDfUcjQjoZiH3LOwRgrIB1Ti8EINHhaVnQX9e6n"
+    "ZFgnaIoG7P0fWhLAahlT+w=="
 )
 EXPECTED_POSTCSS_VERSION = "8.5.23"
 EXPECTED_LIGHTNINGCSS_VERSION = "1.32.0"
@@ -1402,7 +1402,7 @@ def validate_package_contract() -> None:
             ".tmp/test/boundary-plan.test.js "
             ".tmp/test/cli-entrypoint.test.js .tmp/test/commands.test.js "
             ".tmp/test/dev-generated-tree.test.js "
-            ".tmp/test/dev-loop.test.js .tmp/test/dev-process.test.js "
+            ".tmp/test/dev-process.test.js "
             ".tmp/test/dev.test.js .tmp/test/init.test.js "
             ".tmp/test/next-client-artifacts.test.js "
             ".tmp/test/profile.test.js "
@@ -1500,7 +1500,7 @@ def validate_package_contract() -> None:
     output_manifest_schema = read_json(OUTPUT_MANIFEST_SCHEMA)
     if (
         output_manifest_schema.get("$id")
-        != "https://nextjshx.dev/schemas/generated-output-manifest-v2.json"
+        != "https://nextjshx.dev/schemas/generated-output-manifest-v3.json"
         or output_manifest_schema.get("additionalProperties") is not False
         or output_manifest_schema.get("properties", {})
         .get("protocol", {})
@@ -1509,9 +1509,9 @@ def validate_package_contract() -> None:
         or output_manifest_schema.get("properties", {})
         .get("version", {})
         .get("const")
-        != 2
+        != 3
     ):
-        raise SecurityToolingFailure("generated-output manifest schema-v2 drifted")
+        raise SecurityToolingFailure("generated-output manifest schema-v3 drifted")
     output_transaction_schema = read_json(OUTPUT_TRANSACTION_SCHEMA)
     if (
         output_transaction_schema.get("$id")
@@ -2754,7 +2754,7 @@ def validate_test_harness() -> None:
         "scripts/fixtures/next-stable.mjs": (
             "prepareStableCssModule",
             "verifyCssModuleMissingField",
-            '[CLI_BIN, "generate", "--config", "nextjshx-css-modules.config.json"]',
+            '"nextjshx-css-modules.config.json",\n        "--no-check",',
             '[NEXT_BIN, "build", ".", bundlerFlag]',
             "the typed CSS Module reached Next's real loader and browser",
             'bundlerFlag !== "--turbopack" && bundlerFlag !== "--webpack"',
