@@ -118,7 +118,7 @@ function candidateReport(tempRoot, id, mutateConfig, expectedStatus) {
 function unsupportedCandidateReport(tempRoot) {
   const packageRoot = path.join(tempRoot, "unsupported-next");
   fs.mkdirSync(packageRoot, { recursive: true });
-  writeJson(path.join(packageRoot, "package.json"), { name: "next", version: "16.2.12" });
+  writeJson(path.join(packageRoot, "package.json"), { name: "next", version: "16.3.3" });
   const declarationText = 'export type ServerRuntime = { [K in "nodejs"]: string };\n';
   const declarationPath = path.join(packageRoot, "unsupported.d.ts");
   fs.writeFileSync(declarationPath, declarationText, "utf8");

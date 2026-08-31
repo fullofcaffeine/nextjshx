@@ -186,4 +186,4 @@ failures (including mutable-field and dynamic-path-arity rejections),
 strict emitted TypeScript, and Next `Route<T>` parity. The
 page/layout fixture proves `@:next.query` injects the companion without adding
 adapter metadata or a page import. The stable fixture builds under pinned Next
-16.2.12 and renders the deterministic query link from production output.
+16.3.3 and renders the deterministic query link from production output.

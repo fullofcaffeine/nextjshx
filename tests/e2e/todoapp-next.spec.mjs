@@ -217,14 +217,14 @@ function observeDiagnostics(page) {
 }
 
 async function todoOrder(page) {
-  return page.locator("#todo-list-page:visible .todo-link").allTextContents();
+  return page
+    .locator("#todo-list-page:visible .todo-row:not([data-dnd-placeholder]) .todo-link")
+    .allTextContents();
 }
 
-async function pointerReorder(page, sourceName, targetTitle) {
+async function pointerReorder(page, sourceName, targetName) {
   const source = page.getByRole("button", { name: `Reorder ${sourceName}` });
-  const target = page
-    .locator("#todo-list-page:visible .todo-row")
-    .filter({ hasText: targetTitle });
+  const target = page.getByRole("button", { name: `Reorder ${targetName}` });
   await source.scrollIntoViewIfNeeded();
   await target.scrollIntoViewIfNeeded();
   const sourceBox = await source.boundingBox();
@@ -299,7 +299,7 @@ const test = base.extend({
           ...process.env,
           CI: "1",
           NEXT_TELEMETRY_DISABLED: "1",
-          NEXTJSHX_TODO_DETAIL_DELAY_MS: "750",
+          NEXTJSHX_TODO_DETAIL_DELAY_MS: "2000",
           NEXTJSHX_TODO_RUN_ID: runId,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -344,12 +344,14 @@ test("streams loading UI, navigates typed links, and renders the Haxe not-found 
   diagnostics.allowAbortedRsc("/todos/shape-first-release");
   diagnostics.allowAbortedRsc("/");
 
-  await page
+  const detailLink = page
     .locator("#todo-list-page:visible .todo-row")
     .filter({ hasText: "Runtime state won the read" })
-    .locator(".todo-link")
-    .click();
-  await expect(page.locator("#todo-loading:visible")).toBeVisible();
+    .locator(".todo-link");
+  await Promise.all([
+    detailLink.click(),
+    expect(page.locator("#todo-loading:visible")).toBeVisible(),
+  ]);
   await expect(page.locator("#todo-detail-page:visible")).toBeVisible();
   await expect(page).toHaveURL(`${todoApp.baseURL}/todos/shape-first-release`);
   await expect(page.locator("#todo-detail-page:visible h2")).toHaveText("Runtime state won the read");
@@ -915,10 +917,12 @@ test("rolls optimistic mutations back, survives offline state, and retries each 
   await page.locator("#todo-priority").selectOption("P1");
   let failure = await failNextServerActionAfterCommit(page, diagnostics);
   const createButton = page.locator("#create-todo-form button[type=submit]");
-  await createButton.click();
-  await expect(createButton).toBeDisabled();
-  await expect(page.locator(".optimistic-draft")).toBeVisible();
-  await expect(page.locator("#create-todo-status")).toContainText("Filing an optimistic field note");
+  await Promise.all([
+    createButton.click(),
+    expect(createButton).toBeDisabled(),
+    expect(page.locator(".optimistic-draft")).toBeVisible(),
+    expect(page.locator("#create-todo-status")).toContainText("Filing an optimistic field note"),
+  ]);
   await failure.wait();
   await expect(page.locator('#create-todo-status[data-phase="transport-failure"]')).toBeVisible();
   await expect(page.locator(".optimistic-draft")).toBeHidden();
@@ -970,11 +974,13 @@ test("rolls optimistic mutations back, survives offline state, and retries each 
 
   const originalOrder = await todoOrder(page);
   failure = await failNextServerActionAfterCommit(page, diagnostics);
-  await pointerReorder(page, "Runtime state won the read", "Write the adoption guide");
-  await expect.poll(() => todoOrder(page)).toEqual([
-    "Prove the production build",
-    "Write the adoption guide",
-    "Runtime state won the read",
+  await Promise.all([
+    pointerReorder(page, "Runtime state won the read", "Write the adoption guide"),
+    expect.poll(() => todoOrder(page)).toEqual([
+      "Prove the production build",
+      "Write the adoption guide",
+      "Runtime state won the read",
+    ]),
   ]);
   await failure.wait();
   await expect(page.locator('#reorder-status[data-phase="transport-failure"]')).toBeVisible();

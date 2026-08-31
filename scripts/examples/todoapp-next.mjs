@@ -76,7 +76,7 @@ const EXPECTED_VERSIONS = new Map([
   ["@dnd-kit/react", "0.5.0"],
   ["@nextjshx/showcase-ui", "0.0.0"],
   ["@tailwindcss/cli", "4.3.3"],
-  ["next", "16.2.12"],
+  ["next", "16.3.3"],
   ["nuqs", "2.9.1"],
   ["react", "19.2.8"],
   ["react-dom", "19.2.8"],
@@ -230,7 +230,7 @@ async function sourceProof({ exactNode = false } = {}) {
     "@dnd-kit/helpers": "0.5.0",
     "@dnd-kit/react": "0.5.0",
     "@nextjshx/showcase-ui": "0.0.0",
-    next: "16.2.12",
+    next: "16.3.3",
     nuqs: "2.9.1",
     react: "19.2.8",
     "react-dom": "19.2.8",
@@ -314,6 +314,9 @@ async function sourceProof({ exactNode = false } = {}) {
     `/** @type {import('next').NextConfig} */
 const nextConfig = {
   cacheComponents: true,
+  experimental: {
+    useTypeScriptCli: false,
+  },
   typedRoutes: true,
 };
 

@@ -11,7 +11,7 @@ fixture. Direct `next/cache` bindings made `cacheLife`, `cacheTag`, and
 revalidation callable from Haxe, but they could not express whether `"use
 cache"` belonged at module scope or inside one async function. They also could
 not prevent a consumer from importing the uncached implementation directly.
-The strict Next 16.2.12 build exposed an additional transform constraint: a
+The strict Next 16.3.3 build exposed an additional transform constraint: a
 cached page must be emitted as a direct async default function export, not an
 async declaration followed by a separate default-export statement. The
 adapter renderer now owns that exact native shape.
@@ -47,7 +47,7 @@ supply its private `nextjshx.cache-components` define. `cacheComponents` in
 `next.config.mjs` activates the actual Next feature. NextJsHx intentionally
 does not edit or infer the native configuration.
 
-Next 16.2.12 rejects the legacy route-segment exports `dynamicParams` and
+Next 16.3.3 rejects the legacy route-segment exports `dynamicParams` and
 `revalidate` whenever Cache Components are active, even when `dynamicParams`
 is explicitly set to its normal `true` behavior. Omit both and express cache
 lifetime where the cached work is declared:
@@ -340,7 +340,7 @@ checks exact module/function directive placement, and requires nine focused
 Haxe failures for missing capabilities, request access, a raw implementation
 edge, sync boundaries, unsupported values, and incompatible segment exports.
 It then publishes with the real
-CLI, runs strict TypeScript and a Next 16.2.12 Turbopack production build,
+CLI, runs strict TypeScript and a Next 16.3.3 Turbopack production build,
 starts the production
 server, and proves that equal arguments reuse one result, different arguments
 produce a different key, and tag invalidation recomputes the original key.

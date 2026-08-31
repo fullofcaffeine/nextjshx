@@ -670,12 +670,12 @@ function validatedNextBuildArguments(
               argument === "--debug-prerender" ||
               argument === "--experimental-app-only"
             ? "partial/debug build modes do not satisfy the complete production gate"
-            : "the flag is not in the reviewed Next 16.2.12 build allowlist";
+            : "the flag is not in the reviewed Next 16.3.3 build allowlist";
       cliFailure(
         "NXHX-CLI-USAGE-0001",
         "Production build received an unsupported Next.js argument.",
         argument,
-        "a documented non-value Next 16.2.12 build flag",
+        "a documented non-value Next 16.3.3 build flag",
         reason,
         "Use nextjshx --help and docs/cli.md, or run the exceptional Next command explicitly outside the production gate.",
       );

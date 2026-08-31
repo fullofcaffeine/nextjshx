@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-implementations.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:2789fe465e2502593c4e1e2b8827ce1a1a718d9cfe8fb09e8c405b70629e233c",
+  "reviewedSurfaceHash": "sha256:6a952e41a2f43cd16fc2b07b5295470a7b2f9976a5cdebb941fca937c943fabb",
   "implementations": [
     {
       "id": "b03-compat-router",
@@ -31,7 +31,7 @@
         },
         {
           "export": "NextConfig",
-          "expectedSignatureHash": "sha256:e7f519c7fdf899381c233d28855ca1a9dc936235dab220f2e6cfe5bd7d6c6e87"
+          "expectedSignatureHash": "sha256:3ac85942e859e292db990430ab44b7fb55c0381e0640456771494980786009a7"
         },
         {
           "export": "ResolvingMetadata",
@@ -256,7 +256,7 @@
         },
         {
           "export": "default",
-          "expectedSignatureHash": "sha256:12ca137b361aa162ba2a8f3031880224935843c17956a764be05a37a3fd7e46e"
+          "expectedSignatureHash": "sha256:e7f86fbe5b4fb537465ab1ac1728c95a3b0b7169b865e049d12832b4981b5a6b"
         },
         {
           "export": "getImageProps",

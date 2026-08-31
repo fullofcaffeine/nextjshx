@@ -34,7 +34,7 @@ function fixtureRoot(): string {
     name: "nextjshx-profile-fixture",
     private: true,
     packageManager: "npm@10.8.2",
-    dependencies: { next: "16.2.12" },
+    dependencies: { next: "16.3.3" },
   });
   writeJson(path.join(root, "package-lock.json"), {
     name: "nextjshx-profile-fixture",

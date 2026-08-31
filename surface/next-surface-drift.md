@@ -1,7 +1,7 @@
 # Next.js binding surface drift
 
-- Baseline: `surface/next-binding-ir.json` (16.2.12, `sha256:70bbfaa6d7635aa09d43a3be7d8cb5ce7d45880cedcecc6456abd40a7fdafc4e`)
-- Candidate: `surface/next-binding-ir.json` (16.2.12, `sha256:70bbfaa6d7635aa09d43a3be7d8cb5ce7d45880cedcecc6456abd40a7fdafc4e`)
+- Baseline: `surface/next-binding-ir.json` (16.3.3, `sha256:48931bd922a334e7fa9f506f8560792866f9bf9bd51f31785dc83ed65ee357b9`)
+- Candidate: `surface/next-binding-ir.json` (16.3.3, `sha256:48931bd922a334e7fa9f506f8560792866f9bf9bd51f31785dc83ed65ee357b9`)
 - Decision: **clean** (exit 0)
 
 | Classification | Count |

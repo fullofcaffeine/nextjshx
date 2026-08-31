@@ -48,7 +48,7 @@ function fixtureRoot(options: { readonly nativePage?: boolean } = {}): string {
     packageManager: "npm@10.8.2",
     scripts: {},
     dependencies: {
-      next: "16.2.12",
+      next: "16.3.3",
       react: "19.2.8",
       "react-dom": "19.2.8",
     },
@@ -63,7 +63,7 @@ function fixtureRoot(options: { readonly nativePage?: boolean } = {}): string {
   });
   writeJson(path.join(root, "node_modules/next/package.json"), {
     name: "next",
-    version: "16.2.12",
+    version: "16.3.3",
   });
   writeJson(path.join(root, "node_modules/typescript/package.json"), {
     name: "typescript",
@@ -229,7 +229,7 @@ test("setup supports a workspace-contained sibling Haxe source root without clai
       private: true,
       scripts: {},
       dependencies: {
-        next: "16.2.12",
+        next: "16.3.3",
         react: "19.2.8",
         "react-dom": "19.2.8",
       },
@@ -255,7 +255,7 @@ test("setup supports a workspace-contained sibling Haxe source root without clai
     );
     writeJson(path.join(workspace, "node_modules/next/package.json"), {
       name: "next",
-      version: "16.2.12",
+      version: "16.3.3",
     });
     writeJson(path.join(workspace, "node_modules/typescript/package.json"), {
       name: "typescript",
@@ -363,7 +363,7 @@ test("init fails before mutation when required capabilities or package scripts a
       packageManager: "npm@10.8.2",
       scripts: ["next dev"],
       dependencies: {
-        next: "16.2.12",
+        next: "16.3.3",
         react: "19.2.8",
         "react-dom": "19.2.8",
       },
@@ -632,7 +632,7 @@ test("init preserves native routes, scripts, executable config, and conflicting 
         dev: "next dev --turbopack",
       },
       dependencies: {
-        next: "16.2.12",
+        next: "16.3.3",
         react: "19.2.8",
         "react-dom": "19.2.8",
       },
@@ -761,7 +761,7 @@ function writeLegacyProject(root: string, customMacro = false): void {
       "import nextjshx.app.PageLayoutMacro;",
       "class AdapterPlan {",
       "public static macro function install():Expr {",
-      'AdapterPlanRegistry.install(".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644", "16.2.12");',
+      'AdapterPlanRegistry.install(".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644", "16.3.3");',
       "PageLayoutMacro.install();",
       "return macro null;",
       "}",

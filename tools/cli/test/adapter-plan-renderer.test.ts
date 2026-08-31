@@ -37,7 +37,7 @@ function planValue(
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [
       {
@@ -100,7 +100,7 @@ function proxyPlanValue(
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [
       {
@@ -177,7 +177,7 @@ function clientComponentPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [
       {
@@ -233,7 +233,7 @@ function reactHookPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [
       {
@@ -283,7 +283,7 @@ function mdxComponentsPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [
       {
@@ -333,7 +333,7 @@ function serverFunctionPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [
       {
@@ -393,7 +393,7 @@ function cacheFunctionPlanValue(
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [
       {

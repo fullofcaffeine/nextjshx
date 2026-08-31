@@ -39,7 +39,7 @@ Haxe domain and application source
   -> Haxe 4.3.7 type checking and NextJsHx macros
   -> genes-ts 1.37.1 split TypeScript/TSX implementation modules
   -> small manifest-owned Next convention/boundary adapters
-  -> Next 16.2.12 typegen + strict TypeScript 6.0.2 + Turbopack build
+  -> Next 16.3.3 typegen + strict TypeScript 6.0.2 + Turbopack build
   -> ordinary next start production server and React hydration
 ```
 
@@ -197,7 +197,7 @@ visual assertion already passed.
 | --- | --- |
 | Haxe owns type checking | Positive compilation plus exact Haxe-negative fixtures for HXX props, Hooks, routes, package keys, decoders, and mutations. |
 | Output resembles native Next/React | Deterministic source guards require canonical imports, direct component trees, first-position directives, typed exports, no compiler carriers, and no broad/asserted types. |
-| Next compatibility is real | `next typegen`, strict TypeScript with library checking, and the Next 16.2.12 Turbopack production build. |
+| Next compatibility is real | `next typegen`, strict TypeScript with library checking, and the Next 16.3.3 Turbopack production build. |
 | Runtime and hydration work | Raw HTTP smoke plus fourteen isolated, one-worker, zero-retry Playwright production journeys. |
 | State and cache isolation are deterministic | Every browser journey owns a mode-0700 run directory, mode-0600 TSV, unique run ID, cache key/tag, loopback port, and `next start` process. |
 | Failure handling is honest | Malformed HTTP/form data cannot mutate bytes; ambiguous post-commit failures roll back the projection and retry with the same operation identity. |
@@ -225,7 +225,7 @@ a claim that Recharts is the smallest possible chart runtime.
   contains `any`. The visible legend and table are the supported accessible
   alternative; a future tooltip needs a closed upstream or immediately decoded
   boundary.
-- The small `app/environment.d.ts` file bridges a Next 16.2.12 generated
+- The small `app/environment.d.ts` file bridges a Next 16.3.3 generated
   global-`JSX` mismatch to React 19's `React.JSX`. Strict library checking stays
   enabled, so it is a narrow compatibility bridge rather than a general
   suppression.

@@ -89,7 +89,7 @@ const NEGATIVE_CASES = [
     range: { kind: "characters", start: 63, end: 82 },
     code: "NXHX-SEGMENT-CONFIG-0001",
     message:
-      'segment.runtime "experimental-edge" is not stable in Next 16.2.12; use "nodejs" or "edge".',
+      'segment.runtime "experimental-edge" is not stable in Next 16.3.3; use "nodejs" or "edge".',
   },
   {
     id: "revalidate",
@@ -123,7 +123,7 @@ const NEGATIVE_CASES = [
     range: { kind: "characters", start: 74, end: 78 },
     code: "NXHX-SEGMENT-CONFIG-0001",
     message:
-      'Unsupported segment config field "experimentalOption"; supported stable Next 16.2.12 fields are runtime, preferredRegion, dynamicParams, revalidate, maxDuration.',
+      'Unsupported segment config field "experimentalOption"; supported stable Next 16.3.3 fields are runtime, preferredRegion, dynamicParams, revalidate, maxDuration.',
   },
   {
     id: "runtime-config",

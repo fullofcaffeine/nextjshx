@@ -70,7 +70,7 @@ The initial implementation should pin a machine-readable compatibility baseline 
 
 | Surface | Initial contract |
 |---|---|
-| Next.js | Stable `16.2.x`, initially exercised at `16.2.12` |
+| Next.js | Stable `16.2.x`, initially exercised at `16.3.3` |
 | Next.js upstream source | Exact tag/commit recorded from `../nextjs`; read-only |
 | App model | App Router first |
 | Node.js | Next.js floor `>=20.9.0`; CI tests the floor and one pinned current LTS |
@@ -1082,7 +1082,7 @@ Use `.nextjshx/manifest.json` with an exact schema version. A suggested v1 shape
   "protocol": "nextjshx.generated-output",
   "version": 1,
   "generation": "sha256-of-sorted-path-digests",
-  "nextVersion": "16.2.12",
+  "nextVersion": "16.3.3",
   "genesVersion": "1.27.0",
   "outputs": [
     {

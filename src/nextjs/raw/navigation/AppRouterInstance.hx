@@ -5,7 +5,7 @@ package nextjs.raw.navigation;
  *
  * The type projection points through the public hook rather than importing an
  * internal `next/dist` interface. `prefetch` intentionally exposes its stable
- * one-argument form: Next 16.2.12's optional second argument leaks an internal
+ * one-argument form: Next 16.3.3's optional second argument leaks an internal
  * enum that `next/navigation` does not export.
  */
 @:ts.type("ReturnType<typeof import('next/navigation').useRouter>")

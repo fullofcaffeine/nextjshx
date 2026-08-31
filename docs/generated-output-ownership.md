@@ -16,7 +16,7 @@ The configured `.nextjshx/manifest.json` has this canonical shape:
   "protocol": "nextjshx.generated-output",
   "version": 3,
   "generation": "64-lowercase-hex-characters",
-  "nextVersion": "16.2.12",
+  "nextVersion": "16.3.3",
   "genesVersion": "1.37.1+commit",
   "outputProfile": {
     "language": "typescript",

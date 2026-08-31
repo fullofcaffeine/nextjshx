@@ -29,7 +29,7 @@ function adapterPlan(): string {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+source",
-      next: "16.2.12",
+      next: "16.3.3",
     },
     intents: [],
   }, null, 2)}\n`;

@@ -30,7 +30,7 @@ const COMMAND_ENV = Object.freeze({
 });
 const BASE_SHOWCASE_DEPENDENCIES = Object.freeze({
   "@nextjshx/showcase-ui": "0.0.0",
-  next: "16.2.12",
+  next: "16.3.3",
   react: "19.2.8",
   "react-dom": "19.2.8",
 });
@@ -97,7 +97,7 @@ const SHOWCASES = Object.freeze([
     dependencies: Object.freeze({
       "@mdx-js/loader": "3.1.1",
       "@mdx-js/react": "3.1.1",
-      "@next/mdx": "16.2.12",
+      "@next/mdx": "16.3.3",
       ...BASE_SHOWCASE_DEPENDENCIES,
       "react-is": "19.2.8",
       recharts: "3.10.1",
@@ -532,7 +532,7 @@ async function readOwnedOutputs(showcase, options = {}) {
   const manifest = await readJson(manifestPath);
   assert.equal(manifest.protocol, "nextjshx.generated-output");
   assert.equal(manifest.version, 3);
-  assert.equal(manifest.nextVersion, "16.2.12");
+  assert.equal(manifest.nextVersion, "16.3.3");
   if (options.allowStaleCompilerIdentity !== true) {
     assert.equal(
       manifest.genesVersion,

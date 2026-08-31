@@ -78,7 +78,7 @@ function options(
     manifestPath: MANIFEST_PATH,
     allowedOutputRoots: ["src/app"],
     allowedOutputFiles: [],
-    nextVersion: "16.2.12",
+    nextVersion: "16.3.3",
     genesVersion: "1.37.1+test",
     outputProfile: DEFAULT_OUTPUT_PROFILE,
     outputs: fixtures.map(output),

@@ -47,6 +47,10 @@ const GENERATED_ADAPTERS = [
 const LEGACY_GENERATED_ADAPTERS = ["app/components/InteractiveCounter.tsx"];
 const LINKED_PACKAGES = ["next", "nuqs", "react", "react-dom", "typescript"];
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const SANITIZED_FLIGHT_REJECTION =
+  "An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details.";
+const MINIFIED_FLIGHT_REJECTION =
+  "Error: Minified React error #441; visit https://react.dev/errors/441 for the full message or use the non-minified dev environment for full errors and additional helpful warnings.";
 
 const NEGATIVE_CASES = new Map([
   [
@@ -418,7 +422,7 @@ function verifyToolchainAndSources() {
   assert.equal(run("haxe", ["--version"]).trim(), "4.3.7");
   const packageValue = JSON.parse(fs.readFileSync(path.join(NEXT_APP, "package.json"), "utf8"));
   assert.deepEqual(packageValue.dependencies, {
-    next: "16.2.12",
+    next: "16.3.3",
     nuqs: "2.9.1",
     react: "19.2.8",
     "react-dom": "19.2.8",
@@ -1366,9 +1370,8 @@ async function verifyHydration(viewport, verifyAllInteractions) {
       }
       assert.deepEqual(pageErrors, []);
       const expectedFlightRejections = consoleErrors.filter((message) =>
-        message.includes(
-          "An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details.",
-        ),
+        message.includes(SANITIZED_FLIGHT_REJECTION) ||
+        message === MINIFIED_FLIGHT_REJECTION,
       );
       assert.equal(
         expectedFlightRejections.length,

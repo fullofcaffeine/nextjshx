@@ -1,6 +1,6 @@
 # Haxe request proxy declarations
 
-NextJsHx exposes Next 16.2.12's request interception boundary as one semantic
+NextJsHx exposes Next 16.3.3's request interception boundary as one semantic
 Haxe declaration. The generated file is still an ordinary Next `proxy.ts`;
 there is no custom request runtime, routing loop, or matcher evaluator.
 

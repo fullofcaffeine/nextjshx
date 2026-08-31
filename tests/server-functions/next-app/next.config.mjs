@@ -2,6 +2,7 @@
 const nextConfig = {
   typedRoutes: true,
   experimental: {
+    useTypeScriptCli: false,
     serverActions: {
       bodySizeLimit: "2kb",
     },

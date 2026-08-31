@@ -132,7 +132,7 @@ EXPECTED_AJV_VERSION = "8.20.0"
 EXPECTED_ESLINT_VERSION = "10.9.0"
 EXPECTED_REACT_HOOKS_ESLINT_VERSION = "7.1.1"
 EXPECTED_TYPESCRIPT_ESLINT_PARSER_VERSION = "8.64.0"
-EXPECTED_NEXT_VERSION = "16.2.12"
+EXPECTED_NEXT_VERSION = "16.3.3"
 EXPECTED_NEXT_UPSTREAM_VERSION = "16.3.0-canary.87"
 EXPECTED_NUQS_VERSION = "2.9.1"
 EXPECTED_DND_KIT_HELPERS_VERSION = "0.5.0"
@@ -964,6 +964,7 @@ def validate_package_contract() -> None:
         "@dnd-kit/helpers": EXPECTED_DND_KIT_HELPERS_VERSION,
         "@dnd-kit/react": EXPECTED_DND_KIT_REACT_VERSION,
         "@genes-ts/tooling": EXPECTED_GENES_TOOLING_URL,
+        "@next/mdx": EXPECTED_NEXT_VERSION,
         "@playwright/test": EXPECTED_PLAYWRIGHT_VERSION,
         "@types/node": EXPECTED_NODE_TYPES_VERSION,
         "@types/react": EXPECTED_REACT_TYPES_VERSION,
@@ -1122,6 +1123,9 @@ def validate_package_contract() -> None:
         "/** @type {import('next').NextConfig} */\n"
         "const nextConfig = {\n"
         "  cacheComponents: true,\n"
+        "  experimental: {\n"
+        "    useTypeScriptCli: false,\n"
+        "  },\n"
         "  typedRoutes: true,\n"
         "};\n\n"
         "export default nextConfig;\n"
@@ -2615,7 +2619,7 @@ def validate_test_harness() -> None:
             'intent.kind === "error"',
             "exactly use client",
             'new Set(["metadata", "generateMetadata", "generateStaticParams"])',
-            "exactly 16.2.12 for the reviewed stable segment-config contract",
+            "exactly 16.3.3 for the reviewed stable segment-config contract",
             "false or a non-negative integer literal",
             "proxyOutputPathForAppRoot",
             "validateProxyIntent",
@@ -3383,7 +3387,7 @@ def validate_docs_and_modes() -> None:
         "Positive: generated metadata and static params",
         "Negative examples",
         "SegmentConfig.create",
-        "Next 16.2.12",
+        "Next 16.3.3",
         "npm run test:metadata-segment",
     ):
         if fragment not in metadata_segment:

@@ -131,7 +131,7 @@ depending on a router instance that does not own the destination.
 ## Optional catch-all compatibility
 
 For `archive/[[...slug]]`, a present array produces `/archive/<segments>`. An
-absent value produces `/archive/` on the pinned Next 16.2.12 lane. Next's
+absent value produces `/archive/` on the pinned Next 16.3.3 lane. Next's
 runtime owns the route with or without that trailing slash, but its generated
 typed-route definition currently represents only the empty-final-segment form:
 

@@ -82,7 +82,7 @@ function usageFailure(message: string, actual: string): never {
     "NXHX-CLI-USAGE-0001",
     message,
     "next dev arguments",
-    "reviewed Next 16.2.12 dev flags after one -- separator",
+    "reviewed Next 16.3.3 dev flags after one -- separator",
     actual,
     "Run nextjshx --help, remove ambiguous input, and retry.",
   );
@@ -201,7 +201,7 @@ export function validatedNextDevArguments(
 export function nextDevProcessArguments(
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
-  nextVersion = "16.2.12",
+  nextVersion = "16.3.3",
 ): readonly string[] {
   const explicitBundler = args.some(
     (argument) =>
@@ -209,7 +209,7 @@ export function nextDevProcessArguments(
       argument === "--turbopack" ||
       argument === "--webpack",
   );
-  if (platform === "darwin" && nextVersion === "16.2.12" && !explicitBundler) {
+  if (platform === "darwin" && nextVersion === "16.3.3" && !explicitBundler) {
     return Object.freeze(["--webpack", ...args]);
   }
   return Object.freeze([...args]);
@@ -282,7 +282,7 @@ function defaultRuntime(
       if (processArguments[0] === "--webpack" && args[0] !== "--webpack") {
         friendly(
           emit,
-          "Next 16.2.12 on macOS uses webpack by default here because its file updates are reliable. Pass --turbopack to choose Turbopack.",
+          "Next 16.3.3 on macOS uses webpack by default here because its file updates are reliable. Pass --turbopack to choose Turbopack.",
         );
       }
       return startManagedProcess(

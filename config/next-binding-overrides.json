@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-overrides.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:2789fe465e2502593c4e1e2b8827ce1a1a718d9cfe8fb09e8c405b70629e233c",
+  "reviewedSurfaceHash": "sha256:6a952e41a2f43cd16fc2b07b5295470a7b2f9976a5cdebb941fca937c943fabb",
   "bootstrapReview": {
     "bead": "nxhx-f34.3.2",
     "reason": "Bootstrap the declaration IR and one mechanically provable literal-union binding before the broader B03-B05 binding work.",
@@ -22,7 +22,7 @@
       "id": "next-config-any",
       "module": "next",
       "export": "NextConfig",
-      "expectedSignatureHash": "sha256:e7f519c7fdf899381c233d28855ca1a9dc936235dab220f2e6cfe5bd7d6c6e87",
+      "expectedSignatureHash": "sha256:3ac85942e859e292db990430ab44b7fb55c0381e0640456771494980786009a7",
       "action": "map-any-to-genes-unknown",
       "expectedOccurrences": 1,
       "reason": "Next preserves an open plugin/configuration escape hatch here; Haxe callers must cross a named Unknown boundary rather than receive implicit Dynamic.",
@@ -258,6 +258,16 @@
       ],
       "bead": "nxhx-f34.7.5.2.1",
       "reason": "Close WebFormData get and getAll over the same exact string-or-Blob entry union instead of exposing broad unknown; the form decoder performs the one required runtime string guard locally, while strict server, codec, Client Component, Todo production, and browser fixtures prove the public contract."
+    },
+    {
+      "fromIrHash": "sha256:70bbfaa6d7635aa09d43a3be7d8cb5ce7d45880cedcecc6456abd40a7fdafc4e",
+      "toIrHash": "sha256:48931bd922a334e7fa9f506f8560792866f9bf9bd51f31785dc83ed65ee357b9",
+      "classifications": [
+        "behavioral-review-required",
+        "breaking"
+      ],
+      "bead": "nxhx-hkn.4",
+      "reason": "Adopt Next 16.3.3, the first patched 16.x release for GHSA-p293-qw3h-jr36 and GHSA-2xp9-vwfh-vxw4. NextConfig adds and normalizes configuration fields without changing the curated Haxe subset; Image moves its loader type import and reorders an equivalent omitted-key union without changing the public Haxe props. Reviewed documentation changes for redirects and tag revalidation retain existing semantics, while version-only Haxe bytes and all strict fixtures remain independently verified."
     }
   ]
 }

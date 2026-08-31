@@ -29,7 +29,7 @@ npm run test:showcases
    safety;
 2. compiles each site twice from a clean tree and compares every emitted Haxe
    module, owned adapter, and ownership-manifest digest;
-3. runs strict TypeScript and the Next 16.2.12 production build through the
+3. runs strict TypeScript and the Next 16.3.3 production build through the
    installed `nextjshx` CLI;
 4. verifies all expected static and generated-static routes;
 5. starts each production server and drives critical behavior in Chrome at

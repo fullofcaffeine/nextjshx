@@ -309,7 +309,7 @@ The amendment therefore accepts:
 
 The segment marker is removed before genes-ts generation. The adapter plan
 stores only tagged data, and the host emits direct `export const` literals under
-an exact Next 16.2.12 version gate. Next typegen, strict TypeScript, the Next
+an exact Next 16.3.3 version gate. Next typegen, strict TypeScript, the Next
 plugin, and `next build` remain independent oracles; this is an authoring layer,
 not a config runtime. Invalid route shapes, structural metadata props,
 conflicting metadata sources, runtime expressions, experimental values, and

@@ -259,9 +259,9 @@
     {
       "id": "next-mdx",
       "package": "@next/mdx",
-      "version": "16.2.12",
+      "version": "16.3.3",
       "license": "MIT",
-      "integrity": "sha512-bbKvq/7SIJZgQFRYL3wwnzLwCBviQfWi5UR61RDWwaMX3fV6iSqKfVr5SErRNA/PhMer/ylvErX4SVaGNrwKcw==",
+      "integrity": "sha512-DR5rq7bLDntGu49rUBAYOEjDwXsMHJ/Q/qjF+7dxLZwq9RZOVm/YoaVfrf1Mal3zBf3expNVtn8oQp590bt/Gw==",
       "repository": "https://github.com/vercel/next.js",
       "categories": [
         "content",
@@ -274,7 +274,8 @@
         "native-source"
       ],
       "declaredBy": [
-        "examples/showcase-field-atlas/package.json"
+        "examples/showcase-field-atlas/package.json",
+        "package.json"
       ],
       "modules": [
         {

@@ -4,7 +4,7 @@
   "packages": {
     "next": {
       "name": "next",
-      "version": "16.2.12"
+      "version": "16.3.3"
     },
     "typescript": {
       "importName": "typescript",
@@ -26,7 +26,7 @@
           "name": "NextConfig",
           "kind": "type",
           "stability": "stable",
-          "signatureHash": "sha256:e7f519c7fdf899381c233d28855ca1a9dc936235dab220f2e6cfe5bd7d6c6e87",
+          "signatureHash": "sha256:3ac85942e859e292db990430ab44b7fb55c0381e0640456771494980786009a7",
           "haxeTypePath": "nextjs.raw.NextConfig",
           "exposure": "raw-only"
         },
@@ -140,7 +140,7 @@
           "name": "default",
           "kind": "component",
           "stability": "stable",
-          "signatureHash": "sha256:12ca137b361aa162ba2a8f3031880224935843c17956a764be05a37a3fd7e46e",
+          "signatureHash": "sha256:e7f86fbe5b4fb537465ab1ac1728c95a3b0b7169b865e049d12832b4981b5a6b",
           "haxeTypePath": "nextjs.raw.components.Image",
           "exposure": "raw-and-semantic"
         },

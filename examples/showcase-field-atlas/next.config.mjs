@@ -18,6 +18,9 @@ const withMDX = createMDX({
 });
 
 export default withMDX({
+  experimental: {
+    useTypeScriptCli: false,
+  },
   pageExtensions: ["js", "jsx", "ts", "tsx", "md", "mdx"],
   reactStrictMode: true,
   transpilePackages: ["@nextjshx/showcase-ui"],

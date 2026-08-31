@@ -97,7 +97,7 @@ class SegmentConfigMacro {
 		return switch runtime {
 			case "nodejs" | "edge": StringValue(runtime);
 			case _:
-				fail('segment.runtime "$runtime" is not stable in Next 16.2.12; use "nodejs" or "edge".', value.pos);
+				fail('segment.runtime "$runtime" is not stable in Next 16.3.3; use "nodejs" or "edge".', value.pos);
 		};
 	}
 
@@ -142,11 +142,11 @@ class SegmentConfigMacro {
 			switch name {
 				case "dynamicParams":
 					return
-						Context.fatalError("[NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.dynamicParams is not compatible with Cache Components in Next 16.2.12. Remove it; Cache Components owns dynamic route behavior and Next retains normal dynamic-parameter behavior without this export.",
+						Context.fatalError("[NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.dynamicParams is not compatible with Cache Components in Next 16.3.3. Remove it; Cache Components owns dynamic route behavior and Next retains normal dynamic-parameter behavior without this export.",
 						value.pos);
 				case "revalidate":
 					return
-						Context.fatalError("[NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.revalidate is not compatible with Cache Components in Next 16.2.12. Remove it; use cacheLife inside cached scopes and native tag or path invalidation at mutation boundaries.",
+						Context.fatalError("[NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.revalidate is not compatible with Cache Components in Next 16.3.3. Remove it; use cacheLife inside cached scopes and native tag or path invalidation at mutation boundaries.",
 						value.pos);
 				case _:
 			}
@@ -163,7 +163,7 @@ class SegmentConfigMacro {
 				}
 				IntegerValue(seconds);
 			case _:
-				fail('Unsupported segment config field "$name"; supported stable Next 16.2.12 fields are ${SUPPORTED_FIELDS.join(", ")}.', value.pos);
+				fail('Unsupported segment config field "$name"; supported stable Next 16.3.3 fields are ${SUPPORTED_FIELDS.join(", ")}.', value.pos);
 		};
 	}
 

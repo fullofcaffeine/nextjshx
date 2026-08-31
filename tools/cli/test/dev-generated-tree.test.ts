@@ -35,7 +35,7 @@ function implementationPlan(sourceFile: string): AdapterPlan {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.37.1+fixture",
-      next: "16.2.12",
+      next: "16.3.3",
     }),
     intents: Object.freeze([
       Object.freeze({

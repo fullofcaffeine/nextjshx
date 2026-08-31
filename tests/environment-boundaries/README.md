@@ -5,7 +5,7 @@ Next.js's final module-graph validation.
 
 The positive compilation retains `@:next.serverOnly` and `@:next.clientOnly`
 owners under full DCE, emits exact binding-free imports in genes-ts TypeScript
-and classic ESM, and passes strict TypeScript. A real Next 16.2.12 build reads
+and classic ESM, and passes strict TypeScript. A real Next 16.3.3 build reads
 one named server value and proves its key and sentinel are absent from browser
 chunks.
 

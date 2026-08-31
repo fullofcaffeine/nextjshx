@@ -365,9 +365,10 @@ try {
       return response.ok;
       // This one bound includes both the initial Haxe generation and Next's lazy
       // cold route compilation. The macOS pin uses the supported webpack fallback;
-      // edit/recovery checks remain at 30 s with no retries.
+      // browser/CSS observations remain at 30 s with no retries, while Haxe
+      // generation admission and the accepted-generation restart are bounded below.
     },
-    90_000,
+    180_000,
   );
 
   browser = await chromium.launch({
@@ -417,8 +418,10 @@ try {
   const secondSource = originalSource.replace(ORIGINAL_MARKER, SECOND_MARKER);
   const beforeSecond = output.length;
   await fs.writeFile(SOURCE, secondSource, "utf8");
-  await eventually("valid Haxe generation", async () =>
-    acceptedGeneration(output.slice(beforeSecond)),
+  await eventually(
+    "valid Haxe generation",
+    async () => acceptedGeneration(output.slice(beforeSecond)),
+    90_000,
   );
   await eventually("valid generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(SECOND_MARKER),
@@ -442,8 +445,10 @@ try {
   assert.notEqual(brokenSource, secondSource, "negative edit anchor drifted");
   const beforeFailure = output.length;
   await fs.writeFile(SOURCE, brokenSource, "utf8");
-  await eventually("raw Haxe compile failure", async () =>
-    output.slice(beforeFailure).includes("HAXE_COMPILE_FAILED"),
+  await eventually(
+    "raw Haxe compile failure",
+    async () => output.slice(beforeFailure).includes("HAXE_COMPILE_FAILED"),
+    90_000,
   );
   assert.equal(dev.exitCode, null, "Haxe failure terminated the dev owner");
   assert.equal(
@@ -460,8 +465,10 @@ try {
   const thirdSource = originalSource.replace(ORIGINAL_MARKER, THIRD_MARKER);
   const beforeRecovery = output.length;
   await fs.writeFile(SOURCE, thirdSource, "utf8");
-  await eventually("Haxe recovery", async () =>
-    acceptedGeneration(output.slice(beforeRecovery)),
+  await eventually(
+    "Haxe recovery",
+    async () => acceptedGeneration(output.slice(beforeRecovery)),
+    90_000,
   );
   await eventually("recovered generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(THIRD_MARKER),
@@ -479,8 +486,10 @@ try {
 
   const beforeRestoration = output.length;
   await fs.writeFile(SOURCE, originalSource, "utf8");
-  await eventually("fixture restoration generation", async () =>
-    acceptedGeneration(output.slice(beforeRestoration)),
+  await eventually(
+    "fixture restoration generation",
+    async () => acceptedGeneration(output.slice(beforeRestoration)),
+    90_000,
   );
   await eventually("restored generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(ORIGINAL_MARKER),

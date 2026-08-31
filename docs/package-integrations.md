@@ -43,7 +43,7 @@ used by the keyboard-first typed Todo command surface; `nuqs` `2.9.1`, used by
 typed URL-state Hooks and the App Router adapter; and
 `@dnd-kit/react`/`@dnd-kit/helpers` `0.5.0`, used by the accessible sortable
 Todo list; Recharts `3.10.1`, used by the Todo priority runway and Field Atlas
-signal plot; and the Field Atlas MDX stack: `@next/mdx` `16.2.12`,
+signal plot; and the Field Atlas MDX stack: `@next/mdx` `16.3.3`,
 `@mdx-js/loader`/`@mdx-js/react` `3.1.1`, `remark-gfm` `4.0.1`,
 `rehype-slug` `6.0.0`, and `rehype-pretty-code` `0.14.5`. The MDX records pin
 the build plugin and each configured transform independently, so an upgrade

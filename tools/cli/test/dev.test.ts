@@ -180,8 +180,8 @@ function projectFixture(root = "/fixture/app"): DevelopmentProject {
     }),
     nextPackage: Object.freeze({
       name: "next",
-      requestedVersion: "16.2.12",
-      installedVersion: "16.2.12",
+      requestedVersion: "16.3.3",
+      installedVersion: "16.3.3",
       packageJsonPath: `${root}/node_modules/next/package.json`,
     }),
     configuredPaths: Object.freeze({
@@ -461,20 +461,20 @@ test("Next dev flags are allowlisted and preserved byte-for-byte", () => {
 });
 
 test("the reviewed macOS pin defaults to webpack without rewriting explicit choices", () => {
-  assert.deepEqual(nextDevProcessArguments([], "darwin", "16.2.12"), [
+  assert.deepEqual(nextDevProcessArguments([], "darwin", "16.3.3"), [
     "--webpack",
   ]);
   assert.deepEqual(
-    nextDevProcessArguments(["-p", "3100"], "darwin", "16.2.12"),
+    nextDevProcessArguments(["-p", "3100"], "darwin", "16.3.3"),
     ["--webpack", "-p", "3100"],
   );
   for (const bundler of ["--turbo", "--turbopack", "--webpack"]) {
     assert.deepEqual(
-      nextDevProcessArguments([bundler, "-p", "3100"], "darwin", "16.2.12"),
+      nextDevProcessArguments([bundler, "-p", "3100"], "darwin", "16.3.3"),
       [bundler, "-p", "3100"],
     );
   }
-  assert.deepEqual(nextDevProcessArguments([], "linux", "16.2.12"), []);
+  assert.deepEqual(nextDevProcessArguments([], "linux", "16.3.3"), []);
   assert.deepEqual(nextDevProcessArguments([], "darwin", "16.2.11"), []);
 });
 

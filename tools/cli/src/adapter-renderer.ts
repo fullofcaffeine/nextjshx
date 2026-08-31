@@ -227,11 +227,11 @@ function validateProxyIntent(
   if (intent.kind !== "proxy") {
     return null;
   }
-  if (nextVersion !== "16.2.12") {
+  if (nextVersion !== "16.3.3") {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.2.12 for the reviewed proxy.ts contract",
+      "exactly 16.3.3 for the reviewed proxy.ts contract",
       nextVersion,
     );
   }
@@ -367,11 +367,11 @@ function validatePageLayoutIntent(intent: AdapterIntent, nextVersion: string): v
       intent.directives.join(", "),
     );
   }
-  if (cache !== null && nextVersion !== "16.2.12") {
+  if (cache !== null && nextVersion !== "16.3.3") {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.2.12 for the reviewed Cache Components directive contract",
+      "exactly 16.3.3 for the reviewed Cache Components directive contract",
       nextVersion,
     );
   }
@@ -467,11 +467,11 @@ function validatePageLayoutIntent(intent: AdapterIntent, nextVersion: string): v
     );
   }
 
-  if (intent.config.length > 0 && nextVersion !== "16.2.12") {
+  if (intent.config.length > 0 && nextVersion !== "16.3.3") {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.2.12 for the reviewed stable segment-config contract",
+      "exactly 16.3.3 for the reviewed stable segment-config contract",
       nextVersion,
     );
   }
@@ -575,11 +575,11 @@ function validateCacheFunctionIntent(
   if (intent.kind !== "cache-function") {
     return;
   }
-  if (nextVersion !== "16.2.12") {
+  if (nextVersion !== "16.3.3") {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.2.12 for the reviewed cached-function directive contract",
+      "exactly 16.3.3 for the reviewed cached-function directive contract",
       nextVersion,
     );
   }

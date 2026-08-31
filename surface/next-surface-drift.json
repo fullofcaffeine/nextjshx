@@ -7,13 +7,13 @@
   },
   "baseline": {
     "path": "surface/next-binding-ir.json",
-    "irHash": "sha256:70bbfaa6d7635aa09d43a3be7d8cb5ce7d45880cedcecc6456abd40a7fdafc4e",
-    "nextVersion": "16.2.12"
+    "irHash": "sha256:48931bd922a334e7fa9f506f8560792866f9bf9bd51f31785dc83ed65ee357b9",
+    "nextVersion": "16.3.3"
   },
   "candidate": {
     "path": "surface/next-binding-ir.json",
-    "irHash": "sha256:70bbfaa6d7635aa09d43a3be7d8cb5ce7d45880cedcecc6456abd40a7fdafc4e",
-    "nextVersion": "16.2.12"
+    "irHash": "sha256:48931bd922a334e7fa9f506f8560792866f9bf9bd51f31785dc83ed65ee357b9",
+    "nextVersion": "16.3.3"
   },
   "counts": {
     "compatible": 0,
@@ -28,5 +28,5 @@
     "exitCode": 0,
     "action": "No declaration, package, safety, documentation, ownership, or generated-output drift was detected."
   },
-  "reportHash": "sha256:0d14d55e6971ca675315734c2c933ec703c0086bdd93e685456e1cf5c5fa4be8"
+  "reportHash": "sha256:d7d64e330b6cc5bd4b18aafea0b3992d2d67f10c740da5f807fedfdb6bace58e"
 }
