@@ -434,9 +434,9 @@
     {
       "id": "radix-slot",
       "package": "@radix-ui/react-slot",
-      "version": "1.3.0",
+      "version": "1.3.3",
       "license": "MIT",
-      "integrity": "sha512-MojKku4U/miO8Av4Dkb+ctMAQx7JmY96LmtDQlAarCRtd7rN52QCSzBF+XAvr5S6coSVj9HEPBgHAHKEJVk/WA==",
+      "integrity": "sha512-qx7oqnYbxnK9kYI9m317qmFmEgo6ywqWvbTogdj7cL9p3/yx4M48p7Rnw5z3H890cL/ow/EeWJsuTykeZVXP5Q==",
       "repository": "https://github.com/radix-ui/primitives",
       "categories": [
         "polymorphic-component"
@@ -446,13 +446,14 @@
         "native-source"
       ],
       "declaredBy": [
-        "examples/showcase-ui/package.json"
+        "examples/showcase-ui/package.json",
+        "package.json"
       ],
       "modules": [
         {
           "specifier": "@radix-ui/react-slot",
           "declaration": "dist/index.d.mts",
-          "declarationSha256": "b1d406c2a2a20858a7c052b5c5d720d05a47b3eb0786a385fd4ea8f0d7b7c29b",
+          "declarationSha256": "fbc6095032e74690254e6591fad71b2a424cc063d21af3160879bb3a92d8beac",
           "requiredExports": [
             "Slot"
           ]

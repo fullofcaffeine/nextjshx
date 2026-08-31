@@ -135,6 +135,7 @@
     "@genes-ts/tooling": "https://github.com/fullofcaffeine/genes-ts/releases/download/tooling-v0.5.0/genes-ts-tooling-0.5.0.tgz",
     "@next/mdx": "16.3.3",
     "@playwright/test": "1.62.1",
+    "@radix-ui/react-slot": "1.3.3",
     "@types/node": "20.19.24",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",

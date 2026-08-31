@@ -137,6 +137,7 @@ EXPECTED_NEXT_UPSTREAM_VERSION = "16.3.0-canary.87"
 EXPECTED_NUQS_VERSION = "2.9.1"
 EXPECTED_DND_KIT_HELPERS_VERSION = "0.5.0"
 EXPECTED_DND_KIT_REACT_VERSION = "0.5.0"
+EXPECTED_RADIX_SLOT_VERSION = "1.3.3"
 EXPECTED_RECHARTS_VERSION = "3.10.1"
 EXPECTED_REDUX_TOOLKIT_VERSION = "2.10.1"
 EXPECTED_REDUX_TOOLKIT_IMMER_VERSION = "10.2.0"
@@ -966,6 +967,7 @@ def validate_package_contract() -> None:
         "@genes-ts/tooling": EXPECTED_GENES_TOOLING_URL,
         "@next/mdx": EXPECTED_NEXT_VERSION,
         "@playwright/test": EXPECTED_PLAYWRIGHT_VERSION,
+        "@radix-ui/react-slot": EXPECTED_RADIX_SLOT_VERSION,
         "@types/node": EXPECTED_NODE_TYPES_VERSION,
         "@types/react": EXPECTED_REACT_TYPES_VERSION,
         "@types/react-dom": EXPECTED_REACT_DOM_TYPES_VERSION,
@@ -1187,7 +1189,7 @@ def validate_package_contract() -> None:
         != {
             "@radix-ui/react-dialog": "1.1.19",
             "@radix-ui/react-separator": "1.1.15",
-            "@radix-ui/react-slot": "1.3.0",
+            "@radix-ui/react-slot": EXPECTED_RADIX_SLOT_VERSION,
             "class-variance-authority": "0.7.1",
             "clsx": "2.1.1",
             "cmdk": "1.1.1",
