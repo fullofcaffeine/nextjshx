@@ -123,7 +123,7 @@ try {
   wrongVersion.integrations[radixIndex].version = "1.3.1";
   expectFailure(
     () => verifyPackageIntegrationDocument(wrongVersion, ROOT),
-    "expected 1.3.1, found 1.3.0",
+    "expected 1.3.1, found 1.3.3",
   );
 
   const wrongDialogVersion = cloned(document);
