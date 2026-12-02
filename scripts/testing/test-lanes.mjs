@@ -542,9 +542,11 @@ export function printPlan(plan) {
 
 function repositoryIdentity() {
   const head = git(["rev-parse", "HEAD"]);
+  // The patch includes staged lockfiles and the Beads export, which exceed the 1 MiB default.
   const dirty = spawnSync("git", ["diff", "--binary", "HEAD"], {
     cwd: ROOT,
     encoding: null,
+    maxBuffer: 256 * 1024 * 1024,
   });
   if (dirty.error !== undefined || dirty.status !== 0) {
     throw dirty.error ?? new TestLaneFailure("cannot fingerprint the working tree");
@@ -552,7 +554,7 @@ function repositoryIdentity() {
   const untracked = spawnSync(
     "git",
     ["ls-files", "--others", "--exclude-standard", "-z"],
-    { cwd: ROOT, encoding: null },
+    { cwd: ROOT, encoding: null, maxBuffer: 256 * 1024 * 1024 },
   );
   if (untracked.error !== undefined || untracked.status !== 0) {
     throw untracked.error ?? new TestLaneFailure("cannot fingerprint untracked source files");
