@@ -20,6 +20,45 @@ lint, and `server-only`. A separate agent writes the twin without seeing the
 targets. The twin must be the code a strong Next.js team would write. It must
 not be padded to make Haxe look good.
 
+## Built for agent engineering
+
+AI agents, working with a person, will write most NextJsHx code. Our
+hypothesis: for an agent, a strict compiler that knows the project is worth
+more than fluency in the language. This is a bet. D8 tests it, and the bet
+gate can stop it.
+
+What holds today: Field Ledger uses no `Dynamic`, `cast`, or `untyped`, by
+rule. Diagnostics carry a stable code and the authored position. The Pages
+Router is not bound.
+
+What we will build:
+
+1. **Enforced strictness.** The compiler rejects `Dynamic`, `cast`, `untyped`,
+   and inline JavaScript in application code, and checks null safety. Externs
+   are generated from `.d.ts` files.
+2. **One source of truth.** Types derive codecs, forms, hrefs, and params.
+3. **Compile-time project knowledge.** Wrong environment names, assets, route
+   params, and client/server imports fail in `nextjshx typecheck`.
+4. **A curated surface.** Application code imports `nextjs.*`. Deprecated and
+   unstable Next APIs stay in `nextjs.raw.*`, and using them from application
+   code is a diagnostic.
+5. **Diagnostics with fixes.** Every `NXHX-*` diagnostic gives the code, the
+   authored position, one fix sentence, and a catalogue link. `--json` prints
+   them as records. Errors in generated TypeScript map back to the authored
+   position.
+6. **Agent onboarding.** The starter ships a short `AGENTS.md` that lists the
+   Haxe and HXX slips seen most often in D8 open-set runs.
+
+Known costs, which D8 measures:
+
+- Models know little Haxe and no NextJsHx API, so each session pays for docs.
+- New npm packages need externs.
+- Each check runs Haxe and then `tsc`.
+- Runtime errors point at generated code.
+- Next.js keeps improving its own agent support.
+
+If D8 fails, we report it. We do not change the measure.
+
 ## What "better than TypeScript" means
 
 There are two measured pairs:
@@ -38,6 +77,7 @@ There are two measured pairs:
 | D5 | Clean output | Generated application modules contain no Haxe runtime registration (`Register`, `__name__`, `$hxClasses`) and no `any`. Client first-load JavaScript is at most the twin's plus 5%. |
 | D6 | A fast loop | Warm edit-to-diagnostic p50 is at most the twin's. Warm edit-to-rendered p50 is at most the twin's plus 300 ms. We publish p50 and p95 for both. |
 | D7 | Editor support | Completion, hover, and go-to-definition work in HXX in VS Code with the Haxe extension. The setup is documented and tested on the starter. |
+| D8 | Agent outcomes | Fresh agents implement 10 sealed feature tasks on each side. (a) The NextJsHx clean-run rate is at most 10 points below the twin's, at 90% confidence. (b) NextJsHx has fewer failed boundary scenarios (invalid input, bad params, missing configuration), at 90% confidence. (c) Median cost per run is at most 1.25 times the twin's. |
 
 `docs/dx-benchmark.md` records the current value of each target and the
 command that measured it.
@@ -46,6 +86,33 @@ command that measured it.
 catalogue, and the counting script are frozen with recorded hashes. Any later
 change needs design-reviewer sign-off. The loop never redefines a target to
 pass it. An unmet target is reported to the owner.
+
+**D8 rules.**
+
+- **Tasks.** The design reviewer writes them and the owner approves the list.
+  At least half come from external sources. At least two need an npm package
+  with no binding. At least one is a bug fix. Half run on each measured pair.
+  Task text describes behavior only. Three more tasks are open for
+  development.
+- **Sealing.** Sealed tasks and hidden tests stay outside the repository, and
+  only their hashes are committed. The loop sees totals and defect classes
+  only.
+- **Fixtures.** Each side is a standalone copy installed from packed
+  artifacts. Each has an `AGENTS.md` from one template with one line limit.
+  Web access is off.
+- **Runs.** Two pinned models. One harness with shell and file tools. The same
+  prompt, context limit, and budget cap. Five runs per task, side, and model.
+  A run ends when the agent says it is done. The owner sets the models and the
+  budget.
+- **Clean run.** Every hidden scenario passes. Typecheck, lint, build, and
+  existing tests pass. No escape is added (`cast`, `untyped`, `Dynamic`;
+  `any`, `!`, `@ts-ignore`, `eslint-disable`). A run that hits the cap is not
+  clean.
+- **Cost.** List price of uncached input, cache-write, cache-read, and output
+  tokens. Each is reported. Every run counts.
+- **Statistics.** Bootstrap intervals that resample tasks. The sealed set runs
+  once at the gate (three runs per cell) and once at release. A rerun needs a
+  harness fault that the design reviewer confirms.
 
 ## Haxe strengths we build on
 
@@ -116,7 +183,7 @@ NextJsHx is production-ready when all of these hold on one commit of `main`:
 | --- | --- |
 | P1 | **Security.** No critical or high advisory in production dependencies, checked when the release candidate is cut and again at publication. No audit exception without an expiry date. Next.js is on the current stable minor. A documented upgrade runbook exists. |
 | P2 | **Installation.** A new application starts from an empty directory with one documented command (`npm create nextjshx@latest`). It needs only a supported Node.js release (any patch of 22, 24, or 26; Node 20 reached end of life in April 2026). The generated project installs Haxe through a lix development dependency. `dev`, `build`, and `start` all work. CI tests this from the packed artifacts. |
-| P3 | **Developer experience.** Targets D1 to D7 are met and recorded in `docs/dx-benchmark.md`, measured with the frozen twins, catalogue, and counting script. |
+| P3 | **Developer experience.** Targets D1 to D8 are met and recorded in `docs/dx-benchmark.md`, measured with the frozen twins, catalogue, and counting script. |
 | P4 | **Documentation.** A ten-minute first-app guide. Task guides for routes, data, forms, actions, client components, styling, environment, and deployment. An API reference. A diagnostic catalogue. Editor setup. Migration from TypeScript through mixed adoption. A fresh agent with no prior context builds a named feature from the docs alone. |
 | P5 | **Quality.** CI is green on `main`. The starter, Field Ledger, and the showcases pass a real Next production build and browser tests. Every `NXHX-*` diagnostic has a negative fixture. |
 | P6 | **Upstream.** genes-ts and `@genes-ts/tooling` are on current releases. Every known compiler gap is fixed upstream, or filed with its workaround documented. |
@@ -134,6 +201,21 @@ is version 0.1.0: production-quality, with an API that may still change.
   release. Relicense to MIT. Slim the process. Get CI green.
 - **M1, catch up.** Move genes-ts and the tooling to current releases. Reset
   the tracker. Send compiler gaps upstream.
+- **Bet gate.** Freeze the benchmarks first. Then run a D8 baseline on today's
+  Field Ledger. Name the bet-test slice in Beads before work starts. After M1
+  and the slice, the design reviewer measures D1, D2, D4, and D8 once and
+  reports to the owner. The owner decides: continue, narrow the claim, keep
+  NextJsHx as the genes-ts proving ground, or stop. The report recommends
+  "continue" only if all hold:
+  - Authored tokens are at most 0.9x the twin's. An itemized list of remaining
+    changes, each measured on one file, reaches 0.8x.
+  - At least three catalogue mistakes are rejected in an earlier band. At
+    most three are rejected later, each with a task.
+  - The D8 clean-run rate is at most 15 points below the twin's, at 90%
+    confidence. Median cost is at most 1.5x. Both improve on the baseline.
+
+  Until the owner decides, the loop works only on M0, M1, security, and
+  upstream genes tasks.
 - **M2, authoring better than TypeScript.** Build the six strengths above, and
   measure D1 to D5 against the TypeScript twins.
 - **M3, ship.** Starter and `create-nextjshx`, packaging, documentation,
