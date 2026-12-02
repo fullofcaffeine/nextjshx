@@ -253,6 +253,6 @@ dependency trees, or unreviewed broad type escapes.
 
 ## License
 
-NextJsHx is licensed under the [MIT License](LICENSE). Applications you build
-with NextJsHx, including the generated adapters and the framework code compiled
-into them, carry no copyleft obligations.
+NextJsHx is licensed under the [MIT License](LICENSE). NextJsHx adds no
+copyleft obligations to applications built with it. Keep the MIT notice with
+copies of NextJsHx code.
