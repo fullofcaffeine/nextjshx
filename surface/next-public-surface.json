@@ -12,7 +12,7 @@
     "packages": {
       "next": {
         "name": "next",
-        "version": "16.3.3"
+        "version": "16.4.6"
       },
       "typescript": {
         "importName": "typescript",
@@ -125,7 +125,7 @@
           "name": "NextConfig",
           "kind": "type",
           "stability": "stable",
-          "signatureHash": "sha256:3ac85942e859e292db990430ab44b7fb55c0381e0640456771494980786009a7",
+          "signatureHash": "sha256:f365dc1de3cab30d55a3875e4fd94cae47e6e0446e2a7047da462c7aa7f6c90a",
           "haxeTypePath": "nextjs.raw.NextConfig",
           "exposure": "raw-only",
           "declarations": [
@@ -134,7 +134,7 @@
               "path": "dist/server/config-shared.d.ts",
               "syntaxKind": "InterfaceDeclaration",
               "declaredName": "NextConfig",
-              "declarationHash": "sha256:2fe0961ab9e599b68b12eb0da6bfd71aeb762e17d2cc91a89a57936584fc6818",
+              "declarationHash": "sha256:36d06f9422fa1397f11bc0dcb359b6ff22f5dcee1e2bb63f2db0cb138c90f668",
               "internal": true
             }
           ]
@@ -212,7 +212,7 @@
           "name": "cacheLife",
           "kind": "function",
           "stability": "stable",
-          "signatureHash": "sha256:d6591aabe36985c8842231e7c0357063c85986480864b0ba9552ebd2292416ec",
+          "signatureHash": "sha256:b876ea36cee71a543d40b96800a39e02a4e9201fb65580db1a4bd78a6542742e",
           "haxeTypePath": "nextjs.raw.Cache",
           "haxeMember": "cacheLife",
           "exposure": "raw-and-semantic",
@@ -278,7 +278,7 @@
               "path": "cache.d.ts",
               "syntaxKind": "FunctionDeclaration",
               "declaredName": "cacheLife",
-              "declarationHash": "sha256:b0272a16a59eca0ce3f1910ddaa95079932e988bc1d03551e57c71eec4617ada",
+              "declarationHash": "sha256:7ae9dba2d81741820e23b4aa8d5acd6a8078ac32f64f0f63af2724665b20e6fe",
               "internal": false
             },
             {
@@ -683,7 +683,7 @@
           "declarations": [
             {
               "package": "next",
-              "path": "dist/shared/lib/image-external.d.ts",
+              "path": "dist/shared/lib/image-external-get-image-props.d.ts",
               "syntaxKind": "FunctionDeclaration",
               "declaredName": "getImageProps",
               "declarationHash": "sha256:34f951da984b681cf300a3e20e5e867b1941a74e2bb99fe651a1ab5aca68a069",
@@ -2125,7 +2125,7 @@
       "path": "dist/server/config-shared.d.ts",
       "syntaxKind": "InterfaceDeclaration",
       "declaredName": "NextConfig",
-      "declarationHash": "sha256:2fe0961ab9e599b68b12eb0da6bfd71aeb762e17d2cc91a89a57936584fc6818",
+      "declarationHash": "sha256:36d06f9422fa1397f11bc0dcb359b6ff22f5dcee1e2bb63f2db0cb138c90f668",
       "compatibilityPromise": false,
       "runtimeImportAllowed": false,
       "supports": [
@@ -2512,7 +2512,7 @@
     },
     {
       "package": "next",
-      "path": "dist/shared/lib/image-external.d.ts",
+      "path": "dist/shared/lib/image-external-get-image-props.d.ts",
       "syntaxKind": "FunctionDeclaration",
       "declaredName": "getImageProps",
       "declarationHash": "sha256:34f951da984b681cf300a3e20e5e867b1941a74e2bb99fe651a1ab5aca68a069",
@@ -2570,5 +2570,5 @@
       "reason": "The Pages Router singleton is not App Router core; native code remains the explicit compatibility escape hatch."
     }
   ],
-  "surfaceHash": "sha256:6a952e41a2f43cd16fc2b07b5295470a7b2f9976a5cdebb941fca937c943fabb"
+  "surfaceHash": "sha256:254d3df35d8f91131b016297549e182fe76b4618dd5f35f9ccb2d02ae98d139a"
 }

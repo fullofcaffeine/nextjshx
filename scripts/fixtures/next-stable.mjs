@@ -87,7 +87,7 @@ const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
 const TYPESCRIPT_VERSION = "6.0.2";
 const PLAYWRIGHT_VERSION = "1.62.1";
 const EXPECTED_VERSIONS = new Map([
-  ["next", "16.3.3"],
+  ["next", "16.4.6"],
   ["react", "19.2.8"],
   ["react-dom", "19.2.8"],
   ["typescript", TYPESCRIPT_VERSION],

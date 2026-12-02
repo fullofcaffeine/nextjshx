@@ -154,4 +154,4 @@ npm run test:route-handlers
 It locks the canonical GET/POST/DELETE plan snapshot plus exact source ranges
 and messages for duplicate, unsupported-method, structural-context,
 route-param, and incompatible-return failures. The stable fixture additionally
-runs all three methods through a real Next 16.3.3 production server.
+runs all three methods through a real Next 16.4.6 production server.

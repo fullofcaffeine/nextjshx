@@ -184,7 +184,7 @@ function verifyToolchainAndSources() {
     fs.readFileSync(path.join(NEXT_APP, "package.json"), "utf8"),
   );
   assert.deepEqual(packageValue.dependencies, {
-    next: "16.3.3",
+    next: "16.4.6",
     react: "19.2.8",
     "react-dom": "19.2.8",
   });

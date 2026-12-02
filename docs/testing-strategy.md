@@ -401,7 +401,7 @@ typing must not leave an adapter plan.
 The runner then builds the actual host CLI, publishes the adapters into a clean
 Next fixture, runs the pinned official React Hook/dependency/purity rules on applicable
 native/adaptor TSX plus independent negative controls, runs strict TypeScript
-and a Next 16.3.3 Turbopack production build, and regenerates to prove byte
+and a Next 16.4.6 Turbopack production build, and regenerates to prove byte
 stability. A production browser observes `usePathname`, the server-composed
 child, and a hydrated Haxe counter click from `2` to `3`; page errors, console
 errors, and failed responses are all fatal. The normative contract is in
@@ -424,7 +424,7 @@ directives, wrong imports, weakened signatures, renamed exports, or route
 config on the action module.
 
 The runner publishes through the real CLI, runs strict TypeScript and a Next
-16.3.3 Turbopack production build, then submits a native form in Chrome. The
+16.4.6 Turbopack production build, then submits a native form in Chrome. The
 HTTP exchange must execute the Haxe action, set an HTTP-only SameSite cookie,
 and expose the mutation through a re-rendered Haxe Server Component. Codec
 evidence proves React's reserved `$ACTION_*` field is hidden without allowing
@@ -450,7 +450,7 @@ a synchronous module-cached page, Cache-Components-incompatible
 cached implementation instead of its generated ref. Failed typing must not
 publish a plan.
 Renderer tests independently reject unsupported directives, unsafe targets,
-weakened signatures, config fields, and a Next version other than 16.3.3.
+weakened signatures, config fields, and a Next version other than 16.4.6.
 
 The runner publishes with the real CLI, runs strict TypeScript and a pinned
 Next Turbopack production build, and checks deterministic regeneration. It
@@ -464,7 +464,7 @@ authoring, and security contract is in
 
 ## Public-surface inventory evidence
 
-`npm run test:next-surface` renders the reviewed Next 16.3.3 allowlist twice
+`npm run test:next-surface` renders the reviewed Next 16.4.6 allowlist twice
 through the pinned TypeScript 6.0.2 checker and requires both results to match
 the checked manifest byte for byte. It reverses the source entrypoint, export,
 and exclusion arrays and requires the same normalized output, independently
@@ -486,7 +486,7 @@ normative selection and update policy is documented in
 `ServerRuntime.hx`, curated implementation records, and clean JSON/Markdown
 drift reports twice and requires byte-for-byte equality with the checked
 files. It independently recomputes canonical IR, generated-file,
-curated-source, and report hashes; verifies exact Next 16.3.3 and TypeScript
+curated-source, and report hashes; verifies exact Next 16.4.6 and TypeScript
 6.0.2 identities; and accounts for all 68 exports and 78 selected declaration
 nodes without install-tree or machine-local paths. The checked implementation
 manifest must account for the exact 38 B03-B04 exports and 34 source outputs;
@@ -513,7 +513,7 @@ are documented in [binding-policy.md](binding-policy.md).
 ## Installed and upstream declaration-drift evidence
 
 `npm run test:next-drift` exercises the real package-root projection rather
-than stopping at synthetic IR. It renders the installed Next 16.3.3 surface
+than stopping at synthetic IR. It renders the installed Next 16.4.6 surface
 twice, requires byte-identical JSON/Markdown reports, and proves that the
 candidate IR hash is exactly the checked stable hash. This is the local form of
 the blocking `npm run drift:next:stable` CI lane.
@@ -550,7 +550,7 @@ The stable production fixture runs as a four-cell blocking matrix:
 | 24.18.0, the pinned current LTS | build + runtime smoke | build + runtime smoke |
 
 Every cell compiles Haxe, publishes owned adapters transactionally, runs Next
-type generation and strict TypeScript, builds the pinned Next 16.3.3
+type generation and strict TypeScript, builds the pinned Next 16.4.6
 application, and exercises the same HTTP and browser smoke contract. This
 distinguishes the actual minimum supported Node release from the 20.19.3
 development baseline, and makes webpack compatibility a tested statement
@@ -560,7 +560,7 @@ rather than a planned one.
 
 `npm run test:next-core-navigation` compiles one positive Haxe consumer through
 genes-ts, then validates the emitted output against the pinned public Next
-16.3.3 declarations with strict TypeScript 6.0.2 and `skipLibCheck: false`.
+16.4.6 declarations with strict TypeScript 6.0.2 and `skipLibCheck: false`.
 The consumer calls every selected `next/navigation` runtime export, every
 supported router and read-only search-params method, both exact runtime
 `RedirectType` properties, the nullable compat router, and all six B03 root
@@ -583,7 +583,7 @@ runner deletes all temporary output on success or failure.
 
 `npm run test:next-components` compiles one HXX consumer that uses all 18 B04
 exports, then runs strict TypeScript 6.0.2 with `skipLibCheck: false` against
-Next 16.3.3 and React 19. The emitted consumer must import Link, Image, Form,
+Next 16.4.6 and React 19. The emitted consumer must import Link, Image, Form,
 dynamic, Script, Inter, Roboto, and local font directly from their public Next
 entrypoints. Local Haxe modules may appear only as type imports; a component or
 font wrapper import fails the test. The runner also rejects `next/dist/**` and
@@ -799,7 +799,7 @@ route use, experimental runtime, meaningless `true` revalidation, invalid
 duration/regions/field names, runtime config expressions, and foreign qualified
 lookalikes for the config marker or runtime values.
 
-The stable fixture is the final oracle: Next 16.3.3's plugin and production
+The stable fixture is the final oracle: Next 16.4.6's plugin and production
 build accept the direct config, prerender two Haxe-generated product slugs, emit
 static and generated titles, and return 404 for a slug excluded by
 `dynamicParams: false`. The normative authoring contract is in
@@ -850,7 +850,7 @@ call supplies the tenth Haxe control. Every failure emits one exact diagnostic
 and no rejected plan bytes.
 
 The stable fixture goes beyond plan and source snapshots. It transactionally
-publishes all twelve convention adapters, completes Next 16.3.3 typegen, strict
+publishes all twelve convention adapters, completes Next 16.4.6 typegen, strict
 TypeScript, and a Turbopack production build, then starts `next start`. Raw HTTP
 proves static/generated metadata and generated params, that the Haxe loading
 fallback precedes resolved bytes, and that both not-found paths retain status
@@ -873,7 +873,7 @@ and competing boundary annotations. Each rejected declaration leaves no plan.
 The CLI corpus independently renders both supported roots, rejects custom
 placement, permits only the exact root convention file outside the App Router
 allowlist, carries that authority through the closed recovery journal, and
-preserves an existing native proxy. The stable fixture then lets Next 16.3.3
+preserves an existing native proxy. The stable fixture then lets Next 16.4.6
 type-check and build the adapter and verifies a Haxe-authored response header on
 a matcher-selected production request. The normative contract and positive and
 negative examples are in [proxy.md](proxy.md).
@@ -999,7 +999,7 @@ validates exact owner-only temporary parity-probe bytes, rejects duplicate or
 orphan view ownership, and requires one real default convention per named slot.
 
 The optional catch-all absent form currently includes a trailing slash because
-Next 16.3.3's generated `Route<T>` contract accepts `/archive/` but omits the
+Next 16.4.6's generated `Route<T>` contract accepts `/archive/` but omits the
 equivalent bare `/archive`; `nxhx-ax5` owns the framework-neutral upstream
 investigation. The normative downstream contract is documented in
 [route-hrefs.md](route-hrefs.md), and the closed outbound query contract is in

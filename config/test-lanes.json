@@ -87,7 +87,7 @@
         {
           "kind": "real-consumer",
           "source": "Strict TypeScript 6.0.2 and public Next/React declarations",
-          "pin": "TypeScript 6.0.2; Next 16.3.3; React 19.2.8"
+          "pin": "TypeScript 6.0.2; Next 16.4.6; React 19.2.8"
         }
       ],
       "selectorOwnership": "Haxe, macro, binding, and generated-shape owners select focused diagnostics plus declared target/build consumers.",
@@ -214,7 +214,7 @@
         {
           "kind": "real-consumer",
           "source": "Pinned Next type generation, production build, next start, and HTTP behavior",
-          "pin": "Next 16.3.3"
+          "pin": "Next 16.4.6"
         }
       ],
       "selectorOwnership": "Next convention or runtime changes retain focused generation owners and select the stable production fixture plus behavior-specific applications.",
@@ -282,7 +282,7 @@
         {
           "kind": "real-consumer",
           "source": "Next production graph, Server Function transport, cache runtime, and hydrated browser behavior",
-          "pin": "Next 16.3.3"
+          "pin": "Next 16.4.6"
         }
       ],
       "selectorOwnership": "Boundary changes select focused Haxe diagnostics, React lint, strict generated output, a production Next graph, and browser evidence only for behavior that requires hydration or transport.",
@@ -481,7 +481,7 @@
         {
           "kind": "pinned-differential",
           "source": "Installed public declarations, package exports, exact integrity records, and support_matrix.json",
-          "pin": "Haxe 4.3.7; Genes 1.50.0; TypeScript 6.0.2; Next 16.3.3; React 19.2.8"
+          "pin": "Haxe 4.3.7; Genes 1.50.0; TypeScript 6.0.2; Next 16.4.6; React 19.2.8"
         },
         {
           "kind": "real-consumer",

@@ -169,7 +169,7 @@ The gate requires:
 - four exact Haxe failures for request access, both import directions, and
   conflicting module owners;
 - strict TypeScript 6.0.2 with `skipLibCheck: false`;
-- a successful Next 16.3.3 production build whose browser chunks contain the
+- a successful Next 16.4.6 production build whose browser chunks contain the
   client helper but neither the server key nor sentinel value; and
 - a separate native Client Component violation for which `next build` must
   return a non-zero status.

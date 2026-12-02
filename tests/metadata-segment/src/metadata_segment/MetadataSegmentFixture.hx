@@ -8,7 +8,7 @@ import nextjshx.app.PageLayoutMacro;
 
 class MetadataSegmentFixture {
 	public static macro function install(outputPath:String):Expr {
-		AdapterPlanRegistry.install(outputPath, "0.0.0-development", "4.3.7", "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644", "16.3.3");
+		AdapterPlanRegistry.install(outputPath, "0.0.0-development", "4.3.7", "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644", "16.4.6");
 		PageLayoutMacro.install();
 		return macro null;
 	}

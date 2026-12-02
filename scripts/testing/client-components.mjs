@@ -422,7 +422,7 @@ function verifyToolchainAndSources() {
   assert.equal(run("haxe", ["--version"]).trim(), "4.3.7");
   const packageValue = JSON.parse(fs.readFileSync(path.join(NEXT_APP, "package.json"), "utf8"));
   assert.deepEqual(packageValue.dependencies, {
-    next: "16.3.3",
+    next: "16.4.6",
     nuqs: "2.9.1",
     react: "19.2.8",
     "react-dom": "19.2.8",
