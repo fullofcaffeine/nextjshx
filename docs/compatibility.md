@@ -10,7 +10,7 @@ Repository status: **foundation-only**. A declared version is a reproducible tar
 
 | Component | Exact baseline | Notes |
 | --- | --- | --- |
-| Next.js stable | 16.3.3 (16.3.x) | Required package lane; Node >=20.9.0. |
+| Next.js stable | 16.4.6 (16.4.x) | Required package lane; Node >=20.9.0. |
 | React / React DOM | 19.2.8 / 19.2.8 | React 19 primary lane. |
 | TypeScript | 6.0.2 | Pinned to the exact version shared by the observed genes-ts and Next.js source manifests; Next stable accepts workspace-owned TypeScript. |
 | Haxe | 4.3.7 | Pinned by `.haxerc`. |
@@ -22,7 +22,7 @@ Repository status: **foundation-only**. A declared version is a reproducible tar
 
 | Lane | Required | Status | Next.js | Node.js | Bundlers | Implemented evidence | Owning bead |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| stable-package | yes | verified | 16.3.3 | 20.9.0, 24.18.0 | turbopack, webpack | `npm run test:support-matrix`, `npm run drift:next:stable`, `npm run test:fixture:next-stable`, `npm run test:fixture:next-stable:turbopack`, `npm run test:fixture:next-stable:webpack`, `npm run test:fixture:next-stable:smoke` | `nxhx-f34.1.5` |
+| stable-package | yes | verified | 16.4.6 | 20.9.0, 24.18.0 | turbopack, webpack | `npm run test:support-matrix`, `npm run drift:next:stable`, `npm run test:fixture:next-stable`, `npm run test:fixture:next-stable:turbopack`, `npm run test:fixture:next-stable:webpack`, `npm run test:fixture:next-stable:smoke` | `nxhx-f34.1.5` |
 | source-upstream | no | observed | 16.3.0-canary.87 | 24.18.0 | declarations only | `npm run support:require-upstream`, `npm run drift:next:upstream` | `nxhx-f34.1.6` |
 
 A `declared` lane has reproducible identities and contract checks but no framework support claim. An `observed` upstream lane has either a matching read-only source oracle or an exact published canary package identity and remains non-blocking declaration evidence. A lane becomes `verified` only after its real Next build and smoke evidence pass.

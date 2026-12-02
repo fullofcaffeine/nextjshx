@@ -209,7 +209,7 @@ try {
   const ir = JSON.parse(firstIr);
   assertSelfHash(ir, "irHash");
   assert.equal(ir.packages.next.name, "next");
-  assert.equal(ir.packages.next.version, "16.3.3");
+  assert.equal(ir.packages.next.version, "16.4.6");
   assert.equal(ir.packages.typescript.name, "@typescript/typescript6");
   assert.equal(ir.packages.typescript.version, "6.0.2");
   assert.equal(ir.exports.length, 68, "reviewed export count drifted");

@@ -4,7 +4,7 @@
   "packages": {
     "next": {
       "name": "next",
-      "version": "16.3.3"
+      "version": "16.4.6"
     },
     "typescript": {
       "importName": "typescript",
@@ -26,7 +26,7 @@
           "name": "NextConfig",
           "kind": "type",
           "stability": "stable",
-          "signatureHash": "sha256:3ac85942e859e292db990430ab44b7fb55c0381e0640456771494980786009a7",
+          "signatureHash": "sha256:f365dc1de3cab30d55a3875e4fd94cae47e6e0446e2a7047da462c7aa7f6c90a",
           "haxeTypePath": "nextjs.raw.NextConfig",
           "exposure": "raw-only"
         },
@@ -384,7 +384,7 @@
           "name": "cacheLife",
           "kind": "function",
           "stability": "stable",
-          "signatureHash": "sha256:d6591aabe36985c8842231e7c0357063c85986480864b0ba9552ebd2292416ec",
+          "signatureHash": "sha256:b876ea36cee71a543d40b96800a39e02a4e9201fb65580db1a4bd78a6542742e",
           "haxeTypePath": "nextjs.raw.Cache",
           "haxeMember": "cacheLife",
           "exposure": "raw-and-semantic"

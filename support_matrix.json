@@ -42,8 +42,8 @@
   "framework": {
     "next": {
       "stable": {
-        "range": "16.3.x",
-        "version": "16.3.3",
+        "range": "16.4.x",
+        "version": "16.4.6",
         "nodeEngine": ">=20.9.0",
         "reactPeer": "^18.2.0 || 19.0.0-rc-de68d2f4-20241204 || ^19.0.0",
         "reactDomPeer": "^18.2.0 || 19.0.0-rc-de68d2f4-20241204 || ^19.0.0"
@@ -97,7 +97,7 @@
       "status": "verified",
       "purpose": "Release-blocking compatibility lane using the exact published stable Next.js package and both supported Node CI versions.",
       "versions": {
-        "next": "16.3.3",
+        "next": "16.4.6",
         "react": "19.2.8",
         "reactDom": "19.2.8",
         "typescript": "6.0.2",

@@ -132,7 +132,7 @@ EXPECTED_AJV_VERSION = "8.20.0"
 EXPECTED_ESLINT_VERSION = "10.9.0"
 EXPECTED_REACT_HOOKS_ESLINT_VERSION = "7.1.1"
 EXPECTED_TYPESCRIPT_ESLINT_PARSER_VERSION = "8.64.0"
-EXPECTED_NEXT_VERSION = "16.3.3"
+EXPECTED_NEXT_VERSION = "16.4.6"
 EXPECTED_NEXT_UPSTREAM_VERSION = "16.3.0-canary.87"
 EXPECTED_NUQS_VERSION = "2.9.1"
 EXPECTED_DND_KIT_HELPERS_VERSION = "0.5.0"
@@ -164,7 +164,7 @@ EXPECTED_LIGHTNINGCSS_VERSION = "1.32.0"
 EXPECTED_BRACE_EXPANSION_VERSION = "5.0.9"
 EXPECTED_FAST_URI_VERSION = "3.1.5"
 EXPECTED_NANOID_VERSION = "3.3.18"
-EXPECTED_SHARP_VERSION = "0.35.3"
+EXPECTED_SHARP_VERSION = "0.35.5"
 EXPECTED_NODE_TYPES_VERSION = "20.19.24"
 EXPECTED_REACT_TYPES_VERSION = "19.2.18"
 EXPECTED_REACT_DOM_TYPES_VERSION = "19.2.4"
@@ -2621,7 +2621,7 @@ def validate_test_harness() -> None:
             'intent.kind === "error"',
             "exactly use client",
             'new Set(["metadata", "generateMetadata", "generateStaticParams"])',
-            "exactly 16.3.3 for the reviewed stable segment-config contract",
+            "exactly ${REVIEWED_NEXT_CAPABILITIES.stableSegmentConfig} for the reviewed stable segment-config contract",
             "false or a non-negative integer literal",
             "proxyOutputPathForAppRoot",
             "validateProxyIntent",
@@ -3389,7 +3389,7 @@ def validate_docs_and_modes() -> None:
         "Positive: generated metadata and static params",
         "Negative examples",
         "SegmentConfig.create",
-        "Next 16.3.3",
+        "Next 16.4.6",
         "npm run test:metadata-segment",
     ):
         if fragment not in metadata_segment:

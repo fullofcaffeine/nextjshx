@@ -14,7 +14,7 @@ those features therefore also needed an application-owned TypeScript convention
 file. That split made the route shape, implementation, and configuration two
 sources of truth.
 
-The work also exposed a framework-integration detail: Next 16.3.3 inspects
+The work also exposed a framework-integration detail: Next 16.4.6 inspects
 segment-config exports as syntax-level literals. A generic runtime builder or an
 unnecessary TypeScript assertion would make that contract less transparent to
 the framework plugin. NextJsHx now accepts only inline Haxe literals and renders
@@ -187,7 +187,7 @@ both metadata inputs and static-param output.
 ## Supported segment fields
 
 `SegmentConfig.create` is intentionally versioned to the reviewed stable Next
-16.3.3 contract:
+16.4.6 contract:
 
 | Field | Accepted value |
 | --- | --- |
@@ -205,7 +205,7 @@ requires its own runtime audit.
 
 Unknown or experimental fields fail instead of passing through. A plan that
 contains config is also rejected if its recorded Next version is not exactly
-16.3.3. Supporting another Next version requires reviewing its public plugin
+16.4.6. Supporting another Next version requires reviewing its public plugin
 contract and adding corresponding evidence.
 
 Qualified lookalikes such as `foreign.api.SegmentConfig.create(...)` and

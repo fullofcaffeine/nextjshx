@@ -152,7 +152,7 @@ function validatePlanContract(plan, encoded) {
     nextjshx: "0.0.0-development",
     haxe: "4.3.7",
     genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-    next: "16.3.3",
+    next: "16.4.6",
   });
   assert.deepEqual(
     plan.intents.map((intent) => intent.targetPath),

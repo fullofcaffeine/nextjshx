@@ -10,7 +10,7 @@ the `next` package. The source of truth is
 [config/next-public-entrypoints.json](../config/next-public-entrypoints.json),
 and its deterministic, declaration-resolved form is
 [surface/next-public-surface.json](../surface/next-public-surface.json).
-Both contracts are schema-v1 and tied to Next 16.3.3 and TypeScript 6.0.2.
+Both contracts are schema-v1 and tied to Next 16.4.6 and TypeScript 6.0.2.
 
 This inventory defines what the binding pipeline may expose. All reviewed
 P0/P1 exports are now generated or curated with strict usage fixtures; the two
@@ -115,7 +115,7 @@ The allowlist manifest is the compatibility input; the checked
 `npm run bindings:next:check` resolves every one of the 78 declaration nodes
 behind the 68 reviewed exports from the exact installed packages. A node must
 match its package-relative path, syntax kind, declared name, and declaration
-hash before it can enter the IR. The output records Next 16.3.3, TypeScript
+hash before it can enter the IR. The output records Next 16.4.6, TypeScript
 6.0.2, normalized declaration text, documentation hashes, type constructs,
 Haxe ownership, fixture ownership, and generated-artifact digests.
 
@@ -191,7 +191,7 @@ treating arbitrary `use*` methods as Hooks. The exact curated-source digest
 changes are recorded in the accepted transition chain and remain guarded by
 the existing navigation/component parity fixtures.
 
-Two intentional narrowings address verified Next 16.3.3 UX shortcomings while
+Two intentional narrowings address verified Next 16.4.6 UX shortcomings while
 preserving runtime behavior. `ReadonlyURLSearchParams` does not expose
 `append`, `delete`, `set`, or `sort`, because Next's read-only wrapper rejects
 those operations at runtime. `AppRouterInstance.prefetch` exposes the stable
@@ -406,7 +406,7 @@ npm run drift:next:upstream
 ```
 
 The stable command validates the checked manifest and IR, then requires an
-explicit projection from installed Next 16.3.3 to produce the same IR hash and
+explicit projection from installed Next 16.4.6 to produce the same IR hash and
 a clean report. The upstream command reads either the exact configured source
 checkout or `NEXTJSHX_NEXT_PACKAGE_DIR`, writes a separate candidate surface
 and JSON/Markdown reports under `.nextjshx/next-drift/`, and returns the

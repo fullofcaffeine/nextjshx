@@ -314,7 +314,7 @@ support. It recursively accepts:
 - enum abstracts represented by an allowed string, number, or boolean; and
 - `nextjs.raw.react.ReactNode` for normal server-rendered child composition.
 
-For the pinned React 19.2.8 / Next.js 16.3.3 lane, the versioned
+For the pinned React 19.2.8 / Next.js 16.4.6 lane, the versioned
 `nextjs.client.flight.v19` package adds only values whose Haxe identity,
 generated TypeScript, and Flight runtime behavior are all exercised:
 
@@ -533,7 +533,7 @@ conditional, aliased, looped, nested, event-handler, protected-block,
 post-return, and outside-render Hook calls; special `use` placement; an
 uncached Promise; and direct purity failures. It then runs the pinned official
 React Hook/purity lints against the applicable native/adaptor TSX, strict
-TypeScript with `skipLibCheck: false`, a Next 16.3.3 Turbopack production
+TypeScript with `skipLibCheck: false`, a Next 16.4.6 Turbopack production
 build, and a Playwright-driven production browser. The browser verifies the
 top-level reviewed `usePathname`, server child composition, and a hydrated Haxe
 click from `2` to `3`, with no page errors, console errors, or failed

@@ -25,14 +25,14 @@ function write(file: string, value: string): void {
 test("reads only completed compatible Next client-reference evidence", () => {
   const root = fixtureRoot();
   try {
-    const unavailable = inspectNextClientArtifacts(root, "16.3.3");
+    const unavailable = inspectNextClientArtifacts(root, "16.4.6");
     assert.equal(unavailable.status, "unavailable");
     assert.match(unavailable.reason, /Next production build/);
 
     write(path.join(root, ".next/BUILD_ID"), "fixture-build\n");
     write(
       path.join(root, ".next/diagnostics/framework.json"),
-      '{"name":"Next.js","version":"16.3.3"}\n',
+      '{"name":"Next.js","version":"16.4.6"}\n',
     );
     write(path.join(root, ".next/static/chunks/shared.js"), "shared");
     write(path.join(root, ".next/static/chunks/leaf.js"), "leaf-client");
@@ -64,7 +64,7 @@ test("reads only completed compatible Next client-reference evidence", () => {
         `globalThis.__RSC_MANIFEST["/leaf/page"] = ${JSON.stringify(manifest)};\n`,
     );
 
-    const evidence = inspectNextClientArtifacts(root, "16.3.3");
+    const evidence = inspectNextClientArtifacts(root, "16.4.6");
     assert.equal(evidence.status, "available");
     const artifact = evidence.artifacts.get(target);
     assert(artifact !== undefined);
@@ -81,7 +81,7 @@ test("reads only completed compatible Next client-reference evidence", () => {
     write(newerSource, "class Leaf {}\n");
     const future = new Date(Date.now() + 5_000);
     utimesSync(newerSource, future, future);
-    const stale = inspectNextClientArtifacts(root, "16.3.3", {
+    const stale = inspectNextClientArtifacts(root, "16.4.6", {
       freshnessInputs: [newerSource],
     });
     assert.equal(stale.status, "unavailable");
@@ -98,7 +98,7 @@ test("reads only completed compatible Next client-reference evidence", () => {
       rmSync(chunkFile);
       symlinkSync(outside, chunkFile);
       assert.equal(
-        inspectNextClientArtifacts(root, "16.3.3").artifacts.has(target),
+        inspectNextClientArtifacts(root, "16.4.6").artifacts.has(target),
         false,
         "a symlinked chunk is not trusted as build evidence",
       );
@@ -114,13 +114,13 @@ test("never executes client-reference manifest JavaScript", () => {
     write(path.join(root, ".next/BUILD_ID"), "fixture-build\n");
     write(
       path.join(root, ".next/diagnostics/framework.json"),
-      '{"name":"Next.js","version":"16.3.3"}\n',
+      '{"name":"Next.js","version":"16.4.6"}\n',
     );
     write(
       path.join(root, ".next/server/app/page_client-reference-manifest.js"),
       "globalThis.__NEXTJSHX_TEST_EXECUTED = true;\n",
     );
-    const evidence = inspectNextClientArtifacts(root, "16.3.3");
+    const evidence = inspectNextClientArtifacts(root, "16.4.6");
     assert.equal(evidence.status, "available");
     assert.equal(evidence.artifacts.size, 0);
     assert.equal(

@@ -11,6 +11,10 @@ import type {
 import { cliFailure } from "./cli-diagnostic.js";
 import type { PlannedGeneratedOutput } from "./ownership-preflight.js";
 import { routeShape } from "./route-topology.js";
+import {
+  REVIEWED_NEXT_CAPABILITIES,
+  reviewedNextSupports,
+} from "./toolchain-identities.js";
 
 const CACHE_DIRECTIVES = new Set([
   "use cache",
@@ -227,11 +231,11 @@ function validateProxyIntent(
   if (intent.kind !== "proxy") {
     return null;
   }
-  if (nextVersion !== "16.3.3") {
+  if (!reviewedNextSupports("proxyConvention", nextVersion)) {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.3.3 for the reviewed proxy.ts contract",
+      `exactly ${REVIEWED_NEXT_CAPABILITIES.proxyConvention} for the reviewed proxy.ts contract`,
       nextVersion,
     );
   }
@@ -367,11 +371,14 @@ function validatePageLayoutIntent(intent: AdapterIntent, nextVersion: string): v
       intent.directives.join(", "),
     );
   }
-  if (cache !== null && nextVersion !== "16.3.3") {
+  if (
+    cache !== null &&
+    !reviewedNextSupports("cacheComponentsDirective", nextVersion)
+  ) {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.3.3 for the reviewed Cache Components directive contract",
+      `exactly ${REVIEWED_NEXT_CAPABILITIES.cacheComponentsDirective} for the reviewed Cache Components directive contract`,
       nextVersion,
     );
   }
@@ -467,11 +474,14 @@ function validatePageLayoutIntent(intent: AdapterIntent, nextVersion: string): v
     );
   }
 
-  if (intent.config.length > 0 && nextVersion !== "16.3.3") {
+  if (
+    intent.config.length > 0 &&
+    !reviewedNextSupports("stableSegmentConfig", nextVersion)
+  ) {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.3.3 for the reviewed stable segment-config contract",
+      `exactly ${REVIEWED_NEXT_CAPABILITIES.stableSegmentConfig} for the reviewed stable segment-config contract`,
       nextVersion,
     );
   }
@@ -575,11 +585,11 @@ function validateCacheFunctionIntent(
   if (intent.kind !== "cache-function") {
     return;
   }
-  if (nextVersion !== "16.3.3") {
+  if (!reviewedNextSupports("cachedFunctionDirective", nextVersion)) {
     renderFailure(
       intent,
       "toolchain.next",
-      "exactly 16.3.3 for the reviewed cached-function directive contract",
+      `exactly ${REVIEWED_NEXT_CAPABILITIES.cachedFunctionDirective} for the reviewed cached-function directive contract`,
       nextVersion,
     );
   }

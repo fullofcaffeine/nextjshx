@@ -129,7 +129,7 @@ The first use of each NextJsHx annotation includes an adjacent teaching comment.
   client stores.
 - Client Components may import server references, but must not import
   server-only implementation modules.
-- The small `app/environment.d.ts` is a pinned Next 16.3.3/React 19 JSX
+- The small `app/environment.d.ts` is a pinned Next 16.4.6/React 19 JSX
   compatibility bridge, not a general escape from strict checking.
 - Next Cache Components reject redundant `dynamicParams`/`revalidate` exports;
   NextJsHx diagnoses these combinations before adapter publication.

@@ -13,7 +13,7 @@ A second boundary negative calls the cached implementation directly and must
 fail with `NXHX-BOUNDARY-IMPORT-0002`, proving that consumers cannot bypass the
 generated directive wrapper.
 
-Two segment-config negatives reproduce Next 16.3.3's late Cache Components
+Two segment-config negatives reproduce Next 16.4.6's late Cache Components
 build failures for explicit `dynamicParams` and `revalidate` exports. The Haxe
 surface moves both to `NXHX-SEGMENT-CACHE-COMPONENTS-0002` source diagnostics,
 before publication, strict TypeScript, or Turbopack.

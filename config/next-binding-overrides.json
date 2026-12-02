@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-overrides.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:6a952e41a2f43cd16fc2b07b5295470a7b2f9976a5cdebb941fca937c943fabb",
+  "reviewedSurfaceHash": "sha256:254d3df35d8f91131b016297549e182fe76b4618dd5f35f9ccb2d02ae98d139a",
   "bootstrapReview": {
     "bead": "nxhx-f34.3.2",
     "reason": "Bootstrap the declaration IR and one mechanically provable literal-union binding before the broader B03-B05 binding work.",
@@ -22,7 +22,7 @@
       "id": "next-config-any",
       "module": "next",
       "export": "NextConfig",
-      "expectedSignatureHash": "sha256:3ac85942e859e292db990430ab44b7fb55c0381e0640456771494980786009a7",
+      "expectedSignatureHash": "sha256:f365dc1de3cab30d55a3875e4fd94cae47e6e0446e2a7047da462c7aa7f6c90a",
       "action": "map-any-to-genes-unknown",
       "expectedOccurrences": 1,
       "reason": "Next preserves an open plugin/configuration escape hatch here; Haxe callers must cross a named Unknown boundary rather than receive implicit Dynamic.",
@@ -268,6 +268,17 @@
       ],
       "bead": "nxhx-hkn.4",
       "reason": "Adopt Next 16.3.3, the first patched 16.x release for GHSA-p293-qw3h-jr36 and GHSA-2xp9-vwfh-vxw4. NextConfig adds and normalizes configuration fields without changing the curated Haxe subset; Image moves its loader type import and reorders an equivalent omitted-key union without changing the public Haxe props. Reviewed documentation changes for redirects and tag revalidation retain existing semantics, while version-only Haxe bytes and all strict fixtures remain independently verified."
+    },
+    {
+      "fromIrHash": "sha256:48931bd922a334e7fa9f506f8560792866f9bf9bd51f31785dc83ed65ee357b9",
+      "toIrHash": "sha256:0f85d9614ca770e4e26201655491126e2c3aae9ea12d1eba17dd1e2653646498",
+      "classifications": [
+        "behavioral-review-required",
+        "breaking",
+        "compatible"
+      ],
+      "bead": "nxhx-o40.1",
+      "reason": "Adopt Next 16.4.6, the latest 16.4 patch, because npm audit marks Next 16.0.0 through 16.4.4 critical. NextConfig adds optional fields, a deprecated-options group, and experimental options, and drops the undocumented appNewScrollHandler and unstable_eager values, without changing the curated Haxe subset. cacheLife keeps a string profile while CacheLifeProfiles is not augmented, which matches the unaugmented contract the Haxe CacheLifeProfile binding targets. getImageProps moves to a new internal declaration file with an unchanged signature. ServerRuntime and the curated AppRouterInstance extern change only their version comments; the prefetch options type still exposes the unexported PrefetchKind enum. All strict fixtures remain independently verified."
     }
   ]
 }
