@@ -171,9 +171,9 @@ EXPECTED_REACT_DOM_TYPES_VERSION = "19.2.4"
 EXPECTED_GENES_VERSION = "1.50.0"
 EXPECTED_GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644"
 EXPECTED_HELDER_VERSION = "0.3.1"
-EXPECTED_LICENSE = "GPL-3.0-only"
+EXPECTED_LICENSE = "MIT"
 EXPECTED_LICENSE_SHA256 = (
-    "9e54404b6d141e4babddd0b36cc6fa39d53cbadfb612653408f880ddfa97edaf"
+    "4b94a669679494329eee1795ae314c7d433f5fa341194c4c6a9ab30906ec0f99"
 )
 EXPECTED_WORKSPACES = [
     "tools/cli",
@@ -752,10 +752,10 @@ def validate_package_contract() -> None:
     license_digest = hashlib.sha256(LICENSE.read_bytes()).hexdigest()
     if license_digest != EXPECTED_LICENSE_SHA256:
         raise SecurityToolingFailure(
-            "LICENSE must remain the canonical GNU GPL version 3 text"
+            "LICENSE must remain the reviewed MIT license text"
         )
-    if "[GNU General Public License version 3](LICENSE)" not in read_text(README):
-        raise SecurityToolingFailure("README must link the GNU GPL version 3 license")
+    if "[MIT License](LICENSE)" not in read_text(README):
+        raise SecurityToolingFailure("README must link the MIT license")
     scripts = package.get("scripts")
     if not isinstance(scripts, dict):
         raise SecurityToolingFailure("package.json scripts must be an object")

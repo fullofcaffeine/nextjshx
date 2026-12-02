@@ -253,5 +253,6 @@ dependency trees, or unreviewed broad type escapes.
 
 ## License
 
-NextJsHx is licensed under the [GNU General Public License version 3](LICENSE)
-(`GPL-3.0-only`).
+NextJsHx is licensed under the [MIT License](LICENSE). Applications you build
+with NextJsHx, including the generated adapters and the framework code compiled
+into them, carry no copyleft obligations.
