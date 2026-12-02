@@ -206,7 +206,7 @@ does not weaken checking.
 Local measurements were collected at commit
 `4c4b03e8b160595f4d035968f8fe80657620c06f` on macOS 15.4, Apple M2 Pro,
 32 GiB RAM, Node 20.19.3, Haxe 4.3.7, Genes 1.41.0, TypeScript 6.0.2, Next
-16.4.6, and React 19.2.8. These are small samples, so this table reports each
+16.2.12, and React 19.2.8. These are small samples, so this table reports each
 sample or range rather than inventing p50/p95 values.
 
 | Measurement | Samples | Result |

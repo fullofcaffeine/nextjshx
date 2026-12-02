@@ -70,7 +70,7 @@ The initial implementation should pin a machine-readable compatibility baseline 
 
 | Surface | Initial contract |
 |---|---|
-| Next.js | Stable `16.2.x`, initially exercised at `16.4.6` |
+| Next.js | Stable `16.2.x`, initially exercised at `16.2.12` |
 | Next.js upstream source | Exact tag/commit recorded from `../nextjs`; read-only |
 | App model | App Router first |
 | Node.js | Next.js floor `>=20.9.0`; CI tests the floor and one pinned current LTS |

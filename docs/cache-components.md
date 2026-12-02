@@ -11,7 +11,7 @@ fixture. Direct `next/cache` bindings made `cacheLife`, `cacheTag`, and
 revalidation callable from Haxe, but they could not express whether `"use
 cache"` belonged at module scope or inside one async function. They also could
 not prevent a consumer from importing the uncached implementation directly.
-The strict Next 16.4.6 build exposed an additional transform constraint: a
+The strict Next 16.2.12 build exposed an additional transform constraint: a
 cached page must be emitted as a direct async default function export, not an
 async declaration followed by a separate default-export statement. The
 adapter renderer now owns that exact native shape.
