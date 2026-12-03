@@ -61,6 +61,14 @@ EXPECTED_LICENSE = "MIT"
 EXPECTED_LICENSE_SHA256 = (
     "4b94a669679494329eee1795ae314c7d433f5fa341194c4c6a9ab30906ec0f99"
 )
+# Each override forces one version of a transitive dependency. brace-expansion
+# and fast-uri are development-only: their overrides answer dev-only
+# advisories, and commit db565f3 (nxhx-s8y.1.10) moved both to patched
+# versions after the old pins were themselves vulnerable. CI's security:audit
+# omits development dependencies, so it cannot see a bad dev-only override.
+# Dependabot updates override versions but does not remove an override that
+# is no longer needed. The blocking owner of these two overrides is the
+# release audit, security:audit:full, which public:preflight runs.
 EXPECTED_OVERRIDES = (
     "@reduxjs/toolkit",
     "@typescript/old",
@@ -69,6 +77,13 @@ EXPECTED_OVERRIDES = (
     "nanoid",
     "postcss",
     "sharp",
+)
+ROOT_TEST_COMMAND = (
+    "npm run test:plan && npm run test:support-matrix && "
+    "npm run test:architecture && npm run test:security-tooling && "
+    "npm run test:harness && npm run test:example:mixed-adoption && "
+    "npm run test:fixture && npm run test:example:todoapp && "
+    "npm run test:showcases"
 )
 PUBLIC_PREFLIGHT_COMMAND = (
     "npm run format:haxe:check && npm run lint:whitespace && "
@@ -659,6 +674,9 @@ def validate_package_contract() -> None:
         raise SecurityToolingFailure("package.json scripts must be an object")
     for name, command in (
         ("public:preflight", PUBLIC_PREFLIGHT_COMMAND),
+        ("test", ROOT_TEST_COMMAND),
+        ("format:haxe:check", "bash scripts/lint/hx_format_guard.sh"),
+        ("lint:whitespace", "bash scripts/lint/whitespace_guard.sh --tracked"),
         ("security:audit", "npm audit --omit=dev --audit-level=high"),
         ("security:audit:full", "npm audit --audit-level=moderate"),
         ("security:gitleaks", "bash scripts/security/run-gitleaks.sh"),
@@ -669,6 +687,12 @@ def validate_package_contract() -> None:
         ("hooks:install", "bash scripts/hooks/install.sh"),
         ("test:harness", "node scripts/testing/test-lanes.mjs harness"),
         ("test:loop:validate", "node scripts/testing/test-lanes.mjs validate"),
+        (
+            "test:loop:self",
+            "node scripts/testing/test-lanes.mjs self-test && "
+            "node --test scripts/testing/test-lanes.test.mjs",
+        ),
+        ("test:example:mixed-adoption", "node scripts/examples/mixed-adoption.mjs verify"),
         ("test:security-tooling", "python3 scripts/ci/check_security_tooling.py"),
         ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
     ):
