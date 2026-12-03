@@ -7,16 +7,21 @@ fi
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 
+# CI is the push gate. This hook keeps the checks that must pass before
+# anything leaves the machine (secrets and machine-local paths) and the quick
+# smoke suite. CI runs every lane; see .github/workflows/governance.yml.
+
 echo "[pre-push] Scanning every reachable Git revision for secrets..."
 bash "$ROOT_DIR/scripts/security/run-gitleaks.sh"
 
 echo "[pre-push] Scanning decoded current and historical Beads records..."
 bash "$ROOT_DIR/scripts/security/run-beads-gitleaks.sh"
 
-echo "[pre-push] Verifying security tooling and workflow pins..."
+# The checker also rejects machine-local absolute paths in every tracked file.
+echo "[pre-push] Verifying security tooling, pins, and tracked paths..."
 python3 "$ROOT_DIR/scripts/ci/check_security_tooling.py"
 
-echo "[pre-push] Running the medium-cost compiler and package gate..."
-npm --prefix "$ROOT_DIR" run test:prepush
+echo "[pre-push] Running the smoke lanes..."
+npm --prefix "$ROOT_DIR" run test:smoke
 
 echo "[pre-push] OK"

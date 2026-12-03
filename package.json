@@ -87,7 +87,6 @@
     "test:snapshots:update": "node scripts/testing/snapshots.mjs update",
     "test:package-shape": "node scripts/testing/package-shape.mjs",
     "test:compiler-gaps": "node scripts/testing/compiler-gaps.mjs",
-    "test:prepush": "npm run test:plan && npm run test:support-matrix && npm run test:architecture && npm run test:security-tooling && npm run test:haxe && npm run test:adapter-plan && npm run test:routes && npm run test:snapshots && npm run test:package-shape && npm run test:compiler-gaps",
     "test:example:mixed-adoption:source": "node scripts/examples/mixed-adoption.mjs source",
     "test:example:mixed-adoption": "node scripts/examples/mixed-adoption.mjs verify",
     "audit:examples:haxe": "node scripts/examples/audit-haxe-teaching.mjs",

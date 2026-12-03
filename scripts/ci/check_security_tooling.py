@@ -426,7 +426,7 @@ def validate_hook_wiring() -> None:
         'scripts/security/run-gitleaks.sh"',
         'scripts/security/run-beads-gitleaks.sh"',
         "scripts/ci/check_security_tooling.py",
-        'npm --prefix "$ROOT_DIR" run test:prepush',
+        'npm --prefix "$ROOT_DIR" run test:smoke',
     ):
         if fragment not in pre_push:
             raise SecurityToolingFailure(f"pre-push lost required behavior: {fragment}")
@@ -668,7 +668,9 @@ def validate_package_contract() -> None:
     # release gate until the release workflow owns it. CI's security:audit
     # checks production dependencies at high severity; security:audit:full,
     # which public:preflight runs, is the blocking owner of the whole tree,
-    # development tools included.
+    # development tools included. test:smoke is what pre-push runs. The rest
+    # are every root script that CI reaches (loop.validate's coverage rule
+    # trusts these names), so emptying one cannot make a lane look covered.
     scripts = package.get("scripts")
     if not isinstance(scripts, dict):
         raise SecurityToolingFailure("package.json scripts must be an object")
@@ -695,6 +697,39 @@ def validate_package_contract() -> None:
         ("test:example:mixed-adoption", "node scripts/examples/mixed-adoption.mjs verify"),
         ("test:security-tooling", "python3 scripts/ci/check_security_tooling.py"),
         ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
+        ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
+        ("test:architecture", "python3 scripts/ci/check_architecture_docs.py"),
+        ("test:plan", "python3 nextjshx-seed-beads.py --dry-run"),
+        ("test:showcases", "node scripts/examples/showcases.mjs verify"),
+        (
+            "test:example:todoapp",
+            "npm run test:example:todoapp:build && npm run test:example:todoapp:smoke && "
+            "npm run test:example:todoapp:e2e",
+        ),
+        ("test:example:todoapp:build", "node scripts/examples/todoapp-next.mjs verify"),
+        ("test:example:todoapp:smoke", "node scripts/examples/todoapp-next.mjs smoke"),
+        (
+            "test:example:todoapp:e2e",
+            "playwright test tests/e2e/todoapp-next.spec.mjs --config playwright.config.mjs",
+        ),
+        (
+            "test:fixture",
+            "npm run test:fixture:next-stable && npm run test:fixture:next-stable:smoke",
+        ),
+        ("test:fixture:next-stable", "npm run test:fixture:next-stable:turbopack"),
+        (
+            "test:fixture:next-stable:primary",
+            "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke",
+        ),
+        (
+            "test:fixture:next-stable:matrix",
+            "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke && "
+            "npm run test:fixture:next-stable:webpack && npm run test:fixture:next-stable:smoke",
+        ),
+        ("test:fixture:next-stable:turbopack", "node scripts/fixtures/next-stable.mjs verify --turbopack"),
+        ("test:fixture:next-stable:webpack", "node scripts/fixtures/next-stable.mjs verify --webpack"),
+        ("test:fixture:next-stable:smoke", "node scripts/fixtures/next-stable.mjs smoke"),
+        ("drift:next:stable", "node scripts/bindings/next-compatibility.mjs stable"),
     ):
         if scripts.get(name) != command:
             raise SecurityToolingFailure(f"package.json lost {name}: {command}")

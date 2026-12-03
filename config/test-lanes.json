@@ -1,803 +1,6 @@
 {
   "$schema": "https://nextjshx.dev/schemas/test-lanes.schema.json",
-  "schemaVersion": 2,
-  "selectionMode": "observation",
-  "confidenceWindow": {
-    "minimumRuns": 30,
-    "minimumDays": 14,
-    "resetOnMiss": true
-  },
-  "fullBackstops": {
-    "main": true,
-    "nightly": true,
-    "release": true
-  },
-  "productSurfaces": [
-    {
-      "id": "repository-governance",
-      "name": "Repository testing and governance",
-      "status": "partial",
-      "claims": ["The test topology, policy checks, and failure propagation remain deterministic and fail closed."],
-      "authoredInputs": ["Repository policy, workflow, lane manifest, and contributor instructions"],
-      "producedOutputs": ["Validated test plan, policy result, and structured lane records"],
-      "supportedProfiles": ["repository-internal"],
-      "requiredEvidence": ["test-topology", "governance", "security"],
-      "laneIds": ["loop.validate", "loop.self", "browser.bounded", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
-      "oracles": [
-        {
-          "kind": "invariant",
-          "source": "Schema validation, fail-safe selector rules, and deliberate nonzero/timeout controls",
-          "pin": null
-        }
-      ],
-      "selectorOwnership": "Changes to the topology, workflows, hooks, policy, or an unknown path expand to the complete manifest.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["Internal governance evidence does not establish application or framework behavior."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "security",
-      "testedProfiles": ["repository-internal"],
-      "focusedOwners": ["loop.validate", "loop.self", "browser.bounded", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
-      "verticalIntegrationOwners": [],
-      "realRuntimeOrSystemOwners": [],
-      "browserE2EOwners": [],
-      "evidenceOwners": [
-        {
-          "evidence": "test-topology",
-          "laneIds": ["loop.validate", "loop.self", "browser.bounded", "docs.general"]
-        },
-        {
-          "evidence": "governance",
-          "laneIds": ["loop.validate", "loop.self", "browser.bounded", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
-        },
-        {
-          "evidence": "security",
-          "laneIds": ["security.tooling"]
-        }
-      ],
-      "examples": [],
-      "adaptations": ["The selector remains observation-only and unknown ownership expands to the full suite."],
-      "knownSkips": ["Internal governance evidence does not establish application or framework behavior."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["Internal governance evidence does not establish application or framework behavior."],
-      "profileOwners": [
-        {
-          "profile": "repository-internal",
-          "laneIds": ["loop.validate", "loop.self", "browser.bounded", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
-        }
-      ]
-    },
-    {
-      "id": "haxe-generation",
-      "name": "Haxe authoring and Genes generation",
-      "status": "partial",
-      "claims": ["Supported Haxe and HXX declarations are checked before output and generate deterministic TypeScript/TSX that passes independent target checks."],
-      "authoredInputs": ["Repository-owned Haxe/HXX declarations and exact public package bindings"],
-      "producedOutputs": ["Genes TypeScript/TSX implementation modules and NextJsHx adapter plans"],
-      "supportedProfiles": ["typescript/optimized"],
-      "requiredEvidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript"],
-      "laneIds": ["haxe.positive", "haxe.negative", "adapter.plan", "route.patterns", "page.layouts", "metadata.segment", "route.handlers", "special.files", "proxy", "route.hrefs", "environment.boundaries", "clientification.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.bindings", "next.core.navigation", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "snapshots", "compiler.gaps", "fixture.stable.primary"],
-      "oracles": [
-        {
-          "kind": "pinned-differential",
-          "source": "Pinned Haxe 4.3.7 and Genes 1.50.0 contracts recorded by support_matrix.json",
-          "pin": "Haxe 4.3.7; genes-ts 1.50.0"
-        },
-        {
-          "kind": "real-consumer",
-          "source": "Strict TypeScript 6.0.2 and public Next/React declarations",
-          "pin": "TypeScript 6.0.2; Next 16.4.6; React 19.2.8"
-        }
-      ],
-      "selectorOwnership": "Haxe, macro, binding, and generated-shape owners select focused diagnostics plus declared target/build consumers.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["NextJsHx does not claim the official Haxe target suite; generic compiler conformance remains owned by Genes.", "JavaScript/reviewable profile cells are not yet release claims."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "compiler",
-      "testedProfiles": ["typescript/optimized"],
-      "focusedOwners": ["haxe.positive", "haxe.negative", "adapter.plan", "route.patterns", "page.layouts", "metadata.segment", "special.files", "proxy", "mdx.components", "next.core.navigation", "next.components", "showcase.ui", "snapshots"],
-      "verticalIntegrationOwners": ["next.bindings"],
-      "realRuntimeOrSystemOwners": ["route.handlers", "route.hrefs", "environment.boundaries", "clientification.boundaries", "content.blocks", "cache.boundaries", "codecs", "next.server", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "compiler.gaps", "fixture.stable.primary"],
-      "browserE2EOwners": ["client.components", "server.functions"],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["haxe.positive", "adapter.plan", "route.patterns", "page.layouts", "metadata.segment", "route.handlers", "special.files", "proxy", "route.hrefs", "client.components", "mdx.components", "content.blocks", "codecs", "next.bindings", "next.core.navigation", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "compiler.gaps", "fixture.stable.primary"]
-        },
-        {
-          "evidence": "haxe-negative",
-          "laneIds": ["haxe.negative", "adapter.plan", "route.patterns", "page.layouts", "metadata.segment", "route.handlers", "special.files", "proxy", "route.hrefs", "environment.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.bindings", "next.core.navigation", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "compiler.gaps"]
-        },
-        {
-          "evidence": "determinism",
-          "laneIds": ["adapter.plan", "route.patterns", "page.layouts", "metadata.segment", "route.handlers", "special.files", "proxy", "environment.boundaries", "clientification.boundaries", "client.components", "server.functions", "cache.boundaries", "next.bindings", "snapshots", "fixture.stable.primary"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["page.layouts", "metadata.segment", "route.handlers", "special.files", "proxy", "route.hrefs", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.core.navigation", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "compiler.gaps", "fixture.stable.primary"]
-        }
-      ],
-      "examples": ["showcase-ui", "showcase-field-atlas"],
-      "adaptations": ["NextJsHx owns focused downstream Next composition; generic Haxe-to-JS/TS conformance remains in Genes."],
-      "knownSkips": ["NextJsHx does not claim the official Haxe target suite; generic compiler conformance remains owned by Genes.", "JavaScript/reviewable profile cells are not yet release claims."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["NextJsHx does not claim the official Haxe target suite; generic compiler conformance remains owned by Genes.", "JavaScript/reviewable profile cells are not yet release claims."],
-      "profileOwners": [
-        {
-          "profile": "typescript/optimized",
-          "laneIds": ["haxe.positive", "haxe.negative", "adapter.plan", "route.patterns", "page.layouts", "metadata.segment", "route.handlers", "special.files", "proxy", "route.hrefs", "environment.boundaries", "clientification.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.bindings", "next.core.navigation", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "snapshots", "compiler.gaps", "fixture.stable.primary"]
-        }
-      ]
-    },
-    {
-      "id": "package-cli",
-      "name": "NextJsHx package, CLI, and generated-project topology",
-      "status": "partial",
-      "claims": ["The CLI discovers projects, refuses ownership conflicts, publishes generated output transactionally, and remains usable from a clean packed consumer."],
-      "authoredInputs": ["Project configuration, Haxe source roots, native Next files, and CLI commands"],
-      "producedOutputs": ["Owned adapter trees, manifests, diagnostics, and packed consumer artifacts"],
-      "supportedProfiles": ["typescript/optimized"],
-      "requiredEvidence": ["cli", "ownership", "determinism", "clean-consumer", "security"],
-      "laneIds": ["cli.preparation", "cli.config", "cli.ownership", "cli.publication", "cli.commands", "cli.all", "cli.dev", "package.shape", "example.mixed.source", "example.mixed.full", "fixture.stable.primary", "fixture.stable.matrix"],
-      "oracles": [
-        {
-          "kind": "invariant",
-          "source": "Manifest ownership, exact prior-state restoration, journal, and clean-consumer contracts",
-          "pin": null
-        },
-        {
-          "kind": "real-consumer",
-          "source": "Offline npm-packed Haxelib consumer and production Next fixture",
-          "pin": "NextJsHx repository package identity"
-        }
-      ],
-      "selectorOwnership": "CLI unit owners expand to publication, recovery, dev-loop, and a real Next fixture when process or output ownership is affected.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["The repository remains foundation-only and has no supported public release yet."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "package-cli",
-      "testedProfiles": ["typescript/optimized"],
-      "focusedOwners": ["cli.preparation", "cli.config", "cli.ownership", "cli.publication", "cli.commands", "cli.all", "example.mixed.source"],
-      "verticalIntegrationOwners": [],
-      "realRuntimeOrSystemOwners": ["package.shape", "fixture.stable.primary", "fixture.stable.matrix"],
-      "browserE2EOwners": ["cli.dev", "example.mixed.full"],
-      "evidenceOwners": [
-        {
-          "evidence": "cli",
-          "laneIds": ["cli.preparation", "cli.config", "cli.ownership", "cli.publication", "cli.commands", "cli.all", "cli.dev", "example.mixed.full", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "ownership",
-          "laneIds": ["cli.ownership", "cli.publication", "cli.commands", "cli.all", "cli.dev", "example.mixed.source", "example.mixed.full", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "determinism",
-          "laneIds": ["cli.preparation", "cli.publication", "cli.all", "cli.dev", "fixture.stable.primary"]
-        },
-        {
-          "evidence": "clean-consumer",
-          "laneIds": ["package.shape"]
-        },
-        {
-          "evidence": "security",
-          "laneIds": ["cli.ownership", "cli.publication", "cli.all"]
-        }
-      ],
-      "examples": ["mixed-adoption"],
-      "adaptations": ["Real manifest-owned publication and packed consumers are used instead of an in-memory generator double."],
-      "knownSkips": ["The repository remains foundation-only and has no supported public release yet."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["The repository remains foundation-only and has no supported public release yet."],
-      "profileOwners": [
-        {
-          "profile": "typescript/optimized",
-          "laneIds": ["cli.preparation", "cli.config", "cli.ownership", "cli.publication", "cli.commands", "cli.all", "cli.dev", "package.shape", "example.mixed.source", "example.mixed.full", "fixture.stable.primary", "fixture.stable.matrix"]
-        }
-      ]
-    },
-    {
-      "id": "next-runtime",
-      "name": "Next.js production build and Node runtime",
-      "status": "partial",
-      "claims": ["Generated convention modules are accepted by the pinned Next production toolchain and execute through the ordinary Node-hosted App Router runtime."],
-      "authoredInputs": ["Haxe route/component/action/cache declarations and native Next project files"],
-      "producedOutputs": ["Next convention modules, production bundles, routes, responses, and cache behavior"],
-      "supportedProfiles": ["typescript/optimized", "node/turbopack", "node/webpack"],
-      "requiredEvidence": ["strict-typescript", "next-build", "runtime"],
-      "laneIds": ["route.handlers", "route.hrefs", "environment.boundaries", "clientification.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.core.navigation", "next.components", "next.server", "integrations.runtime", "example.mixed.full", "todo.build", "todo.smoke", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"],
-      "oracles": [
-        {
-          "kind": "real-consumer",
-          "source": "Pinned Next type generation, production build, next start, and HTTP behavior",
-          "pin": "Next 16.4.6"
-        }
-      ],
-      "selectorOwnership": "Next convention or runtime changes retain focused generation owners and select the stable production fixture plus behavior-specific applications.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["The Edge Runtime and Pages Router are excluded from the current support scope."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "framework",
-      "testedProfiles": ["typescript/optimized", "node/turbopack", "node/webpack"],
-      "focusedOwners": ["mdx.components", "next.core.navigation", "next.components"],
-      "verticalIntegrationOwners": ["todo.build"],
-      "realRuntimeOrSystemOwners": ["route.handlers", "route.hrefs", "environment.boundaries", "clientification.boundaries", "content.blocks", "cache.boundaries", "codecs", "next.server", "integrations.runtime", "todo.smoke", "fixture.stable.primary", "fixture.stable.matrix"],
-      "browserE2EOwners": ["client.components", "server.functions", "example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"],
-      "evidenceOwners": [
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["route.handlers", "route.hrefs", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.core.navigation", "next.components", "next.server", "integrations.runtime", "example.mixed.full", "todo.build", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["environment.boundaries", "clientification.boundaries", "client.components", "server.functions", "cache.boundaries", "example.mixed.full", "todo.build", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "runtime",
-          "laneIds": ["route.handlers", "route.hrefs", "environment.boundaries", "clientification.boundaries", "content.blocks", "cache.boundaries", "codecs", "next.server", "integrations.runtime", "todo.smoke", "todo.e2e", "fixture.stable.primary", "fixture.stable.matrix"]
-        }
-      ],
-      "examples": ["mixed-adoption", "showcase-landing", "showcase-blog", "showcase-commerce", "showcase-field-atlas", "todoapp-next"],
-      "adaptations": ["Pinned Next production builds and next start remain the framework oracle."],
-      "knownSkips": ["The Edge Runtime and Pages Router are excluded from the current support scope."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["The Edge Runtime and Pages Router are excluded from the current support scope."],
-      "profileOwners": [
-        {
-          "profile": "typescript/optimized",
-          "laneIds": ["route.handlers", "route.hrefs", "environment.boundaries", "clientification.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.core.navigation", "next.components", "next.server", "integrations.runtime", "example.mixed.full", "todo.build", "todo.smoke", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "profile": "node/turbopack",
-          "laneIds": ["route.handlers", "environment.boundaries", "clientification.boundaries", "client.components", "server.functions", "cache.boundaries", "example.mixed.full", "todo.build", "todo.smoke", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "profile": "node/webpack",
-          "laneIds": ["fixture.stable.matrix"]
-        }
-      ]
-    },
-    {
-      "id": "react-next-semantics",
-      "name": "React and Next server/client semantics",
-      "status": "partial",
-      "claims": ["Client boundaries, Hooks, Flight values, Server Functions, cache rules, decoding, and environment containment preserve native React and Next semantics."],
-      "authoredInputs": ["Haxe Server and Client Components, Hooks, actions, cache functions, and boundary values"],
-      "producedOutputs": ["Directive-first modules, analyzer-visible Hooks, typed references, Flight payloads, actions, and hydrated components"],
-      "supportedProfiles": ["typescript/optimized", "react-19", "next-app-router"],
-      "requiredEvidence": ["haxe-negative", "react-lint", "next-build", "runtime", "browser"],
-      "laneIds": ["environment.boundaries", "clientification.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "example.mixed.full", "todo.e2e", "showcases.all", "fixture.stable.primary"],
-      "oracles": [
-        {
-          "kind": "pinned-differential",
-          "source": "Public React declarations and official React Hooks lint",
-          "pin": "React 19.2.8"
-        },
-        {
-          "kind": "real-consumer",
-          "source": "Next production graph, Server Function transport, cache runtime, and hydrated browser behavior",
-          "pin": "Next 16.4.6"
-        }
-      ],
-      "selectorOwnership": "Boundary changes select focused Haxe diagnostics, React lint, strict generated output, a production Next graph, and browser evidence only for behavior that requires hydration or transport.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["A passing Todo flow does not prove every package facade, showcase, or output profile."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "framework",
-      "testedProfiles": ["typescript/optimized", "react-19", "next-app-router"],
-      "focusedOwners": ["mdx.components", "next.components", "showcase.ui"],
-      "verticalIntegrationOwners": [],
-      "realRuntimeOrSystemOwners": ["environment.boundaries", "clientification.boundaries", "content.blocks", "cache.boundaries", "codecs", "next.server", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "fixture.stable.primary"],
-      "browserE2EOwners": ["client.components", "server.functions", "example.mixed.full", "todo.e2e", "showcases.all"],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-negative",
-          "laneIds": ["environment.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "example.mixed.full", "showcases.all"]
-        },
-        {
-          "evidence": "react-lint",
-          "laneIds": ["client.components", "next.components", "showcase.ui", "showcases.all"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["environment.boundaries", "clientification.boundaries", "client.components", "server.functions", "cache.boundaries", "example.mixed.full", "showcases.all", "fixture.stable.primary"]
-        },
-        {
-          "evidence": "runtime",
-          "laneIds": ["environment.boundaries", "clientification.boundaries", "content.blocks", "cache.boundaries", "codecs", "next.server", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "todo.e2e", "fixture.stable.primary"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["client.components", "server.functions", "example.mixed.full", "todo.e2e", "showcases.all"]
-        }
-      ],
-      "examples": ["showcase-ui", "mixed-adoption", "showcase-landing", "showcase-blog", "showcase-commerce", "showcase-field-atlas", "todoapp-next"],
-      "adaptations": ["Focused diagnostics are paired with official React lint and real Next runtime observers."],
-      "knownSkips": ["A passing Todo flow does not prove every package facade, showcase, or output profile."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["A passing Todo flow does not prove every package facade, showcase, or output profile."],
-      "profileOwners": [
-        {
-          "profile": "typescript/optimized",
-          "laneIds": ["environment.boundaries", "clientification.boundaries", "client.components", "mdx.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "example.mixed.full", "todo.e2e", "showcases.all", "fixture.stable.primary"]
-        },
-        {
-          "profile": "react-19",
-          "laneIds": ["environment.boundaries", "clientification.boundaries", "client.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.components", "next.server", "showcase.ui", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "example.mixed.full", "todo.e2e", "showcases.all", "fixture.stable.primary"]
-        },
-        {
-          "profile": "next-app-router",
-          "laneIds": ["environment.boundaries", "clientification.boundaries", "client.components", "content.blocks", "server.functions", "cache.boundaries", "codecs", "next.server", "integration.dnd-kit", "integration.recharts", "integrations.runtime", "example.mixed.full", "todo.e2e", "showcases.all", "fixture.stable.primary"]
-        }
-      ]
-    },
-    {
-      "id": "browser-applications",
-      "name": "Browser-visible applications",
-      "status": "partial",
-      "claims": ["Declared browser-facing capabilities hydrate and behave in production Chrome with fatal page, console, hydration, request, and unexpected-response failures."],
-      "authoredInputs": ["Browser-facing Haxe and native TSX application source"],
-      "producedOutputs": ["Hydrated production pages, navigation, mutations, recovery, and visible package behavior"],
-      "supportedProfiles": ["typescript/optimized", "chromium/production"],
-      "requiredEvidence": ["browser", "runtime"],
-      "laneIds": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"],
-      "oracles": [
-        {
-          "kind": "manual-expectation",
-          "source": "Reviewed user-visible scenarios and persisted-state assertions",
-          "pin": null
-        },
-        {
-          "kind": "real-consumer",
-          "source": "Zero-retry Playwright against next start with fatal browser diagnostics",
-          "pin": "Playwright 1.62.1"
-        }
-      ],
-      "selectorOwnership": "Browser lanes are selected only where the complete browser is the lowest faithful observer; all remain full backstop evidence.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["Chromium evidence does not establish other browser engines unless a separate matrix is declared."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "browser-app",
-      "testedProfiles": ["typescript/optimized", "chromium/production"],
-      "focusedOwners": [],
-      "verticalIntegrationOwners": [],
-      "realRuntimeOrSystemOwners": [],
-      "browserE2EOwners": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"],
-      "evidenceOwners": [
-        {
-          "evidence": "browser",
-          "laneIds": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "runtime",
-          "laneIds": ["cli.dev", "todo.e2e", "fixture.stable.primary", "fixture.stable.matrix"]
-        }
-      ],
-      "examples": ["mixed-adoption", "showcase-landing", "showcase-blog", "showcase-commerce", "showcase-field-atlas", "todoapp-next"],
-      "adaptations": ["Playwright uses production applications, zero default retries, and fatal page/console/request diagnostics."],
-      "knownSkips": ["Chromium evidence does not establish other browser engines unless a separate matrix is declared."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["Chromium evidence does not establish other browser engines unless a separate matrix is declared."],
-      "profileOwners": [
-        {
-          "profile": "typescript/optimized",
-          "laneIds": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "profile": "chromium/production",
-          "laneIds": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"]
-        }
-      ]
-    },
-    {
-      "id": "maintained-examples",
-      "name": "Maintained examples",
-      "status": "partial",
-      "claims": ["Each maintained example executes the compile, target-check, build, runtime, or browser level it advertises and no example supports a broader claim than its declared tier."],
-      "authoredInputs": ["Example Haxe, TSX, CSS, package configuration, and teaching documentation"],
-      "producedOutputs": ["Executable example applications, generated modules, production builds, and example-specific observations"],
-      "supportedProfiles": ["typescript/optimized"],
-      "requiredEvidence": ["haxe-positive", "strict-typescript", "next-build", "runtime", "browser"],
-      "laneIds": ["showcase.ui", "example.mixed.source", "example.mixed.full", "todo.source", "todo.build", "todo.smoke", "todo.e2e", "showcases.source", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"],
-      "oracles": [
-        {
-          "kind": "manual-expectation",
-          "source": "Each example's distinctive documented behavior and source-owned assertions",
-          "pin": null
-        },
-        {
-          "kind": "real-consumer",
-          "source": "Example-specific strict build, production server, and browser commands",
-          "pin": "Pinned support_matrix.json toolchain"
-        }
-      ],
-      "selectorOwnership": "One changed showcase selects its distinctive owner; shared UI expands to every dependent example; main, nightly, and release execute the complete maintained set.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["Showcases do not borrow the Todo flagship's deep action/cache/recovery claims, and Todo does not prove showcase-specific package behavior."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "browser-app",
-      "testedProfiles": ["typescript/optimized"],
-      "focusedOwners": ["showcase.ui", "example.mixed.source", "todo.source", "showcases.source"],
-      "verticalIntegrationOwners": ["todo.build"],
-      "realRuntimeOrSystemOwners": ["todo.smoke"],
-      "browserE2EOwners": ["example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["showcase.ui", "todo.build", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["showcase.ui", "example.mixed.full", "todo.build", "showcases.source", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["example.mixed.full", "todo.build", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "evidence": "runtime",
-          "laneIds": ["todo.smoke", "todo.e2e"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["example.mixed.full", "todo.e2e", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"]
-        }
-      ],
-      "examples": ["showcase-ui", "mixed-adoption", "showcase-landing", "showcase-blog", "showcase-commerce", "showcase-field-atlas", "todoapp-next"],
-      "adaptations": ["Each example has a declared tier and may prove only its own distinctive behavior."],
-      "knownSkips": ["Showcases do not borrow the Todo flagship's deep action/cache/recovery claims, and Todo does not prove showcase-specific package behavior."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["Showcases do not borrow the Todo flagship's deep action/cache/recovery claims, and Todo does not prove showcase-specific package behavior."],
-      "profileOwners": [
-        {
-          "profile": "typescript/optimized",
-          "laneIds": ["showcase.ui", "example.mixed.source", "example.mixed.full", "todo.source", "todo.build", "todo.smoke", "todo.e2e", "showcases.source", "showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "showcases.all"]
-        }
-      ]
-    },
-    {
-      "id": "compatibility-matrices",
-      "name": "Compatibility and package matrices",
-      "status": "partial",
-      "claims": ["Only exact declared Haxe, Genes, TypeScript, Next, React, Node, bundler, package, and declaration cells with their own evidence may advance compatibility wording."],
-      "authoredInputs": ["support_matrix.json, public package declarations, lockfile identities, and package integration inventory"],
-      "producedOutputs": ["Stable and advisory drift reports, strict consumers, and Node/bundler build/runtime matrix results"],
-      "supportedProfiles": ["typescript/optimized", "node-20.9.0", "node-24.18.0", "turbopack", "webpack"],
-      "requiredEvidence": ["compatibility", "package-drift", "strict-typescript", "next-build", "runtime"],
-      "laneIds": ["support.matrix", "next.surface", "next.bindings", "next.drift", "next.core.navigation", "next.components", "next.server", "integrations.inventory", "integrations.runtime", "package.shape", "compiler.gaps", "fixture.stable.primary", "fixture.stable.matrix"],
-      "oracles": [
-        {
-          "kind": "pinned-differential",
-          "source": "Installed public declarations, package exports, exact integrity records, and support_matrix.json",
-          "pin": "Haxe 4.3.7; Genes 1.50.0; TypeScript 6.0.2; Next 16.4.6; React 19.2.8"
-        },
-        {
-          "kind": "real-consumer",
-          "source": "Blocking Node and bundler production fixture matrix",
-          "pin": "Node 20.9.0 and 24.18.0; Turbopack and webpack"
-        }
-      ],
-      "selectorOwnership": "Version, lockfile, declaration, support, or matrix changes expand conservatively and cannot be justified by a different application's green result.",
-      "fullBackstopCommand": "npm run public:preflight",
-      "releaseCommand": "npm run public:preflight",
-      "knownLimitations": ["Canary drift is advisory and non-blocking.", "The repository remains foundation-only despite a verified stable package lane."],
-      "owner": "NextJsHx maintainers",
-      "archetype": "portability",
-      "testedProfiles": ["typescript/optimized", "node-20.9.0", "node-24.18.0", "turbopack", "webpack"],
-      "focusedOwners": ["next.core.navigation", "next.components"],
-      "verticalIntegrationOwners": ["support.matrix", "next.surface", "next.bindings", "next.drift", "integrations.inventory"],
-      "realRuntimeOrSystemOwners": ["next.server", "integrations.runtime", "package.shape", "compiler.gaps", "fixture.stable.primary", "fixture.stable.matrix"],
-      "browserE2EOwners": [],
-      "evidenceOwners": [
-        {
-          "evidence": "compatibility",
-          "laneIds": ["support.matrix", "next.surface", "next.drift", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "package-drift",
-          "laneIds": ["next.surface", "next.bindings", "next.drift", "integrations.inventory", "integrations.runtime"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["next.core.navigation", "next.components", "next.server", "integrations.runtime", "package.shape", "compiler.gaps", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "evidence": "runtime",
-          "laneIds": ["next.server", "integrations.runtime", "package.shape", "compiler.gaps", "fixture.stable.primary", "fixture.stable.matrix"]
-        }
-      ],
-      "examples": [],
-      "adaptations": ["Stable cells are blocking; canary drift remains advisory and cannot advance support wording."],
-      "knownSkips": ["Canary drift is advisory and non-blocking.", "The repository remains foundation-only despite a verified stable package lane."],
-      "quarantines": [],
-      "lastCleanProof": null,
-      "residualRisks": ["Canary drift is advisory and non-blocking.", "The repository remains foundation-only despite a verified stable package lane."],
-      "profileOwners": [
-        {
-          "profile": "typescript/optimized",
-          "laneIds": ["support.matrix", "next.surface", "next.bindings", "next.drift", "next.core.navigation", "next.components", "next.server", "integrations.inventory", "integrations.runtime", "package.shape", "compiler.gaps", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "profile": "node-20.9.0",
-          "laneIds": ["support.matrix", "fixture.stable.matrix"]
-        },
-        {
-          "profile": "node-24.18.0",
-          "laneIds": ["support.matrix", "fixture.stable.matrix"]
-        },
-        {
-          "profile": "turbopack",
-          "laneIds": ["support.matrix", "fixture.stable.primary", "fixture.stable.matrix"]
-        },
-        {
-          "profile": "webpack",
-          "laneIds": ["support.matrix", "fixture.stable.matrix"]
-        }
-      ]
-    }
-  ],
-  "examples": [
-    {
-      "id": "showcase-ui",
-      "path": "examples/showcase-ui",
-      "tier": "capability-showcase",
-      "distinctiveClaims": ["Precise Haxe consumption of source-owned shadcn, Radix, cmdk, and Lucide component contracts"],
-      "supportedProfiles": ["typescript/optimized"],
-      "laneIds": ["showcase.ui"],
-      "advertisedEvidence": ["haxe-positive", "haxe-negative", "strict-typescript", "react-lint"],
-      "knownLimitations": ["This shared package is not itself a standalone browser application."],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["showcase.ui"]
-        },
-        {
-          "evidence": "haxe-negative",
-          "laneIds": ["showcase.ui"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["showcase.ui"]
-        },
-        {
-          "evidence": "react-lint",
-          "laneIds": ["showcase.ui"]
-        }
-      ]
-    },
-    {
-      "id": "mixed-adoption",
-      "path": "examples/mixed-adoption",
-      "tier": "capability-showcase",
-      "distinctiveClaims": ["Bidirectional Haxe and native TSX adoption preserves ownership, React identity, strict typing, production build, and browser behavior"],
-      "supportedProfiles": ["typescript/optimized"],
-      "laneIds": ["example.mixed.source", "example.mixed.full"],
-      "advertisedEvidence": ["haxe-negative", "cli", "ownership", "strict-typescript", "next-build", "browser"],
-      "knownLimitations": ["It does not prove the complete package or compatibility matrix."],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-negative",
-          "laneIds": ["example.mixed.full"]
-        },
-        {
-          "evidence": "cli",
-          "laneIds": ["example.mixed.full"]
-        },
-        {
-          "evidence": "ownership",
-          "laneIds": ["example.mixed.source", "example.mixed.full"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["example.mixed.full"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["example.mixed.full"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["example.mixed.full"]
-        }
-      ]
-    },
-    {
-      "id": "showcase-landing",
-      "path": "examples/showcase-landing",
-      "tier": "capability-showcase",
-      "distinctiveClaims": ["A minimal Server page, Client Component, custom Hook, and hydration flow"],
-      "supportedProfiles": ["typescript/optimized"],
-      "laneIds": ["showcases.source", "showcase.landing", "showcases.all"],
-      "advertisedEvidence": ["haxe-positive", "determinism", "strict-typescript", "next-build", "browser"],
-      "knownLimitations": ["It does not claim Server Function, cache, or package-matrix coverage."],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["showcase.landing", "showcases.all"]
-        },
-        {
-          "evidence": "determinism",
-          "laneIds": ["showcase.landing", "showcases.all"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["showcases.source", "showcase.landing", "showcases.all"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["showcase.landing", "showcases.all"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["showcase.landing", "showcases.all"]
-        }
-      ]
-    },
-    {
-      "id": "showcase-blog",
-      "path": "examples/showcase-blog",
-      "tier": "capability-showcase",
-      "distinctiveClaims": ["Static params, metadata, dynamic routes, typed links, and segment not-found behavior"],
-      "supportedProfiles": ["typescript/optimized"],
-      "laneIds": ["showcases.source", "showcase.blog", "showcases.all"],
-      "advertisedEvidence": ["haxe-positive", "determinism", "strict-typescript", "next-build", "browser"],
-      "knownLimitations": ["It does not claim package-export or full action/cache behavior."],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["showcase.blog", "showcases.all"]
-        },
-        {
-          "evidence": "determinism",
-          "laneIds": ["showcase.blog", "showcases.all"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["showcases.source", "showcase.blog", "showcases.all"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["showcase.blog", "showcases.all"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["showcase.blog", "showcases.all"]
-        }
-      ]
-    },
-    {
-      "id": "showcase-commerce",
-      "path": "examples/showcase-commerce",
-      "tier": "capability-showcase",
-      "distinctiveClaims": ["A richer client graph with typed filters, cart Hooks, images, and source-owned shadcn components"],
-      "supportedProfiles": ["typescript/optimized"],
-      "laneIds": ["showcases.source", "showcase.commerce", "showcases.all"],
-      "advertisedEvidence": ["haxe-positive", "determinism", "strict-typescript", "next-build", "browser"],
-      "knownLimitations": ["It does not claim the Todo flagship's mutation, cache, or recovery matrix."],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["showcase.commerce", "showcases.all"]
-        },
-        {
-          "evidence": "determinism",
-          "laneIds": ["showcase.commerce", "showcases.all"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["showcases.source", "showcase.commerce", "showcases.all"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["showcase.commerce", "showcases.all"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["showcase.commerce", "showcases.all"]
-        }
-      ]
-    },
-    {
-      "id": "showcase-field-atlas",
-      "path": "examples/showcase-field-atlas",
-      "tier": "capability-showcase",
-      "distinctiveClaims": ["Trusted MDX, decoded portable content, checked Recharts props, and distinctive browser rendering"],
-      "supportedProfiles": ["typescript/optimized"],
-      "laneIds": ["mdx.components", "showcases.source", "showcase.field-atlas", "showcases.all"],
-      "advertisedEvidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript", "next-build", "browser"],
-      "knownLimitations": ["It does not advance unrelated Server Function or compatibility-matrix claims."],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["mdx.components", "showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "evidence": "haxe-negative",
-          "laneIds": ["mdx.components", "showcases.all"]
-        },
-        {
-          "evidence": "determinism",
-          "laneIds": ["showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["mdx.components", "showcases.source", "showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["showcase.field-atlas", "showcases.all"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["showcase.field-atlas", "showcases.all"]
-        }
-      ]
-    },
-    {
-      "id": "todoapp-next",
-      "path": "examples/todoapp-next",
-      "tier": "flagship-application",
-      "distinctiveClaims": ["Production-shaped actions, forms, typed routes, cache invalidation, package integration, failure recovery, and isolated user journeys"],
-      "supportedProfiles": ["typescript/optimized"],
-      "laneIds": ["todo.source", "todo.build", "todo.smoke", "todo.e2e"],
-      "advertisedEvidence": ["haxe-positive", "determinism", "cli", "ownership", "strict-typescript", "next-build", "runtime", "browser", "security"],
-      "knownLimitations": ["The flagship does not prove every showcase, package export, canary version, browser engine, or output profile."],
-      "evidenceOwners": [
-        {
-          "evidence": "haxe-positive",
-          "laneIds": ["todo.build"]
-        },
-        {
-          "evidence": "determinism",
-          "laneIds": ["todo.build"]
-        },
-        {
-          "evidence": "cli",
-          "laneIds": ["todo.build"]
-        },
-        {
-          "evidence": "ownership",
-          "laneIds": ["todo.source", "todo.build"]
-        },
-        {
-          "evidence": "strict-typescript",
-          "laneIds": ["todo.build"]
-        },
-        {
-          "evidence": "next-build",
-          "laneIds": ["todo.build"]
-        },
-        {
-          "evidence": "runtime",
-          "laneIds": ["todo.smoke", "todo.e2e"]
-        },
-        {
-          "evidence": "browser",
-          "laneIds": ["todo.e2e"]
-        },
-        {
-          "evidence": "security",
-          "laneIds": ["todo.source", "todo.smoke", "todo.e2e"]
-        }
-      ]
-    }
-  ],
+  "schemaVersion": 3,
   "lanes": [
     {
       "id": "loop.validate",
@@ -806,7 +9,6 @@
       "owners": ["test topology"],
       "paths": ["config/test-lanes.json", "schemas/test-lanes.schema.json", "scripts/testing/test-lanes.mjs", "scripts/testing/test-lanes.test.mjs", "docs/testing-strategy.md", "docs/testing-surfaces.md", "docs/testing-behavior-workflow.md", "docs/testing-v3-convergence-audit.md", "package.json", "package-lock.json", ".haxerc", "haxelib.json", "haxe_libraries/**"],
       "reverseDependencies": [],
-      "evidence": ["test-topology", "governance"],
       "ring": "R0",
       "costClass": "tiny",
       "alwaysRun": true,
@@ -818,13 +20,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [".nextjshx/testing/plan.json"],
       "reproduction": "npm run test:loop:validate",
-      "claimStatus": "internal",
       "groups": ["main", "nightly", "release", "smoke"],
       "hook": true,
-      "expansion": "full",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "full"
     },
     {
       "id": "loop.self",
@@ -833,7 +31,6 @@
       "owners": ["test harness failure propagation"],
       "paths": ["scripts/testing/test-lanes.mjs", "scripts/testing/test-lanes.test.mjs", "config/test-lanes.json", "schemas/test-lanes.schema.json"],
       "reverseDependencies": [],
-      "evidence": ["test-topology", "governance"],
       "ring": "R1",
       "costClass": "tiny",
       "alwaysRun": false,
@@ -845,13 +42,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:loop:self",
-      "claimStatus": "internal",
       "groups": ["main", "nightly", "release", "smoke"],
       "hook": true,
-      "expansion": "full",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "full"
     },
     {
       "id": "browser.bounded",
@@ -860,7 +53,6 @@
       "owners": ["test harness browser deadlines"],
       "paths": ["scripts/testing/bounded-browser.mjs", "scripts/testing/bounded-browser.test.mjs"],
       "reverseDependencies": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.smoke", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"],
-      "evidence": ["test-topology", "governance"],
       "ring": "R1",
       "costClass": "tiny",
       "alwaysRun": false,
@@ -872,13 +64,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:bounded-browser",
-      "claimStatus": "internal",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "docs.general",
@@ -887,7 +75,6 @@
       "owners": ["ordinary documentation"],
       "paths": ["docs/**", "README.md"],
       "reverseDependencies": [],
-      "evidence": ["test-topology"],
       "ring": "R0",
       "costClass": "tiny",
       "alwaysRun": false,
@@ -899,13 +86,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:loop:validate",
-      "claimStatus": "internal",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "seed.plan",
@@ -914,7 +97,6 @@
       "owners": ["project plan"],
       "paths": ["nextjshx-seed-beads.py", "nextjshx-beads-seed.json", ".beads/issues.jsonl"],
       "reverseDependencies": [],
-      "evidence": ["governance"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -926,13 +108,9 @@
       "preparation": ["none"],
       "artifacts": [],
       "reproduction": "npm run test:plan",
-      "claimStatus": "internal",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "support.matrix",
@@ -941,7 +119,6 @@
       "owners": ["public compatibility"],
       "paths": ["support_matrix.json", "schemas/support-matrix.schema.json", "scripts/compat/**", "docs/compatibility.md"],
       "reverseDependencies": ["fixture.stable.matrix"],
-      "evidence": ["compatibility", "governance"],
       "ring": "R1",
       "costClass": "tiny",
       "alwaysRun": false,
@@ -953,13 +130,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:support-matrix",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "full",
-      "quarantine": null,
-      "surfaceIds": ["compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "full"
     },
     {
       "id": "architecture",
@@ -968,7 +141,6 @@
       "owners": ["architecture decisions"],
       "paths": ["docs/architecture.md", "docs/adr/**", "scripts/ci/check_architecture_docs.py"],
       "reverseDependencies": [],
-      "evidence": ["architecture", "governance"],
       "ring": "R1",
       "costClass": "tiny",
       "alwaysRun": false,
@@ -980,13 +152,9 @@
       "preparation": ["none"],
       "artifacts": [],
       "reproduction": "npm run test:architecture",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "security.tooling",
@@ -995,7 +163,6 @@
       "owners": ["repository security and governance"],
       "paths": [".github/**", ".gitleaks.toml", ".gitignore", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md", "scripts/ci/**", "scripts/hooks/**", "scripts/lint/**", "scripts/security/**", "scripts/beads/**", ".beads/hooks/**"],
       "reverseDependencies": [],
-      "evidence": ["security", "governance"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -1007,13 +174,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:security-tooling",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "full",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "full"
     },
     {
       "id": "tsconfig.strictness",
@@ -1022,7 +185,6 @@
       "owners": ["TypeScript strictness"],
       "paths": ["scripts/testing/tsconfig-strictness.mjs", "tools/cli/tsconfig*.json", "examples/*/tsconfig.json", "tests/**/tsconfig*.json"],
       "reverseDependencies": [],
-      "evidence": ["governance", "strict-typescript"],
       "ring": "R0",
       "costClass": "tiny",
       "alwaysRun": false,
@@ -1034,13 +196,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:tsconfig-strictness",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "diagnostics.inventory",
@@ -1049,7 +207,6 @@
       "owners": ["diagnostic coverage"],
       "paths": ["scripts/testing/**", "src/**", "tools/cli/src/**", "tools/cli/test/**", "tests/haxe/**", "config/test-lanes.json"],
       "reverseDependencies": [],
-      "evidence": ["governance", "haxe-negative"],
       "ring": "R0",
       "costClass": "tiny",
       "alwaysRun": false,
@@ -1061,13 +218,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:diagnostic-inventory",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["repository-governance"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "haxe.positive",
@@ -1076,7 +229,6 @@
       "owners": ["baseline Haxe compilation"],
       "paths": ["tests/haxe/**", "tests/next-binding-pipeline/**", "schemas/haxe-fixtures.schema.json", "scripts/testing/haxe-fixtures.mjs", "src/nextjs/raw/ServerRuntime.hx"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive"],
       "ring": "R0",
       "costClass": "small",
       "alwaysRun": false,
@@ -1088,13 +240,9 @@
       "preparation": ["haxe-libraries"],
       "artifacts": [],
       "reproduction": "npm run test:haxe:positive",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
-      "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "hook": false,
+      "expansion": "none"
     },
     {
       "id": "haxe.negative",
@@ -1103,7 +251,6 @@
       "owners": ["baseline Haxe diagnostics"],
       "paths": ["tests/haxe/**", "schemas/haxe-fixtures.schema.json", "scripts/testing/haxe-fixtures.mjs"],
       "reverseDependencies": [],
-      "evidence": ["haxe-negative"],
       "ring": "R0",
       "costClass": "small",
       "alwaysRun": false,
@@ -1115,13 +262,9 @@
       "preparation": ["haxe-libraries"],
       "artifacts": [],
       "reproduction": "npm run test:haxe:negative",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "adapter.plan",
@@ -1130,7 +273,6 @@
       "owners": ["adapter plan"],
       "paths": ["src/nextjshx/adapter/**", "tests/adapter-plan/**", "schemas/adapter-plan.schema.json", "scripts/testing/adapter-plan.mjs"],
       "reverseDependencies": ["fixture.stable.primary"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "ownership"],
       "ring": "R0",
       "costClass": "small",
       "alwaysRun": false,
@@ -1142,13 +284,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/adapter-plan/.tmp"],
       "reproduction": "npm run test:adapter-plan",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
-      "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "hook": false,
+      "expansion": "none"
     },
     {
       "id": "route.patterns",
@@ -1157,7 +295,6 @@
       "owners": ["route topology"],
       "paths": ["src/nextjshx/route/RoutePattern*", "src/nextjshx/route/RouteSegment*", "src/nextjshx/route/RouteParameter*", "src/nextjshx/route/RouteInterception*", "tests/routes/**", "scripts/testing/route-patterns.mjs"],
       "reverseDependencies": ["page.layouts", "route.handlers", "route.hrefs", "fixture.stable.primary"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism"],
       "ring": "R0",
       "costClass": "small",
       "alwaysRun": false,
@@ -1169,13 +306,9 @@
       "preparation": ["haxe-libraries"],
       "artifacts": ["tests/routes/.tmp"],
       "reproduction": "npm run test:routes",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "hook": false,
+      "expansion": "none"
     },
     {
       "id": "page.layouts",
@@ -1184,7 +317,6 @@
       "owners": ["pages and layouts"],
       "paths": ["src/nextjshx/app/PageLayoutMacro.hx", "src/nextjs/app/PageProps.hx", "src/nextjs/app/LayoutProps.hx", "tests/page-layouts/**", "tests/snapshots/page-layout*", "scripts/testing/page-layouts.mjs", "docs/pages-and-layouts.md"],
       "reverseDependencies": ["fixture.stable.primary", "showcase.blog", "showcase.commerce", "todo.build"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "snapshot", "strict-typescript"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1196,13 +328,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/page-layouts/.tmp"],
       "reproduction": "npm run test:page-layouts",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "metadata.segment",
@@ -1211,7 +339,6 @@
       "owners": ["metadata and segment config"],
       "paths": ["src/nextjshx/app/SegmentConfigMacro.hx", "src/nextjs/app/SegmentConfig.hx", "src/nextjs/app/SegmentRuntime.hx", "src/nextjs/raw/metadata/**", "tests/metadata-segment/**", "tests/snapshots/metadata-segment*", "scripts/testing/metadata-segment.mjs", "docs/metadata-and-segment-config.md"],
       "reverseDependencies": ["fixture.stable.primary", "showcase.blog"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript", "cli"],
       "ring": "R2",
       "costClass": "large",
       "alwaysRun": false,
@@ -1223,13 +350,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
       "artifacts": ["tests/metadata-segment/.tmp"],
       "reproduction": "npm run test:metadata-segment",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "route.handlers",
@@ -1238,7 +361,6 @@
       "owners": ["Route Handlers"],
       "paths": ["src/nextjshx/route/RouteHandlerMacro.hx", "src/nextjs/route/RouteContext.hx", "tests/route-handlers/**", "tests/snapshots/route-handler*", "scripts/testing/route-handlers.mjs", "docs/route-handlers.md"],
       "reverseDependencies": ["fixture.stable.primary", "todo.build", "todo.smoke"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript", "runtime"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1250,13 +372,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/route-handlers/.tmp"],
       "reproduction": "npm run test:route-handlers",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "special.files",
@@ -1265,7 +383,6 @@
       "owners": ["special files"],
       "paths": ["src/nextjshx/app/SpecialFileMacro.hx", "src/nextjs/app/ErrorProps.hx", "src/nextjs/app/DefaultProps.hx", "tests/special-files/**", "tests/snapshots/special-file*", "scripts/testing/special-files.mjs", "docs/special-files.md"],
       "reverseDependencies": ["fixture.stable.primary", "showcase.blog", "todo.build"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1277,13 +394,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/special-files/.tmp"],
       "reproduction": "npm run test:special-files",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "proxy",
@@ -1292,7 +405,6 @@
       "owners": ["Next proxy"],
       "paths": ["src/nextjshx/server/ProxyMacro.hx", "src/nextjs/proxy/**", "src/nextjs/raw/server/*Proxy*", "tests/proxy/**", "tests/snapshots/proxy*", "scripts/testing/proxy.mjs", "docs/proxy.md"],
       "reverseDependencies": ["fixture.stable.primary"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1304,13 +416,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/proxy/.tmp"],
       "reproduction": "npm run test:proxy",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "route.hrefs",
@@ -1319,7 +427,6 @@
       "owners": ["typed route hrefs"],
       "paths": ["src/nextjshx/route/RouteHrefMacro.hx", "src/nextjshx/route/NavigationHrefMacro.hx", "src/nextjshx/route/RouteQueryMacro.hx", "src/nextjs/route/**", "src/nextjs/navigation/**", "tests/route-hrefs/**", "scripts/testing/route-hrefs.mjs", "docs/route-hrefs.md", "docs/route-queries.md"],
       "reverseDependencies": ["fixture.stable.primary", "showcase.blog", "showcase.commerce", "todo.build"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1331,13 +438,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/route-hrefs/.tmp"],
       "reproduction": "npm run test:route-hrefs",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "environment.boundaries",
@@ -1346,7 +449,6 @@
       "owners": ["environment containment"],
       "paths": ["src/nextjshx/boundary/EnvironmentBoundaryMacro.hx", "src/nextjs/env/**", "tests/environment-boundaries/**", "scripts/testing/environment-boundaries.mjs", "docs/environment-boundaries.md"],
       "reverseDependencies": ["fixture.stable.primary", "todo.e2e"],
-      "evidence": ["haxe-negative", "determinism", "next-build", "runtime", "security"],
       "ring": "R2",
       "costClass": "large",
       "alwaysRun": false,
@@ -1358,13 +460,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "browser"],
       "artifacts": ["tests/environment-boundaries/.tmp"],
       "reproduction": "npm run test:environment-boundaries",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "clientification.boundaries",
@@ -1373,7 +471,6 @@
       "owners": ["clientification reports"],
       "paths": ["tests/clientification-boundaries/**", "scripts/testing/clientification-boundaries.mjs", "docs/clientification-reports.md"],
       "reverseDependencies": [],
-      "evidence": ["cli", "next-build", "runtime", "determinism"],
       "ring": "R3",
       "costClass": "large",
       "alwaysRun": false,
@@ -1385,13 +482,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
       "artifacts": ["tests/clientification-boundaries/.tmp"],
       "reproduction": "npm run test:clientification-boundaries",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "client.components",
@@ -1400,7 +493,6 @@
       "owners": ["Client Components and Hooks"],
       "paths": ["src/nextjshx/client/**", "src/nextjshx/boundary/Flight*", "src/nextjshx/boundary/ReactSerializableMacro.hx", "src/nextjs/client/**", "src/nextjs/raw/react/**", "tests/client-components/**", "scripts/testing/client-components.mjs", "docs/client-components.md", "docs/react-hooks.md", "docs/react-flight.md"],
       "reverseDependencies": ["fixture.stable.primary", "example.mixed.full", "showcases.all", "todo.e2e"],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript", "react-lint", "next-build", "browser"],
       "ring": "R3",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -1412,13 +504,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["tests/client-components/.tmp"],
       "reproduction": "npm run test:client-components",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics", "browser-applications"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "mdx.components",
@@ -1427,7 +515,6 @@
       "owners": ["MDX components"],
       "paths": ["src/nextjshx/mdx/**", "tests/mdx-components/**", "scripts/testing/mdx-components.mjs", "examples/showcase-field-atlas/**"],
       "reverseDependencies": ["showcase.field-atlas"],
-      "evidence": ["haxe-positive", "haxe-negative", "cli", "strict-typescript"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1439,13 +526,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
       "artifacts": ["tests/mdx-components/.tmp"],
       "reproduction": "npm run test:mdx-components",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics"],
-      "exampleIds": ["showcase-field-atlas"]
+      "expansion": "none"
     },
     {
       "id": "content.blocks",
@@ -1454,7 +537,6 @@
       "owners": ["portable content"],
       "paths": ["src/nextjs/content/**", "tests/content-blocks/**", "scripts/testing/content-blocks.mjs"],
       "reverseDependencies": ["showcase.blog", "showcase.field-atlas"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1466,13 +548,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/content-blocks/.tmp"],
       "reproduction": "npm run test:content-blocks",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "server.functions",
@@ -1481,7 +559,6 @@
       "owners": ["Server Functions"],
       "paths": ["src/nextjshx/server/ServerFunction*", "src/nextjs/server/ServerFunction.hx", "tests/server-functions/**", "scripts/testing/server-functions.mjs", "docs/server-functions.md"],
       "reverseDependencies": ["fixture.stable.primary", "todo.e2e"],
-      "evidence": ["haxe-negative", "determinism", "cli", "strict-typescript", "next-build", "browser", "security"],
       "ring": "R3",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -1493,13 +570,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["tests/server-functions/.tmp"],
       "reproduction": "npm run test:server-functions",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics", "browser-applications"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "cache.boundaries",
@@ -1508,7 +581,6 @@
       "owners": ["Cache Components"],
       "paths": ["src/nextjshx/cache/**", "src/nextjs/cache/**", "src/nextjs/raw/cache/**", "src/nextjs/raw/Cache.hx", "tests/cache-boundaries/**", "scripts/testing/cache-boundaries.mjs", "docs/cache-components.md"],
       "reverseDependencies": ["fixture.stable.primary", "todo.e2e"],
-      "evidence": ["haxe-negative", "determinism", "cli", "strict-typescript", "next-build", "runtime"],
       "ring": "R3",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -1520,13 +592,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
       "artifacts": ["tests/cache-boundaries/.tmp"],
       "reproduction": "npm run test:cache-boundaries",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "codecs",
@@ -1535,7 +603,6 @@
       "owners": ["closed codecs"],
       "paths": ["src/nextjs/codec/**", "tests/codecs/**", "scripts/testing/codecs.mjs", "docs/codecs.md"],
       "reverseDependencies": ["server.functions", "route.handlers", "todo.e2e"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime", "security"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1547,13 +614,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/codecs/.tmp"],
       "reproduction": "npm run test:codecs",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "next.surface",
@@ -1562,7 +625,6 @@
       "owners": ["Next public surface"],
       "paths": ["config/next-public-entrypoints.json", "surface/next-public-surface.json", "schemas/next-public-*.schema.json", "tests/next-surface/**", "scripts/bindings/next-surface.mjs", "scripts/testing/next-surface.mjs", "docs/binding-policy.md"],
       "reverseDependencies": ["next.bindings", "next.drift", "fixture.stable.primary"],
-      "evidence": ["package-drift", "determinism", "compatibility"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -1574,13 +636,9 @@
       "preparation": ["locked-npm"],
       "artifacts": ["tests/next-surface/.tmp"],
       "reproduction": "npm run test:next-surface",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["compatibility-matrices"],
-      "exampleIds": []
+      "hook": false,
+      "expansion": "none"
     },
     {
       "id": "next.bindings",
@@ -1589,25 +647,20 @@
       "owners": ["Next declaration bindings"],
       "paths": ["config/next-binding-*.json", "surface/next-binding-*.json", "schemas/next-binding-*.schema.json", "scripts/bindings/sync-next-bindings.mjs", "scripts/testing/next-bindings.mjs", "tests/next-bindings/**", "tests/next-binding-pipeline/**", "src/nextjs/raw/**"],
       "reverseDependencies": ["next.core.navigation", "next.components", "next.server", "fixture.stable.primary"],
-      "evidence": ["package-drift", "determinism", "haxe-positive", "haxe-negative"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
       "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
       "mode": "clean",
       "timeoutSeconds": 420,
-      "mutatingRoots": ["tests/next-bindings/.tmp"],
+      "mutatingRoots": ["tests/next-bindings/.tmp", "tests/next-binding-pipeline/.tmp"],
       "isolation": "exclusive-worktree",
       "preparation": ["haxe-libraries", "locked-npm"],
-      "artifacts": ["tests/next-bindings/.tmp"],
+      "artifacts": ["tests/next-bindings/.tmp", "tests/next-binding-pipeline/.tmp"],
       "reproduction": "npm run test:next-bindings",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "compatibility-matrices"],
-      "exampleIds": []
+      "hook": false,
+      "expansion": "none"
     },
     {
       "id": "next.drift",
@@ -1616,7 +669,6 @@
       "owners": ["installed Next drift"],
       "paths": ["scripts/bindings/next-compatibility.mjs", "scripts/testing/next-drift.mjs", "tests/next-drift/**", "surface/**", "config/next-*.json"],
       "reverseDependencies": [],
-      "evidence": ["package-drift", "compatibility"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1628,13 +680,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [".nextjshx/next-drift"],
       "reproduction": "npm run test:next-drift",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "next.core.navigation",
@@ -1643,7 +691,6 @@
       "owners": ["Next core and navigation bindings"],
       "paths": ["src/nextjs/raw/Navigation.hx", "src/nextjs/raw/Route.hx", "src/nextjs/raw/navigation/**", "src/nextjs/raw/compat/**", "tests/next-core-navigation/**", "scripts/testing/next-core-navigation.mjs"],
       "reverseDependencies": ["fixture.stable.primary"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1655,13 +702,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/next-core-navigation/.tmp"],
       "reproduction": "npm run test:next-core-navigation",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "next.components",
@@ -1670,7 +713,6 @@
       "owners": ["Next components and fonts"],
       "paths": ["src/nextjs/raw/components/**", "src/nextjs/components/**", "src/nextjs/raw/font/**", "tests/next-components/**", "scripts/testing/next-components.mjs"],
       "reverseDependencies": ["fixture.stable.primary", "showcase.landing", "showcase.commerce"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "react-lint"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1682,13 +724,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/next-components/.tmp"],
       "reproduction": "npm run test:next-components",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics", "compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "next.server",
@@ -1697,7 +735,6 @@
       "owners": ["Next server bindings"],
       "paths": ["src/nextjs/raw/Server.hx", "src/nextjs/raw/Headers.hx", "src/nextjs/raw/Cache.hx", "src/nextjs/raw/server/**", "src/nextjs/raw/headers/**", "src/nextjs/raw/cache/**", "tests/next-server/**", "scripts/testing/next-server.mjs"],
       "reverseDependencies": ["fixture.stable.primary", "route.handlers", "cache.boundaries"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1709,13 +746,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/next-server/.tmp"],
       "reproduction": "npm run test:next-server",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics", "compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "showcase.ui",
@@ -1725,7 +758,6 @@
       "owners": ["shared showcase UI"],
       "paths": ["examples/showcase-ui/**", "tests/showcase-ui/**", "scripts/testing/showcase-ui.mjs"],
       "reverseDependencies": ["showcase.landing", "showcase.blog", "showcase.commerce", "showcase.field-atlas", "todo.build"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "react-lint"],
       "ring": "R2",
       "costClass": "large",
       "alwaysRun": false,
@@ -1737,13 +769,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/showcase-ui/.tmp"],
       "reproduction": "npm run test:showcase-ui",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "react-next-semantics", "maintained-examples"],
-      "exampleIds": ["showcase-ui"]
+      "expansion": "none"
     },
     {
       "id": "integration.dnd-kit",
@@ -1752,7 +780,6 @@
       "owners": ["dnd-kit integration"],
       "paths": ["src/nextjs/integrations/dndkit/**", "src/nextjs/raw/integrations/dndkit/**", "tests/dnd-kit/**", "scripts/testing/dnd-kit.mjs"],
       "reverseDependencies": ["showcase.commerce", "todo.e2e"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1764,13 +791,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/dnd-kit/.tmp"],
       "reproduction": "npm run test:dnd-kit",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "react-next-semantics"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "integration.recharts",
@@ -1779,7 +802,6 @@
       "owners": ["Recharts integration"],
       "paths": ["src/nextjs/integrations/recharts/**", "src/nextjs/raw/integrations/recharts/**", "tests/recharts/**", "scripts/testing/recharts.mjs"],
       "reverseDependencies": ["showcase.field-atlas", "todo.e2e"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1791,13 +813,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/recharts/.tmp"],
       "reproduction": "npm run test:recharts",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "react-next-semantics"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "integrations.inventory",
@@ -1807,7 +825,6 @@
       "owners": ["package integration inventory"],
       "paths": ["config/package-integrations.json", "schemas/package-integrations.schema.json", "scripts/integrations/**", "docs/package-integrations.md"],
       "reverseDependencies": ["integrations.runtime"],
-      "evidence": ["package-drift", "security"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -1819,13 +836,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run integrations:check",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "integrations.runtime",
@@ -1834,7 +847,6 @@
       "owners": ["package integration runtime"],
       "paths": ["tests/package-integrations/**", "scripts/testing/package-integrations.mjs", "src/nextjs/integrations/**", "src/nextjs/raw/integrations/**"],
       "reverseDependencies": ["fixture.stable.primary"],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime", "package-drift"],
       "ring": "R2",
       "costClass": "large",
       "alwaysRun": false,
@@ -1846,13 +858,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/package-integrations/.tmp"],
       "reproduction": "npm run test:integrations",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "next-runtime", "react-next-semantics", "compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "cli.preparation",
@@ -1861,7 +869,6 @@
       "owners": ["CLI build preparation"],
       "paths": ["tools/cli/package.json", "tools/cli/scripts/**", "tools/cli/tsconfig.runtime.json", "tools/cli/tsconfig.json", "scripts/testing/cli-build-preparation.test.mjs"],
       "reverseDependencies": [],
-      "evidence": ["cli", "determinism", "test-topology"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1873,13 +880,9 @@
       "preparation": ["locked-npm", "cli-runtime", "cli-test"],
       "artifacts": ["tools/cli/.tmp/.nextjshx-cli-build.json"],
       "reproduction": "npm run test:cli-preparation",
-      "claimStatus": "internal",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "full",
-      "quarantine": null,
-      "surfaceIds": ["package-cli"],
-      "exampleIds": []
+      "expansion": "full"
     },
     {
       "id": "cli.config",
@@ -1889,7 +892,6 @@
       "owners": ["CLI configuration"],
       "paths": ["tools/cli/src/config.ts", "tools/cli/test/config-discovery.test.ts", "schemas/nextjshx-config.schema.json", "docs/configuration.md"],
       "reverseDependencies": ["fixture.stable.primary"],
-      "evidence": ["cli"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -1901,13 +903,9 @@
       "preparation": ["locked-npm", "cli-test"],
       "artifacts": ["tools/cli/.tmp/.nextjshx-cli-build.json"],
       "reproduction": "npm run test:config-discovery",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "cli.ownership",
@@ -1917,7 +915,6 @@
       "owners": ["generated ownership"],
       "paths": ["tools/cli/src/ownership-preflight.ts", "tools/cli/test/ownership-preflight.test.ts", "docs/generated-output-ownership.md"],
       "reverseDependencies": ["cli.publication", "fixture.stable.primary"],
-      "evidence": ["cli", "ownership", "security"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -1929,13 +926,9 @@
       "preparation": ["locked-npm", "cli-test"],
       "artifacts": ["tools/cli/.tmp/.nextjshx-cli-build.json"],
       "reproduction": "npm run test:ownership-preflight",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "cli.publication",
@@ -1945,7 +938,6 @@
       "owners": ["generated publication and recovery"],
       "paths": ["tools/cli/src/generated-output-publisher.ts", "tools/cli/src/publication-journal.ts", "tools/cli/test/publication.test.ts", "docs/generated-output-publication.md"],
       "reverseDependencies": ["fixture.stable.primary", "cli.dev"],
-      "evidence": ["cli", "ownership", "determinism", "security"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1957,13 +949,9 @@
       "preparation": ["locked-npm", "cli-test"],
       "artifacts": ["tools/cli/.tmp/.nextjshx-cli-build.json"],
       "reproduction": "npm run test:publication",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "cli.commands",
@@ -1973,7 +961,6 @@
       "owners": ["CLI commands"],
       "paths": ["tools/cli/src/cli.ts", "tools/cli/src/commands.ts", "tools/cli/src/command-*.ts", "tools/cli/test/commands.test.ts", "tools/cli/test/cli-entrypoint.test.ts"],
       "reverseDependencies": ["fixture.stable.primary", "example.mixed.full"],
-      "evidence": ["cli", "ownership"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1985,13 +972,9 @@
       "preparation": ["locked-npm", "cli-test"],
       "artifacts": ["tools/cli/.tmp/.nextjshx-cli-build.json"],
       "reproduction": "npm run test:cli",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "cli.all",
@@ -2000,7 +983,6 @@
       "owners": ["complete CLI test corpus"],
       "paths": ["tools/cli/**"],
       "reverseDependencies": ["fixture.stable.primary", "example.mixed.full"],
-      "evidence": ["cli", "ownership", "determinism", "security"],
       "ring": "R2",
       "costClass": "large",
       "alwaysRun": false,
@@ -2012,13 +994,9 @@
       "preparation": ["locked-npm", "cli-test"],
       "artifacts": ["tools/cli/.tmp/.nextjshx-cli-build.json"],
       "reproduction": "npm run test:tooling",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "cli.dev",
@@ -2027,7 +1005,6 @@
       "owners": ["development loop"],
       "paths": ["tools/cli/src/dev*.ts", "tools/cli/src/watch*.ts", "tools/cli/test/dev*.test.ts", "tools/cli/test/watch*.test.ts", "scripts/testing/dev-loop.mjs", "scripts/examples/dev-with-styles.mjs", "tests/dev-loop/**"],
       "reverseDependencies": [],
-      "evidence": ["cli", "ownership", "runtime", "browser", "determinism"],
       "ring": "R3",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -2039,13 +1016,9 @@
       "preparation": ["locked-npm", "haxe-libraries", "cli-runtime", "browser"],
       "artifacts": ["tests/dev-loop/.tmp"],
       "reproduction": "npm run test:dev",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli", "browser-applications"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "snapshots",
@@ -2054,7 +1027,6 @@
       "owners": ["generated snapshots"],
       "paths": ["tests/snapshots/**", "scripts/testing/snapshots.mjs", "scripts/fixtures/next-stable-css-modules.mjs"],
       "reverseDependencies": [],
-      "evidence": ["snapshot", "determinism"],
       "ring": "R0",
       "costClass": "small",
       "alwaysRun": false,
@@ -2066,13 +1038,9 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:snapshots",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation"],
-      "exampleIds": []
+      "hook": false,
+      "expansion": "none"
     },
     {
       "id": "package.shape",
@@ -2081,7 +1049,6 @@
       "owners": ["clean package consumer"],
       "paths": ["haxelib.json", "LICENSE", "src/**", "tests/package-shape/**", "scripts/testing/package-shape.mjs"],
       "reverseDependencies": [],
-      "evidence": ["clean-consumer", "haxe-positive", "strict-typescript", "runtime"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -2093,13 +1060,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/package-shape/.tmp"],
       "reproduction": "npm run test:package-shape",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli", "compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "compiler.gaps",
@@ -2108,7 +1071,6 @@
       "owners": ["downstream Genes regressions"],
       "paths": ["tests/compiler-gaps/**", "scripts/testing/compiler-gaps.mjs", "docs/compiler-gap-inventory.md"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive", "haxe-negative", "strict-typescript", "runtime"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -2120,13 +1082,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": ["tests/compiler-gaps/.tmp"],
       "reproduction": "npm run test:compiler-gaps",
-      "claimStatus": "required",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "compatibility-matrices"],
-      "exampleIds": []
+      "hook": false,
+      "expansion": "none"
     },
     {
       "id": "example.mixed.source",
@@ -2136,7 +1094,6 @@
       "owners": ["mixed adoption source"],
       "paths": ["examples/mixed-adoption/**", "scripts/examples/mixed-adoption.mjs", "scripts/examples/dev-with-styles.mjs"],
       "reverseDependencies": ["example.mixed.full"],
-      "evidence": ["ownership", "governance"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -2148,13 +1105,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:example:mixed-adoption:source",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli", "maintained-examples"],
-      "exampleIds": ["mixed-adoption"]
+      "expansion": "none"
     },
     {
       "id": "example.mixed.full",
@@ -2163,7 +1116,6 @@
       "owners": ["mixed adoption production evidence"],
       "paths": ["examples/mixed-adoption/**", "scripts/examples/mixed-adoption.mjs"],
       "reverseDependencies": [],
-      "evidence": ["haxe-negative", "cli", "ownership", "strict-typescript", "next-build", "browser"],
       "ring": "R3",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -2175,13 +1127,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["examples/mixed-adoption/.nextjshx"],
       "reproduction": "npm run test:example:mixed-adoption",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli", "next-runtime", "react-next-semantics", "browser-applications", "maintained-examples"],
-      "exampleIds": ["mixed-adoption"]
+      "expansion": "none"
     },
     {
       "id": "todo.source",
@@ -2191,7 +1139,6 @@
       "owners": ["Todo source contract"],
       "paths": ["examples/todoapp-next/**", "scripts/examples/todoapp-next.mjs", "scripts/examples/dev-with-styles.mjs"],
       "reverseDependencies": ["todo.build", "todo.smoke", "todo.e2e"],
-      "evidence": ["ownership", "security", "governance"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -2203,13 +1150,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:example:todoapp:source",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["maintained-examples"],
-      "exampleIds": ["todoapp-next"]
+      "expansion": "none"
     },
     {
       "id": "todo.build",
@@ -2218,7 +1161,6 @@
       "owners": ["Todo production build"],
       "paths": ["examples/todoapp-next/**", "scripts/examples/todoapp-next.mjs"],
       "reverseDependencies": ["todo.smoke", "todo.e2e"],
-      "evidence": ["haxe-positive", "determinism", "cli", "ownership", "strict-typescript", "next-build"],
       "ring": "R3",
       "costClass": "large",
       "alwaysRun": false,
@@ -2230,13 +1172,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
       "artifacts": ["examples/todoapp-next/.nextjshx"],
       "reproduction": "npm run test:example:todoapp:build",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "maintained-examples"],
-      "exampleIds": ["todoapp-next"]
+      "expansion": "none"
     },
     {
       "id": "todo.smoke",
@@ -2245,7 +1183,6 @@
       "owners": ["Todo HTTP smoke"],
       "paths": ["examples/todoapp-next/**", "scripts/examples/todoapp-next.mjs"],
       "reverseDependencies": [],
-      "evidence": ["runtime", "security"],
       "ring": "R3",
       "costClass": "medium",
       "alwaysRun": false,
@@ -2257,13 +1194,9 @@
       "preparation": ["locked-npm"],
       "artifacts": ["examples/todoapp-next/.nextjshx-test-state"],
       "reproduction": "npm run test:example:todoapp:smoke",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "maintained-examples"],
-      "exampleIds": ["todoapp-next"]
+      "expansion": "none"
     },
     {
       "id": "todo.e2e",
@@ -2272,7 +1205,6 @@
       "owners": ["Todo Playwright E2E"],
       "paths": ["examples/todoapp-next/**", "tests/e2e/**", "playwright.config.mjs", "scripts/examples/todoapp-next.mjs"],
       "reverseDependencies": [],
-      "evidence": ["browser", "runtime", "security"],
       "ring": "R3",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -2284,13 +1216,9 @@
       "preparation": ["locked-npm", "browser"],
       "artifacts": ["test-results"],
       "reproduction": "npm run test:example:todoapp:e2e",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "react-next-semantics", "browser-applications", "maintained-examples"],
-      "exampleIds": ["todoapp-next"]
+      "expansion": "none"
     },
     {
       "id": "showcases.source",
@@ -2300,7 +1228,6 @@
       "owners": ["maintained showcase sources"],
       "paths": ["examples/showcase-ui/**", "examples/showcase-landing/**", "examples/showcase-blog/**", "examples/showcase-commerce/**", "examples/showcase-field-atlas/**", "scripts/examples/showcases.mjs", "scripts/examples/dev-with-styles.mjs"],
       "reverseDependencies": [],
-      "evidence": ["ownership", "governance", "strict-typescript"],
       "ring": "R1",
       "costClass": "small",
       "alwaysRun": false,
@@ -2312,13 +1239,9 @@
       "preparation": ["haxe-libraries", "locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:showcases:source",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": true,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["maintained-examples"],
-      "exampleIds": ["showcase-landing", "showcase-blog", "showcase-commerce", "showcase-field-atlas"]
+      "expansion": "none"
     },
     {
       "id": "showcase.landing",
@@ -2328,7 +1251,6 @@
       "owners": ["landing showcase"],
       "paths": ["examples/showcase-landing/**"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive", "determinism", "strict-typescript", "next-build", "browser"],
       "ring": "R3",
       "costClass": "large",
       "alwaysRun": false,
@@ -2340,13 +1262,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["examples/showcase-landing/.nextjshx"],
       "reproduction": "npm run test:showcase:landing",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "browser-applications", "maintained-examples"],
-      "exampleIds": ["showcase-landing"]
+      "expansion": "none"
     },
     {
       "id": "showcase.blog",
@@ -2356,7 +1274,6 @@
       "owners": ["blog showcase"],
       "paths": ["examples/showcase-blog/**"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive", "determinism", "strict-typescript", "next-build", "browser"],
       "ring": "R3",
       "costClass": "large",
       "alwaysRun": false,
@@ -2368,13 +1285,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["examples/showcase-blog/.nextjshx"],
       "reproduction": "npm run test:showcase:blog",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "browser-applications", "maintained-examples"],
-      "exampleIds": ["showcase-blog"]
+      "expansion": "none"
     },
     {
       "id": "showcase.commerce",
@@ -2384,7 +1297,6 @@
       "owners": ["commerce showcase"],
       "paths": ["examples/showcase-commerce/**"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive", "determinism", "strict-typescript", "next-build", "browser"],
       "ring": "R3",
       "costClass": "large",
       "alwaysRun": false,
@@ -2396,13 +1308,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["examples/showcase-commerce/.nextjshx"],
       "reproduction": "npm run test:showcase:commerce",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "browser-applications", "maintained-examples"],
-      "exampleIds": ["showcase-commerce"]
+      "expansion": "none"
     },
     {
       "id": "showcase.field-atlas",
@@ -2412,7 +1320,6 @@
       "owners": ["Field Atlas showcase"],
       "paths": ["examples/showcase-field-atlas/**"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive", "determinism", "strict-typescript", "next-build", "browser"],
       "ring": "R3",
       "costClass": "large",
       "alwaysRun": false,
@@ -2424,13 +1331,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["examples/showcase-field-atlas/.nextjshx"],
       "reproduction": "npm run test:showcase:field-atlas",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "browser-applications", "maintained-examples"],
-      "exampleIds": ["showcase-field-atlas"]
+      "expansion": "none"
     },
     {
       "id": "showcases.all",
@@ -2439,7 +1342,6 @@
       "owners": ["complete showcase matrix"],
       "paths": ["examples/showcase-ui/**", "examples/showcase-landing/**", "examples/showcase-blog/**", "examples/showcase-commerce/**", "examples/showcase-field-atlas/**", "scripts/examples/showcases.mjs", "scripts/examples/dev-with-styles.mjs"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive", "haxe-negative", "determinism", "strict-typescript", "react-lint", "next-build", "browser"],
       "ring": "R4",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -2451,13 +1353,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime", "browser"],
       "artifacts": ["examples/showcase-*/.nextjshx"],
       "reproduction": "npm run test:showcases",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["next-runtime", "react-next-semantics", "browser-applications", "maintained-examples"],
-      "exampleIds": ["showcase-landing", "showcase-blog", "showcase-commerce", "showcase-field-atlas"]
+      "expansion": "none"
     },
     {
       "id": "fixture.stable.primary",
@@ -2466,7 +1364,6 @@
       "owners": ["primary Next vertical canary"],
       "paths": ["tests/fixtures/next-stable/**", "scripts/fixtures/next-stable.mjs", "scripts/fixtures/next-stable-css-modules.mjs", "src/nextjshx/**", "src/nextjs/**", "tools/cli/src/**"],
       "reverseDependencies": [],
-      "evidence": ["haxe-positive", "haxe-negative", "cli", "ownership", "determinism", "strict-typescript", "next-build", "runtime", "browser"],
       "ring": "R2",
       "costClass": "large",
       "alwaysRun": false,
@@ -2478,13 +1375,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
       "artifacts": ["tests/fixtures/next-stable/.nextjshx"],
       "reproduction": "npm run test:fixture:next-stable:primary",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "pr-primary", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["haxe-generation", "package-cli", "next-runtime", "react-next-semantics", "browser-applications", "compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     },
     {
       "id": "fixture.stable.matrix",
@@ -2493,7 +1386,6 @@
       "owners": ["stable Node and bundler compatibility matrix"],
       "paths": ["support_matrix.json", "package.json", "package-lock.json", "tests/fixtures/next-stable/**", "scripts/fixtures/next-stable.mjs", "scripts/fixtures/next-stable-css-modules.mjs"],
       "reverseDependencies": [],
-      "evidence": ["compatibility", "haxe-positive", "haxe-negative", "cli", "ownership", "strict-typescript", "next-build", "runtime", "browser"],
       "ring": "R5",
       "costClass": "xlarge",
       "alwaysRun": false,
@@ -2505,13 +1397,9 @@
       "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
       "artifacts": ["tests/fixtures/next-stable/.nextjshx"],
       "reproduction": "npm run test:fixture:next-stable:matrix",
-      "claimStatus": "required",
       "groups": ["main", "nightly", "release"],
       "hook": false,
-      "expansion": "none",
-      "quarantine": null,
-      "surfaceIds": ["package-cli", "next-runtime", "browser-applications", "compatibility-matrices"],
-      "exampleIds": []
+      "expansion": "none"
     }
   ]
 }

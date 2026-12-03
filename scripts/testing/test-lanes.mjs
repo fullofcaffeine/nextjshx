@@ -49,54 +49,6 @@ function formatAjvErrors(errors) {
     .join("; ");
 }
 
-function sameMembers(left, right) {
-  const sortedLeft = [...left].sort();
-  const sortedRight = [...right].sort();
-  return sortedLeft.length === sortedRight.length &&
-    sortedLeft.every((value, index) => value === sortedRight[index]);
-}
-
-function requireSameMembers(actual, expected, label) {
-  if (!sameMembers(actual, expected)) {
-    throw new TestLaneFailure(
-      `${label} must match exactly; expected ${[...expected].sort().join(", ") || "none"}, got ${[...actual].sort().join(", ") || "none"}`,
-    );
-  }
-}
-
-function laneOwnsProfile(lane, profile, stableVersions) {
-  if (profile === "repository-internal") {
-    return true;
-  }
-  if (profile === "typescript/optimized") {
-    return lane.environments.some((environment) => environment.profile.includes(profile));
-  }
-  if (profile === "node/turbopack" || profile === "node/webpack") {
-    return lane.environments.some((environment) => environment.bundler.includes(profile.slice(5)));
-  }
-  if (profile.startsWith("node-")) {
-    const version = profile.slice(5);
-    return stableVersions.node.includes(version) &&
-      lane.environments.some((environment) => environment.node.includes(version));
-  }
-  if (profile === "turbopack" || profile === "webpack") {
-    return stableVersions.bundlers.includes(profile) &&
-      lane.environments.some((environment) => environment.bundler.includes(profile));
-  }
-  if (profile === "chromium/production") {
-    return lane.evidence.includes("browser");
-  }
-  if (profile === "react-19") {
-    return stableVersions.react.startsWith("19.") &&
-      lane.evidence.some((evidence) => ["react-lint", "runtime", "browser"].includes(evidence));
-  }
-  if (profile === "next-app-router") {
-    return stableVersions.next.length > 0 &&
-      lane.evidence.some((evidence) => ["next-build", "runtime", "browser"].includes(evidence));
-  }
-  return false;
-}
-
 export function validateManifestValue(
   manifest,
   packageValue = readJson(PACKAGE_PATH),
@@ -134,144 +86,6 @@ export function validateManifestValue(
     for (const pattern of lane.paths) {
       compilePattern(pattern);
     }
-    if (lane.quarantine !== null && lane.claimStatus === "required") {
-      throw new TestLaneFailure(`${lane.id} is quarantined and cannot supply a required claim`);
-    }
-  }
-
-  const surfaceIds = manifest.productSurfaces.map((surface) => surface.id);
-  const declaredExampleIds = manifest.examples.map((example) => example.id);
-  if (new Set(surfaceIds).size !== surfaceIds.length) {
-    throw new TestLaneFailure("product-surface IDs must be unique");
-  }
-  const lanesWithSurface = new Set();
-  for (const surface of manifest.productSurfaces) {
-    const layerOwners = [
-      ...surface.focusedOwners,
-      ...surface.verticalIntegrationOwners,
-      ...surface.realRuntimeOrSystemOwners,
-      ...surface.browserE2EOwners,
-    ];
-    for (const laneId of surface.laneIds) {
-      if (!idSet.has(laneId)) {
-        throw new TestLaneFailure(`${surface.id} references unknown lane ${laneId}`);
-      }
-      const lane = manifest.lanes.find((candidate) => candidate.id === laneId);
-      if (!lane.surfaceIds.includes(surface.id)) {
-        throw new TestLaneFailure(
-          `${surface.id} borrows ${laneId}, but that lane does not name the surface as an owner`,
-        );
-      }
-      lanesWithSurface.add(laneId);
-    }
-    if (new Set(layerOwners).size !== layerOwners.length) {
-      throw new TestLaneFailure(`${surface.id} assigns one lane to more than one evidence layer`);
-    }
-    requireSameMembers(layerOwners, surface.laneIds, `${surface.id} layer owners`);
-    const evidenceKinds = surface.evidenceOwners.map((owner) => owner.evidence);
-    requireSameMembers(evidenceKinds, surface.requiredEvidence, `${surface.id} evidence owners`);
-    for (const owner of surface.evidenceOwners) {
-      for (const laneId of owner.laneIds) {
-        if (!surface.laneIds.includes(laneId)) {
-          throw new TestLaneFailure(`${surface.id} assigns ${owner.evidence} to undeclared lane ${laneId}`);
-        }
-        const lane = manifest.lanes.find((candidate) => candidate.id === laneId);
-        if (!lane.evidence.includes(owner.evidence)) {
-          throw new TestLaneFailure(`${surface.id} assigns ${owner.evidence} to ${laneId}, which does not execute it`);
-        }
-      }
-    }
-    for (const profile of surface.testedProfiles) {
-      if (!surface.supportedProfiles.includes(profile)) {
-        throw new TestLaneFailure(`${surface.id} tests undeclared profile ${profile}`);
-      }
-    }
-    const profileKinds = surface.profileOwners.map((owner) => owner.profile);
-    requireSameMembers(profileKinds, surface.testedProfiles, `${surface.id} profile owners`);
-    for (const owner of surface.profileOwners) {
-      for (const laneId of owner.laneIds) {
-        if (!surface.laneIds.includes(laneId)) {
-          throw new TestLaneFailure(`${surface.id} assigns profile ${owner.profile} to undeclared lane ${laneId}`);
-        }
-        const lane = manifest.lanes.find((candidate) => candidate.id === laneId);
-        if (!laneOwnsProfile(lane, owner.profile, stable.versions)) {
-          throw new TestLaneFailure(`${surface.id} assigns profile ${owner.profile} to ${laneId}, which does not execute that cell`);
-        }
-      }
-    }
-    const expectedQuarantines = surface.laneIds.filter(
-      (laneId) => manifest.lanes.find((candidate) => candidate.id === laneId).quarantine !== null,
-    );
-    requireSameMembers(surface.quarantines, expectedQuarantines, `${surface.id} quarantines`);
-  }
-  const unscoredLanes = ids.filter((id) => !lanesWithSurface.has(id));
-  if (unscoredLanes.length > 0) {
-    throw new TestLaneFailure(
-      `test lanes have no product-surface scorecard: ${unscoredLanes.join(", ")}`,
-    );
-  }
-
-  const exampleIds = declaredExampleIds;
-  const examplePaths = manifest.examples.map((example) => example.path);
-  if (new Set(exampleIds).size !== exampleIds.length) {
-    throw new TestLaneFailure("example IDs must be unique");
-  }
-  if (new Set(examplePaths).size !== examplePaths.length) {
-    throw new TestLaneFailure("example paths must be unique");
-  }
-  for (const example of manifest.examples) {
-    for (const laneId of example.laneIds) {
-      if (!idSet.has(laneId)) {
-        throw new TestLaneFailure(`${example.id} references unknown lane ${laneId}`);
-      }
-      const lane = manifest.lanes.find((candidate) => candidate.id === laneId);
-      if (!lane.exampleIds.includes(example.id)) {
-        throw new TestLaneFailure(
-          `${example.id} borrows ${laneId}, but that lane does not name the example as an owner`,
-        );
-      }
-    }
-    const evidenceKinds = example.evidenceOwners.map((owner) => owner.evidence);
-    requireSameMembers(evidenceKinds, example.advertisedEvidence, `${example.id} evidence owners`);
-    for (const owner of example.evidenceOwners) {
-      for (const laneId of owner.laneIds) {
-        if (!example.laneIds.includes(laneId)) {
-          throw new TestLaneFailure(`${example.id} assigns ${owner.evidence} to undeclared lane ${laneId}`);
-        }
-        const lane = manifest.lanes.find((candidate) => candidate.id === laneId);
-        if (!lane.evidence.includes(owner.evidence)) {
-          throw new TestLaneFailure(`${example.id} assigns ${owner.evidence} to ${laneId}, which does not execute it`);
-        }
-      }
-    }
-    if (example.tier === "flagship-application") {
-      for (const evidence of ["next-build", "runtime", "browser"]) {
-        if (!example.advertisedEvidence.includes(evidence)) {
-          throw new TestLaneFailure(`${example.id} flagship tier must advertise ${evidence}`);
-        }
-      }
-    }
-    if (
-      example.tier === "compile-only-snippet" &&
-      example.advertisedEvidence.some((evidence) => ["next-build", "runtime", "browser"].includes(evidence))
-    ) {
-      throw new TestLaneFailure(`${example.id} compile-only tier cannot advertise runtime evidence`);
-    }
-  }
-
-  for (const lane of manifest.lanes) {
-    for (const surfaceId of lane.surfaceIds) {
-      const surface = manifest.productSurfaces.find((candidate) => candidate.id === surfaceId);
-      if (surface === undefined || !surface.laneIds.includes(lane.id)) {
-        throw new TestLaneFailure(`${lane.id} names unreciprocated product surface ${surfaceId}`);
-      }
-    }
-    for (const exampleId of lane.exampleIds) {
-      const example = manifest.examples.find((candidate) => candidate.id === exampleId);
-      if (example === undefined || !example.laneIds.includes(lane.id)) {
-        throw new TestLaneFailure(`${lane.id} names unreciprocated example ${exampleId}`);
-      }
-    }
   }
 
   const requiredGroups = ["main", "nightly", "release"];
@@ -294,8 +108,8 @@ export function validateManifestValue(
   ) {
     throw new TestLaneFailure("fixture.stable.matrix must match support_matrix.json Node and bundler cells");
   }
-  if (matrixLane.claimStatus !== "required" || !matrixLane.groups.includes("release")) {
-    throw new TestLaneFailure("fixture.stable.matrix must remain required release evidence");
+  if (!matrixLane.groups.includes("release")) {
+    throw new TestLaneFailure("fixture.stable.matrix must remain release evidence");
   }
 
   for (const workspace of packageValue.workspaces ?? []) {
@@ -305,20 +119,6 @@ export function validateManifestValue(
     if (!manifest.lanes.some((lane) => lane.paths.some((pattern) => pattern.startsWith(`${workspace}/`)))) {
       throw new TestLaneFailure(`maintained workspace ${workspace} has no test-lane owner`);
     }
-    if (!examplePaths.includes(workspace)) {
-      throw new TestLaneFailure(`maintained workspace ${workspace} has no declared example tier`);
-    }
-  }
-  for (const surface of manifest.productSurfaces) {
-    for (const exampleId of surface.examples) {
-      if (!declaredExampleIds.includes(exampleId)) {
-        throw new TestLaneFailure(`${surface.id} references unknown example ${exampleId}`);
-      }
-    }
-    const expectedExamples = manifest.examples
-      .filter((example) => example.laneIds.some((laneId) => surface.laneIds.includes(laneId)))
-      .map((example) => example.id);
-    requireSameMembers(surface.examples, expectedExamples, `${surface.id} examples`);
   }
   validateCiCoverage(manifest, scripts, workflowSource);
   return manifest;
@@ -606,15 +406,17 @@ export function workflowRunCommands(source) {
 const WHOLE_NPM_RUN = /^npm run ([A-Za-z0-9:_.-]+)$/;
 
 // Returns the npm script names that `command` runs when every part of it,
-// split at `separator` and trimmed, is exactly `npm run <name>`; otherwise
-// returns nothing. Workflow `run:` values are split into lines (empty lines
+// split at `separator` and with spaces and tabs trimmed, is exactly
+// `npm run <name>`; otherwise returns nothing. Only spaces and tabs are
+// trimmed because they are bash's blanks; other whitespace, such as a
+// no-break space or a form feed, stays and fails the match. Workflow `run:` values are split into lines (empty lines
 // are skipped) and package script bodies at `&&`. The reader counts only
 // these exact whole-line commands: anything else, such as `cd`, `||`, a
 // comment, an option, or extra arguments, makes the whole command count for
 // nothing. With bash -e (GitHub's default on ubuntu) or an `&&` chain, every
 // such command blocks when it fails.
 export function npmScriptReferences(command, separator = "\n") {
-  const parts = command.split(separator).map((part) => part.trim());
+  const parts = command.split(separator).map((part) => part.replace(/^[ \t]+|[ \t]+$/g, ""));
   const names = parts
     .filter((part) => separator !== "\n" || part !== "")
     .map((part) => WHOLE_NPM_RUN.exec(part)?.[1]);
@@ -866,39 +668,31 @@ function changedPathsFromArguments(args) {
   throw new TestLaneFailure("select changed paths with --staged, --base REV [--head REV], or --path FILE");
 }
 
-export function surfaceIdsForLane(manifest, laneId) {
-  return manifest.lanes.find((lane) => lane.id === laneId).surfaceIds;
-}
-
-export function planValue(manifest, selection, hookOnly = false) {
+export function planValue(selection, hookOnly = false) {
   return {
-    schemaVersion: 1,
-    selectionMode: "observation",
+    schemaVersion: 2,
     changedPaths: selection.changedPaths,
     unmatchedPaths: selection.unmatched,
     fullExpansion: selection.fullExpansion,
     selected: selection.selectedLanes.map(({ lane, reasons }) => ({
       id: lane.id,
       ring: lane.ring,
-      claimStatus: lane.claimStatus,
       hookEligible: lane.hook,
       executeNow: !hookOnly || lane.hook,
       reasons,
-      productSurfaces: surfaceIdsForLane(manifest, lane.id),
       environments: lane.environments,
       reproduction: lane.reproduction,
     })),
     omitted: selection.omittedLanes.map(({ lane, reason }) => ({
       id: lane.id,
       reason,
-      productSurfaces: surfaceIdsForLane(manifest, lane.id),
       reproduction: lane.reproduction,
     })),
   };
 }
 
 export function printPlan(plan) {
-  console.log(`[test-loop] observation plan for ${plan.changedPaths.length} changed path(s)`);
+  console.log(`[test-loop] plan for ${plan.changedPaths.length} changed path(s)`);
   if (plan.changedPaths.length === 0) {
     console.log("  changed: none");
   } else {
@@ -912,8 +706,7 @@ export function printPlan(plan) {
   console.log("  selected:");
   for (const selected of plan.selected) {
     const hook = selected.executeNow ? "" : " [remote/explicit; not run by pre-commit]";
-    console.log(`    - ${selected.id} (${selected.ring}, ${selected.claimStatus})${hook}`);
-    console.log(`      surfaces: ${selected.productSurfaces.join(", ")}`);
+    console.log(`    - ${selected.id} (${selected.ring})${hook}`);
     for (const reason of selected.reasons) {
       console.log(`      because: ${reason}`);
     }
@@ -922,7 +715,6 @@ export function printPlan(plan) {
   console.log("  omitted:");
   for (const omitted of plan.omitted) {
     console.log(`    - ${omitted.id}: ${omitted.reason}`);
-    console.log(`      surfaces: ${omitted.productSurfaces.join(", ")}`);
   }
 }
 
@@ -1067,7 +859,6 @@ async function runLane(lane, reasons, currentRunId) {
     signal: execution.signal,
     timeout: execution.timedOut,
     retryCount: 0,
-    quarantine: lane.quarantine,
     preparedArtifact: {
       required: lane.preparation.includes("cli-runtime") || lane.preparation.includes("cli-test"),
       presentBefore: preparedBefore,
@@ -1144,7 +935,7 @@ async function main() {
   const manifest = loadManifest();
   if (command === "validate") {
     console.log(
-      `[test-loop] manifest: OK: ${manifest.lanes.length} stable lanes, each run in CI; affected execution remains ${manifest.selectionMode}`,
+      `[test-loop] manifest: OK: ${manifest.lanes.length} lanes, each run in CI`,
     );
     return;
   }
@@ -1172,7 +963,7 @@ async function main() {
   if (command === "explain" || command === "changed") {
     const selection = selectLanes(manifest, changedPathsFromArguments(args));
     const hookOnly = args.includes("--hook");
-    const plan = planValue(manifest, selection, hookOnly);
+    const plan = planValue(selection, hookOnly);
     const output = parseOption(args, "--output");
     if (output) {
       const absolute = path.resolve(ROOT, output);

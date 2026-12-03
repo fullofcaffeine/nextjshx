@@ -160,9 +160,8 @@ TypeScript, cheap runtime assertions, and a harness failure-propagation
 sentinel. It does not replace the clean production Next build and runtime path
 that CI runs for executable changes.
 
-Affected selection remains observational. It may not remove required
-pull-request evidence until the documented run-count and time window complete
-without unexplained selector misses. See the
+Affected selection chooses local work only. CI runs every lane on every
+push. See the
 [testing strategy](docs/testing-strategy.md) and
 [feedback-loop measurements](docs/testing-feedback-loop.md).
 
@@ -194,7 +193,7 @@ owners that protect distinct behavior. If a high-level build or browser test
 finds a stable lower-level defect, keep both the focused regression and the
 representative real-boundary proof.
 
-Use the product surfaces and example tiers in `config/test-lanes.json` when
+Use the product surfaces and example tiers in `docs/testing-surfaces.md` when
 describing evidence. A green Todo journey cannot advance showcase, package,
 canary, profile, or compatibility-matrix claims. Review portfolio shape per
 surface using the diagnostic ranges in `docs/testing-surfaces.md`; never turn
@@ -223,9 +222,9 @@ npm run public:preflight
 
 Pre-commit formats and re-stages only fully staged repository-owned Haxe files,
 rejects whitespace and machine-local absolute paths, scans staged content, and
-runs only fast contracts selected by the staged paths. Pre-push scans every
-reachable Git revision and decoded Beads history, then runs
-`npm run test:prepush`. Full Next builds, browser tests, framework matrices, and
+runs only the fast `hook` lanes that own the staged paths. Pre-push scans
+every reachable Git revision and decoded Beads history, checks security
+tooling and tracked paths, then runs `npm run test:smoke`. Full Next builds, browser tests, framework matrices, and
 the complete integration harness belong to CI and `npm run public:preflight`.
 
 Before publishing Beads data, use:
