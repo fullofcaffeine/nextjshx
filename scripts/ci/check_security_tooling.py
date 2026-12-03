@@ -639,8 +639,11 @@ def validate_package_contract() -> None:
     if package.get("engines") != {"node": ">=20.9.0"}:
         raise SecurityToolingFailure("package.json must retain the Next.js Node floor")
 
-    # public:preflight is the release gate until the release workflow owns it.
-    # Its audit and secret-scan steps must still reach the real tools.
+    # Exact script bodies for the commands that guard secrets and publication,
+    # and for the entry points CI calls. Without these pins, an alias such as
+    # beads:push could be changed to skip its scans, or test:harness could be
+    # emptied, and every other check would still pass. public:preflight is the
+    # release gate until the release workflow owns it.
     scripts = package.get("scripts")
     if not isinstance(scripts, dict):
         raise SecurityToolingFailure("package.json scripts must be an object")
@@ -648,7 +651,15 @@ def validate_package_contract() -> None:
         ("public:preflight", PUBLIC_PREFLIGHT_COMMAND),
         ("security:audit", "npm audit --audit-level=moderate"),
         ("security:gitleaks", "bash scripts/security/run-gitleaks.sh"),
+        ("security:gitleaks:staged", "bash scripts/security/run-gitleaks.sh --staged"),
         ("security:beads-history", "bash scripts/security/run-beads-gitleaks.sh"),
+        ("beads:push", "bash scripts/beads/push-safe.sh"),
+        ("beads:install-pinned", "bash scripts/ci/install-beads.sh --install-dir .cache/beads-bin"),
+        ("hooks:install", "bash scripts/hooks/install.sh"),
+        ("test:harness", "node scripts/testing/test-lanes.mjs harness"),
+        ("test:loop:validate", "node scripts/testing/test-lanes.mjs validate"),
+        ("test:security-tooling", "python3 scripts/ci/check_security_tooling.py"),
+        ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
     ):
         if scripts.get(name) != command:
             raise SecurityToolingFailure(f"package.json lost {name}: {command}")

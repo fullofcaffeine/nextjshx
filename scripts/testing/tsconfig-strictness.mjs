@@ -62,10 +62,29 @@ function resolvedOptions(relative) {
   return { raw: read.config, options: parsed.options };
 }
 
+// The flags that `strict: true` turns on (TypeScript 5.x and 6.x).
+const STRICT_FAMILY = [
+  "alwaysStrict",
+  "noImplicitAny",
+  "noImplicitThis",
+  "strictBindCallApply",
+  "strictBuiltinIteratorReturn",
+  "strictFunctionTypes",
+  "strictNullChecks",
+  "strictPropertyInitialization",
+  "useUnknownInCatchVariables",
+];
+
 function strictnessProblems(relative, raw, options) {
   const problems = [];
   if (options.strict !== true) {
     problems.push("strict must be true");
+  }
+  // strict: true can be weakened by switching one of its member flags off.
+  for (const option of STRICT_FAMILY) {
+    if (options[option] === false) {
+      problems.push(`${option} must not be false under strict`);
+    }
   }
   if (options.skipLibCheck === true && !SKIP_LIB_CHECK_ALLOWED.has(relative)) {
     problems.push("skipLibCheck must not be true");

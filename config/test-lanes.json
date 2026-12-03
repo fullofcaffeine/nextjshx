@@ -993,7 +993,7 @@
       "description": "Resolve extends and require every tracked TypeScript project to stay strict, keep library checks, and keep the reviewed fail-closed options.",
       "npmScript": "test:tsconfig-strictness",
       "owners": ["TypeScript strictness"],
-      "paths": ["scripts/testing/tsconfig-strictness.mjs", "tools/cli/tsconfig*.json", "examples/*/tsconfig.json"],
+      "paths": ["scripts/testing/tsconfig-strictness.mjs", "tools/cli/tsconfig*.json", "examples/*/tsconfig.json", "tests/**/tsconfig*.json"],
       "reverseDependencies": [],
       "evidence": ["governance", "strict-typescript"],
       "ring": "R0",
