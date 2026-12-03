@@ -275,12 +275,19 @@ Notes on the stages:
   rejection. Problems without the defect are recorded, and the shared spec
   decides the cell. A witness step that fails (a missing element, a timeout)
   rejects nothing. A second failed step makes the row invalid.
-- For the same reason, each test of the shared spec gets two retries, on both
-  sides. A test fails only when all three attempts fail. The repository's own
-  E2E lane runs with no retries. But on the loaded measuring host, pointer
-  drags, browser starts, and the optimistic-update journey sometimes failed
-  in both apps. [The result](#result) names every cell that needed a retry or
-  a second witness run.
+- For the same reason, a test of the shared spec fails only when three of its
+  attempts fail, on both sides. The repository's own E2E lane runs with no
+  retries. But on the loaded measuring host, pointer drags, browser starts,
+  and the optimistic-update journey sometimes failed in both apps.
+  [The result](#result) names every cell that needed a retry or a second
+  witness run.
+- An attempt that fails only because the browser did not start does not
+  count. These are Playwright's timeout while it sets up the browser context,
+  and `browser.newContext` or `browserType.launch` errors. A failed assertion
+  or locator, or a timeout inside the test, counts. The harness gives a test
+  up to three extra attempts for these faults, so six in all. If a test
+  neither passes nor fails three times in those attempts, the row is invalid,
+  never stage 4.
 - If the witness's defect check is false after every stage passes, the
   mistake did not take effect. The row is then invalid, not "never".
 
@@ -327,8 +334,9 @@ npm run benchmark:dx-mistakes -- --logs <folder>   # the output of every command
 The harness copies both apps to a temporary folder and never changes the
 working tree. It builds each app once per mistake, so a full run takes hours.
 It exits with 1 when the run or any row is invalid. For each cell, the JSON
-report records the number of witness runs (`witnessRuns`) and the spec tests
-that passed only on a retry or failed every attempt (`retriedTests`).
+report records the number of witness runs (`witnessRuns`). It also records
+the spec tests that passed only on a retry or failed every attempt, and each
+attempt in which the browser did not start (`retriedTests`).
 It is not in any test lane. `npm run test:dx-mistakes` tests its rules, and CI
 runs that in the harness job.
 
@@ -338,8 +346,8 @@ Measured in full on 2026-12-03, with the app files of commit `98afdfc`, Node
 20.19.3, and the pinned Next release. The host was heavily loaded
 (load average near 40). Both unpatched apps passed every stage, all 21
 witnesses, and all 14 spec tests. So the run is valid. Four rows were
-measured again after a review; that run changed no cell (see the end of this
-section).
+measured again after a review, and M03 after the start-fault fix. Neither
+re-run changed a cell (see the end of this section).
 
 Each cell shows the fine stage, the band, and, for the compile band, the tool
 that rejected the mistake.
@@ -415,16 +423,35 @@ What decided the rows that are not plain ties:
 
 Cells that needed a spec retry or a second witness run. The measured run's
 report did not record these, so they come from its full logs. A spec test is
-named by its line in `tests/e2e/todoapp-next.spec.mjs`.
+named by its line in `tests/e2e/todoapp-next.spec.mjs`. The measured run
+counted every failed attempt, including an attempt in which the browser did
+not start.
 
 - **Passed only on a retry, so the cell stayed "never":** M13 twin (line 343,
   where a browser context did not start, and line 914), M15 twin (line 427,
   the reorder status after a pointer drag), and M16 Field Ledger (line 914).
   The failed attempts at line 914 saw the optimistic rows in the wrong order.
   None of these failures comes from the mistake.
-- **Failed all three attempts, which decided the cell at stage 4:** M03 on
-  both sides and M17 twin (line 343), M19 twin and M20 on both sides
-  (line 914), and M12c twin (line 845).
+- **Failed all three attempts, which decided the cell at stage 4.** These
+  failures come from the mistakes, not from timing or the browser. Each
+  counted attempt failed at the same check:
+  - M03 on both sides, line 343: `#todo-not-found` is not visible
+    (line 375). The `try/catch` renders its fallback, not the not-found view.
+    In Field Ledger, retry #1 was not a third failure of this check. It was a
+    browser start fault: Playwright timed out while it set up the browser
+    context. The current rule does not count that attempt, so M03 was
+    measured again (see below).
+  - M17 twin, line 343: the row "Runtime state won the read" is missing,
+    because the app read the wrong state file. So the click on its detail
+    link has no target, and the loading view `#todo-loading` never appears
+    (line 361).
+  - M19 twin, line 914: the create status never gets the
+    `transport-failure` phase (line 935).
+  - M20 on both sides, line 914: after "Retry safely", the retried note
+    resolves to 2 rows, not 1 (line 951). The retry made a second record.
+  - M12c twin, line 845: the toggle status of the malformed row reads "The
+    record no longer exists.", not "The status request was rejected"
+    (line 870).
 - **Decided by a second witness run:** M07 on both sides, M18 Field Ledger,
   and M19 Field Ledger. Both runs saw the same problem. The run logged only
   the second run's defect check, which was true. The re-run below applied
@@ -441,6 +468,19 @@ Ledger, and M19 Field Ledger each needed two witness runs, and both runs saw
 the problem and the defect. The M19 twin again failed line 914 on all three
 attempts. The twin's unpatched app passed line 343 only on a retry. No
 witness step failed, and no row was invalid.
+
+That twin baseline passed line 343 only on its third attempt. Its first two
+attempts were browser start faults. The rule at that time counted them as
+failures, so a third fault would have failed the baseline. In a mistake row,
+it would have recorded stage 4. The harness now does not count such attempts
+(see the notes on the stages). The fix changes a decision only for a test
+that failed all three attempts with a start fault among them. A pass after a
+start fault, as at line 343 of the M13 twin, is a pass under both rules.
+Only M03 Field Ledger had such a test. So M03 was measured again on
+2026-12-03 with the fixed runner and the same app files. Both baselines
+passed all 14 spec tests on their first attempt. On both sides, all six
+attempts of line 343 failed at `#todo-not-found`, with no start fault. So
+both cells stay at stage 4, and the row stays a tie.
 
 Injection notes:
 

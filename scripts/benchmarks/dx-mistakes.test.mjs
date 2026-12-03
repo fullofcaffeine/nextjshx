@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   APP_DIRS,
   applyPatch,
+  attemptKind,
   bandOf,
   BUILD_PATTERNS,
   baselineProblems,
@@ -26,7 +27,8 @@ import {
   patchProblems,
   runStages,
   SIDES,
-  specSummary,
+  SPEC_RETRIES,
+  specOutcome,
   witnessDecision,
 } from "./dx-mistakes.mjs";
 
@@ -110,7 +112,7 @@ test("an invalid stage outcome stops the row as invalid, and per-cell records re
   const record = { witnessRuns: 2 };
   const invalid = await runStages([stage(1, { ok: true }), stage(4, { invalid: "the witness step failed twice: x", record })], {});
   assert.deepEqual(invalid, { invalid: "the witness step failed twice: x", defect: null, witnessRuns: 2 });
-  const retriedTests = { passedOnRetry: ["tests/e2e/a.spec.mjs:1:1 › a"], failedAllAttempts: [] };
+  const retriedTests = { passedOnRetry: ["tests/e2e/a.spec.mjs:1:1 › a"], failedAllAttempts: [], startFaults: [] };
   const never = await runStages([stage(4, { ok: true, defect: true, record: { witnessRuns: 1, retriedTests } })], {});
   assert.deepEqual(never.retriedTests, retriedTests);
   assert.equal(never.stage, 5);
@@ -157,27 +159,126 @@ test("the run exits non-zero when the run or any row is invalid", () => {
 
 // ------------------------------------------------------------ spec retries
 
-test("the spec summary separates tests that passed on a retry from tests that failed every attempt", () => {
-  const output = [
-    "[16/14] tests/e2e/todoapp-next.spec.mjs:1020:1 › contains a deliberate client failure",
-    "  1 failed",
-    "    tests/e2e/todoapp-next.spec.mjs:914:1 › rolls optimistic mutations back ",
-    "  2 flaky",
-    "    tests/e2e/todoapp-next.spec.mjs:343:1 › streams loading UI ",
-    "    tests/e2e/todoapp-next.spec.mjs:427:1 › keeps pointer sorting usable ",
-    "  1 did not run",
-    "  12 passed (5.4m)",
-  ].join("\n");
-  assert.deepEqual(specSummary(output), {
-    failed: ["tests/e2e/todoapp-next.spec.mjs:914:1 › rolls optimistic mutations back"],
-    flaky: ["tests/e2e/todoapp-next.spec.mjs:343:1 › streams loading UI", "tests/e2e/todoapp-next.spec.mjs:427:1 › keeps pointer sorting usable"],
-  });
-  assert.deepEqual(specSummary("  14 passed (2.0m)\n"), { failed: [], flaky: [] });
+// Error messages as Playwright's JSON reporter writes them, copied from the measured run's logs.
+const START_FAULT = [
+  '\x1b[31mTest timeout of 90000ms exceeded while setting up "context".\x1b[39m',
+  "Error: browser.newContext: Test ended.\nBrowser logs:\n\n<launching> /usr/bin/chromium --headless\n<launched> pid=28075",
+];
+const LAUNCH_FAULT = ["TimeoutError: browserType.launch: Timeout 180000ms exceeded."];
+const NOT_FOUND = [
+  "Error: \x1b[2mexpect(\x1b[22m\x1b[31mlocator\x1b[39m\x1b[2m).\x1b[22mtoBeVisible\x1b[2m(\x1b[22m\x1b[2m)\x1b[22m failed\n\nLocator: locator('#todo-not-found')\nExpected: visible\nTimeout: 10000ms\nError: element(s) not found",
+];
+const STRICT = [
+  "Error: expect(locator).toBeVisible() failed\n\nLocator: locator('#todo-list-page:visible .todo-row').filter({ hasText: 'Recover one ambiguous field note' })\nExpected: visible\nError: strict mode violation: locator('#todo-list-page:visible .todo-row') resolved to 2 elements:",
+];
+const attempt = (status, messages = []) => ({ status, errors: messages.map((message) => ({ message })) });
+const passed = attempt("passed");
+const fault = attempt("timedOut", START_FAULT);
+const failure = attempt("failed", NOT_FOUND);
+const NOT_FOUND_TEST = "tests/e2e/todoapp-next.spec.mjs:343:1 › streams loading UI, navigates typed links, and renders the Haxe not-found view";
+
+/** A Playwright JSON report of the shared spec. Each test is `[line, title, attempts]`. */
+function specReport(tests, errors = []) {
+  const specs = tests.map(([line, title, attempts]) => ({
+    title,
+    file: "todoapp-next.spec.mjs",
+    line,
+    column: 1,
+    tests: [{ results: attempts.map((result, retry) => ({ ...result, retry })) }],
+  }));
+  return { config: { rootDir: path.join(ROOT, "tests/e2e") }, suites: [{ title: "todoapp-next.spec.mjs", file: "todoapp-next.spec.mjs", line: 0, column: 0, specs }], errors };
+}
+const notFoundRun = (attempts, status) => specOutcome(specReport([[343, NOT_FOUND_TEST.split(" › ")[1], attempts]]), status);
+
+test("a spec attempt that fails only because the browser did not start is a start fault, not a failure", () => {
+  assert.equal(attemptKind(fault), "fault", "timeout while Playwright sets up the context, then browser.newContext");
+  assert.equal(attemptKind(attempt("failed", LAUNCH_FAULT)), "fault", "the browser launch timed out");
+  assert.equal(attemptKind(attempt("timedOut", ['Test timeout of 90000ms exceeded while setting up "todoApp".'])), "fault", "the test body never started");
+  assert.equal(attemptKind(failure), "failure", "an assertion failure counts");
+  assert.equal(attemptKind(attempt("failed", STRICT)), "failure", "a locator failure counts");
+  assert.equal(attemptKind(attempt("timedOut", ["Test timeout of 90000ms exceeded.", "Error: locator.click: Test timeout of 90000ms exceeded."])), "failure", "a timeout inside the test body counts");
+  assert.equal(attemptKind(attempt("timedOut", [START_FAULT[0], NOT_FOUND[0]])), "failure", "a start fault together with an assertion failure counts");
+  assert.equal(attemptKind(attempt("failed")), "failure", "a failure without an error message counts");
+  assert.equal(attemptKind(passed), "passed");
+  assert.equal(attemptKind(attempt("interrupted")), "stopped");
 });
 
-test("the report names each cell's retried tests and repeated witness runs", () => {
-  const notes = cellNotes({ witnessRuns: 2, retriedTests: { passedOnRetry: ["t:914 › drag"], failedAllAttempts: ["t:343 › not found"] } });
-  assert.deepEqual(notes, ["decided after 2 witness runs", "passed only on a retry: t:914 › drag", "failed all three attempts: t:343 › not found"]);
+test("start faults alone never reject: a test that runs out of attempts on them makes the row invalid", () => {
+  for (const attempts of [[fault, fault, fault], Array(SPEC_RETRIES + 1).fill(fault), [failure, fault, fault, fault, fault, failure]]) {
+    const outcome = notFoundRun(attempts, 1);
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.diagnostic, undefined, "no rejection diagnostic");
+    assert.match(outcome.invalid, /todoapp-next\.spec\.mjs:343:1 .* no decision after \d attempts/);
+    assert.deepEqual(outcome.retriedTests.failedAllAttempts, []);
+  }
+});
+
+test("a start fault does not use up an attempt: the test fails on its third failure that is not a start fault", () => {
+  // The measured M03 Field Ledger cell: an assertion failure, a start fault, and an assertion failure.
+  const failed = notFoundRun([failure, fault, failure, failure], 1);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.invalid, undefined);
+  assert.equal(failed.diagnostic, `shared spec: ${NOT_FOUND_TEST}: Error: expect(locator).toBeVisible() failed (Locator: locator('#todo-not-found'))`);
+  assert.deepEqual(failed.retriedTests, { passedOnRetry: [], failedAllAttempts: [NOT_FOUND_TEST], startFaults: [`${NOT_FOUND_TEST} (attempt 2)`] });
+  const recovered = notFoundRun([failure, fault, failure, passed], 0);
+  assert.equal(recovered.ok, true);
+  assert.deepEqual(recovered.retriedTests.passedOnRetry, [NOT_FOUND_TEST]);
+});
+
+test("start faults followed by a pass: the test passed on a retry, and the faults are recorded", () => {
+  // The twin baseline of the re-run: two start faults, then a pass.
+  const outcome = notFoundRun([fault, attempt("failed", LAUNCH_FAULT), passed], 0);
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.retriedTests, {
+    passedOnRetry: [NOT_FOUND_TEST],
+    failedAllAttempts: [],
+    startFaults: [`${NOT_FOUND_TEST} (attempt 1)`, `${NOT_FOUND_TEST} (attempt 2)`],
+  });
+});
+
+test("three failures decide, even when Playwright's later extra attempts pass", () => {
+  const outcome = notFoundRun([failure, attempt("failed", STRICT), failure, passed], 0);
+  assert.equal(outcome.ok, false);
+  assert.deepEqual(outcome.retriedTests.failedAllAttempts, [NOT_FOUND_TEST]);
+  assert.deepEqual(outcome.retriedTests.passedOnRetry, []);
+  assert.equal(notFoundRun([failure, failure, passed], 0).ok, true, "a pass before the third failure is a pass");
+});
+
+test("the retry budget always decides a test that has at most three start faults", () => {
+  const kinds = [passed, fault, failure];
+  const sequences = (length) => (length === 0 ? [[]] : sequences(length - 1).flatMap((rest) => kinds.map((kind) => [kind, ...rest])));
+  for (const sequence of sequences(SPEC_RETRIES + 1)) {
+    // Playwright stops retrying a test at its first pass.
+    const end = sequence.indexOf(passed);
+    const attempts = end === -1 ? sequence : sequence.slice(0, end + 1);
+    const faults = attempts.filter((item) => item === fault).length;
+    const outcome = notFoundRun(attempts, end === -1 ? 1 : 0);
+    if (outcome.invalid !== undefined) assert.ok(faults > 3, `undecided only after more than three start faults: ${outcome.invalid}`);
+  }
+});
+
+test("the spec outcome ignores tests that did not run, and a failing exit without a failed test is invalid", () => {
+  const stopped = specOutcome(specReport([[343, "a", [failure, failure, failure]], [380, "b", []]]), 1);
+  assert.equal(stopped.ok, false, "the test that ran decides; the test after --max-failures did not run");
+  assert.equal(stopped.invalid, undefined);
+  assert.equal(specOutcome(specReport([[343, "a", [passed]], [380, "b", [passed]]]), 0).ok, true);
+  const exited = specOutcome(specReport([[343, "a", [passed]]], [{ message: "\x1b[31mError: No tests found\x1b[39m" }]), 1);
+  assert.equal(exited.ok, false);
+  assert.match(exited.invalid, /exited with 1, but no test failed: Error: No tests found/);
+  assert.match(notFoundRun([failure, attempt("interrupted")], 1).invalid, /no decision after 2 attempts/);
+});
+
+test("the report names each cell's retried tests, start faults, and repeated witness runs", () => {
+  const notes = cellNotes({
+    witnessRuns: 2,
+    retriedTests: { passedOnRetry: ["t:914 › drag"], failedAllAttempts: ["t:343 › not found"], startFaults: ["t:343 › not found (attempt 2)"] },
+  });
+  assert.deepEqual(notes, [
+    "decided after 2 witness runs",
+    "passed only on a retry: t:914 › drag",
+    "failed all three attempts: t:343 › not found",
+    "browser start faults, not counted as attempts: t:343 › not found (attempt 2)",
+  ]);
   assert.deepEqual(cellNotes({ stage: 1 }), []);
 });
 
