@@ -9,32 +9,13 @@ reject a Hook or boundary; and a browser interaction can fail after every build
 step succeeded. One aggregate green result would hide which promise was
 actually exercised.
 
-[`config/test-lanes.json`](../config/test-lanes.json) is the machine-readable
-authority. Schema v2 records the scorecard owner and archetype; supported and
-actually targeted profiles; focused, vertical, runtime, and browser owners;
-examples; upstream oracles; adaptations; skips and quarantines; backstop and
-release commands; the latest recorded clean proof; and residual risks. The
-selector reports these surface IDs without changing which lanes run.
-
-Evidence attribution is reciprocal. A scorecard may cite a lane only when the
-lane also names that product surface, and an example may cite a lane only when
-the lane names that example. Each required evidence kind points to its concrete
-owning lanes. This prevents an accidental edit from attaching Todo's browser
-result to the package CLI or shared UI scorecard merely because the evidence
-kind is convenient.
-
-Tested profiles use the same rule. Every tested profile or compatibility cell
-names one or more reciprocal lanes, and the validator checks their declared
-TypeScript profile, Node version, bundler, browser evidence, or pinned
-Next/React support identity. Adding the same invented label to both supported
-and tested lists is therefore not enough to create a claim.
-
-Schema v1 is intentionally rejected rather than guessed forward: it predates
-product surfaces, example tiers, and reciprocal evidence ownership. This is a
-repository-internal manifest generated and maintained with the selector, so
-the migration is to add the v2 records in the same change; there is no public
-v1 consumer format to preserve. Selector plans and per-lane result receipts
-retain their own independently versioned schemas.
+The scorecards and example tiers on this page are a review practice, not
+manifest data. Since 2026-12-03 (nxhx-s8y.1.3), `config/test-lanes.json`
+schema v3 records lane ownership, commands, groups, run settings, and CI
+coverage. It no longer stores surfaces, example tiers, claim status,
+quarantines, or reciprocal lane attribution, and selector plans no longer list
+surface IDs. Reviewers keep the rule below: one surface's green result does
+not advance another surface's claim.
 
 ## Product scorecards
 

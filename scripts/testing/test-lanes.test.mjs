@@ -51,22 +51,17 @@ test("route semantics select their focused and downstream owners", () => {
   ]);
 });
 
-test("selection explains independent product surfaces", () => {
-  const selection = selectLanes(manifest, ["src/nextjshx/route/RoutePatternParser.hx"]);
-  const plan = planValue(manifest, selection);
-  const route = plan.selected.find((lane) => lane.id === "route.patterns");
-  assert.deepEqual(route.productSurfaces, ["haxe-generation"]);
-  const fixture = plan.selected.find((lane) => lane.id === "fixture.stable.primary");
-  assert(fixture.productSurfaces.includes("haxe-generation"));
-  assert(fixture.productSurfaces.includes("package-cli"));
-  assert(fixture.productSurfaces.includes("next-runtime"));
-  assert(fixture.productSurfaces.includes("react-next-semantics"));
-  assert(fixture.productSurfaces.includes("compatibility-matrices"));
-});
-
-test("human explanation includes surfaces for selected and omitted lanes", () => {
+test("the plan explains why each lane was selected or omitted", () => {
   const selection = selectLanes(manifest, ["docs/getting-started.md"]);
-  const plan = planValue(manifest, selection);
+  const plan = planValue(selection);
+  assert.deepEqual(Object.keys(plan).sort(), [
+    "changedPaths",
+    "fullExpansion",
+    "omitted",
+    "schemaVersion",
+    "selected",
+    "unmatchedPaths",
+  ]);
   const lines = [];
   const original = console.log;
   console.log = (line) => lines.push(line);
@@ -76,8 +71,8 @@ test("human explanation includes surfaces for selected and omitted lanes", () =>
     console.log = original;
   }
   const output = lines.join("\n");
-  assert.match(output, /docs\.general[\s\S]*surfaces: repository-governance/);
-  assert.match(output, /haxe\.positive: no changed path[\s\S]*surfaces: haxe-generation/);
+  assert.match(output, /docs\.general \(R0\)\n\s+because: docs\/getting-started\.md matches docs\/\*\*/);
+  assert.match(output, /haxe\.positive: no changed path/);
 });
 
 test("raw Next bindings select inventory, strict consumers, and the primary fixture", () => {
@@ -208,102 +203,35 @@ test("manifest validation rejects a stale reverse dependency", () => {
   );
 });
 
-test("surface scorecards cannot borrow an unknown lane", () => {
+test("older manifest schema versions are rejected", () => {
   const invalid = structuredClone(manifest);
-  invalid.productSurfaces[0].laneIds.push("missing.surface.owner");
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /repository-governance references unknown lane missing\.surface\.owner/,
-  );
-});
-
-test("surface scorecards cannot borrow a valid lane owned by another surface", () => {
-  const invalid = structuredClone(manifest);
-  invalid.productSurfaces.find((surface) => surface.id === "package-cli").laneIds.push("todo.e2e");
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /package-cli borrows todo\.e2e, but that lane does not name the surface as an owner/,
-  );
-});
-
-test("example claims cannot exceed the evidence their declared lanes execute", () => {
-  const invalid = structuredClone(manifest);
-  invalid.examples.find((example) => example.id === "showcase-ui").advertisedEvidence.push("browser");
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /showcase-ui evidence owners must match exactly/,
-  );
-});
-
-test("examples cannot borrow a valid lane owned by another application", () => {
-  const invalid = structuredClone(manifest);
-  invalid.examples.find((example) => example.id === "showcase-ui").laneIds.push("todo.e2e");
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /showcase-ui borrows todo\.e2e, but that lane does not name the example as an owner/,
-  );
-});
-
-test("surface scorecards cannot require evidence their lanes do not provide", () => {
-  const invalid = structuredClone(manifest);
-  invalid.productSurfaces
-    .find((surface) => surface.id === "repository-governance")
-    .requiredEvidence.push("browser");
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /repository-governance evidence owners must match exactly/,
-  );
-});
-
-test("schema v1 manifests are rejected after scorecards became required", () => {
-  const invalid = structuredClone(manifest);
-  invalid.schemaVersion = 1;
+  invalid.schemaVersion = 2;
   assert.throws(
     () => validateManifestValue(invalid),
     /test-lane manifest violates its schema: \/schemaVersion must be equal to constant/,
   );
 });
 
-test("tested profiles require a real lane and support-cell owner", () => {
-  const invalid = structuredClone(manifest);
-  const surface = invalid.productSurfaces.find((candidate) => candidate.id === "package-cli");
-  surface.supportedProfiles.push("invented/profile");
-  surface.testedProfiles.push("invented/profile");
-  surface.profileOwners.push({profile: "invented/profile", laneIds: ["cli.all"]});
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /package-cli assigns profile invented\/profile to cli\.all, which does not execute that cell/,
-  );
+test("the removed scorecard and observation fields are refused", () => {
+  const withTopLevel = structuredClone(manifest);
+  withTopLevel.selectionMode = "observation";
+  assert.throws(() => validateManifestValue(withTopLevel), /must NOT have additional properties/);
+  for (const field of ["claimStatus", "quarantine", "surfaceIds", "exampleIds", "evidence"]) {
+    const withLaneField = structuredClone(manifest);
+    withLaneField.lanes[0][field] = null;
+    assert.throws(() => validateManifestValue(withLaneField), /must NOT have additional properties/, field);
+  }
 });
 
-test("last clean proof is null or a closed content-addressed receipt", () => {
+test("every maintained workspace has a test-lane owner", () => {
   const invalid = structuredClone(manifest);
-  invalid.productSurfaces[0].lastCleanProof = {green: true, claim: "trust me"};
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /test-lane manifest violates its schema/,
-  );
-});
-
-test("every maintained workspace has one declared example tier", () => {
-  const invalid = structuredClone(manifest);
-  invalid.examples = invalid.examples.filter((example) => example.id !== "showcase-blog");
   for (const lane of invalid.lanes) {
-    lane.exampleIds = lane.exampleIds.filter((exampleId) => exampleId !== "showcase-blog");
+    const kept = lane.paths.filter((pattern) => !pattern.startsWith("examples/showcase-blog/"));
+    lane.paths = kept.length > 0 ? kept : ["unused/placeholder"];
   }
   assert.throws(
     () => validateManifestValue(invalid),
-    /maintained workspace examples\/showcase-blog has no declared example tier/,
-  );
-});
-
-test("compile-only examples cannot borrow build or browser claims", () => {
-  const invalid = structuredClone(manifest);
-  invalid.examples.find((example) => example.id === "showcase-landing").tier =
-    "compile-only-snippet";
-  assert.throws(
-    () => validateManifestValue(invalid),
-    /showcase-landing compile-only tier cannot advertise runtime evidence/,
+    /maintained workspace examples\/showcase-blog has no test-lane owner/,
   );
 });
 
@@ -631,6 +559,7 @@ test("equivalent spellings of a blocking command still count", () => {
 
 test("a command counts only when every line is exactly npm run <name>", () => {
   assert.deepEqual(npmScriptReferences("npm run a\n\n  npm run b  "), ["a", "b"]);
+  assert.deepEqual(npmScriptReferences("\tnpm run a\t\n npm run b"), ["a", "b"]);
   assert.deepEqual(npmScriptReferences("npm run a && npm run b", "&&"), ["a", "b"]);
   // Shell text that bash may skip, ignore, or reinterpret counts for nothing,
   // including the probes that fooled the earlier shell tokenizer.
@@ -655,6 +584,11 @@ test("a command counts only when every line is exactly npm run <name>", () => {
     "npm() { true; }\nnpm run a",
     "npm run ${{ inputs.script }}",
     "npm run a\r\ntrue",
+    // Only spaces and tabs are blanks to bash; other whitespace stays.
+    "\u00a0npm run a",
+    "npm run a\u00a0",
+    "npm run a\f",
+    "\vnpm run a",
   ]) {
     assert.deepEqual(npmScriptReferences(command), [], command);
   }

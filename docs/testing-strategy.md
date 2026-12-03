@@ -18,11 +18,10 @@ npm run test:smoke
 ```
 
 `config/test-lanes.json` is the single test-topology and path-ownership
-authority. Each stable lane names its evidence, cost, timeout, environment,
-mutating roots, preparation, artifacts, claim status, and local reproduction
-command. Unknown or cross-cutting paths expand to full validation. The
-selector is currently **observation only**: CI publishes the plan it would
-choose while retaining every existing required pull-request job.
+authority. Each lane names its cost, timeout, environment, mutating roots,
+preparation, artifacts, groups, and local reproduction command. Unknown or
+cross-cutting paths expand to full validation. The selector chooses local
+work only: CI runs every lane, and CI's plan job only explains the plan.
 
 The [testing feedback-loop report](testing-feedback-loop.md) documents the
 current command graph, measured repeated work, exact selection rules, and
@@ -96,10 +95,8 @@ generated TypeScript, and cheap runtime assertions. It does not make a snapshot
 impersonate a Next build: the stable Turbopack fixture remains the clean
 required remote vertical canary for every executable pull request.
 
-Selection cannot become a required affected-only gate until at least 30 varied
-runs and 14 days of observation show no unexplained miss. A miss resets the
-confidence window for that owner. Main, nightly, and release remain permanent
-full backstops.
+Selection never replaces CI: CI runs every lane on every push, and main,
+nightly, and release remain full backstops.
 
 ## Why the suite uses a compiler-aware testing trophy
 
@@ -217,11 +214,10 @@ requests.
 
 ## Independent product-surface scorecards
 
-The lane manifest now contains separate scorecards for Haxe/Genes generation,
-the package and CLI, Next production runtime, React/Next server-client
-semantics, browser applications, maintained examples, compatibility matrices,
-and internal testing governance. Selector plans report these surface IDs for
-every selected and omitted lane.
+Reviewers keep separate scorecards for Haxe/Genes generation, the package and
+CLI, Next production runtime, React/Next server-client semantics, browser
+applications, maintained examples, compatibility matrices, and internal
+testing governance.
 
 A scorecard is an evidence boundary, not another green badge. For example:
 
@@ -232,16 +228,11 @@ A scorecard is an evidence boundary, not another green badge. For example:
 - focused NextJsHx Haxe fixtures do not make this repository an owner of the
   official Haxe target-suite claim, which remains a Genes responsibility.
 
-The machine-readable schema-v2 scorecards and example tiers live in
-[`config/test-lanes.json`](../config/test-lanes.json); their readable map is in
-[testing surfaces and example tiers](testing-surfaces.md). The manifest checks
-that every lane belongs to at least one scorecard, that scorecard/example and
-lane ownership agree in both directions, and that every claimed evidence kind
-names a concrete lane which executes it. It also records focused, vertical,
-runtime, and browser owners separately, plus profiles, examples, skips,
-quarantines, clean-proof state, and residual risks. The actual command result
-remains the proof: metadata consistency never substitutes for running Haxe,
-strict TypeScript, Next, the runtime, or Playwright.
+The scorecards and example tiers are described in
+[testing surfaces and example tiers](testing-surfaces.md); since manifest
+schema v3 they are a review practice, not manifest data. The actual command
+result remains the proof: metadata never substitutes for running Haxe, strict
+TypeScript, Next, the runtime, or Playwright.
 
 Portfolio ranges remain diagnostic guardrails, not quotas. For each
 browser-capable product surface, review roughly 50–60% focused deterministic
@@ -282,7 +273,7 @@ The gates are deliberately cumulative:
   production builds, the reusable typed-boundary harness, maintained
   showcases, and the flagship production Playwright suite. Canary declaration
   drift is visible but non-blocking. An early plan job explains the
-  observation-only affected selection, a daily schedule supplies a cold full
+  affected selection, a daily schedule supplies a cold full
   backstop, and the final job fails unless every declared governance job
   succeeded.
 - **Publication preflight** (`npm run public:preflight`) is the complete local
@@ -297,7 +288,7 @@ check to stand in for the complete hosted or publication evidence.
 
 Focused, changed, smoke, and harness executions write ignored structured
 records under `.nextjshx/testing/`. A result includes source identity, reason,
-environment, execution time, outcome, timeout/retry/quarantine state,
+environment, execution time, outcome, timeout/retry state,
 prepared-CLI state, artifacts, and the exact local reproduction command.
 
 CLI fixtures share a fingerprinted runtime build, while CLI tests share a

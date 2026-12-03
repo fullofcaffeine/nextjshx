@@ -53,9 +53,9 @@ contains the full rationale.
 The machine-readable authority is
 [`config/test-lanes.json`](../config/test-lanes.json), validated by
 [`schemas/test-lanes.schema.json`](../schemas/test-lanes.schema.json). The
-manifest records 60 stable lanes and their path ownership, reverse
-dependencies, evidence, feedback ring, cost, environment, isolation,
-preparation, timeout, artifacts, and claim status.
+manifest records each lane's path ownership, reverse dependencies, groups,
+feedback ring, cost, environment, isolation, preparation, timeout, artifacts,
+and CI coverage.
 
 Before this increment:
 
@@ -192,10 +192,8 @@ claims, architecture decisions, agent/contributor instructions, security and
 publication policy, schemas, generated docs, and fixture contract READMEs are
 not ordinary prose; their owner rules still run.
 
-Required affected-only execution needs at least 30 varied observed runs and 14
-days of representative changes with no unexplained misses. A miss resets the
-confidence window for that ownership area. Until that gate passes, CI's plan is
-advisory and the old full required coverage remains active.
+CI's plan is advisory: CI runs every lane on every push, so a selector miss
+can slow local feedback but cannot skip CI evidence.
 
 ## Prepared CLI build
 
