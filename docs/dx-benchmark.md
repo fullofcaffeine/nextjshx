@@ -63,8 +63,10 @@ generated files never count. Then it applies the map:
    cannot silently drop out.
 
 Patterns use the path syntax of `config/test-lanes.json`: `*` stays inside one
-folder, and `**` crosses folders. Most rules name folders, so a new file in an
-existing folder gets its area by itself.
+folder, and `**` crosses folders. Code rules name folders, so a new file in an
+existing code folder gets its area by itself. Config and style files are named
+one by one. So a new top-level file, such as `proxy.ts`, fails the run until
+someone gives it an area. It cannot slip into config, outside Code.
 
 | Area | What it holds | Field Ledger in Haxe | TypeScript twin |
 | --- | --- | --- | --- |
@@ -76,8 +78,8 @@ existing folder gets its area by itself.
 | 6 | API Route Handler | `routes/` | `app/api/` |
 | 7a | App-owned externs and bindings | `persistence/NodeFiles.hx`, `persistence/NodeProcess.hx`, the Haxe UI bindings | none |
 | 7b | shadcn primitives | `showcase-ui/src/components/ui/`, `showcase-ui/src/lib/` | `components/ui/`, `lib/utils.ts` |
-| 8 | Styles | `ui/TodoStyles.hx`, `examples/todoapp-next/styles/`, `showcase-ui/src/styles/` | `app/*.css` |
-| 9 | Config | `examples/todoapp-next/*`, `examples/todoapp-next/app/environment.d.ts`, `showcase-ui/components.json` | top-level files |
+| 8 | Styles | `ui/TodoStyles.hx`, `examples/todoapp-next/styles/*.css`, `showcase-ui/src/styles/*.css` | `app/**/*.css` |
+| 9 | Config | in `examples/todoapp-next/`: `next.config.mjs`, `nextjshx.config.json`, `package.json`, `tsconfig.json`, `app/environment.d.ts`; in `showcase-ui/`: `components.json`, `package.json` | `next.config.ts`, `package.json`, `tsconfig.json`, `eslint.config.mjs`, `postcss.config.mjs`, `components.json` |
 
 Short Haxe paths are under `examples/todoapp-next/haxe/todoapp/`, and
 `showcase-ui` means `examples/showcase-ui`. Twin paths are under
@@ -97,18 +99,26 @@ These files do not count, on either side:
 - The icon and the seed data. Both apps have the same files.
 - The twin's `playwright.config.mjs`. It only points the shared browser tests
   at the twin. Tests do not count.
-- The package files of the shared UI workspace (`showcase-ui/package.json` and
-  `tsconfig.json`). Every showcase shares them. The first measurement also left
-  them out.
+- `showcase-ui/tsconfig.json`. It type-checks the shared UI workspace on its
+  own. The twin type-checks its primitives with its one `tsconfig.json`, and
+  the Haxe app's `tsconfig.json` counts.
 - Shared UI primitives that Field Ledger does not use (Icons, Separator, Sheet,
-  Slot). When Field Ledger starts to use one, move it into an area.
+  Slot). A test fails when a counted code file uses one of them. Then move that
+  file into an area.
+
+`showcase-ui/package.json` counts in area 9. It holds the cmdk, Radix, and cva
+dependencies that the twin's counted `package.json` also holds.
 
 **The cmd-K shortcut and focus restore count on both sides.** In Haxe, this
 code is in the shared `showcase-ui/src/components/ui/command.tsx`, so it counts
 in area 7b. In the twin, it is in `components/command-desk.tsx`, so it counts in
-area 5. The code total is fair. Area 5 is a little easier for Haxe, and area 7b
-is a little harder. Most of the 315-token gap between the two `command.tsx`
-files is this code.
+area 5. The code total is fair, but the split favours Haxe on the area 5
+target. The twin's area 5 holds 134 to 153 tokens of this code: the shortcut
+listener (90), the focus-return ref and restore (44), and the focus-target
+branch and Hook imports (19). That is about 2 percent of the twin's area 5.
+Without that code, the area 5 ratio would be 1.50, not 1.47. Area 7b is harder
+for Haxe by the same code: most of the 315-token gap between the two
+`command.tsx` files is this code.
 
 ## Reproduce the numbers
 
@@ -130,8 +140,9 @@ in the harness job.
 
 ## Baseline
 
-Measured at commit `4b92a69`, with the pinned Next release. "Ratio" is Haxe
-tokens divided by twin tokens. Lower is better for Haxe.
+Measured with the pinned Next release on the app files of commit `4b92a69`.
+Later commits up to this page do not change the apps. "Ratio" is Haxe tokens
+divided by twin tokens. Lower is better for Haxe.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -144,10 +155,10 @@ tokens divided by twin tokens. Lower is better for Haxe.
 | 7a App-owned externs and bindings | 1,683 | 0 | - | counts in Code | 303 | 0 | 16 | 0 |
 | 7b shadcn primitives | 1,838 | 1,411 | 1.30 | counts in Code | 405 | 311 | 20 | 20 |
 | 8 Styles (CSS) | 8,143 | 7,896 | 1.03 | none | 258 | 250 | 0 | 0 |
-| 9 Config | 426 | 434 | 0.98 | none | 136 | 108 | 1 | 4 |
+| 9 Config | 577 | 434 | 1.33 | none | 182 | 108 | 1 | 4 |
 | **Code: areas 1 to 7b** | **21,395** | **12,422** | **1.72** | **at most 0.90** | 2,907 | 1,964 | 294 | 123 |
 | **Boundary: areas 2, 3, 6** | **3,124** | **1,274** | **2.45** | **at most 0.75** | 444 | 169 | 53 | 15 |
-| All: areas 1 to 9 | 29,964 | 20,752 | 1.44 | none | 3,301 | 2,322 | 295 | 127 |
+| All: areas 1 to 9 | 30,115 | 20,752 | 1.45 | none | 3,347 | 2,322 | 295 | 127 |
 
 The file with the most imports is `client/SortableTodoList.hx` in Haxe (38)
 and `components/todo-workbench.tsx` in the twin (15).
@@ -160,7 +171,7 @@ imports) has its own review. The import columns are only its raw data.
 
 The design review measured Field Ledger on 2026-12-02 with a scratch script:
 code 21,396 against 12,451 (1.72), all areas 1.43. This script keeps that
-script's rules, with two fixes:
+script's token rules, with two fixes:
 
 - **JSDoc comments no longer count.** The TypeScript parser attaches `/** */`
   comments to declarations, and the old script counted them as tokens. This
@@ -170,6 +181,19 @@ script's rules, with two fixes:
   the table's string lines and dropped the rest of `TodoStyles.hx`: the
   function, the 216 commas between strings, and `.join`. That added 238 tokens
   to Haxe styles. Code areas do not change.
+
+The area map also changed one file:
+
+- **The shared UI `package.json` counts.** The old script left it out. It adds
+  151 tokens to Haxe config. So the config ratio is 1.33, not 0.98.
+
+Two columns changed meaning:
+
+- **Imports in the Code row now include area 7b.** The old script left the
+  shadcn primitives out of its import total, so 274 against 103 became 294
+  against 123. The import count of each application file is unchanged.
+- **Lines are now authored lines**: lines that a token covers. The old script
+  counted every line, comments and blank lines included.
 
 Also, the Haxe `next.config.mjs` gained `agentUpgrade: false` (4 tokens) after
 the first measurement. The twin's second review round did not change any count:

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   authoredLines,
@@ -16,6 +17,7 @@ import {
   measure,
 } from "./dx-tokens.mjs";
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const texts = (tokens) => tokens.map((token) => token.text);
 const imports = (tokens) => tokens.filter((token) => token.import === true).length;
 
@@ -179,4 +181,80 @@ test("the repository's area map covers every authored file and gives the same re
   assert(first.files.some((file) => file.side === "haxe"));
   assert(first.files.some((file) => file.side === "twin"));
   assert.deepEqual(measure(), first);
+});
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
+// The ways a source can name an excluded code file: its Haxe module path, its
+// package export, and a relative import of its file name.
+function referencePatterns(file, root) {
+  const name = path.basename(file).replace(/\.[^.]+$/, "");
+  const patterns = [];
+  if (file.endsWith(".hx")) {
+    const start = file.lastIndexOf("/haxe/");
+    const module = start === -1 ? name : file.slice(start + "/haxe/".length, -".hx".length);
+    patterns.push(new RegExp(`\\b${escape(module.split("/").join("."))}\\b`));
+    return patterns;
+  }
+  patterns.push(new RegExp(`["']\\.\\.?/(?:[^"'\\n]*/)?${escape(name)}(?:\\.tsx?)?["']`));
+  for (let dir = path.dirname(file); dir !== "."; dir = path.dirname(dir)) {
+    const manifest = path.join(root, dir, "package.json");
+    if (!fs.existsSync(manifest)) continue;
+    const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    for (const [key, target] of Object.entries(pkg.exports ?? {})) {
+      if (target === `./${path.relative(dir, file)}`) patterns.push(new RegExp(`["']${escape(pkg.name + key.slice(1))}["']`));
+    }
+    break;
+  }
+  return patterns;
+}
+
+const CODE_FILE = /\.(?:hx|[cm]?[jt]sx?)$/;
+
+// Lists each counted code file that names a code file the area map excludes.
+// A package.json export map declares files; it does not use them.
+function referencesToExcludedCode(report, root) {
+  const findings = [];
+  for (const excludedFile of report.excluded.filter((entry) => CODE_FILE.test(entry.path))) {
+    const patterns = referencePatterns(excludedFile.path, root);
+    for (const file of report.files.filter((counted) => counted.side === excludedFile.side && CODE_FILE.test(counted.path))) {
+      const text = fs.readFileSync(path.join(root, file.path), "utf8");
+      if (patterns.some((pattern) => pattern.test(text))) findings.push(`${file.path} -> ${excludedFile.path}`);
+    }
+  }
+  return findings;
+}
+
+test("no counted file uses a code file that the area map excludes", () => {
+  assert.deepEqual(referencesToExcludedCode(measure(), ROOT), []);
+});
+
+test("the excluded-code check finds Haxe, package, and relative references", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-dx-tokens-"));
+  try {
+    const files = {
+      "ui/package.json": JSON.stringify({ name: "@x/ui", exports: { "./sheet": "./src/sheet.tsx" } }),
+      "ui/src/sheet.tsx": "export const Sheet = 1;\n",
+      "ui/haxe/x/ui/Sheet.hx": "package x.ui;\n",
+      "ui/src/command.tsx": 'import { Sheet } from "./sheet";\n',
+      "app/Page.hx": "import x.ui.Sheet;\n",
+      "app/page.tsx": 'import { Sheet } from "@x/ui/sheet";\n',
+      "app/Clean.hx": "// x.ui.SheetLike is another module.\nimport x.ui.Button;\n",
+    };
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), text);
+    }
+    const report = {
+      excluded: ["ui/src/sheet.tsx", "ui/haxe/x/ui/Sheet.hx", "ui/package.json"].map((file) => ({ side: "haxe", path: file })),
+      files: ["ui/src/command.tsx", "app/Page.hx", "app/page.tsx", "app/Clean.hx"].map((file) => ({ side: "haxe", path: file })),
+    };
+    assert.deepEqual(referencesToExcludedCode(report, root), [
+      "ui/src/command.tsx -> ui/src/sheet.tsx",
+      "app/page.tsx -> ui/src/sheet.tsx",
+      "app/Page.hx -> ui/haxe/x/ui/Sheet.hx",
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

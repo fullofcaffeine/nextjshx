@@ -1,5 +1,5 @@
 {
-  "description": "Area map for the D1 token count (npm run benchmark:dx-tokens; see docs/dx-benchmark.md). Each side lists its files with git under its roots. Exclusions are checked first, then the rules in order, and the first matching pattern decides. A file that nothing covers fails the run, and so does a pattern that covers no file. Patterns use the path syntax of config/test-lanes.json: * stays inside one folder and ** crosses folders.",
+  "description": "Area map for the D1 token count (npm run benchmark:dx-tokens; see docs/dx-benchmark.md). Each side lists its files with git under its roots. Exclusions are checked first, then the rules in order, and the first matching pattern decides. A file that nothing covers fails the run, and so does a pattern that covers no file. Config files are named one by one, so a new top-level file such as proxy.ts must get an area by hand. Patterns use the path syntax of config/test-lanes.json: * stays inside one folder and ** crosses folders.",
   "areas": [
     { "id": "routes", "title": "1 Routes, pages, cached reads", "kind": "feature" },
     { "id": "actions", "title": "2 Server Actions and result states", "kind": "feature", "boundary": true },
@@ -33,8 +33,8 @@
           "reason": "Seed data for the shared browser tests. The twin has the same file."
         },
         {
-          "paths": ["examples/showcase-ui/package.json", "examples/showcase-ui/tsconfig.json"],
-          "reason": "Package files of the UI workspace that every showcase shares. The first measurement on 2026-12-02 left them out too."
+          "paths": ["examples/showcase-ui/tsconfig.json"],
+          "reason": "Type-checks the shared UI workspace on its own. The twin type-checks its primitives with its one tsconfig.json, and the Haxe app's tsconfig.json counts."
         },
         {
           "paths": [
@@ -46,7 +46,7 @@
             "examples/showcase-ui/src/components/ui/sheet.tsx",
             "examples/showcase-ui/src/icons.ts"
           ],
-          "reason": "Shared UI primitives that Field Ledger does not use. Move a file to an area when Field Ledger starts to use it."
+          "reason": "Shared UI primitives that Field Ledger does not use. A test fails when a counted code file uses one; then move that file to an area."
         }
       ],
       "rules": [
@@ -87,17 +87,21 @@
         {
           "area": "styles",
           "paths": [
-            "examples/todoapp-next/haxe/todoapp/ui/**",
-            "examples/todoapp-next/styles/**",
-            "examples/showcase-ui/src/styles/**"
+            "examples/todoapp-next/haxe/todoapp/ui/TodoStyles.hx",
+            "examples/todoapp-next/styles/*.css",
+            "examples/showcase-ui/src/styles/*.css"
           ]
         },
         {
           "area": "config",
           "paths": [
+            "examples/todoapp-next/next.config.mjs",
+            "examples/todoapp-next/nextjshx.config.json",
+            "examples/todoapp-next/package.json",
+            "examples/todoapp-next/tsconfig.json",
             "examples/todoapp-next/app/environment.d.ts",
-            "examples/todoapp-next/*",
-            "examples/showcase-ui/components.json"
+            "examples/showcase-ui/components.json",
+            "examples/showcase-ui/package.json"
           ]
         }
       ]
@@ -143,7 +147,17 @@
             "benchmarks/field-ledger-ts/lib/todos/lens.ts"
           ]
         },
-        { "area": "config", "paths": ["benchmarks/field-ledger-ts/*"] }
+        {
+          "area": "config",
+          "paths": [
+            "benchmarks/field-ledger-ts/next.config.ts",
+            "benchmarks/field-ledger-ts/package.json",
+            "benchmarks/field-ledger-ts/tsconfig.json",
+            "benchmarks/field-ledger-ts/eslint.config.mjs",
+            "benchmarks/field-ledger-ts/postcss.config.mjs",
+            "benchmarks/field-ledger-ts/components.json"
+          ]
+        }
       ]
     }
   }

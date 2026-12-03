@@ -1215,8 +1215,8 @@ interpolated strings, regex literals, HXX markup that must count exactly like
 the same JSX, TypeScript comments and template literals, and CSS held in a
 Haxe string table. It also proves that a file with no area fails the run, and
 that every authored file of Field Ledger and its TypeScript twin has an area or
-an exclusion with a reason in `benchmarks/dx-areas.json`. CI runs it in the
-harness job.
+an exclusion with a reason in `benchmarks/dx-areas.json`, and that no counted
+file uses an excluded UI primitive. CI runs it in the harness job.
 
 ### Compiler-upstream changes
 
