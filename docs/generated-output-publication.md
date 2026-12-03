@@ -98,6 +98,14 @@ restores the exact previous manifest, then restores or removes adapters in
 reverse order. It verifies the fully restored state before deleting recovery
 evidence and reports `NXHX-TRANSACTION-VALIDATION-0008`.
 
+When every output and the manifest are already exactly as intended, the
+publisher writes no journal and changes no live file. It still runs a supplied
+validation oracle, because the manifest does not record whether an earlier
+publication was validated. For example, `generate --no-check` publishes a tree
+without the check. A later `generate` that finds no change must check that
+tree. It must not report a check that never ran. If the oracle fails, there is
+nothing to restore, and the publisher reports `NXHX-TRANSACTION-VALIDATION-0008`.
+
 The higher-level `nextjshx build` command continues only after that transaction
 commits. It runs native `next build` with framework type errors enabled, then
 collects a second fresh no-output Haxe plan and requires every intended adapter

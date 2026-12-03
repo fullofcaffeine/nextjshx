@@ -149,6 +149,19 @@ class PostValidationFailure extends Error {
   }
 }
 
+async function runPostValidation(
+  postValidate: (() => void | Promise<void>) | undefined,
+): Promise<void> {
+  if (postValidate === undefined) {
+    return;
+  }
+  try {
+    await postValidate();
+  } catch (error) {
+    throw new PostValidationFailure(error);
+  }
+}
+
 function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error
     ? (error as { readonly code?: string }).code
@@ -1617,6 +1630,11 @@ export async function publishGeneratedOutputs(
     const materialManifest =
       journal.previousManifestSha256 !== journal.intendedManifestSha256;
     if (!materialOutput && !materialManifest) {
+      // Nothing records that this exact tree was ever checked: the run that
+      // published it may have skipped validation (`generate --no-check`). A
+      // requested check therefore runs here too. Nothing was written, so a
+      // failure leaves the live tree as it was.
+      await runPostValidation(options.postValidate);
       cleanupWithoutJournal(root, transactionId);
       return categorizedResult(null, "unchanged", preflight);
     }
@@ -1625,13 +1643,7 @@ export async function publishGeneratedOutputs(
     journalPersisted = true;
     fault(options.faultInjector, { kind: "journal-prepared" });
     journal = publishLiveState(root, journal, options.faultInjector);
-    if (options.postValidate !== undefined) {
-      try {
-        await options.postValidate();
-      } catch (error) {
-        throw new PostValidationFailure(error);
-      }
-    }
+    await runPostValidation(options.postValidate);
     assertIntendedState(root, journal);
     journal = withPublicationPhase(journal, "committed");
     writeJournal(root, journal);

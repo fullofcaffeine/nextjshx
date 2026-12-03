@@ -910,6 +910,108 @@ test("generate restores exact previous bytes when post-publication validation fa
   }
 });
 
+test("a tree published with --no-check is checked, not reported as passed, when nothing changed", async (t) => {
+  await t.test("generate", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Unchecked"));
+      const runtime = runtimeFor(state);
+      const unchecked = await runGenerateCommand({
+        start: root,
+        runtime,
+        validate: false,
+      });
+      assert.equal(unchecked.validation, "skipped");
+      const beforeAdapter = read(root, "src/app/unchecked/page.tsx");
+      const beforeManifest = read(root, ".nextjshx/manifest.json");
+
+      // Strict TypeScript rejects the tree that --no-check published.
+      state.typescriptExit = 1;
+      state.requests.length = 0;
+      await assert.rejects(
+        runGenerateCommand({ start: root, runtime }),
+        (error) => {
+          assert(error instanceof PublicationDiagnosticError);
+          assert.equal(
+            error.diagnostic.code,
+            "NXHX-TRANSACTION-VALIDATION-0008",
+          );
+          return true;
+        },
+      );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+      assert.equal(read(root, "src/app/unchecked/page.tsx"), beforeAdapter);
+      assert.equal(read(root, ".nextjshx/manifest.json"), beforeManifest);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/publish.lock")),
+        false,
+      );
+
+      state.typescriptExit = 0;
+      state.requests.length = 0;
+      const checked = await runGenerateCommand({ start: root, runtime });
+      assert.equal(checked.publication.action, "unchanged");
+      assert.equal(checked.validation, "passed");
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("build", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Unchecked"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      state.requests.length = 0;
+      const result = await runBuildCommand({ start: root, runtime });
+      assert.equal(result.generation.publication.action, "unchanged");
+      assert.equal(result.generation.validation, "passed");
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "haxe", "haxe", "next", "tsc", "next-build", "haxe"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("repair of an intact adapter", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Unchecked"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      state.requests.length = 0;
+      const repaired = await runOwnershipTransferCommand({
+        start: root,
+        runtime,
+        operation: "repair",
+        path: "src/app/unchecked/page.tsx",
+      });
+      assert.equal(repaired.publication.action, "unchanged");
+      assert.equal(repaired.validation, "passed");
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 test("clean treats a missing manifest as owning nothing", async () => {
   const root = fixtureRoot();
   try {

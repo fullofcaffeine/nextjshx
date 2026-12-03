@@ -634,6 +634,40 @@ test("post-publication validation failure restores exact prior adapters and mode
   }
 });
 
+test("an unchanged tree still runs requested validation because no earlier check is recorded", async () => {
+  const root = fixtureRoot();
+  try {
+    // The previous state is published without validation, as `--no-check` does.
+    const previousManifest = await previousState(root);
+    let validations = 0;
+    const unchanged = await publishGeneratedOutputs(
+      options(root, PREVIOUS, {
+        postValidate(): void {
+          validations += 1;
+        },
+      }),
+    );
+    assert.equal(unchanged.action, "unchanged");
+    assert.equal(validations, 1);
+
+    await expectRejectedDiagnostic(
+      publishGeneratedOutputs(
+        options(root, PREVIOUS, {
+          postValidate(): never {
+            throw new Error("typecheck sentinel");
+          },
+        }),
+      ),
+      "NXHX-TRANSACTION-VALIDATION-0008",
+    );
+    assertPreviousState(root, previousManifest);
+    assert.equal(existsSync(path.join(root, JOURNAL_PATH)), false);
+    assert.equal(existsSync(path.join(root, LOCK_PATH)), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 const CRASH_CASES: ReadonlyArray<{
   readonly name: string;
   readonly matches: (point: PublicationFaultPoint) => boolean;
