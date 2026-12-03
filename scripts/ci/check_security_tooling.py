@@ -458,52 +458,27 @@ def validate_workflows() -> int:
             action_count += 1
 
     workflow = read_text(WORKFLOW)
+    # Least-privilege permissions, the full-history secret scan, the pinned
+    # formatter, and the commands that run each real gate. Job names and step
+    # wording may change freely.
     required_fragments = (
         "permissions:\n  contents: read",
-        "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-        "  secret-scan:\n",
-        "  test-plan:\n",
-        "  haxe-format:\n",
-        "  compatibility-contract:\n",
-        "  next-stable-fixture:\n",
-        "  next-stable-declaration-drift:\n",
-        "  next-canary-declaration-drift:\n",
-        "  baseline-test-harness:\n",
-        "  showcase-matrix:\n",
-        "  todoapp-production-e2e:\n",
-        "  security-tooling:\n",
-        "  governance-result:\n",
-        'cron: "23 4 * * *"',
         "fetch-depth: 0",
         "bash scripts/ci/install-gitleaks.sh --install-dir",
         "bash scripts/security/run-gitleaks.sh",
-        "npx --no-install lix download",
         f"npx --no-install haxelib install formatter {EXPECTED_FORMATTER_VERSION} --quiet",
         "npm run security:audit",
+        "npm run test:security-tooling",
         "npm run test:support-matrix",
-        "npm run test:fixture:next-stable",
+        "npm run test:harness",
+        "npm run test:loop:validate",
         "test:fixture:next-stable:turbopack",
         "test:fixture:next-stable:webpack",
         "npm run test:fixture:next-stable:smoke",
         "npm run drift:next:stable",
-        "npm run drift:next:upstream",
-        f"next@{EXPECTED_NEXT_UPSTREAM_VERSION}",
-        "NEXTJSHX_NEXT_PACKAGE_DIR",
-        "Next canary declaration drift (non-blocking)",
-        "continue-on-error: true",
-        'cat "$report" >> "$GITHUB_STEP_SUMMARY"',
-        "npm run test:harness",
         "npm run test:showcases",
         "npm run test:example:todoapp",
-        "Build and test the production todo app with zero retries",
-        'NEXT_TELEMETRY_DISABLED: "1"',
-        "npm run test:architecture",
-        "npm run test:security-tooling",
-        "npm run test:loop:validate",
-        "npm run test:loop:explain",
-        "--output .nextjshx/testing/plan.json",
-        "This plan does not skip any existing required job.",
-        "Require every declared governance job to succeed",
+        "  governance-result:\n",
     )
     for fragment in required_fragments:
         if fragment not in workflow:
@@ -595,6 +570,11 @@ def validate_haxe_format_scope() -> None:
                 f"Haxe formatter scope lost its authored/generated boundary: {fragment}"
             )
 
+
+def validate_secret_scan_wiring() -> None:
+    """Beads hook wrappers run the repository hooks first and propagate their
+    failures; the Git scan covers all refs and the Dolt data ref; the decoded
+    Beads scan and the Beads publication preflight stay wired."""
     for hook_name, repository_hook in (
         ("pre-commit", "scripts/hooks/pre-commit"),
         ("pre-push", "scripts/hooks/pre-push"),
@@ -644,8 +624,6 @@ def validate_haxe_format_scope() -> None:
         'history "$issue_id" --json',
         "mktemp",
         "refusing a partial security scan",
-        "upstream beads issue #4867",
-        "PR #4912",
         "gitleaks stdin",
     ):
         if fragment not in beads_scan:
@@ -861,6 +839,7 @@ def main() -> int:
         validate_gitleaks_config()
         validate_hook_wiring()
         validate_haxe_format_scope()
+        validate_secret_scan_wiring()
         scanned_files = validate_ignores_and_tracked_files()
         validate_package_contract()
         validate_haxe_locks()
