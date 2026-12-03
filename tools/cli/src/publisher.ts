@@ -143,9 +143,27 @@ interface FileState {
 }
 
 class PostValidationFailure extends Error {
-  constructor(readonly validationError: unknown) {
+  constructor(
+    readonly validationError: unknown,
+    /** True when this run changed live files, so a failure restores them. */
+    readonly published: boolean,
+  ) {
     super("post-publication validation failed");
     this.name = "PostValidationFailure";
+  }
+}
+
+async function runPostValidation(
+  postValidate: (() => void | Promise<void>) | undefined,
+  published: boolean,
+): Promise<void> {
+  if (postValidate === undefined) {
+    return;
+  }
+  try {
+    await postValidate();
+  } catch (error) {
+    throw new PostValidationFailure(error, published);
   }
 }
 
@@ -1617,7 +1635,16 @@ export async function publishGeneratedOutputs(
     const materialManifest =
       journal.previousManifestSha256 !== journal.intendedManifestSha256;
     if (!materialOutput && !materialManifest) {
+      // Nothing records that this exact tree was ever checked, and the check
+      // also reads inputs that the manifest does not hash. The run that
+      // published the tree may have skipped validation (`generate --no-check`),
+      // or native TypeScript, tsconfig, or dependencies may have changed since.
+      // A requested check therefore runs here too. Nothing is written, so a
+      // failure leaves the live tree as it was. The private workspace is
+      // removed first, so an interrupt during the check leaves nothing behind.
       cleanupWithoutJournal(root, transactionId);
+      await runPostValidation(options.postValidate, false);
+      assertPreviousState(root, journal);
       return categorizedResult(null, "unchanged", preflight);
     }
 
@@ -1625,13 +1652,7 @@ export async function publishGeneratedOutputs(
     journalPersisted = true;
     fault(options.faultInjector, { kind: "journal-prepared" });
     journal = publishLiveState(root, journal, options.faultInjector);
-    if (options.postValidate !== undefined) {
-      try {
-        await options.postValidate();
-      } catch (error) {
-        throw new PostValidationFailure(error);
-      }
-    }
+    await runPostValidation(options.postValidate, true);
     assertIntendedState(root, journal);
     journal = withPublicationPhase(journal, "committed");
     writeJournal(root, journal);
@@ -1675,13 +1696,17 @@ export async function publishGeneratedOutputs(
     if (error instanceof PostValidationFailure) {
       publicationFailure(
         "NXHX-TRANSACTION-VALIDATION-0008",
-        "Post-publication validation failed and prior adapters were restored.",
+        error.published
+          ? "Post-publication validation failed and prior adapters were restored."
+          : "Validation failed on the unchanged live adapters. Nothing was published or restored, so the failing adapters remain live.",
         ".nextjshx",
         "a successful Next typecheck or configured validation oracle",
         error.validationError instanceof Error
           ? error.validationError.message
           : "unknown validation failure",
-        "Fix the generated adapters or application types, then publish the complete tree again.",
+        error.published
+          ? "Fix the generated adapters or application types, then publish the complete tree again."
+          : "Fix the generated adapters or application types, then run the command again.",
       );
     }
     wrapFilesystemFailure(error);

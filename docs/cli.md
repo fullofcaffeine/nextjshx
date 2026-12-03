@@ -236,6 +236,17 @@ syntax, path, ownership, lock, journal, and digest checks remain mandatory.
 Use that flag only when a higher-level workflow will immediately run an
 equivalent validation gate.
 
+A later `generate`, `build`, or `repair` runs the check even when every adapter
+is unchanged, for two reasons:
+
+- the ownership manifest does not record whether a tree was checked, so an
+  earlier `--no-check` run can leave an unchecked tree; and
+- the check also reads files that the manifest does not hash, such as
+  `tsconfig.json`, native TypeScript files, and installed dependencies, so a
+  native edit can break a tree that passed before.
+
+Thus `validation: passed` always means that the check ran on the current tree.
+
 Positive example: changing one Haxe page, adding another, and deleting a third
 can produce one `update`, one `create`, one `remove`, and any number of
 `unchanged` adapters in a single committed generation.
