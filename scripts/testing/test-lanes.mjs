@@ -161,10 +161,10 @@ function blockEnd(lines, start, indent, limit = lines.length) {
 // key of a list item ("- key: value"). Block scalars (| and >) keep their
 // following lines; a folded (`>`) scalar has no value, because the reader
 // does not apply YAML's folding rules. `raw` is the value without its comment
-// and before quotes are removed. A plain value followed by deeper lines (a multi-line plain
-// scalar) is marked `continued`, because its full text is not `value`. A line
-// at `indent` that is not a simple `key:` (an alias merge, a flow mapping, a
-// quoted key) marks the whole mapping `unreadable`.
+// and before quotes are removed. A plain value followed by deeper lines (a
+// multi-line plain scalar) is marked `continued`, because its full text is
+// not `value`. A line at `indent` that is not a simple `key:` (an alias
+// merge, a flow mapping, a quoted key) marks the whole mapping `unreadable`.
 function keysAt(lines, start, end, indent) {
   const keys = new Map();
   let unreadable = false;
@@ -409,12 +409,13 @@ const WHOLE_NPM_RUN = /^npm run ([A-Za-z0-9:_.-]+)$/;
 // split at `separator` and with spaces and tabs trimmed, is exactly
 // `npm run <name>`; otherwise returns nothing. Only spaces and tabs are
 // trimmed because they are bash's blanks; other whitespace, such as a
-// no-break space or a form feed, stays and fails the match. Workflow `run:` values are split into lines (empty lines
-// are skipped) and package script bodies at `&&`. The reader counts only
-// these exact whole-line commands: anything else, such as `cd`, `||`, a
-// comment, an option, or extra arguments, makes the whole command count for
-// nothing. With bash -e (GitHub's default on ubuntu) or an `&&` chain, every
-// such command blocks when it fails.
+// no-break space or a form feed, stays and fails the match. Workflow `run:`
+// values are split into lines (empty lines are skipped) and package script
+// bodies at `&&`. The reader counts only these exact whole-line commands:
+// anything else, such as `cd`, `||`, a comment, an option, or extra
+// arguments, makes the whole command count for nothing. With bash -e
+// (GitHub's default on ubuntu) or an `&&` chain, every such command blocks
+// when it fails.
 export function npmScriptReferences(command, separator = "\n") {
   const parts = command.split(separator).map((part) => part.replace(/^[ \t]+|[ \t]+$/g, ""));
   const names = parts
@@ -834,7 +835,8 @@ async function runLane(lane, reasons, currentRunId) {
         ? "signal"
         : "failed";
   const value = {
-    schemaVersion: 1,
+    // Version 2 dropped the `quarantine` field.
+    schemaVersion: 2,
     runId: currentRunId,
     commit: identity.commit,
     dirtyPatch: identity.dirtyPatch,
