@@ -1,0 +1,90 @@
+/**
+ * Regression controls for the Next version sync.
+ *
+ * Why: a sync that silently skips a copy, or rewrites a history note, would
+ * make a Next bump look complete when it is not.
+ * What: each control copies the managed files into a temporary directory,
+ * changes one thing, and runs the planner and writer there. The checked-in
+ * tree is never written.
+ * How: `npm run test:support-matrix` runs these controls after its checks.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { planNextVersionSync, writeNextVersionSync } from "./next-version.mjs";
+
+const HISTORY_FILES = ["config/next-binding-overrides.json", "docs/next-history-control.md"];
+const FAKE_VERSION = "99.88.77";
+
+function replaceOnce(text, from, to, label) {
+  assert.equal(text.split(from).length - 1, 1, `${label}: expected one ${JSON.stringify(from)}`);
+  return text.replace(from, to);
+}
+
+/** Runs every control against copies of the managed files under `root`. */
+export function runNextVersionControls(root, version) {
+  const baseline = planNextVersionSync(root, version);
+  assert.deepEqual(baseline.errors, [], "the checked-in tree must have no managed-copy errors");
+  const managed = [...baseline.managedCounts.keys()].sort();
+  const tracked = [...managed, ...HISTORY_FILES];
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-next-version-"));
+  const fresh = () => {
+    fs.rmSync(temp, { recursive: true, force: true });
+    for (const file of managed.concat(HISTORY_FILES[0])) {
+      fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
+      fs.copyFileSync(path.join(root, file), path.join(temp, file));
+    }
+    fs.mkdirSync(path.join(temp, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(temp, HISTORY_FILES[1]), `Upgraded from Next ${version} after a review.\n`, "utf8");
+  };
+  const read = (file) => fs.readFileSync(path.join(temp, file), "utf8");
+  const edit = (file, from, to) => fs.writeFileSync(path.join(temp, file), replaceOnce(read(file), from, to, file), "utf8");
+  const expectRefusal = (file, why) => {
+    const before = managed.map(read);
+    const plan = planNextVersionSync(temp, version, { tracked });
+    assert(
+      plan.errors.some((error) => error.startsWith(`${file}:`)),
+      `${why} must fail and name ${file}; errors: ${JSON.stringify(plan.errors)}`,
+    );
+    assert.throws(() => writeNextVersionSync(temp, plan), /refusing to sync/);
+    assert.deepEqual(managed.map(read), before, `${why}: a refused sync must write nothing`);
+  };
+
+  try {
+    // 1. A bump rewrites every managed copy and no history note.
+    fresh();
+    const history = HISTORY_FILES.map(read);
+    const bump = planNextVersionSync(temp, FAKE_VERSION, { tracked });
+    assert.deepEqual(bump.errors, []);
+    assert.deepEqual(bump.changes.map((change) => change.file).sort(), managed, "every managed copy must change");
+    writeNextVersionSync(temp, bump);
+    assert.deepEqual(HISTORY_FILES.map(read), history, "history notes must stay unchanged");
+    const again = planNextVersionSync(temp, FAKE_VERSION, { tracked });
+    assert.deepEqual([again.errors, again.changes], [[], []], "a second sync must change nothing");
+    for (const file of managed) {
+      assert.equal(read(file).split(FAKE_VERSION).length - 1, baseline.managedCounts.get(file), `${file} copy count`);
+    }
+
+    // 2. A renamed single-file copy matches zero times.
+    fresh();
+    edit("src/nextjshx/app/SegmentConfigMacro.hx", `REVIEWED_NEXT = "${version}"`, `REVIEWED_NEXT_RELEASE = "16.4.5"`);
+    expectRefusal("src/nextjshx/app/SegmentConfigMacro.hx", "a zero-match copy");
+
+    // 3. A reshaped npm pin is not an exact pin.
+    fresh();
+    edit("examples/showcase-blog/package.json", `"next": "${version}"`, `"next": "^${version}"`);
+    expectRefusal("examples/showcase-blog/package.json", "a reshaped pin");
+
+    // 4. A duplicated single-file copy matches too many times.
+    fresh();
+    const identity = `export const NEXT_VERSION = "${version}";`;
+    edit("tools/cli/src/toolchain-identities.ts", identity, `${identity}\n${identity}`);
+    expectRefusal("tools/cli/src/toolchain-identities.ts", "an over-matched copy");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+  return { controls: 4, managed: managed.length };
+}

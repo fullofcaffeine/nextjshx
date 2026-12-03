@@ -10,6 +10,7 @@ import {
   CliDiagnosticError,
   parseCompilerDataPlans,
 } from "../src/index.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 function compilerValue(id: string, value: string | Uint8Array): CompilerDataFile {
   const bytes = typeof value === "string" ? Buffer.from(value, "utf8") : value;
@@ -29,7 +30,7 @@ function adapterPlan(): string {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+source",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [],
   }, null, 2)}\n`;

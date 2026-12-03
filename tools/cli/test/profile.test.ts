@@ -15,6 +15,7 @@ import {
   runCli,
   runProfileCommand,
 } from "../src/index.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 function writeJson(file: string, value: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -34,7 +35,7 @@ function fixtureRoot(): string {
     name: "nextjshx-profile-fixture",
     private: true,
     packageManager: "npm@10.8.2",
-    dependencies: { next: "16.4.6" },
+    dependencies: { next: NEXT_VERSION },
   });
   writeJson(path.join(root, "package-lock.json"), {
     name: "nextjshx-profile-fixture",

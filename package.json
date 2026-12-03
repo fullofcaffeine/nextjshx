@@ -31,6 +31,7 @@
     "hooks:install": "bash scripts/hooks/install.sh",
     "beads:push": "bash scripts/beads/push-safe.sh",
     "support:docs": "node scripts/compat/support-matrix.mjs docs --write",
+    "next:sync-version": "node scripts/compat/support-matrix.mjs sync-next",
     "support:discover": "node scripts/compat/support-matrix.mjs discover",
     "support:require-genes": "node scripts/compat/support-matrix.mjs discover --require-genes",
     "support:require-upstream": "node scripts/compat/support-matrix.mjs discover --require-upstream",

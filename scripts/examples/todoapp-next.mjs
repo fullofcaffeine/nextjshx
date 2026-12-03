@@ -17,6 +17,7 @@ import { chromium } from "playwright-core";
 import ts from "typescript";
 
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { NEXT_VERSION } from "../compat/next-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXAMPLE = path.join(ROOT, "examples/todoapp-next");
@@ -78,7 +79,7 @@ const EXPECTED_VERSIONS = new Map([
   ["@dnd-kit/react", "0.5.0"],
   ["@nextjshx/showcase-ui", "0.0.0"],
   ["@tailwindcss/cli", "4.3.3"],
-  ["next", "16.4.6"],
+  ["next", NEXT_VERSION],
   ["nuqs", "2.9.1"],
   ["react", "19.2.8"],
   ["react-dom", "19.2.8"],
@@ -232,7 +233,7 @@ async function sourceProof({ exactNode = false } = {}) {
     "@dnd-kit/helpers": "0.5.0",
     "@dnd-kit/react": "0.5.0",
     "@nextjshx/showcase-ui": "0.0.0",
-    next: "16.4.6",
+    next: NEXT_VERSION,
     nuqs: "2.9.1",
     react: "19.2.8",
     "react-dom": "19.2.8",

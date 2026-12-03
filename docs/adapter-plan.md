@@ -40,7 +40,7 @@ renderer.
 For pages and layouts, the reviewed named-export vocabulary is `metadata`,
 `generateMetadata`, and `generateStaticParams`. The reviewed config vocabulary
 is `runtime`, `preferredRegion`, `dynamicParams`, `revalidate`, and
-`maxDuration`. Config-bearing plans are tied to the exact Next 16.4.6 plugin
+`maxDuration`. Config-bearing plans are tied to the exact pinned Next plugin
 contract; the renderer rejects another version, an unknown name, a wrong tagged
 value kind, or a config field duplicated as an implementation export. See the
 [metadata and segment-config reference](metadata-and-segment-config.md).

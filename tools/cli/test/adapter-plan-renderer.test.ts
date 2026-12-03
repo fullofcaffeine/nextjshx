@@ -16,6 +16,7 @@ import {
   readAdapterPlan,
   renderAdapterPlan,
 } from "../src/index.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 function position(): Record<string, unknown> {
   return {
@@ -37,7 +38,7 @@ function planValue(
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [
       {
@@ -100,7 +101,7 @@ function proxyPlanValue(
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [
       {
@@ -177,7 +178,7 @@ function clientComponentPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [
       {
@@ -233,7 +234,7 @@ function reactHookPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [
       {
@@ -283,7 +284,7 @@ function mdxComponentsPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [
       {
@@ -333,7 +334,7 @@ function serverFunctionPlanValue(): Record<string, unknown> {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [
       {
@@ -393,7 +394,7 @@ function cacheFunctionPlanValue(
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: [
       {

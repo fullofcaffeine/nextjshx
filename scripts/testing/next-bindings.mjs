@@ -9,6 +9,8 @@ import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { NEXT_VERSION } from "../compat/next-version.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const GENERATOR = path.join(ROOT, "scripts/bindings/sync-next-bindings.mjs");
 const TSC = path.join(ROOT, "node_modules/typescript/bin/tsc6");
@@ -209,7 +211,7 @@ try {
   const ir = JSON.parse(firstIr);
   assertSelfHash(ir, "irHash");
   assert.equal(ir.packages.next.name, "next");
-  assert.equal(ir.packages.next.version, "16.4.6");
+  assert.equal(ir.packages.next.version, NEXT_VERSION);
   assert.equal(ir.packages.typescript.name, "@typescript/typescript6");
   assert.equal(ir.packages.typescript.version, "6.0.2");
   assert.equal(ir.exports.length, 68, "reviewed export count drifted");

@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import Ajv2020 from "ajv/dist/2020.js";
 
+import { NEXT_VERSION } from "../compat/next-version.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE_ROOT = path.join(ROOT, "tests/metadata-segment");
 const OUTPUT_ROOT = path.join(FIXTURE_ROOT, ".tmp");
@@ -89,7 +91,7 @@ const NEGATIVE_CASES = [
     range: { kind: "characters", start: 63, end: 82 },
     code: "NXHX-SEGMENT-CONFIG-0001",
     message:
-      'segment.runtime "experimental-edge" is not stable in Next 16.4.6; use "nodejs" or "edge".',
+      `segment.runtime "experimental-edge" is not stable in Next ${NEXT_VERSION}; use "nodejs" or "edge".`,
   },
   {
     id: "revalidate",
@@ -123,7 +125,7 @@ const NEGATIVE_CASES = [
     range: { kind: "characters", start: 74, end: 78 },
     code: "NXHX-SEGMENT-CONFIG-0001",
     message:
-      'Unsupported segment config field "experimentalOption"; supported stable Next 16.4.6 fields are runtime, preferredRegion, dynamicParams, revalidate, maxDuration.',
+      `Unsupported segment config field "experimentalOption"; supported stable Next ${NEXT_VERSION} fields are runtime, preferredRegion, dynamicParams, revalidate, maxDuration.`,
   },
   {
     id: "runtime-config",

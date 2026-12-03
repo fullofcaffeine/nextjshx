@@ -366,7 +366,7 @@ serialization, and a raw
 client-to-action edge), and executes a classic-JavaScript branch/order probe.
 It builds the host CLI, publishes the native action and Client Component
 adapters, runs strict TypeScript 6.0.2 with `skipLibCheck: false`, and completes
-a Next 16.4.6 Turbopack production build.
+a pinned-Next Turbopack production build.
 
 A production Chrome session uses the rendered native form, then tampers with
 its workspace ID, replays a stale version, submits malformed input, removes the

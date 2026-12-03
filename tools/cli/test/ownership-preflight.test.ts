@@ -28,6 +28,7 @@ import {
   preflightGeneratedOutputs,
   preflightOwnershipTransfer,
 } from "../src/index.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 const MANIFEST_SCHEMA_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -72,7 +73,7 @@ function writeOwnedState(
     writeFileSync(target, fixture.content, "utf8");
   }
   const manifest = createGeneratedOutputManifest(
-    "16.4.6",
+    NEXT_VERSION,
     "1.37.1+test",
     DEFAULT_OUTPUT_PROFILE,
     fixtures.map(identity),
@@ -95,7 +96,7 @@ function options(
     manifestPath: MANIFEST_PATH,
     allowedOutputRoots,
     allowedOutputFiles,
-    nextVersion: "16.4.6",
+    nextVersion: NEXT_VERSION,
     genesVersion: "1.37.1+test",
     outputProfile: DEFAULT_OUTPUT_PROFILE,
     outputs,
@@ -298,7 +299,7 @@ test("creates deterministic canonical schema-v3 manifest bytes", () => {
   const second = identity({ path: "src/app/z/page.tsx", content: "second\n" });
   const first = identity({ path: "src/app/a/page.tsx", content: "first\n" });
   const manifest = createGeneratedOutputManifest(
-    "16.4.6",
+    NEXT_VERSION,
     "1.37.1+test",
     DEFAULT_OUTPUT_PROFILE,
     [second, first],
@@ -359,13 +360,13 @@ test("profile policy participates in manifest identity and legacy manifests migr
     intent: "optimized" as const,
   });
   const reviewableManifest = createGeneratedOutputManifest(
-    "16.4.6",
+    NEXT_VERSION,
     "1.37.1+test",
     DEFAULT_OUTPUT_PROFILE,
     [output],
   );
   const optimizedManifest = createGeneratedOutputManifest(
-    "16.4.6",
+    NEXT_VERSION,
     "1.37.1+test",
     optimized,
     [output],
@@ -383,7 +384,7 @@ test("profile policy participates in manifest identity and legacy manifests migr
     protocol: "nextjshx.generated-output",
     version: 1,
     generation: legacyGeneration,
-    nextVersion: "16.4.6",
+    nextVersion: NEXT_VERSION,
     genesVersion: "1.37.1+test",
     outputs: [output],
   };

@@ -16,6 +16,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 
 import { launchBoundedBrowser } from "./bounded-browser.mjs";
+import { NEXT_VERSION } from "../compat/next-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/client-components");
@@ -424,7 +425,7 @@ function verifyToolchainAndSources() {
   assert.equal(run("haxe", ["--version"]).trim(), "4.3.7");
   const packageValue = JSON.parse(fs.readFileSync(path.join(NEXT_APP, "package.json"), "utf8"));
   assert.deepEqual(packageValue.dependencies, {
-    next: "16.4.6",
+    next: NEXT_VERSION,
     nuqs: "2.9.1",
     react: "19.2.8",
     "react-dom": "19.2.8",

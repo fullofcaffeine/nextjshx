@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import Ajv2020 from "ajv/dist/2020.js";
 
+import { NEXT_VERSION } from "../compat/next-version.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/cache-boundaries");
 const NEXT_APP = path.join(FIXTURE, "next-app");
@@ -105,7 +107,7 @@ const NEGATIVE_CASES = new Map([
         "nextjshx.cache-components",
       ],
       expected:
-        "tests/cache-boundaries/negative/cache_boundaries_negative/CacheDynamicParams.hx:11: characters 69-73 : [NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.dynamicParams is not compatible with Cache Components in Next 16.4.6. Remove it; Cache Components owns dynamic route behavior and Next retains normal dynamic-parameter behavior without this export.",
+        `tests/cache-boundaries/negative/cache_boundaries_negative/CacheDynamicParams.hx:11: characters 69-73 : [NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.dynamicParams is not compatible with Cache Components in Next ${NEXT_VERSION}. Remove it; Cache Components owns dynamic route behavior and Next retains normal dynamic-parameter behavior without this export.`,
     },
   ],
   [
@@ -118,7 +120,7 @@ const NEGATIVE_CASES = new Map([
         "nextjshx.cache-components",
       ],
       expected:
-        "tests/cache-boundaries/negative/cache_boundaries_negative/CacheRevalidate.hx:11: characters 66-68 : [NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.revalidate is not compatible with Cache Components in Next 16.4.6. Remove it; use cacheLife inside cached scopes and native tag or path invalidation at mutation boundaries.",
+        `tests/cache-boundaries/negative/cache_boundaries_negative/CacheRevalidate.hx:11: characters 66-68 : [NXHX-SEGMENT-CACHE-COMPONENTS-0002] segment.revalidate is not compatible with Cache Components in Next ${NEXT_VERSION}. Remove it; use cacheLife inside cached scopes and native tag or path invalidation at mutation boundaries.`,
     },
   ],
   [
@@ -240,7 +242,7 @@ function verifyToolchainAndSources() {
   );
   assert.equal(packageValue.packageManager, "npm@10.8.2");
   assert.deepEqual(packageValue.dependencies, {
-    next: "16.4.6",
+    next: NEXT_VERSION,
     react: "19.2.8",
     "react-dom": "19.2.8",
   });

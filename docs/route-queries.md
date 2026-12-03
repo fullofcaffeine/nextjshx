@@ -185,5 +185,5 @@ The focused route fixture checks 13 runtime path/query results, 15 compile
 failures (including mutable-field and dynamic-path-arity rejections),
 strict emitted TypeScript, and Next `Route<T>` parity. The
 page/layout fixture proves `@:next.query` injects the companion without adding
-adapter metadata or a page import. The stable fixture builds under pinned Next
-16.4.6 and renders the deterministic query link from production output.
+adapter metadata or a page import. The stable fixture builds under the pinned Next
+release and renders the deterministic query link from production output.

@@ -13,6 +13,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { chromium } from "playwright-core";
 
 import { launchBoundedBrowser } from "./bounded-browser.mjs";
+import { NEXT_VERSION } from "../compat/next-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/server-functions");
@@ -186,7 +187,7 @@ function verifyToolchainAndSources() {
     fs.readFileSync(path.join(NEXT_APP, "package.json"), "utf8"),
   );
   assert.deepEqual(packageValue.dependencies, {
-    next: "16.4.6",
+    next: NEXT_VERSION,
     react: "19.2.8",
     "react-dom": "19.2.8",
   });

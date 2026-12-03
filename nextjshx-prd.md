@@ -1082,7 +1082,7 @@ Use `.nextjshx/manifest.json` with an exact schema version. A suggested v1 shape
   "protocol": "nextjshx.generated-output",
   "version": 1,
   "generation": "sha256-of-sorted-path-digests",
-  "nextVersion": "16.4.6",
+  "nextVersion": "exact-installed-next-version",
   "genesVersion": "1.27.0",
   "outputs": [
     {

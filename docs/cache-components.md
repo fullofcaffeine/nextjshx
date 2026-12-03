@@ -47,7 +47,7 @@ supply its private `nextjshx.cache-components` define. `cacheComponents` in
 `next.config.mjs` activates the actual Next feature. NextJsHx intentionally
 does not edit or infer the native configuration.
 
-Next 16.4.6 rejects the legacy route-segment exports `dynamicParams` and
+The pinned Next release rejects the legacy route-segment exports `dynamicParams` and
 `revalidate` whenever Cache Components are active, even when `dynamicParams`
 is explicitly set to its normal `true` behavior. Omit both and express cache
 lifetime where the cached work is declared:
@@ -340,7 +340,7 @@ checks exact module/function directive placement, and requires nine focused
 Haxe failures for missing capabilities, request access, a raw implementation
 edge, sync boundaries, unsupported values, and incompatible segment exports.
 It then publishes with the real
-CLI, runs strict TypeScript and a Next 16.4.6 Turbopack production build,
+CLI, runs strict TypeScript and a pinned-Next Turbopack production build,
 starts the production
 server, and proves that equal arguments reuse one result, different arguments
 produce a different key, and tag invalidation recomputes the original key.
