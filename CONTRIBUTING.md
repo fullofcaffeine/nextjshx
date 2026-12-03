@@ -160,8 +160,8 @@ TypeScript, cheap runtime assertions, and a harness failure-propagation
 sentinel. It does not replace the clean production Next build and runtime path
 that CI runs for executable changes.
 
-Affected selection chooses local work only. CI runs every lane on every
-push. See [testing](docs/testing.md).
+Affected selection chooses local work only. CI runs every lane on each
+push and pull request to `main`. See [testing](docs/testing.md).
 
 Follow the repository's compiler-aware testing trophy rather than targeting a
 unit/integration/E2E count ratio. Static/compiler checks are broad, cross-tool
@@ -218,9 +218,9 @@ hooks.
 
 CI is the push gate (owner decision of 2026-12-02). It runs every lane,
 including full Next builds, browser tests, framework matrices, and the complete
-integration harness, on each pushed commit. A red CI run on `main` stops new
-work until it is fixed. The full `npm run public:preflight` gate runs at
-release.
+integration harness, on each push and pull request to `main`. A red CI run on
+`main` stops new work until it is fixed. The full `npm run public:preflight`
+gate runs at release.
 
 Before publishing Beads data, use:
 

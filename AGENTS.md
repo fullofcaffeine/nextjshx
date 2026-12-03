@@ -108,13 +108,17 @@ detail: [architecture](docs/architecture.md), [ADRs](docs/adr/README.md),
   Markdown TODO lists. Run `bd prime`. Keep memory in `bd remember`.
 - Install the tracked hooks with `npm run hooks:install`. Never skip them.
 - CI is the push gate (owner decision of 2026-12-02). The pre-push hook scans
-  for secrets and runs the smoke lanes; CI then runs every lane on the pushed
-  commit. A red CI run on `main` stops new work until it is fixed. The full
-  `npm run public:preflight` runs at release.
+  for secrets and runs the smoke lanes; CI then runs every lane on each push
+  and pull request to `main`. CI finds a problem after the push; it does not
+  prevent it. A red CI run on `main` stops new work until it is fixed. The
+  full `npm run public:preflight` runs at release and before a repository
+  visibility change.
 - Publish Beads data with `npm run beads:push`, not a raw `bd dolt push`.
 - Never publish secrets, credentials, private vulnerability details, personal
   data, or machine-local absolute paths in Git, artifacts, logs, or Beads.
 - End a session with the session-completion steps in [CLAUDE.md](CLAUDE.md).
+  The authority limits at the top of this file take precedence: those steps
+  push only work that you are already authorized to push.
 
 <!-- BEGIN @genes-ts/tooling:agent-guidance -->
 <!-- genes-agent-guidance-version: 1 -->

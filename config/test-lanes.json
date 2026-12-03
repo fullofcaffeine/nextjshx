@@ -7,7 +7,7 @@
       "description": "Validate the lane manifest, selector contract, support linkage, and maintained-owner inventory.",
       "npmScript": "test:loop:validate",
       "owners": ["test topology"],
-      "paths": ["config/test-lanes.json", "schemas/test-lanes.schema.json", "scripts/testing/test-lanes.mjs", "scripts/testing/test-lanes.test.mjs", "docs/testing.md", "package.json", "package-lock.json", ".haxerc", "haxelib.json", "haxe_libraries/**"],
+      "paths": ["config/test-lanes.json", "schemas/test-lanes.schema.json", "scripts/testing/test-lanes.mjs", "scripts/testing/test-lanes.test.mjs", "package.json", "package-lock.json", ".haxerc", "haxelib.json", "haxe_libraries/**"],
       "reverseDependencies": [],
       "ring": "R0",
       "costClass": "tiny",

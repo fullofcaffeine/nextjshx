@@ -63,5 +63,5 @@ npm run format:haxe:check
 ```
 
 Run the lanes that own your change, then the smoke lanes. CI runs every lane on
-each pushed commit. `npm run public:preflight` is the full gate that runs at
+each push and pull request to `main`. `npm run public:preflight` is the full gate that runs at
 release. See [docs/testing.md](docs/testing.md).

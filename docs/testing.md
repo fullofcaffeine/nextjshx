@@ -72,7 +72,8 @@ architecture decisions, schemas, and generated docs keep their own owners.
 
 ### What CI runs
 
-CI runs every lane on every push. `npm run test:loop:validate` fails when a
+CI runs every lane on each push and pull request to `main`.
+`npm run test:loop:validate` fails when a
 lane runs nowhere in CI. A lane counts as covered when one of these is true:
 
 - it is in the `harness` group;

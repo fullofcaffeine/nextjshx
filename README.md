@@ -255,7 +255,7 @@ defines how Haxe graph checks and native Next directives reinforce one another.
 This repository uses [Beads](https://github.com/gastownhall/beads) for durable
 work tracking. Run `bd prime` before project work. Install tracked hooks with
 `npm run hooks:install` and never skip them. CI is the push gate: it runs
-every test lane on each pushed commit. `npm run public:preflight` is the full
+every test lane on each push and pull request to `main`. `npm run public:preflight` is the full
 gate that runs at release.
 
 Never commit credentials, private data, machine-local paths, generated
