@@ -648,7 +648,10 @@ def validate_secret_scan_wiring() -> None:
         "gitleaks stdin",
         # The recorded clean state: --full ignores it, the Dolt commit, the
         # export, and the scanner identity key it, and a malformed record is
-        # not trusted. Gitleaks sees every distinct line byte for byte.
+        # not trusted. Gitleaks sees every distinct line byte for byte, as
+        # units of at most 20,000 bytes that each end with a blank line, so
+        # its 100,000-byte chunks (plus 25,000 bytes of look-ahead for a blank
+        # line) never cut a unit; longer lines become overlapping windows.
         # scripts/security/run-beads-gitleaks.test.mjs proves the behavior;
         # these lines keep the test's subject from being removed.
         '--full) mode="full" ;;',
@@ -656,8 +659,14 @@ def validate_secret_scan_wiring() -> None:
         'readonly CACHE_DIR="$ROOT_DIR/.cache/beads-gitleaks"',
         '"$scanner_hash" "$reported_version" "$gitleaks_hash" "$config_hash"',
         '"$reported_bd_version" "$bd_hash" "$head" "$export_hash"',
-        "NR == 1 && /^[0-9a-f]{64}$/ { key = $0 } END { if (NR != 1 || key == \"\") exit 1; print key }",
-        "LC_ALL=C awk '!seen[$0]++' \"${scan_inputs[@]}\"",
+        "NR == 1 && length($0) == 64 && $0 !~ /[^0-9a-f]/ { key = $0 } "
+        'END { if (NR != 1 || key == "") exit 1; print key }',
+        "seen[$0]++ { next }",
+        'length($0) <= 20000 { print; print ""; next }',
+        "for (start = 1; ; start += 10000) {",
+        "print substr($0, start, 20000)",
+        "if (start + 19999 >= length($0)) break",
+        "' \"${scan_inputs[@]}\" >\"$decoded_history\"",
     ):
         if fragment not in beads_scan:
             raise SecurityToolingFailure(
@@ -677,6 +686,11 @@ def validate_secret_scan_wiring() -> None:
         "test(`a corrupt record (${label}) forces a full rescan`",
         'test("--full ignores the recorded state, even a stale one"',
         'test("Beads changing during the scan records nothing"',
+        "test(`a secret at a Gitleaks chunk boundary is found (${label})`",
+        'test("a secret in a line longer than one Gitleaks chunk is found"',
+        'test("a JSON-escaped fake key block is found after an earlier BEGIN mention, current or history-only"',
+        'test("the test\'s git setup and scanner runs ignore an inherited GIT_DIR"',
+        '.filter(([name]) => !name.startsWith("GIT_"))',
     ):
         if fragment not in beads_scan_tests:
             raise SecurityToolingFailure(

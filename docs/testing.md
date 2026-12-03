@@ -114,7 +114,11 @@ The Beads scan (`scripts/security/run-beads-gitleaks.sh`, also run by
 `npm run beads:push`) decodes the history of every issue with `bd history`,
 about one second per issue. `bd` prints a full snapshot of each issue for every
 Dolt commit, so the script gives Gitleaks each distinct line once, byte for
-byte. After a clean scan it records one SHA-256 hash, never record text, in
+byte. Gitleaks scans stdin in chunks that end at a blank line when one is
+within reach, so every line is followed by a blank line, and a line longer
+than 20,000 bytes is split into 20,000-byte windows that overlap by 10,000
+bytes. A single secret longer than 10,000 bytes inside such a long line could
+still be split. After a clean scan it records one SHA-256 hash, never record text, in
 `.cache/beads-gitleaks/`, which Git ignores. The hash covers the Dolt branch
 and HEAD commit, the exported records, the scanner, the Gitleaks binary and
 config, and the `bd` binary. When all of them are unchanged, the next scan

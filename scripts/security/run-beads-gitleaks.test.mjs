@@ -8,6 +8,7 @@
 // Nothing here reads the repository's own Beads data.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -39,7 +40,32 @@ const BD_VERSION_LINE =
 // time so this file itself never contains a token-shaped string.
 const FAKE_TOKEN = ["ghp", "FakeTestOnly0NotAReal0Token0Abc12345"].join("_");
 
-const realGitleaks = spawnSync("bash", ["-c", "command -v gitleaks"], { encoding: "utf8" }).stdout.trim();
+// A made-up PEM-shaped key: random base64 between BEGIN and END lines. The
+// marker words are split so this file never contains a key header.
+const KEY_BEGIN = "-----BEGIN RSA " + "PRIVATE KEY-----";
+const KEY_END = "-----END RSA " + "PRIVATE KEY-----";
+function fakeKeyBlock(bytes = 1200) {
+  const body = randomBytes(bytes).toString("base64");
+  const lines = body.match(/.{1,64}/g);
+  return [KEY_BEGIN, ...lines, KEY_END].join("\n");
+}
+
+// Every child process gets the environment without GIT_* variables. A Git hook
+// sets GIT_DIR, GIT_INDEX_FILE, and others for the repository being committed;
+// inherited, they would make `git init` in a temporary directory re-initialize
+// that repository instead.
+function childEnv(extra = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  delete env.NEXTJSHX_BD_BIN;
+  return { ...env, ...extra };
+}
+
+function gitInit(directory) {
+  const result = spawnSync("git", ["init", "-q"], { cwd: directory, env: childEnv(), encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+const realGitleaks = spawnSync("bash", ["-c", "command -v gitleaks"], { env: childEnv(), encoding: "utf8" }).stdout.trim();
 assert.ok(realGitleaks, "Gitleaks must be installed to run these tests (CI installs the pinned release)");
 
 const scratch = mkdtempSync(path.join(tmpdir(), "nextjshx-beads-scan-test-"));
@@ -104,8 +130,7 @@ function createFixture() {
   for (const dir of [path.join(repo, "scripts/security"), path.join(repo, ".cache/beads-bin"), path.join(data, "history"), bin]) {
     mkdirSync(dir, { recursive: true });
   }
-  const git = spawnSync("git", ["init", "-q"], { cwd: repo, encoding: "utf8" });
-  assert.equal(git.status, 0, git.stderr);
+  gitInit(repo);
   copyFileSync(SCANNER, path.join(repo, "scripts/security/run-beads-gitleaks.sh"));
   copyFileSync(path.join(ROOT, ".gitleaks.toml"), path.join(repo, ".gitleaks.toml"));
   writeFileSync(path.join(repo, ".cache/beads-bin/bd"), FAKE_BD);
@@ -151,11 +176,14 @@ function createFixture() {
       writeFileSync(path.join(data, "head"), headOf(this.head));
     },
     writeHistory(id, entries) {
-      writeFileSync(path.join(data, "history", `${id}.json`), `${JSON.stringify(entries, null, 2)}\n`);
+      this.writeRawHistory(id, `${JSON.stringify(entries, null, 2)}\n`);
+    },
+    // The scanner treats history output as text, so a test can lay out exact bytes.
+    writeRawHistory(id, text) {
+      writeFileSync(path.join(data, "history", `${id}.json`), text);
     },
     run(...args) {
-      const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_BEADS_DATA: data, REAL_GITLEAKS: realGitleaks };
-      delete env.NEXTJSHX_BD_BIN;
+      const env = childEnv({ PATH: `${bin}:${process.env.PATH}`, FAKE_BEADS_DATA: data, REAL_GITLEAKS: realGitleaks });
       const result = spawnSync("bash", ["scripts/security/run-beads-gitleaks.sh", ...args], {
         cwd: repo,
         env,
@@ -354,4 +382,129 @@ test("an unknown argument is rejected", () => {
   const result = fixture.run("--fast");
   assert.equal(result.status, 2, result.output);
   assert.match(result.output, /usage: run-beads-gitleaks.sh \[--full\]/);
+});
+
+// Gitleaks 8.30 scans stdin in 100,000-byte chunks and looks up to 25,000
+// bytes further for a blank line. A stream of distinct lines with no blank
+// lines (the 3e672ce scanner) was therefore cut at byte 125,000, and a secret
+// across the cut was missed. Each case puts one secret across that cut in the
+// plain distinct-line layout, so it also crosses a window seam or a long line.
+const OLD_CUT = 125_000;
+const tokenLine = `      "d": "${FAKE_TOKEN}",`;
+const keyLine = () => `      "description": ${JSON.stringify(`FAKE TEST KEY:\n${fakeKeyBlock()}`)},`;
+const longLine = (before, secret, after) => `      "description": "${"y".repeat(before)} ${secret} ${"y".repeat(after)}",`;
+const BOUNDARY_CASES = [
+  ...[39, 30, 20, 10, 1].map((back) => [`token starting ${back} bytes before the cut`, () => tokenLine, FAKE_TOKEN, OLD_CUT - back]),
+  ["fake key block across the cut", keyLine, KEY_BEGIN, OLD_CUT - 800],
+  ["token in a 65 KB line", () => longLine(24_980, FAKE_TOKEN, 40_000), FAKE_TOKEN, OLD_CUT - 20],
+  // The token spans bytes 19,978-20,017 of the line: across the end of the
+  // first 20,000-byte window, whole in the second.
+  ["token across a window seam of a 65 KB line", () => longLine(19_955, FAKE_TOKEN, 45_000), FAKE_TOKEN, OLD_CUT - 15],
+  [
+    "fake key block in a 65 KB line",
+    () => longLine(30_000, JSON.stringify(fakeKeyBlock()).slice(1, -1), 33_000),
+    KEY_BEGIN,
+    OLD_CUT - 500,
+  ],
+];
+
+// Writes fake-1's history so that `marker` starts at byte `target` of the
+// plain distinct-line stream (export lines, then history lines, "\n" after each).
+function layOutAcrossCut(fixture, secretLine, marker, target) {
+  const exportText = readFileSync(path.join(fixture.data, "export.jsonl"), "utf8");
+  const lineStart = target - secretLine.indexOf(marker);
+  const filler = (n) => `      "note": "filler ${String(n).padStart(7, "0")} ${"x".repeat(40)}",`;
+  const lines = [];
+  let offset = exportText.length;
+  let n = 0;
+  while (offset + filler(n).length + 1 + 40 <= lineStart) {
+    lines.push(filler(n));
+    offset += filler(n).length + 1;
+    n += 1;
+  }
+  const padPrefix = `      "pad": "`;
+  lines.push(`${padPrefix}${"z".repeat(lineStart - offset - 1 - padPrefix.length - 2)}",`);
+  lines.push(secretLine);
+  for (let end = n + 400; n < end; n += 1) {
+    lines.push(filler(n));
+  }
+  const historyText = `${lines.join("\n")}\n`;
+  assert.equal(`${exportText}${historyText}`.indexOf(marker), target, "the layout puts the secret across the cut");
+  fixture.writeRawHistory("fake-1", historyText);
+}
+
+for (const [label, makeLine, marker, target] of BOUNDARY_CASES) {
+  test(`a secret at a Gitleaks chunk boundary is found (${label})`, () => {
+    const fixture = createFixture();
+    fixture.issues.clear();
+    fixture.setIssue("fake-1", "Clean now.");
+    fixture.commit();
+    layOutAcrossCut(fixture, makeLine(), marker, target);
+    assertLeak(fixture.run());
+  });
+}
+
+// A line longer than a whole chunk cannot end at a blank line, so Gitleaks
+// must cut it; only the windows keep the token whole. The line comes first in
+// the history, so the cut lands 125,000 bytes into the stream.
+test("a secret in a line longer than one Gitleaks chunk is found", () => {
+  const fixture = createFixture();
+  fixture.issues.clear();
+  fixture.setIssue("fake-1", "Clean now.");
+  fixture.commit();
+  const exportText = readFileSync(path.join(fixture.data, "export.jsonl"), "utf8");
+  const line = longLine(OLD_CUT - 20 - exportText.length - `      "description": " `.length, FAKE_TOKEN, 20_000);
+  assert.ok(line.length > 130_000);
+  assert.equal(`${exportText}${line}\n`.indexOf(FAKE_TOKEN), OLD_CUT - 20);
+  fixture.writeRawHistory("fake-1", `${line}\n`);
+  assertLeak(fixture.run());
+});
+
+// The BEGIN mention sits in one older snapshot only, so the stream holds a
+// single copy of that line. (Two copies of a BEGIN line already match the
+// private-key rule together, which would hide whether the key is found.)
+function keyFixture(currentKey, historyKey) {
+  const fixture = createFixture();
+  fixture.setIssue("fake-1", "Clean now.", [`Docs: the scanner looks for\n${KEY_BEGIN}\nblocks.`]);
+  fixture.setIssue(
+    "fake-2",
+    currentKey ? `FAKE TEST KEY:\n${fakeKeyBlock()}` : "Clean now.",
+    historyKey ? [`old:\n${fakeKeyBlock()}`] : [],
+  );
+  fixture.commit();
+  return fixture;
+}
+
+test("a JSON-escaped fake key block is found after an earlier BEGIN mention, current or history-only", () => {
+  assertClean(keyFixture(false, false).run());
+  assertLeak(keyFixture(true, false).run());
+  assertLeak(keyFixture(false, true).run());
+});
+
+test("the test's git setup and scanner runs ignore an inherited GIT_DIR", () => {
+  const sentinel = path.join(scratch, "sentinel");
+  mkdirSync(sentinel);
+  gitInit(sentinel);
+  const snapshot = () => ["config", "HEAD"].map((name) => readFileSync(path.join(sentinel, ".git", name), "utf8"));
+  const before = snapshot();
+  const names = ["GIT_DIR", "GIT_INDEX_FILE"];
+  const saved = names.map((name) => process.env[name]);
+  // What a pre-commit hook exports for the repository being committed.
+  process.env.GIT_DIR = path.join(sentinel, ".git");
+  process.env.GIT_INDEX_FILE = path.join(sentinel, ".git", "index");
+  let fixture;
+  try {
+    fixture = createFixture();
+    assertClean(fixture.run());
+  } finally {
+    names.forEach((name, n) => {
+      if (saved[n] === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = saved[n];
+      }
+    });
+  }
+  assert.deepEqual(snapshot(), before, "the sentinel repository's config and HEAD are unchanged");
+  assert.ok(existsSync(path.join(fixture.repo, ".git", "HEAD")), "the fixture got its own repository");
 });

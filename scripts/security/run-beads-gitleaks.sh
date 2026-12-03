@@ -5,9 +5,20 @@ set -euo pipefail
 # Gitleaks before Beads data can leave the machine.
 #
 # `bd history` prints one full snapshot of an issue for every Dolt commit, so
-# the decoded history is hundreds of megabytes of mostly identical lines.
-# Gitleaks matches within lines, so this script gives it each distinct line
-# once, byte for byte, in first-seen order.
+# the decoded history is hundreds of megabytes of mostly identical lines. This
+# script gives Gitleaks each distinct line once, byte for byte, in first-seen
+# order. Each JSON string value is on one line (bd escapes its newlines).
+#
+# Gitleaks 8.30 reads stdin in 100,000-byte chunks and scans each chunk on its
+# own. It extends a chunk by up to 25,000 bytes to end at a blank line; with no
+# blank line in reach, it cuts mid-line and can miss a secret on the cut. So
+# every unit written here is at most 20,000 bytes and is followed by a blank
+# line: Gitleaks always finds a blank line within reach and never cuts a unit.
+# A line longer than 20,000 bytes is written as 20,000-byte windows that start
+# every 10,000 bytes, so any secret up to 10,000 bytes long lies whole inside
+# one window. Residual: a single secret longer than 10,000 bytes inside a line
+# longer than 20,000 bytes can be split. Real keys and tokens are far shorter
+# (a JSON-escaped 8192-bit RSA PEM key is about 6,500 bytes).
 #
 # Decoding costs about one second per issue. Default mode (pre-push and
 # npm run beads:push) therefore skips the whole scan when the exact same Beads
@@ -131,7 +142,7 @@ if [[ "$mode" == "full" ]]; then
   echo "[beads-gitleaks] --full: ignoring the recorded clean state"
 elif [[ ! -e "$CACHE_FILE" ]]; then
   echo "[beads-gitleaks] No recorded clean state: scanning everything"
-elif ! recorded_state="$(awk 'NR == 1 && /^[0-9a-f]{64}$/ { key = $0 } END { if (NR != 1 || key == "") exit 1; print key }' "$CACHE_FILE" 2>/dev/null)"; then
+elif ! recorded_state="$(LC_ALL=C awk 'NR == 1 && length($0) == 64 && $0 !~ /[^0-9a-f]/ { key = $0 } END { if (NR != 1 || key == "") exit 1; print key }' "$CACHE_FILE" 2>/dev/null)"; then
   echo "[beads-gitleaks] The recorded clean state is unreadable or malformed: scanning everything"
 elif [[ "$recorded_state" == "$state_key" ]]; then
   echo "[beads-gitleaks] Beads data, scanner, config, and tools are unchanged since the last clean scan: nothing new to scan"
@@ -169,12 +180,25 @@ while IFS= read -r issue_id; do
 done <<<"$issue_ids"
 
 # Every distinct line of the export and the histories, byte for byte, in
-# first-seen order. awk reads each file separately, so the last line of one
-# file never joins the first line of the next. LC_ALL=C makes awk compare
+# first-seen order, each unit followed by a blank line (see the top of this
+# file). awk reads each file separately, so the last line of one file never
+# joins the first line of the next. LC_ALL=C makes awk count and compare
 # bytes, so no line is merged with another or dropped as invalid text.
 decoded_history="$work_dir/distinct-lines"
-LC_ALL=C awk '!seen[$0]++' "${scan_inputs[@]}" >"$decoded_history"
-echo "[beads-gitleaks] $(awk 'END { print NR }' "$decoded_history") distinct lines to scan"
+LC_ALL=C awk -v count_file="$work_dir/distinct-count" '
+  seen[$0]++ { next }
+  { distinct++ }
+  length($0) <= 20000 { print; print ""; next }
+  {
+    for (start = 1; ; start += 10000) {
+      print substr($0, start, 20000)
+      print ""
+      if (start + 19999 >= length($0)) break
+    }
+  }
+  END { print distinct + 0 > count_file }
+' "${scan_inputs[@]}" >"$decoded_history"
+echo "[beads-gitleaks] $(cat "$work_dir/distinct-count") distinct lines to scan"
 
 gitleaks stdin \
   --redact \
