@@ -333,6 +333,8 @@ function isContent(line) {
   return trimmed !== "" && !trimmed.startsWith("#");
 }
 
+// Removes YAML quotes without decoding escapes. A value that holds an escape
+// keeps its `\` or `''`, so it never matches a whole-line command or a job id.
 function unquote(value) {
   const trimmed = value.trim();
   if (
@@ -357,9 +359,15 @@ function blockEnd(lines, start, indent, limit = lines.length) {
 
 // Reads `key: value` pairs written at exactly `indent`, including the first
 // key of a list item ("- key: value"). Block scalars (| and >) keep their
-// following lines.
+// following lines; a folded (`>`) scalar has no value, because the reader
+// does not apply YAML's folding rules. `raw` is the value without its comment
+// and before quotes are removed. A plain value followed by deeper lines (a multi-line plain
+// scalar) is marked `continued`, because its full text is not `value`. A line
+// at `indent` that is not a simple `key:` (an alias merge, a flow mapping, a
+// quoted key) marks the whole mapping `unreadable`.
 function keysAt(lines, start, end, indent) {
   const keys = new Map();
+  let unreadable = false;
   for (let index = start; index < end; index += 1) {
     const line = lines[index];
     if (!isContent(line)) {
@@ -374,12 +382,14 @@ function keysAt(lines, start, end, indent) {
     }
     const match = /^\s*([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(text);
     if (match === null) {
+      unreadable = true;
       continue;
     }
-    const value = (match[2] ?? "").replace(/\s+#.*$/, "");
-    const style = /^([|>])[-+]?$/.exec(value.trim());
+    const raw = (match[2] ?? "").replace(/\s+#.*$/, "").trim();
+    const style = /^([|>])[-+]?$/.exec(raw);
     if (style === null) {
-      keys.set(match[1], { value: unquote(value), line: index });
+      const continued = raw !== "" && lines.slice(index + 1, blockEnd(lines, index, indent, end)).some(isContent);
+      keys.set(match[1], { value: unquote(raw), raw, line: index, continued });
       continue;
     }
     const bodyEnd = blockEnd(lines, index, indent, end);
@@ -387,26 +397,117 @@ function keysAt(lines, start, end, indent) {
     const bodyIndent = Math.min(...body.filter((bodyLine) => bodyLine.trim() !== "").map(indentOf));
     const dedented = body.map((bodyLine) => bodyLine.slice(bodyIndent)).join("\n").trimEnd();
     keys.set(match[1], {
-      value: style[1] === ">" ? dedented.split("\n").filter(Boolean).join(" ") : dedented,
+      value: style[1] === ">" ? undefined : dedented,
+      raw,
       line: index,
+      continued: false,
     });
   }
-  return keys;
+  return { keys, unreadable };
 }
 
-// Lists the shell commands that the blocking steps of a GitHub Actions
-// workflow run. This is a deliberately small reader for the subset of YAML the
-// governance workflow uses (block mappings, step lists, and `|`/`>` scalars),
-// so the repository needs no YAML dependency. A step or job marked
-// `continue-on-error: true` is skipped, because its failure cannot fail CI.
-// `${{ matrix.<name>.<field> }}` expands to every value that the job's
-// strategy block gives `<field>`. Anything the reader cannot resolve stays
-// unresolved, so it can only make a lane look uncovered, never covered.
+// Returns the list items of the block under `key` (each item's first line
+// index), or null when the block holds anything other than `- ` items.
+function listItems(lines, key, end, keyIndent) {
+  const itemsEnd = blockEnd(lines, key.line, keyIndent, end);
+  const items = [];
+  let itemIndent;
+  for (let index = key.line + 1; index < itemsEnd; index += 1) {
+    const line = lines[index];
+    if (!isContent(line)) {
+      continue;
+    }
+    itemIndent ??= indentOf(line);
+    if (indentOf(line) === itemIndent) {
+      if (!line.trimStart().startsWith("- ")) {
+        return null;
+      }
+      items.push(index);
+    } else if (indentOf(line) < itemIndent) {
+      return null;
+    }
+  }
+  return { items, itemIndent, itemsEnd };
+}
+
+// Reads the values a job's `strategy.matrix` gives each `matrix.<key>` and
+// `matrix.<key>.<field>` path. Only literal block lists are read: an `include`
+// list, a flow list, or a computed matrix contributes no values, and an
+// `exclude` list makes the whole matrix unresolved, because the reader does
+// not work out which combinations remain.
+function matrixValues(lines, strategy, end, strategyIndent) {
+  const values = new Map();
+  const strategyEnd = blockEnd(lines, strategy.line, strategyIndent, end);
+  const matrix = keysAt(lines, strategy.line + 1, strategyEnd, strategyIndent + 2).keys.get("matrix");
+  if (matrix === undefined || matrix.raw !== "") {
+    return values;
+  }
+  const matrixEnd = blockEnd(lines, matrix.line, strategyIndent + 2, strategyEnd);
+  const dimensions = keysAt(lines, matrix.line + 1, matrixEnd, strategyIndent + 4);
+  if (dimensions.unreadable || dimensions.keys.has("exclude")) {
+    return new Map();
+  }
+  const add = (name, value) => values.set(name, [...(values.get(name) ?? []), value]);
+  for (const [name, dimension] of dimensions.keys) {
+    if (name === "include" || dimension.raw !== "") {
+      continue;
+    }
+    const list = listItems(lines, dimension, matrixEnd, strategyIndent + 4);
+    if (list === null) {
+      continue;
+    }
+    for (const item of list.items) {
+      const itemEnd = blockEnd(lines, item, list.itemIndent, list.itemsEnd);
+      const scalar = lines[item].trimStart().slice(2).replace(/\s+#.*$/, "").trim();
+      if (!/^[A-Za-z0-9_-]+:(?:\s|$)/.test(scalar)) {
+        add(name, unquote(scalar));
+        continue;
+      }
+      for (const [field, entry] of keysAt(lines, item, itemEnd, list.itemIndent + 2).keys) {
+        if (entry.value !== undefined) {
+          add(`${name}.${field}`, entry.value);
+        }
+      }
+    }
+  }
+  return values;
+}
+
+// GitHub Actions treats `if: always()` like no condition for this purpose:
+// the job or step runs whenever its job runs.
+function runsUnconditionally(keys) {
+  const condition = keys.get("if");
+  if (condition !== undefined && !/^(?:always\(\)|\$\{\{\s*always\(\)\s*\}\})$/.test(condition.raw)) {
+    return false;
+  }
+  // A failure counts only when continue-on-error is absent or a literal false.
+  const continueOnError = keys.get("continue-on-error");
+  return continueOnError === undefined || continueOnError.raw === "false";
+}
+
+// Lists the `run:` values of the steps that a GitHub Actions workflow runs
+// unconditionally and whose failure fails the job. This is a deliberately
+// small reader for the subset of YAML the governance workflow uses (block
+// mappings, step lists, plain or `|` scalars), so the repository needs no YAML
+// dependency. When in doubt it leaves a step out, which can only make a lane
+// look uncovered. A job or step is left out when it has an `if:` other than
+// `always()`, a `continue-on-error` other than a literal `false`, a
+// `working-directory`, `shell`, or `defaults`, a line the reader cannot parse,
+// or a folded scalar. A job is also left out
+// when its `runs-on` is not a literal ubuntu runner (other runners may use
+// another shell) or when it needs a job that is left out.
+// `${{ matrix.<key>.<field> }}` expands to every value that the job's literal
+// matrix lists. Limits: the reader does not model what earlier steps change
+// (files or PATH), npm configuration such as `npm_config_*` in `env:`, or
+// trigger filters under `on:`; reviewers own those.
 export function workflowRunCommands(source) {
   const lines = source.split(/\r?\n/);
   const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
   if (jobsLine < 0) {
     throw new TestLaneFailure("governance workflow has no top-level jobs mapping");
+  }
+  if (lines.some((line) => /^defaults:/.test(line))) {
+    return [];
   }
   const jobsEnd = blockEnd(lines, jobsLine, 0);
   const firstJob = lines.slice(jobsLine + 1, jobsEnd).find(isContent);
@@ -414,29 +515,43 @@ export function workflowRunCommands(source) {
     throw new TestLaneFailure("governance workflow declares no jobs");
   }
   const jobIndent = indentOf(firstJob);
-  const commands = [];
+  const jobs = new Map();
   for (let jobStart = jobsLine + 1; jobStart < jobsEnd; jobStart += 1) {
     if (!isContent(lines[jobStart]) || indentOf(lines[jobStart]) !== jobIndent) {
       continue;
     }
+    const jobId = /^\s*([A-Za-z0-9_-]+):\s*$/.exec(lines[jobStart])?.[1];
     const jobEnd = blockEnd(lines, jobStart, jobIndent, jobsEnd);
-    const jobKeys = keysAt(lines, jobStart + 1, jobEnd, jobIndent + 2);
-    if (jobKeys.get("continue-on-error")?.value === "true") {
+    const { keys: jobKeys, unreadable } = keysAt(lines, jobStart + 1, jobEnd, jobIndent + 2);
+    const job = { counts: false, needs: [], commands: [] };
+    jobs.set(jobId ?? `unreadable job at line ${jobStart + 1}`, job);
+    if (
+      jobId === undefined ||
+      unreadable ||
+      !runsUnconditionally(jobKeys) ||
+      jobKeys.has("defaults") ||
+      !/^ubuntu-[A-Za-z0-9.-]+$/.test(jobKeys.get("runs-on")?.raw ?? "")
+    ) {
       continue;
     }
-    const matrixValues = new Map();
-    const strategy = jobKeys.get("strategy");
-    if (strategy !== undefined) {
-      const strategyEnd = blockEnd(lines, strategy.line, jobIndent + 2, jobEnd);
-      for (const line of lines.slice(strategy.line + 1, strategyEnd)) {
-        const match = /^\s*(?:-\s+)?([A-Za-z0-9_-]+):\s+(\S.*)$/.exec(line);
-        if (match !== null) {
-          const values = matrixValues.get(match[1]) ?? [];
-          values.push(unquote(match[2].replace(/\s+#.*$/, "")));
-          matrixValues.set(match[1], values);
+    const needs = jobKeys.get("needs");
+    if (needs !== undefined) {
+      const flow = /^\[(.*)\]$/.exec(needs.raw);
+      if (flow !== null) {
+        job.needs = flow[1].split(",").map(unquote).filter(Boolean);
+      } else if (needs.raw !== "") {
+        job.needs = [needs.value];
+      } else {
+        const list = listItems(lines, needs, jobEnd, jobIndent + 2);
+        if (list === null) {
+          continue;
         }
+        job.needs = list.items.map((item) => unquote(lines[item].trimStart().slice(2).replace(/\s+#.*$/, "")));
       }
     }
+    job.counts = true;
+    const strategy = jobKeys.get("strategy");
+    const matrix = strategy === undefined ? new Map() : matrixValues(lines, strategy, jobEnd, jobIndent + 2);
     const steps = jobKeys.get("steps");
     if (steps === undefined) {
       continue;
@@ -455,85 +570,79 @@ export function workflowRunCommands(source) {
         continue;
       }
       const itemEnd = blockEnd(lines, itemStart, itemIndent, stepsEnd);
-      const stepKeys = keysAt(lines, itemStart, itemEnd, itemIndent + 2);
-      if (stepKeys.get("continue-on-error")?.value === "true" || !stepKeys.has("run")) {
+      const step = keysAt(lines, itemStart, itemEnd, itemIndent + 2);
+      const run = step.keys.get("run");
+      if (
+        run?.value === undefined ||
+        run.continued ||
+        step.unreadable ||
+        !runsUnconditionally(step.keys) ||
+        step.keys.has("working-directory") ||
+        step.keys.has("shell")
+      ) {
         continue;
       }
-      let variants = [stepKeys.get("run").value];
-      for (const expression of new Set(variants[0].match(/\$\{\{\s*matrix\.[A-Za-z0-9_.-]+\s*\}\}/g) ?? [])) {
-        const field = expression.replace(/^\$\{\{\s*|\s*\}\}$/g, "").split(".").at(-1);
-        const values = matrixValues.get(field);
+      let variants = [run.value];
+      for (const expression of new Set(run.value.match(/\$\{\{\s*matrix\.[A-Za-z0-9_.-]+\s*\}\}/g) ?? [])) {
+        const values = matrix.get(expression.replace(/^\$\{\{\s*matrix\.|\s*\}\}$/g, ""));
         if (values !== undefined) {
           variants = variants.flatMap((variant) => values.map((value) => variant.split(expression).join(value)));
         }
       }
-      commands.push(...variants);
+      job.commands.push(...variants);
     }
   }
-  return commands;
+  const counted = (jobId, visiting = new Set()) => {
+    const job = jobs.get(jobId);
+    if (job === undefined || !job.counts || visiting.has(jobId)) {
+      return false;
+    }
+    visiting.add(jobId);
+    return job.needs.every((needed) => counted(needed, visiting));
+  };
+  return [...jobs.keys()].filter((jobId) => counted(jobId)).flatMap((jobId) => jobs.get(jobId).commands);
 }
 
-const NPM_RUN_COMMANDS = new Set(["run", "run-script"]);
-const NPM_TEST_COMMANDS = new Set(["test", "t", "tst"]);
-// These options make npm run a script from another package, not the root one.
-const NPM_OTHER_PACKAGE = /^(?:--prefix|-C|--workspace|-w|--workspaces|-ws)(?:=|$)/;
+const WHOLE_NPM_RUN = /^npm run ([A-Za-z0-9:_.-]+)$/;
 
-// Returns the root package.json script names that a shell command runs with
-// `npm run <name>` or `npm test`. Names are whole tokens, so a script whose
-// name only starts with another script's name is a different script. Shell
-// comments are removed first, so a commented-out command does not count.
-export function npmScriptReferences(command) {
-  const references = [];
-  const uncommented = command
-    .split(/\r?\n/)
-    .map((line) => line.replace(/(^|\s)#.*$/, ""))
-    .join("\n");
-  for (const segment of uncommented.replace(/\\\n/g, " ").split(/&&|\|\||[;|\n()]/)) {
-    const tokens = segment.trim().split(/\s+/).filter(Boolean).map(unquote);
-    const npm = tokens.indexOf("npm");
-    if (npm < 0) {
-      continue;
-    }
-    const rest = tokens.slice(npm + 1);
-    const separator = rest.indexOf("--");
-    const npmArguments = separator < 0 ? rest : rest.slice(0, separator);
-    if (npmArguments.some((token) => NPM_OTHER_PACKAGE.test(token))) {
-      continue;
-    }
-    const positional = npmArguments.filter((token) => !token.startsWith("-"));
-    if (NPM_RUN_COMMANDS.has(positional[0]) && positional[1] !== undefined) {
-      references.push(positional[1]);
-    } else if (NPM_TEST_COMMANDS.has(positional[0])) {
-      references.push("test");
-    }
-  }
-  return references;
+// Returns the npm script names that `command` runs when every part of it,
+// split at `separator` and trimmed, is exactly `npm run <name>`; otherwise
+// returns nothing. Workflow `run:` values are split into lines (empty lines
+// are skipped) and package script bodies at `&&`. The reader counts only
+// these exact whole-line commands: anything else, such as `cd`, `||`, a
+// comment, an option, or extra arguments, makes the whole command count for
+// nothing. With bash -e (GitHub's default on ubuntu) or an `&&` chain, every
+// such command blocks when it fails.
+export function npmScriptReferences(command, separator = "\n") {
+  const parts = command.split(separator).map((part) => part.trim());
+  const names = parts
+    .filter((part) => separator !== "\n" || part !== "")
+    .map((part) => WHOLE_NPM_RUN.exec(part)?.[1]);
+  return names.length > 0 && names.every((name) => name !== undefined) ? names : [];
 }
 
 // Returns every root npm script that CI runs. A script is reached when the
-// workflow runs it, when a reached script runs it, or when its whole body is
-// `npm run a && npm run b ...` and every one of those parts is reached (CI then
-// runs everything that script would run, for example in separate jobs).
+// workflow runs it, when a reached script's whole body is
+// `npm run a && npm run b ...` and names it, or when such a body names only
+// reached scripts (CI then runs everything that script would run, for example
+// in separate jobs).
 export function ciReachedScripts(scripts, workflowSource) {
   const reached = new Set();
-  const pending = workflowRunCommands(workflowSource).flatMap(npmScriptReferences);
+  const pending = workflowRunCommands(workflowSource).flatMap((command) => npmScriptReferences(command));
   while (pending.length > 0) {
     const name = pending.pop();
     if (reached.has(name) || !Object.hasOwn(scripts, name)) {
       continue;
     }
     reached.add(name);
-    pending.push(...npmScriptReferences(scripts[name]));
+    pending.push(...npmScriptReferences(scripts[name], "&&"));
   }
   let changed = true;
   while (changed) {
     changed = false;
     for (const [name, body] of Object.entries(scripts)) {
-      if (reached.has(name)) {
-        continue;
-      }
-      const parts = body.split("&&").map((part) => /^npm run (\S+)$/.exec(part.trim())?.[1]);
-      if (parts.every((part) => part !== undefined && reached.has(part))) {
+      const parts = npmScriptReferences(body, "&&");
+      if (!reached.has(name) && parts.length > 0 && parts.every((part) => reached.has(part))) {
         reached.add(name);
         changed = true;
       }

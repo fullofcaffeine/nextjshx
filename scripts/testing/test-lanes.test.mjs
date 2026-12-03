@@ -360,19 +360,23 @@ test("npm run compositions expand recursively, including matrix values", () => {
   const synthetic = [
     "jobs:",
     "  build:",
+    "    runs-on: ubuntu-latest",
     "    steps:",
-    "      - run: npm run outer -- --flag",
+    "      - run: npm run outer",
     "",
   ].join("\n");
   const scripts = {
-    outer: "node first.mjs && npm run middle",
+    outer: "npm run middle && npm run mixed",
     middle: "npm run inner",
     inner: "node inner.mjs",
+    // A body that is not only `npm run` parts reaches nothing beyond itself.
+    mixed: "node first.mjs && npm run hidden",
+    hidden: "node hidden.mjs",
     unrelated: "node unrelated.mjs",
   };
   assert.deepEqual(
     [...ciReachedScripts(scripts, synthetic)].sort(),
-    ["inner", "middle", "outer"],
+    ["inner", "middle", "mixed", "outer"],
   );
 });
 
@@ -398,15 +402,18 @@ test("comments, other packages, and non-blocking steps do not count as CI covera
     [],
   );
   assert.deepEqual(npmScriptReferences("npm --prefix other run test:loop:self"), []);
-  assert.deepEqual(npmScriptReferences("npm test && npm run --silent lint"), ["test", "lint"]);
+  assert.deepEqual(npmScriptReferences("npm test"), []);
+  assert.deepEqual(npmScriptReferences("npm run -s lint"), []);
   const synthetic = [
     "jobs:",
     "  # - run: npm run commented-job",
     "  advisory:",
+    "    runs-on: ubuntu-latest",
     "    continue-on-error: true",
     "    steps:",
     "      - run: npm run advisory-job",
     "  checks:",
+    "    runs-on: ubuntu-24.04",
     "    strategy:",
     "      matrix:",
     "        tool:",
@@ -426,11 +433,8 @@ test("comments, other packages, and non-blocking steps do not count as CI covera
     "          --if-present",
     "",
   ].join("\n");
-  assert.deepEqual(workflowRunCommands(synthetic), [
-    "npm run first",
-    "npm run second",
-    "npm run folded --if-present",
-  ]);
+  // The folded scalar is left out: the reader does not apply YAML folding.
+  assert.deepEqual(workflowRunCommands(synthetic), ["npm run first", "npm run second"]);
 });
 
 test("coveredBy must name a lane that CI runs directly", () => {
@@ -461,4 +465,226 @@ test("coveredBy must name a lane that CI runs directly", () => {
     () => validateManifestValue(missing, packageValue, workflow),
     /test lanes run nowhere in CI: cli\.config\./,
   );
+});
+
+// The workflow reader counts only exact whole-line commands in steps that it
+// can read: each case below would otherwise let a lane look covered while CI
+// could skip it, ignore its failure, or run something else. The cases come
+// from the S4a and S4b review probes.
+const MIXED_STEP =
+  "      - name: Build and browser-test the mixed TypeScript and Haxe adoption example\n" +
+  "        run: npm run test:example:mixed-adoption\n";
+const MIXED_RUN = "run: npm run test:example:mixed-adoption\n";
+const TODO_JOB = "    name: Todo app production Playwright E2E\n";
+const HARNESS_STEP = "        run: npm run test:harness\n";
+const MIXED_UNCOVERED = /test lanes run nowhere in CI: (?:[\w.-]+, )*example\.mixed\.full\b/;
+const HARNESS_UNCOVERED = /test lanes run nowhere in CI: .*browser\.bounded/;
+
+function edited(anchor, replacement, source = workflow) {
+  assert(source.includes(anchor), `workflow no longer contains ${JSON.stringify(anchor)}`);
+  return source.replace(anchor, replacement);
+}
+
+function requireUncovered(label, source, pattern) {
+  assert.throws(
+    () => validateManifestValue(manifest, packageValue, source),
+    pattern,
+    `${label} still counted as CI coverage`,
+  );
+}
+
+test("conditional and non-blocking steps and jobs do not count as CI coverage", () => {
+  const withStepKey = (line) =>
+    edited(MIXED_STEP, MIXED_STEP.replace("        run:", `        ${line}\n        run:`));
+  const withJobKey = (line) => edited(TODO_JOB, `${TODO_JOB}    ${line}\n`);
+  const cases = {
+    "step if: false": withStepKey("if: false"),
+    "step if: schedule only": withStepKey("if: github.event_name == 'schedule'"),
+    "step if: success() && false": withStepKey("if: ${{ success() && false }}"),
+    "job if: false": withJobKey("if: false"),
+    "job continue-on-error: true": withJobKey("continue-on-error: true"),
+    "job continue-on-error: expression": withJobKey(
+      "continue-on-error: ${{ github.event_name != 'push' }}",
+    ),
+    "step continue-on-error: True": withStepKey("continue-on-error: True"),
+    "step continue-on-error: ${{ true }}": withStepKey("continue-on-error: ${{ true }}"),
+    "step continue-on-error: true # note": withStepKey("continue-on-error: true # note"),
+    "step continue-on-error after run": edited(
+      MIXED_STEP,
+      `${MIXED_STEP}        continue-on-error: true\n`,
+    ),
+    "step with an alias merge key": withStepKey("<<: *optional"),
+    "job with an alias merge key": withJobKey("<<: *optional"),
+    "job defaults": withJobKey("defaults:\n      run:\n        working-directory: tools/cli"),
+    "workflow defaults": edited("\njobs:\n", "\ndefaults:\n  run:\n    shell: sh\n\njobs:\n"),
+    "job that needs a conditional job": withJobKey("needs: [gated]").replace(
+      "\n  todoapp-production-e2e:\n",
+      "\n  gated:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n\n" +
+        "  todoapp-production-e2e:\n",
+    ),
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    requireUncovered(label, source, MIXED_UNCOVERED);
+  }
+});
+
+test("commands that run elsewhere, ignore failure, or never run do not count", () => {
+  const runs = (body) => edited(MIXED_RUN, `run: ${body}\n`);
+  const cases = {
+    "working-directory": edited(
+      MIXED_STEP,
+      MIXED_STEP.replace("        run:", "        working-directory: examples/mixed-adoption\n        run:"),
+    ),
+    "|| true": runs("npm run test:example:mixed-adoption || true"),
+    "|| fallback": runs("npm run test:example:mixed-adoption || echo failed"),
+    "pipe without pipefail": runs("npm run test:example:mixed-adoption | tee mixed.log"),
+    "echo npm run": runs("echo npm run test:example:mixed-adoption"),
+    "shell if false": runs(
+      "|\n          if false; then\n            npm run test:example:mixed-adoption\n          fi",
+    ),
+    heredoc: runs("|\n          cat <<'EOF'\n          npm run test:example:mixed-adoption\n          EOF"),
+    "earlier && part of a non-final statement": runs(
+      "|\n          npm run test:example:mixed-adoption && true\n          echo done",
+    ),
+    "after set +e": runs("|\n          set +e\n          npm run test:example:mixed-adoption"),
+    "after cd": runs("|\n          cd examples\n          npm run test:example:mixed-adoption"),
+    "extra arguments": runs("npm run test:example:mixed-adoption -- --project chromium"),
+    "multi-line plain scalar": runs(
+      "npm run test:example:mixed-adoption\n          -- --project chromium",
+    ),
+    "custom shell": edited(
+      MIXED_STEP,
+      MIXED_STEP.replace("        run:", "        shell: sh\n        run:"),
+    ),
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    requireUncovered(label, source, MIXED_UNCOVERED);
+  }
+  // `npm test` in another directory runs another package's test script, which
+  // must not cover the root `test` aggregate and, through it, the harness.
+  const withoutMixed = edited(MIXED_STEP, "");
+  requireUncovered(
+    "working-directory",
+    edited(HARNESS_STEP, "        working-directory: tools/cli\n        run: npm test\n", withoutMixed),
+    HARNESS_UNCOVERED,
+  );
+  requireUncovered(
+    "cd before npm test",
+    edited(HARNESS_STEP, "        run: cd tools/cli && npm test\n", withoutMixed),
+    HARNESS_UNCOVERED,
+  );
+  requireUncovered(
+    "harness with a lane filter",
+    edited(HARNESS_STEP, "        run: npm run test:harness -- --id snapshots\n"),
+    HARNESS_UNCOVERED,
+  );
+});
+
+test("a matrix with exclude entries does not expand matrix commands", () => {
+  const excluded = edited(
+    "          - name: webpack\n            script: test:fixture:next-stable:webpack\n",
+    "          - name: webpack\n            script: test:fixture:next-stable:webpack\n" +
+      "        exclude:\n          - bundler:\n              name: webpack\n" +
+      "              script: test:fixture:next-stable:webpack\n",
+  );
+  requireUncovered("matrix exclude", excluded, /run nowhere in CI: .*fixture\.stable\.matrix/);
+  // A field expands only from the matrix key that the expression names.
+  const commands = workflowRunCommands(
+    [
+      "jobs:",
+      "  build:",
+      "    runs-on: ubuntu-latest",
+      "    strategy:",
+      "      matrix:",
+      "        tool:",
+      "          - name: First",
+      "            script: first",
+      "        other:",
+      "          - script: other",
+      "    steps:",
+      "      - run: npm run ${{ matrix.tool.script }}",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(commands, ["npm run first"]);
+});
+
+test("equivalent spellings of a blocking command still count", () => {
+  const withStepKey = (line) =>
+    edited(MIXED_STEP, MIXED_STEP.replace("        run:", `        ${line}\n        run:`));
+  const cases = {
+    "quoted run": edited(MIXED_RUN, 'run: "npm run test:example:mixed-adoption"\n'),
+    "single-quoted run": edited(MIXED_RUN, "run: 'npm run test:example:mixed-adoption'\n"),
+    "block run": edited(
+      MIXED_RUN,
+      "run: |\n          npm run test:example:todoapp\n\n          npm run test:example:mixed-adoption\n",
+    ),
+    "run as the first key": edited(MIXED_STEP, "      - run: npm run test:example:mixed-adoption\n"),
+    "if: always()": withStepKey("if: always()"),
+    "continue-on-error: false": withStepKey("continue-on-error: false"),
+    CRLF: workflow.replace(/\n/g, "\r\n"),
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    assert.doesNotThrow(() => validateManifestValue(manifest, packageValue, source), label);
+  }
+});
+
+test("a command counts only when every line is exactly npm run <name>", () => {
+  assert.deepEqual(npmScriptReferences("npm run a\n\n  npm run b  "), ["a", "b"]);
+  assert.deepEqual(npmScriptReferences("npm run a && npm run b", "&&"), ["a", "b"]);
+  // Shell text that bash may skip, ignore, or reinterpret counts for nothing,
+  // including the probes that fooled the earlier shell tokenizer.
+  for (const command of [
+    "npm run a\ntrue",
+    "set -e\nnpm run a",
+    "# note\nnpm run a",
+    "npm run a # note",
+    "npm run a && true",
+    "npm run a || true",
+    "npm run a | cat",
+    "npm run a > log.txt",
+    "npm run a -- --flag",
+    "npm run -s a",
+    "npm run a --workspace other",
+    "cd tools/cli\nnpm run a",
+    'echo "Run \\"this\\":\nnpm run a\ndone"',
+    "echo ${X:-a; npm run a; b}\ntrue",
+    "echo $'a\\'; npm run a; '",
+    "cat <<EOF\n  EOF\nnpm run a\nEOF",
+    "hash -p /usr/bin/true npm\nnpm run a",
+    "npm() { true; }\nnpm run a",
+    "npm run ${{ inputs.script }}",
+    "npm run a\r\ntrue",
+  ]) {
+    assert.deepEqual(npmScriptReferences(command), [], command);
+  }
+  for (const body of ["npm run a; npm run b", "npm run a && npm run b || true", "node x.mjs && npm run a"]) {
+    assert.deepEqual(npmScriptReferences(body, "&&"), [], body);
+  }
+});
+
+test("quoted escapes, folded scalars, and other runners do not count", () => {
+  const cases = {
+    "double-quoted escape": edited(
+      MIXED_RUN,
+      'run: "echo \\"; npm run test:example:mixed-adoption; echo \\""\n',
+    ),
+    "single-quoted escape": edited(
+      MIXED_RUN,
+      "run: 'echo ''; npm run test:example:mixed-adoption; ''" + "'\n",
+    ),
+    "folded run": edited(MIXED_RUN, "run: >-\n          npm run\n          test:example:mixed-adoption\n"),
+    "windows runner": edited(
+      "    name: Todo app production Playwright E2E\n    runs-on: ubuntu-latest\n",
+      "    name: Todo app production Playwright E2E\n    runs-on: windows-latest\n",
+    ),
+    "runner expression": edited(
+      "    name: Todo app production Playwright E2E\n    runs-on: ubuntu-latest\n",
+      "    name: Todo app production Playwright E2E\n    runs-on: ${{ matrix.os }}\n",
+    ),
+    "unknown needed job": edited(TODO_JOB, `${TODO_JOB}    needs: nope\n`),
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    requireUncovered(label, source, MIXED_UNCOVERED);
+  }
 });
