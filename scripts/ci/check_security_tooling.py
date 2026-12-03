@@ -24,81 +24,10 @@ BEADS_INSTALLER = ROOT / "scripts/ci/install-beads.sh"
 BEADS_TOOLCHAIN_PIN = ROOT / ".beads-toolchain"
 GITLEAKS_CONFIG = ROOT / ".gitleaks.toml"
 PACKAGE = ROOT / "package.json"
-PACKAGE_LOCK = ROOT / "package-lock.json"
 LICENSE = ROOT / "LICENSE"
-README = ROOT / "README.md"
-DOCS_ROOT = ROOT / "docs"
-DOCS_INDEX = DOCS_ROOT / "README.md"
-CLI_PACKAGE = ROOT / "tools/cli/package.json"
-CLI_TSCONFIG = ROOT / "tools/cli/tsconfig.json"
-CLI_RUNTIME_TSCONFIG = ROOT / "tools/cli/tsconfig.runtime.json"
-TEST_LANES = ROOT / "config/test-lanes.json"
-TEST_LANES_SCHEMA = ROOT / "schemas/test-lanes.schema.json"
-CONFIG_SCHEMA = ROOT / "schemas/nextjshx-config.schema.json"
-OUTPUT_MANIFEST_SCHEMA = ROOT / "schemas/generated-output-manifest.schema.json"
-OUTPUT_TRANSACTION_SCHEMA = ROOT / "schemas/generated-output-transaction.schema.json"
-NEXT_ENTRYPOINTS_SCHEMA = ROOT / "schemas/next-public-entrypoints.schema.json"
-NEXT_SURFACE_SCHEMA = ROOT / "schemas/next-public-surface.schema.json"
-NEXT_SURFACE_FIXTURES_SCHEMA = ROOT / "schemas/next-surface-fixtures.schema.json"
-NEXT_BINDING_OVERRIDES_SCHEMA = ROOT / "schemas/next-binding-overrides.schema.json"
-NEXT_BINDING_IMPLEMENTATIONS_SCHEMA = (
-    ROOT / "schemas/next-binding-implementations.schema.json"
-)
-NEXT_BINDING_IR_SCHEMA = ROOT / "schemas/next-binding-ir.schema.json"
-NEXT_DRIFT_SCHEMA = ROOT / "schemas/next-surface-drift.schema.json"
-NEXT_ENTRYPOINTS = ROOT / "config/next-public-entrypoints.json"
-NEXT_SURFACE = ROOT / "surface/next-public-surface.json"
-NEXT_SURFACE_FIXTURES = ROOT / "tests/next-surface/fixtures.json"
-NEXT_BINDING_OVERRIDES = ROOT / "config/next-binding-overrides.json"
-NEXT_BINDING_IMPLEMENTATIONS = ROOT / "config/next-binding-implementations.json"
-NEXT_BINDING_IR = ROOT / "surface/next-binding-ir.json"
-NEXT_DRIFT = ROOT / "surface/next-surface-drift.json"
-NEXT_OVERRIDE_SNAPSHOT = ROOT / "tests/snapshots/next-binding-overrides-v1.json"
-SERVER_RUNTIME_EXTERN = ROOT / "src/nextjs/raw/ServerRuntime.hx"
 HAXERC = ROOT / ".haxerc"
 GENES_LOCK = ROOT / "haxe_libraries/genes-ts.hxml"
 HELDER_LOCK = ROOT / "haxe_libraries/helder.set.hxml"
-HAXE_FIXTURES = ROOT / "tests/haxe/fixtures.json"
-HAXE_FIXTURES_SCHEMA = ROOT / "schemas/haxe-fixtures.schema.json"
-PACKAGE_SHAPE_ARTIFACT = ROOT / "tests/package-shape/npm-artifact/package.json"
-PACKAGE_SHAPE_TSCONFIG = ROOT / "tests/package-shape/consumer/tsconfig.json"
-COMPILER_GAPS_TS_TSCONFIG = ROOT / "tests/compiler-gaps/tsconfig.typescript.json"
-COMPILER_GAPS_CLASSIC_TSCONFIG = ROOT / "tests/compiler-gaps/tsconfig.classic.json"
-NEXT_FIXTURE_TSCONFIG = ROOT / "tests/fixtures/next-stable/tsconfig.json"
-NEXT_FIXTURE_PACKAGE = ROOT / "tests/fixtures/next-stable/package.json"
-NEXT_FIXTURE_CONFIG = ROOT / "tests/fixtures/next-stable/nextjshx.config.json"
-NEXT_FIXTURE_HXML = ROOT / "tests/fixtures/next-stable/nextjshx.hxml"
-TODO_APP_ROOT = ROOT / "examples/todoapp-next"
-TODO_APP_PACKAGE = TODO_APP_ROOT / "package.json"
-TODO_APP_CONFIG = TODO_APP_ROOT / "nextjshx.config.json"
-TODO_APP_NEXT_CONFIG = TODO_APP_ROOT / "next.config.mjs"
-TODO_APP_TSCONFIG = TODO_APP_ROOT / "tsconfig.json"
-TODO_APP_SEED = TODO_APP_ROOT / "data/seed.tsv"
-TODO_APP_README = TODO_APP_ROOT / "README.md"
-TODO_FLAGSHIP_DOC = ROOT / "docs/todoapp-flagship.md"
-SHOWCASE_UI_ROOT = ROOT / "examples/showcase-ui"
-SHOWCASE_UI_PACKAGE = SHOWCASE_UI_ROOT / "package.json"
-SHOWCASE_UI_TSCONFIG = SHOWCASE_UI_ROOT / "tsconfig.json"
-SHOWCASE_APP_ROOTS = (
-    ROOT / "examples/showcase-landing",
-    ROOT / "examples/showcase-blog",
-    ROOT / "examples/showcase-commerce",
-)
-MIXED_ADOPTION_ROOT = ROOT / "examples/mixed-adoption"
-MIXED_ADOPTION_TSCONFIG = MIXED_ADOPTION_ROOT / "tsconfig.json"
-SHOWCASE_DOC = ROOT / "docs/showcases.md"
-SHOWCASE_UI_FIXTURE_TSCONFIG = ROOT / "tests/showcase-ui/tsconfig.json"
-NEXT_CORE_NAVIGATION_TSCONFIG = ROOT / "tests/next-core-navigation/tsconfig.json"
-NEXT_COMPONENTS_TSCONFIG = ROOT / "tests/next-components/tsconfig.json"
-NEXT_SERVER_TSCONFIG = ROOT / "tests/next-server/tsconfig.json"
-CODECS_TSCONFIG = ROOT / "tests/codecs/tsconfig.json"
-METADATA_SEGMENT_TSCONFIG = ROOT / "tests/metadata-segment/tsconfig.json"
-ROUTE_HREFS_TSCONFIG = ROOT / "tests/route-hrefs/tsconfig.json"
-ENVIRONMENT_BOUNDARIES_TSCONFIG = (
-    ROOT / "tests/environment-boundaries/next-app/tsconfig.json"
-)
-SERVER_FUNCTIONS_TSCONFIG = ROOT / "tests/server-functions/next-app/tsconfig.json"
-CACHE_BOUNDARIES_TSCONFIG = ROOT / "tests/cache-boundaries/next-app/tsconfig.json"
 EXPECTED_ACTIONS = {
     "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
     "actions/setup-node": "820762786026740c76f36085b0efc47a31fe5020",
@@ -116,40 +45,6 @@ EXPECTED_BEADS_ARCHIVE_SHA256 = (
 )
 EXPECTED_FORMATTER_VERSION = "1.18.0"
 EXPECTED_HAXE_VERSION = "4.3.7"
-EXPECTED_LIX_VERSION = "17.0.2"
-EXPECTED_NEXTJSHX_OUTPUT = {
-    "manifest": ".nextjshx/manifest.json",
-    "format": "project",
-    "language": "typescript",
-    "intent": "reviewable",
-    "profileVersion": 1,
-    "sourceMaps": "external",
-    "sourcesContent": True,
-    "declarations": "public",
-    "jsxRuntime": "automatic",
-}
-EXPECTED_AJV_VERSION = "8.20.0"
-EXPECTED_ESLINT_VERSION = "10.16.0"
-EXPECTED_REACT_HOOKS_ESLINT_VERSION = "7.1.1"
-EXPECTED_TYPESCRIPT_ESLINT_PARSER_VERSION = "8.74.0"
-EXPECTED_NEXT_VERSION = "16.4.6"
-EXPECTED_NEXT_UPSTREAM_VERSION = "16.3.0-canary.87"
-EXPECTED_NUQS_VERSION = "2.9.1"
-EXPECTED_DND_KIT_HELPERS_VERSION = "0.5.0"
-EXPECTED_DND_KIT_REACT_VERSION = "0.5.0"
-EXPECTED_RADIX_SLOT_VERSION = "1.3.3"
-EXPECTED_RECHARTS_VERSION = "3.10.1"
-EXPECTED_REDUX_TOOLKIT_VERSION = "2.10.1"
-EXPECTED_REDUX_TOOLKIT_IMMER_VERSION = "10.2.0"
-EXPECTED_RECHARTS_IMMER_VERSION = "11.1.18"
-EXPECTED_PACKAGE_VERSION_PATTERN = (
-    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
-)
-EXPECTED_PLAYWRIGHT_VERSION = "1.62.1"
-EXPECTED_REACT_VERSION = "19.2.8"
-EXPECTED_TYPESCRIPT_VERSION = "6.0.2"
-EXPECTED_TYPESCRIPT_SPEC = "npm:@typescript/typescript6@6.0.2"
 EXPECTED_GENES_TOOLING_VERSION = "0.5.0"
 EXPECTED_GENES_TOOLING_URL = (
     "https://github.com/fullofcaffeine/genes-ts/releases/download/"
@@ -159,15 +54,6 @@ EXPECTED_GENES_TOOLING_INTEGRITY = (
     "sha512-x3db9dMduNOyP4BEeqLlTmujsnDfUcjQjoZiH3LOwRgrIB1Ti8EINHhaVnQX9e6n"
     "ZFgnaIoG7P0fWhLAahlT+w=="
 )
-EXPECTED_POSTCSS_VERSION = "8.5.23"
-EXPECTED_LIGHTNINGCSS_VERSION = "1.32.0"
-EXPECTED_BRACE_EXPANSION_VERSION = "5.1.2"
-EXPECTED_FAST_URI_VERSION = "3.1.9"
-EXPECTED_NANOID_VERSION = "3.3.18"
-EXPECTED_SHARP_VERSION = "0.35.5"
-EXPECTED_NODE_TYPES_VERSION = "20.19.24"
-EXPECTED_REACT_TYPES_VERSION = "19.2.18"
-EXPECTED_REACT_DOM_TYPES_VERSION = "19.2.4"
 EXPECTED_GENES_VERSION = "1.50.0"
 EXPECTED_GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644"
 EXPECTED_HELDER_VERSION = "0.3.1"
@@ -175,16 +61,6 @@ EXPECTED_LICENSE = "MIT"
 EXPECTED_LICENSE_SHA256 = (
     "4b94a669679494329eee1795ae314c7d433f5fa341194c4c6a9ab30906ec0f99"
 )
-EXPECTED_WORKSPACES = [
-    "tools/cli",
-    "examples/showcase-ui",
-    "examples/showcase-landing",
-    "examples/showcase-blog",
-    "examples/showcase-commerce",
-    "examples/showcase-field-atlas",
-    "examples/mixed-adoption",
-    "examples/todoapp-next",
-]
 EXPECTED_OVERRIDES = (
     "@reduxjs/toolkit",
     "@typescript/old",
