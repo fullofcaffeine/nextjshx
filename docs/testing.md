@@ -113,9 +113,14 @@ and machine-local paths in tracked files), and runs `npm run test:smoke`.
 The Beads scan (`scripts/security/run-beads-gitleaks.sh`, also run by
 `npm run beads:push`) reads Beads with `bd --readonly`, so it never writes
 Beads data. It scans the exported records, the whole config table (memories and
-`bd kv` values), and for every issue its history and its audit events. That is
-two `bd` calls per issue, one or two seconds each. It refuses to run on a Dolt
-branch other than `main`, the only branch that `bd dolt push` publishes.
+`bd kv` values), and for every issue its history (19 of the about 50 columns)
+and its audit events. That is two `bd` calls per issue, one or two seconds
+each. It refuses to run on a Dolt branch other than `main`, the only branch
+that `bd dolt push` publishes. It also refuses when an export owner filter
+(`export.exclude_owners` or `export.exclude_owner`) is set, and when an issue's
+comment count differs from its exported comments. If Beads changes during a
+scan, it scans the new state again, at most three times in all, and refuses if
+Beads never stays the same for a whole scan.
 [SECURITY.md](../SECURITY.md) lists the published data that `bd` cannot read.
 `bd` prints a full snapshot of each issue for every Dolt commit, so the script
 gives Gitleaks each distinct line once, byte for byte. Gitleaks scans stdin in
@@ -127,8 +132,8 @@ it records one SHA-256 hash, never record text, in `.cache/beads-gitleaks/`,
 which Git ignores. The hash covers the Dolt branch and HEAD commit, the
 exported records, the config table, the scanner, the Gitleaks binary and
 config, and the `bd` binary. When all of them are unchanged, the next scan
-takes seconds. Any change, a malformed record, or a Beads write during the scan
-means a full scan. A finding is never recorded.
+takes seconds. Any change or a malformed record means a full scan. Only a state
+that stayed the same for a whole scan is recorded, and a finding never is.
 `npm run security:beads-history` passes `--full`, which ignores the record;
 `public:preflight` uses it. The tests are in
 `scripts/security/run-beads-gitleaks.test.mjs` and run in

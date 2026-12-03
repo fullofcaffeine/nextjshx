@@ -653,6 +653,18 @@ def validate_secret_scan_wiring() -> None:
         'bd_read history "$issue_id" --events --json',
         'scan_inputs+=("$history_file" "$events_file")',
         'scan_inputs+=("$config_file")',
+        # The scan refuses what it cannot see whole: an export that an owner
+        # filter (config files, the environment, or the config table) cuts
+        # down, an export that lost comments to a read error, and a state that
+        # keeps changing while it is scanned.
+        "for key in export.exclude_owners export.exclude_owner; do",
+        'bd_read config get "$key" --json',
+        """'(.["export.exclude_owners"] // "") == "" and (.["export.exclude_owner"] // "") == ""'""",
+        "select((.comment_count // 0) != ((.comments // []) | length))",
+        'if [[ -n "$lost_comments" ]]; then',
+        "readonly MAX_SCAN_ATTEMPTS=3",
+        'if [[ "$next_key" == "$state_key" ]]; then',
+        "if ((attempt >= MAX_SCAN_ATTEMPTS)); then",
         "mktemp",
         "refusing a partial security scan",
         "gitleaks stdin",
@@ -684,10 +696,36 @@ def validate_secret_scan_wiring() -> None:
             )
     # A bd call that skips bd_read would open Beads writable and let bd run
     # its maintenance writes (auto-backup, version tracking) during the scan.
-    if '"$BD_BIN" -C' in beads_scan:
-        raise SecurityToolingFailure(
-            "decoded Beads history scan calls bd without --readonly; use bd_read"
-        )
+    # Only these lines may name the bd binary, whatever the spelling
+    # ($BD_BIN, ${BD_BIN}, or its path); bd_read is the only database call.
+    allowed_bd_binary_lines = {
+        'readonly DEFAULT_BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"',
+        'BD_BIN="${NEXTJSHX_BD_BIN:-$DEFAULT_BD_BIN}"',
+        'if [[ ! -x "$BD_BIN" ]]; then',
+        'echo "[beads-gitleaks] ERROR: the reviewed Beads binary is missing: $BD_BIN" >&2',
+        'reported_bd_version="$("$BD_BIN" version 2>/dev/null | tr -d \'\\r\\n\')"',
+        '"$BD_BIN" --readonly -C "$ROOT_DIR" "$@"',
+        'bd_hash="$(sha256_of "$BD_BIN")"',
+    }
+    # A bd that names no path runs whatever bd is first on PATH. Look for bd
+    # as a command word; echo lines are prose, except for a $(bd ...) in them.
+    bare_bd_call = re.compile(
+        r"(?:^|[;&|(`!{]|\$\(|\b(?:then|do|else|exec|command|env|time|xargs)\s)\s*bd(?:\s|$|[;&|)`])"
+    )
+    for number, line in enumerate(beads_scan.splitlines(), start=1):
+        code = line.strip()
+        if not code or code.startswith("#"):
+            continue
+        if re.search(r"BD_BIN|beads-bin", code) and code not in allowed_bd_binary_lines:
+            raise SecurityToolingFailure(
+                f"decoded Beads history scan names the bd binary outside bd_read on line {number}; use bd_read"
+            )
+        if re.search(r"\$\(\s*bd\s", code) or (
+            not code.startswith("echo ") and bare_bd_call.search(code)
+        ):
+            raise SecurityToolingFailure(
+                f"decoded Beads history scan calls bd from PATH on line {number}; use bd_read"
+            )
 
     # node --test passes a file with no tests, so an emptied test file would
     # still pass test:security-tooling. Require the cases that prove the cache
@@ -709,7 +747,13 @@ def validate_secret_scan_wiring() -> None:
         'test("a changed Gitleaks config forces a full rescan"',
         "test(`a corrupt record (${label}) forces a full rescan`",
         'test("--full ignores the recorded state, even a stale one"',
-        'test("Beads changing during the scan records nothing"',
+        'test("Beads changing during the scan scans the new state and records only that stable state"',
+        'test("a fake secret that a Beads write adds during the scan is found, never passed"',
+        'test("Beads changing during every scan is refused after three attempts"',
+        'test("an export owner filter from a config file or the environment is refused"',
+        'test("an export owner filter in the config table is refused"',
+        'test("an export with fewer comments than its comment count refuses a partial scan"',
+        'echo "fake bd: bd was called from PATH, not through bd_read: $*" >&2',
         "test(`a secret at a Gitleaks chunk boundary is found (${label})`",
         'test("a secret in a line longer than one Gitleaks chunk is found"',
         'test("a JSON-escaped fake key block is found after an earlier BEGIN mention, current or history-only"',

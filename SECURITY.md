@@ -72,27 +72,60 @@ separately from repository files.
 ### What the Beads scan covers
 
 `npm run beads:push` publishes the Dolt branch `main` with its full commit
-history: every committed table at every commit. Before the push,
-`scripts/security/run-beads-gitleaks.sh` reads Beads with `bd --readonly` and
-scans:
+history: every committed table at every commit, and the commit messages.
+`dolt_ignore` keeps a table out only of the commits made after its pattern was
+added. For example, `repo_mtimes` (repository paths and modification times)
+was committed before Beads ignored it, so older commits can still hold it.
+
+Before the push, `scripts/security/run-beads-gitleaks.sh` reads Beads with
+`bd --readonly` and scans:
 
 - the current issues with their labels, dependencies, and comments;
 - the whole current config table: memories (`bd remember`), `bd kv` values,
   and Beads settings;
-- every committed version of every current issue; and
-- the current audit events of every issue.
+- 19 of the about 50 columns of every current issue at every commit: the ID,
+  title, description, design, acceptance criteria, notes, status, priority,
+  type, assignee, owner, creator, estimate, three timestamps, close reason,
+  `pinned`, and `mol_type`. `bd history` reads no other column; and
+- the current audit events of every issue. An update event holds the whole
+  issue as it was before that update, so it also keeps some earlier values of
+  the other columns.
+
+The scan refuses to run, and does not pass, when it cannot see all of that
+data:
+
+- `export.exclude_owners` or `export.exclude_owner` is set in a Beads config
+  file, the environment, or the config table. `bd export --all` then leaves
+  those owners' issues out, and the scan finds issues through the export;
+- an issue's comment count differs from its exported comments, because
+  `bd export` drops comment read errors; or
+- Beads changes during three scans in a row. When Beads changes during a
+  scan, the scan starts again on the new state, so the state that passes is
+  the state that stayed the same for a whole scan.
 
 Beads 1.1.0 cannot read the following published data, so the scan does not
 cover it:
 
-- earlier versions and deleted rows of every table except the issues table.
-  Examples are a memory or `bd kv` value that was later replaced or removed,
-  and the events, comments, labels, and dependencies of a deleted issue;
+- earlier values of the other issue columns, for example `metadata`,
+  `external_ref`, `spec_id`, and `payload`, except where an update event kept
+  them;
+- earlier versions and deleted rows of every other table. Examples are a
+  memory or `bd kv` value that was later replaced or removed, and the events,
+  comments, labels, and dependencies of a deleted issue;
 - deleted issues, because no `bd` command lists the IDs of issues that exist
-  only in history; and
-- the current `metadata` table and the other small internal tables, which
-  hold IDs, counters, and settings.
+  only in history;
+- `compaction_snapshots`, which holds the text of an issue from before
+  `bd compact`. `bd restore <id>` shows a snapshot only while its issue is
+  still compacted, and restoring the issue keeps the snapshot;
+- `federation_peers`, which holds the URL, user name, and encrypted password
+  of each federation peer. No `bd` command reads it;
+- Dolt commit messages, which `bd dolt commit -m` and `bd vc commit -m` accept
+  as free text. No `bd` command prints them; and
+- the current `metadata` table (repository, clone, and project IDs and the
+  last import time) and the small internal tables (counters, routes, custom
+  statuses and types, and schema versions).
 
 `bd` reads history only from the issues table, and `bd sql` does not work in
 the embedded mode that this repository uses. A record that you change or
-delete stays in the published history. If a secret reaches Beads, rotate it.
+delete stays in the published history. Do not put a secret in a commit
+message or a federation peer. If a secret reaches Beads, rotate it.

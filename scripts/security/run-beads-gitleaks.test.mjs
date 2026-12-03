@@ -58,6 +58,9 @@ function fakeKeyBlock(bytes = 1200) {
 function childEnv(extra = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   delete env.NEXTJSHX_BD_BIN;
+  // The fake bd reports these as export owner filters.
+  delete env.BD_EXPORT_EXCLUDE_OWNERS;
+  delete env.BD_EXPORT_EXCLUDE_OWNER;
   return { ...env, ...extra };
 }
 
@@ -72,8 +75,13 @@ assert.ok(realGitleaks, "Gitleaks must be installed to run these tests (CI insta
 const scratch = mkdtempSync(path.join(tmpdir(), "nextjshx-beads-scan-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-// Serves the fixture. When "$data/move-head-on-history" exists, the first
-// history call moves HEAD, as another agent's Beads write would mid-scan.
+// Serves the fixture, as another agent's Beads writes would land mid-scan:
+//   - "$data/pending/" (from commitPending) replaces the served state at the
+//     first history call;
+//   - "$data/move-head-on-history" moves HEAD at the first history call;
+//   - "$data/move-head-on-every-history" moves HEAD at every history call.
+// `config get <key>` reports the value of BD_<KEY> from the environment, as
+// real bd does for keys that live in config files or the environment.
 // It logs every call and refuses a database command without --readonly, so
 // every test also proves that the scanner never opens Beads for writing.
 const FAKE_BD = `#!/usr/bin/env bash
@@ -96,6 +104,11 @@ case "$1" in
   context) echo "fake context" ;;
   export) cat "$data/export.jsonl" ;;
   config)
+    if [[ "$2 \${4:-}" == "get --json" ]]; then
+      variable="BD_$(printf '%s' "$3" | tr 'a-z.' 'A-Z_')"
+      printf '{"key":"%s","value":"%s","location":"config.yaml"}\\n' "$3" "\${!variable:-}"
+      exit 0
+    fi
     [[ "$2 \${3:-}" == "list --json" ]] || exit 64
     cat "$data/config.json"
     ;;
@@ -111,10 +124,18 @@ case "$1" in
       exit 0
     fi
     echo "$2" >>"$data/history-calls.log"
+    if [[ -d "$data/pending" ]]; then
+      cp -R "$data/pending/." "$data/"
+      rm -rf "$data/pending"
+    fi
     if [[ -e "$data/move-head-on-history" ]]; then
       rm "$data/move-head-on-history"
       head="$(cat "$data/head")"
       printf 'bbbb%s' "\${head:4}" >"$data/head"
+    fi
+    if [[ -e "$data/move-head-on-every-history" ]]; then
+      head="$(cat "$data/head")"
+      printf '%04d%s' "$(($(wc -l <"$data/history-calls.log")))" "\${head:4}" >"$data/head"
     fi
     if [[ -e "$data/fail-$2" ]]; then
       echo "fake decode failure" >&2
@@ -124,6 +145,13 @@ case "$1" in
     ;;
   *) exit 64 ;;
 esac
+`;
+
+// First on PATH, so a bd call that names no path fails every test instead of
+// reaching whatever bd the machine has.
+const PATH_BD = `#!/usr/bin/env bash
+echo "fake bd: bd was called from PATH, not through bd_read: $*" >&2
+exit 66
 `;
 
 const GITLEAKS_WRAPPER = `#!/usr/bin/env bash
@@ -171,6 +199,8 @@ function createFixture() {
   chmodSync(path.join(repo, ".cache/beads-bin/bd"), 0o755);
   writeFileSync(path.join(bin, "gitleaks"), GITLEAKS_WRAPPER);
   chmodSync(path.join(bin, "gitleaks"), 0o755);
+  writeFileSync(path.join(bin, "bd"), PATH_BD);
+  chmodSync(path.join(bin, "bd"), 0o755);
 
   const count = (name) => {
     const log = path.join(data, name);
@@ -193,23 +223,28 @@ function createFixture() {
     setIssue(id, description, olderDescriptions = []) {
       this.issues.set(id, { entry: issue(id, description), olderDescriptions });
     },
+    // Extra environment for the scanner run.
+    env: {},
     // Moves Dolt HEAD. Like real bd, every issue's history then lists the new
     // commit, with many identical lines across entries.
-    commit() {
+    commit(target = data) {
       this.head += 1;
+      for (const dir of ["history", "events"]) {
+        mkdirSync(path.join(target, dir), { recursive: true });
+      }
       const lines = [
         ...[...this.issues.values()].map(({ entry }) => JSON.stringify(entry)),
         ...[...this.memories].map(([key, value]) => JSON.stringify({ _type: "memory", key, value })),
       ];
-      writeFileSync(path.join(data, "export.jsonl"), `${lines.join("\n")}\n`);
+      writeFileSync(path.join(target, "export.jsonl"), `${lines.join("\n")}\n`);
       const configTable = Object.fromEntries([
         ...this.config,
         ...[...this.memories].map(([key, value]) => [`kv.memory.${key}`, value]),
       ]);
-      writeFileSync(path.join(data, "config.json"), `${JSON.stringify(configTable, null, 2)}\n`);
+      writeFileSync(path.join(target, "config.json"), `${JSON.stringify(configTable, null, 2)}\n`);
       for (const id of this.issues.keys()) {
         const events = [event(id, "created"), ...(this.events.get(id) ?? [])];
-        writeFileSync(path.join(data, "events", `${id}.json`), `${JSON.stringify(events, null, 2)}\n`);
+        writeFileSync(path.join(target, "events", `${id}.json`), `${JSON.stringify(events, null, 2)}\n`);
       }
       for (const [id, { entry, olderDescriptions }] of this.issues) {
         const entries = [
@@ -224,19 +259,29 @@ function createFixture() {
             Issue: { ...entry, description },
           })),
         ];
-        this.writeHistory(id, entries);
+        this.writeHistory(id, entries, target);
       }
-      writeFileSync(path.join(data, "head"), headOf(this.head));
+      writeFileSync(path.join(target, "head"), headOf(this.head));
     },
-    writeHistory(id, entries) {
-      this.writeRawHistory(id, `${JSON.stringify(entries, null, 2)}\n`);
+    // Stages the next commit, which the fake bd serves from the first history
+    // call of the next scan on: a Beads write that lands mid-scan.
+    commitPending() {
+      this.commit(path.join(data, "pending"));
+    },
+    writeHistory(id, entries, target = data) {
+      this.writeRawHistory(id, `${JSON.stringify(entries, null, 2)}\n`, target);
     },
     // The scanner treats history output as text, so a test can lay out exact bytes.
-    writeRawHistory(id, text) {
-      writeFileSync(path.join(data, "history", `${id}.json`), text);
+    writeRawHistory(id, text, target = data) {
+      writeFileSync(path.join(target, "history", `${id}.json`), text);
     },
     run(...args) {
-      const env = childEnv({ PATH: `${bin}:${process.env.PATH}`, FAKE_BEADS_DATA: data, REAL_GITLEAKS: realGitleaks });
+      const env = childEnv({
+        ...this.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_BEADS_DATA: data,
+        REAL_GITLEAKS: realGitleaks,
+      });
       const result = spawnSync("bash", ["scripts/security/run-beads-gitleaks.sh", ...args], {
         cwd: repo,
         env,
@@ -418,7 +463,16 @@ test("every bd database call is read-only", () => {
   const fixture = createFixture();
   assertClean(fixture.run());
   const calls = readFileSync(path.join(fixture.data, "bd-calls.log"), "utf8").split("\n").filter(Boolean);
-  for (const kind of ["context", "vc status --json", "export --all", "config list --json", "history fake-1 --json", "history fake-1 --events --json"]) {
+  for (const kind of [
+    "context",
+    "config get export.exclude_owners --json",
+    "config get export.exclude_owner --json",
+    "vc status --json",
+    "export --all",
+    "config list --json",
+    "history fake-1 --json",
+    "history fake-1 --events --json",
+  ]) {
     assert.ok(calls.some((call) => call.endsWith(` ${kind}`)), `the scanner calls bd ${kind}`);
   }
   for (const call of calls) {
@@ -486,15 +540,94 @@ test("--full on clean data scans everything", () => {
   assertFullScan(fixture, fixture.run("--full"), before);
 });
 
-test("Beads changing during the scan records nothing", () => {
+// A scan passes only for a state that stayed the same for the whole scan, so
+// the state it passes is the state that a push would publish.
+test("Beads changing during the scan scans the new state and records only that stable state", () => {
   const fixture = createFixture();
   writeFileSync(path.join(fixture.data, "move-head-on-history"), "");
   const result = fixture.run();
   assertClean(result);
-  assert.match(result.output, /Beads changed during the scan/);
-  assert.ok(!existsSync(fixture.cacheFile));
+  assert.match(result.output, /Beads changed during the scan \(Dolt HEAD\): scanning the new state \(attempt 2 of 3\)/);
+  assert.equal(fixture.historyCalls(), 4, "both issues were decoded twice");
+  assert.equal(fixture.gitleaksRuns(), 2);
+  assert.match(readFileSync(fixture.cacheFile, "utf8"), /^[0-9a-f]{64}\n$/);
+  // The recorded state is the new one, so the next run skips.
   const before = counters(fixture);
-  assertFullScan(fixture, fixture.run(), before);
+  const again = fixture.run();
+  assertClean(again);
+  assert.match(again.output, /unchanged since the last clean scan/);
+  assert.deepEqual(counters(fixture), before);
+});
+
+test("a fake secret that a Beads write adds during the scan is found, never passed", () => {
+  const fixture = createFixture();
+  // The scan starts on clean data; the write lands at its first history call.
+  fixture.setIssue("fake-3", `FAKE TEST SECRET for the scanner test: ${FAKE_TOKEN}`);
+  fixture.commitPending();
+  const result = fixture.run();
+  assertLeak(result);
+  assert.match(result.output, /Beads changed during the scan \(Dolt HEAD, export\)/);
+  assert.equal(fixture.gitleaksRuns(), 2, "the first, clean scan did not pass the changed data");
+  assert.ok(!existsSync(fixture.cacheFile));
+});
+
+test("Beads changing during every scan is refused after three attempts", () => {
+  const fixture = createFixture();
+  writeFileSync(path.join(fixture.data, "move-head-on-every-history"), "");
+  const result = fixture.run();
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /Beads changed during each of 3 scans \(last change: Dolt HEAD\)/);
+  assert.doesNotMatch(result.output, /\[beads-gitleaks\] OK/);
+  assert.equal(fixture.gitleaksRuns(), 3);
+  assert.ok(!existsSync(fixture.cacheFile));
+});
+
+// bd export --all leaves out the issues of filtered owners, and the scanner
+// takes issue IDs from the export, so a filter would hide those issues.
+test("an export owner filter from a config file or the environment is refused", () => {
+  const fixture = createFixture();
+  assertClean(fixture.run());
+  for (const variable of ["BD_EXPORT_EXCLUDE_OWNERS", "BD_EXPORT_EXCLUDE_OWNER"]) {
+    fixture.env = { [variable]: "fake-owner" };
+    const before = counters(fixture);
+    const result = fixture.run();
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /is set \(or unreadable\) in a Beads config file or the environment/);
+    assert.doesNotMatch(result.output, /\[beads-gitleaks\] OK/);
+    assert.deepEqual(counters(fixture), before, "the recorded clean state does not skip the check");
+  }
+});
+
+test("an export owner filter in the config table is refused", () => {
+  for (const key of ["export.exclude_owners", "export.exclude_owner"]) {
+    const fixture = createFixture();
+    fixture.config.set(key, "fake-owner");
+    fixture.commit();
+    const result = fixture.run();
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /the Beads config table sets export.exclude_owners or export.exclude_owner/);
+    assert.equal(fixture.historyCalls(), 0);
+    assert.ok(!existsSync(fixture.cacheFile));
+  }
+});
+
+// bd export drops comment read errors, so the export's comment_count is the
+// only sign that comments are missing from what the scan reads.
+test("an export with fewer comments than its comment count refuses a partial scan", () => {
+  const fixture = createFixture();
+  const { entry } = fixture.issues.get("fake-2");
+  entry.comment_count = 2;
+  entry.comments = [{ id: 1, issue_id: "fake-2", author: "test", text: "A clean comment." }];
+  fixture.commit();
+  const result = fixture.run();
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /comment count that differs from the exported comments for 1 issues \(first: fake-2\)/);
+  assert.equal(fixture.historyCalls(), 0);
+  assert.ok(!existsSync(fixture.cacheFile));
+  // Matching counts pass.
+  entry.comments.push({ id: 2, issue_id: "fake-2", author: "test", text: "Another clean comment." });
+  fixture.commit();
+  assertClean(fixture.run());
 });
 
 test("a history decode failure refuses a partial scan and records nothing", () => {
