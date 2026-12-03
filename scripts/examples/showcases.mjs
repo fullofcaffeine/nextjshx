@@ -19,6 +19,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const CLI_BIN = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
 const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
+// COMMERCE_APP_DIR runs only the commerce browser smoke, against another production build of
+// the same app, such as the TypeScript twin in benchmarks/commerce-ts. Build that app first; it
+// starts with its own Next. Unset, `verify commerce` checks and builds the Haxe example.
+const COMMERCE_APP_DIR = process.env.COMMERCE_APP_DIR;
 const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
 const SUPPORTED_NODE_VERSIONS = new Set(["20.19.3", "24.18.0"]);
 const VIEWPORTS = Object.freeze([
@@ -1078,7 +1082,7 @@ async function browserSmoke(showcase) {
   const port = await reservePort();
   const child = spawn(
     process.execPath,
-    [NEXT_BIN, "start", ".", "-H", "127.0.0.1", "-p", String(port)],
+    [showcase.nextBin ?? NEXT_BIN, "start", ".", "-H", "127.0.0.1", "-p", String(port)],
     {
       cwd: showcase.directory,
       env: COMMAND_ENV,
@@ -1186,7 +1190,15 @@ try {
         `unknown showcase ${requested}; expected ${SHOWCASES.map((item) => item.name).join(", ")}`,
       );
     }
-    await verifyAll(selected);
+    if (COMMERCE_APP_DIR === undefined) {
+      await verifyAll(selected);
+    } else if (requested === "commerce") {
+      const directory = path.resolve(COMMERCE_APP_DIR);
+      const nextBin = path.join(directory, "node_modules/next/dist/bin/next");
+      await browserSmoke({ ...selected[0], directory, nextBin });
+    } else {
+      throw new ShowcaseFailure("COMMERCE_APP_DIR applies only to `verify commerce`");
+    }
   } else if (mode === "clean") {
     for (const showcase of SHOWCASES) {
       await cleanShowcase(showcase);
