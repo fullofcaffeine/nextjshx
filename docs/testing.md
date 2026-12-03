@@ -70,6 +70,14 @@ expand to every lane. Ordinary prose under `docs/` stays on a fast path.
 Agent and contributor instructions, security policy, compatibility claims,
 architecture decisions, schemas, and generated docs keep their own owners.
 
+A lane's `reverseDependencies` are the lanes that also run when one of its
+paths changes. When a lane owns library code, they must include a build (ring
+R3 or later) of every example app that uses that code. When more than one
+showcase uses the code, list `showcases.all`, not the single showcases, so that
+no change builds a showcase twice. `scripts/testing/test-lanes.test.mjs` finds
+the apps that use each lane's code from their source, for example each
+`@:next.page` for the page and href code, and fails when a build is missing.
+
 ### What CI runs
 
 CI runs every lane on each push and pull request to `main`.
