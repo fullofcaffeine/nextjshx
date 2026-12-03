@@ -698,10 +698,14 @@ test("explicit typed routes creates matching Next and NextJsHx configuration", (
       runtime: runtime([]),
     });
     assert.equal(result.typedRoutes, "enabled");
-    assert.match(
-      readFileSync(path.join(root, "next.config.mjs"), "utf8"),
-      /typedRoutes: true/,
+    const starterConfig = readFileSync(
+      path.join(root, "next.config.mjs"),
+      "utf8",
     );
+    assert.match(starterConfig, /typedRoutes: true/);
+    // The starter keeps Next's default upgrade reminders. Only repository
+    // fixtures and examples turn them off to keep harness builds offline.
+    assert.doesNotMatch(starterConfig, /agentUpgrade/);
     assert.match(
       readFileSync(path.join(root, "nextjshx.config.json"), "utf8"),
       /"typedRoutes": true/,
