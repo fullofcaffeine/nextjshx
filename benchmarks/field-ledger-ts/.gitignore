@@ -1,0 +1,7 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+# Runtime ledger state and per-run Playwright state
+.data/
+.e2e/

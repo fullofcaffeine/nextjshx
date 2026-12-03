@@ -9,10 +9,13 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base } from "@playwright/test";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const EXAMPLE = path.join(ROOT, "examples/todoapp-next");
-const CONTROL = path.join(EXAMPLE, ".nextjshx");
-const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
-const LINKED_PACKAGES = [
+// FIELD_LEDGER_APP_DIR runs these journeys against another standalone build of the same app,
+// such as the TypeScript twin in benchmarks/field-ledger-ts. Unset, they target the Haxe example.
+const TWIN = process.env.FIELD_LEDGER_APP_DIR;
+const EXAMPLE = TWIN === undefined ? path.join(ROOT, "examples/todoapp-next") : path.resolve(TWIN);
+const CONTROL = path.join(EXAMPLE, TWIN === undefined ? ".nextjshx" : ".e2e");
+const NEXT_BIN = path.join(TWIN === undefined ? ROOT : EXAMPLE, "node_modules/next/dist/bin/next");
+const LINKED_PACKAGES = TWIN !== undefined ? [] : [
   "@dnd-kit/helpers",
   "@dnd-kit/react",
   "@nextjshx/showcase-ui",
@@ -301,6 +304,8 @@ const test = base.extend({
           NEXT_TELEMETRY_DISABLED: "1",
           NEXTJSHX_TODO_DETAIL_DELAY_MS: "2000",
           NEXTJSHX_TODO_RUN_ID: runId,
+          FIELD_LEDGER_DETAIL_DELAY_MS: "2000",
+          FIELD_LEDGER_DATA_DIR: runRoot,
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
