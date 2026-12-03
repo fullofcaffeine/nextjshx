@@ -113,6 +113,28 @@
       "expansion": "none"
     },
     {
+      "id": "benchmark.freeze",
+      "description": "Require every frozen DX benchmark input (the twins, the D4 catalogue and harness, the D1 counting script and area map) to match its SHA-256 in benchmarks/freeze.json, with no unlisted file in a frozen folder and the manifest's own SHA-256 recorded in docs/dx-benchmark.md, and prove that the check names a changed, missing, or new file.",
+      "npmScript": "test:dx-freeze",
+      "owners": ["DX benchmark freeze"],
+      "paths": ["benchmarks/**", "scripts/benchmarks/**", "scripts/testing/bounded-browser.mjs", "tests/e2e/todoapp-next.spec.mjs", "playwright.config.mjs", "docs/dx-mistake-catalogue.md", "docs/dx-benchmark.md"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:dx-freeze",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "docs.general",
       "description": "Keep ordinary prose on a declared fast path while executable and claim-bearing documents retain their specific owners.",
       "npmScript": "test:loop:validate",

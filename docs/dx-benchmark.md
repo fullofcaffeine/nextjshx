@@ -4,7 +4,8 @@ This page records how NextJsHx compares with plain Next.js and TypeScript on
 the targets in [the vision](vision.md#what-better-than-typescript-means). Today
 it records two targets: D1, less authored code, and
 [D4, earlier errors](#d4-earlier-errors). The other targets get their rows
-when someone measures them.
+when someone measures them. The inputs of both measurements are
+[frozen](#freeze).
 
 ## What D1 measures, and why
 
@@ -84,7 +85,9 @@ it applies the pair's map:
 These rules apply to each pair on its own. So both pairs fail closed.
 
 Patterns use the path syntax of `config/test-lanes.json`: `*` stays inside one
-folder, and `**` crosses folders. Code rules name folders, so a new file in an
+folder, and `**` crosses folders. The script has its own copy of that matcher,
+so a change to the test-lane tool cannot move a file to another area. Code
+rules name folders, so a new file in an
 existing code folder gets its area by itself. Config and style files are named
 one by one. So a new top-level file, such as `proxy.ts`, fails the run until
 someone gives it an area. It cannot slip into config, outside Code.
@@ -436,9 +439,8 @@ and 2.45 in the boundary areas. The Learn dashboard pair joins them when its
 port exists. The supplementary commerce pair and the combined total never
 count for D1 or the bet gate.
 
-Before any NextJsHx feature is measured, the freeze task records hashes of the
-twins, this script, and the area map. After that, a change needs
-design-reviewer sign-off.
+The twins, this script, and the area map are frozen (see [Freeze](#freeze)).
+A change to them needs design-reviewer sign-off.
 
 ## D4 earlier errors
 
@@ -726,3 +728,95 @@ Injection notes:
   banner line. The extraction now also takes `Error [Name]:` lines and adds
   the first `Caused by` reason, so the report shows M04's crash. The stages
   and the stop logic did not change.
+
+## Freeze
+
+The [no-gaming rule](vision.md#what-better-than-typescript-means) says that
+the benchmark inputs are frozen before any NextJsHx feature is measured. So a
+feature cannot meet a target because someone changed a twin, a mistake, or a
+counting rule. After the freeze, a change needs design-reviewer sign-off.
+
+**When.** The inputs were frozen on 2026-12-03. The manifest was written on
+top of commit `22ed1f9` (its `madeFrom` field). The commit that adds
+`benchmarks/freeze.json` holds exactly the hashed files. In that commit, two
+frozen files differ from `22ed1f9`:
+
+- `benchmarks/commerce-ts/README.md` gained the note on the 404 page and the
+  link to its markup script. The review of `71fdf4e` asked for both before
+  the freeze.
+- `scripts/benchmarks/dx-tokens.mjs` got its own copy of the path matcher
+  that it imported from `scripts/testing/test-lanes.mjs`, which is not
+  frozen. The copy gives the same result for every pattern of the area map
+  and every file of the pairs, and the counts did not change.
+
+**What is frozen.** [`benchmarks/freeze.json`](../benchmarks/freeze.json)
+lists 163 files and the SHA-256 hash of each:
+
+- **For D1:** every file of both twins, `benchmarks/field-ledger-ts/` and
+  `benchmarks/commerce-ts/`; the counting script,
+  `scripts/benchmarks/dx-tokens.mjs`; and the area map,
+  `benchmarks/dx-areas.json`.
+- **For D4:** exactly the list in
+  [What the freeze hashes for D4](dx-mistake-catalogue.md#what-the-freeze-hashes-for-d4).
+  That is the catalogue itself, so the catalogue is frozen at draft 2; every
+  file in `benchmarks/dx-mistakes/`; the runner,
+  `scripts/benchmarks/dx-mistakes.mjs`; `scripts/testing/bounded-browser.mjs`;
+  the shared spec, `tests/e2e/todoapp-next.spec.mjs`; the root
+  `playwright.config.mjs`; and the Field Ledger twin, which D1 also freezes.
+
+The two twin folders and `benchmarks/dx-mistakes/` are frozen as folders.
+"Every file" means every file that Git does not ignore, tracked or not, as in
+the D4 runner's copy of an app. So a new file in one of these folders also
+fails the check.
+
+The frozen scripts hold their own rules. The counting script imports no other
+repository file: it has its own copy of the test-lane path matcher. Apart from
+the witnesses, the runner imports only `scripts/testing/bounded-browser.mjs`,
+which is frozen.
+
+**What is not frozen.**
+
+- The Haxe apps and the `nextjshx` CLI. They are the product that changes.
+- The test files of the two scripts, `dx-tokens.test.mjs` and
+  `dx-mistakes.test.mjs`. A test checks the rules of a script, but it makes
+  no count, stage, or band. Only the frozen scripts make those, so a changed
+  test cannot change a result. If the tests were frozen, each new test would
+  need sign-off. The catalogue also leaves the runner's test file out.
+- Tool versions: Node, the root `typescript` package that the counter uses,
+  Next, Playwright, and Chrome. Each result records them. The frozen lockfiles
+  fix the packages of the twins.
+
+**Check it.**
+
+```sh
+npm run benchmark:freeze:check
+```
+
+The check fails, and names each file, when a frozen file is missing or
+changed, or when a frozen folder holds a file that the manifest does not list.
+It also fails when the table below does not hold the SHA-256 of the manifest
+itself. CI runs the check in the harness job, as the `benchmark.freeze` lane
+(`npm run test:dx-freeze`). The pre-commit hook runs that lane when a commit
+changes a frozen file.
+
+**Change a frozen file.**
+
+1. Get design-reviewer sign-off for the change first. For a D4 file,
+   catalogue ruling 7 says which rows are then measured again.
+2. Make the change. Then run `npm run benchmark:freeze:update`. It writes the
+   new hashes, the date, and the current commit to the manifest, and it
+   prints the new SHA-256 of the manifest.
+3. Add a row to the table below: the date, that SHA-256, the commit, what
+   changed, and the sign-off.
+4. Commit the change, the manifest, and the row together.
+
+A Next.js bump is such a change. `npm run test:support-matrix` requires each
+twin to pin the same `next`, `react`, and `react-dom` as its Haxe app. So a
+bump changes the `package.json` and `package-lock.json` of each twin, and it
+needs sign-off and a new row. Step 5 of
+[Changing the Next.js version](compatibility.md#changing-the-nextjs-version)
+says how.
+
+| Date | Manifest SHA-256 | Made from | Change | Sign-off |
+| --- | --- | --- | --- | --- |
+| 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | The design reviewer approved each frozen input before the freeze. The verdicts are on Beads `nxhx-s8y.3.1`, `nxhx-s8y.6.9`, and `nxhx-s8y.3.18`. The review of the freeze itself goes on `nxhx-s8y.3.18`. |

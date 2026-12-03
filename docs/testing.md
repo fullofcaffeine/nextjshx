@@ -1250,8 +1250,10 @@ framework names or paths.
 [the DX benchmark](dx-benchmark.md). It checks Haxe comments, `@:` metadata,
 interpolated strings, regex literals, HXX markup that must count exactly like
 the same JSX, TypeScript comments and template literals, and CSS held in a
-Haxe string table. It also proves that a file with no area fails the run in
-each pair, and that every authored file of both pairs (Field Ledger, the
+Haxe string table. It checks that the counter's own copy of the test-lane
+path matcher keeps that path syntax. It also proves that a file with no area
+fails the run in each pair, and that every authored file of both pairs (Field
+Ledger, the
 measured pair, and the supplementary commerce showcase, each with its
 TypeScript twin) has an area or an exclusion with a reason in
 `benchmarks/dx-areas.json`. It checks that no counted file uses a UI
@@ -1278,6 +1280,22 @@ and twin files. CI runs it in the harness job.
 The measurement itself, `npm run benchmark:dx-mistakes`, builds each app about
 forty times and takes hours. It is in no test lane. Run it by hand when the
 apps or the catalogue change.
+
+### DX benchmark freeze evidence
+
+`npm run test:dx-freeze` checks that the frozen inputs of
+[the DX benchmark](dx-benchmark.md#freeze) did not change: the twins, the D4
+catalogue and its harness, and the D1 counting script and area map. It runs
+the check of `npm run benchmark:freeze:check`. The check compares each frozen
+file with its SHA-256 in `benchmarks/freeze.json`, and it names each file that
+is missing or changed, and each file in a frozen folder that the manifest does
+not list. It also fails when `docs/dx-benchmark.md` does not record the
+SHA-256 of the manifest. The tests prove the check in a temporary Git
+repository: it names a changed, a missing, and a new file, and it ignores
+files that Git ignores and files outside the frozen paths. They also check
+that the lane's paths cover every frozen path. CI runs it in the harness job.
+A change to a frozen file needs design-reviewer sign-off, and
+[the freeze section](dx-benchmark.md#freeze) says how to record it.
 
 ### Compiler-upstream changes
 

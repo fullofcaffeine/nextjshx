@@ -49,8 +49,6 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { compilePattern } from "../testing/test-lanes.mjs";
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const AREA_MAP = "benchmarks/dx-areas.json";
 const SELF = fileURLToPath(import.meta.url);
@@ -388,13 +386,29 @@ const PAIR_ROLES = new Set(["measured", "supplementary"]);
 const SIDES = ["haxe", "twin"];
 const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
-// Patterns use the path syntax of config/test-lanes.json.
-function compileMapPattern(pattern) {
-  try {
-    return compilePattern(pattern);
-  } catch (error) {
-    throw new DxTokensFailure(`${AREA_MAP}: bad path pattern ${JSON.stringify(pattern)}: ${error.message}`);
+// Patterns use the path syntax of config/test-lanes.json: `*` and `?` stay
+// inside one folder, `**` crosses folders, and `**/` also matches no folder.
+// This is a copy of that matcher, so that this frozen script holds every
+// counting rule and a change to the test-lane tool cannot move a file.
+export function compileMapPattern(pattern) {
+  if (pattern === "" || pattern.startsWith("/") || pattern.includes("\\") || pattern.split("/").includes("..")) {
+    throw new DxTokensFailure(`${AREA_MAP}: bad path pattern ${JSON.stringify(pattern)}`);
   }
+  let source = "^";
+  for (let index = 0; index < pattern.length; index += 1) {
+    const character = pattern[index];
+    if (character === "*" && pattern[index + 1] === "*") {
+      source += pattern[index + 2] === "/" ? "(?:.*/)?" : ".*";
+      index += pattern[index + 2] === "/" ? 2 : 1;
+    } else if (character === "*") {
+      source += "[^/]*";
+    } else if (character === "?") {
+      source += "[^/]";
+    } else {
+      source += /[\\^$.*+?()[\]{}|]/.test(character) ? `\\${character}` : character;
+    }
+  }
+  return new RegExp(`${source}$`);
 }
 
 function checkAreaMap(map) {

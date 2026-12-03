@@ -9,6 +9,7 @@ import {
   AREA_MAP,
   authoredLines,
   classifyFiles,
+  compileMapPattern,
   DxTokensFailure,
   formatReport,
   gitFiles,
@@ -124,6 +125,23 @@ test("the first matching rule decides, and exclusions come first", () => {
     { path: "app/store/Store.hx", area: "store" },
   ]);
   assert.deepEqual(result.excluded, [{ path: "app/README.md", reason: "Documentation, not code." }]);
+});
+
+test("the counter's own path matcher keeps the test-lane path syntax", () => {
+  const matches = (pattern, file) => compileMapPattern(pattern).test(file);
+  assert(matches("app/*.tsx", "app/page.tsx"));
+  assert(!matches("app/*.tsx", "app/todos/page.tsx"));
+  assert(matches("app/**", "app/todos/[id]/page.tsx"));
+  assert(matches("app/**/page.tsx", "app/page.tsx"));
+  assert(matches("app/**/page.tsx", "app/todos/[id]/page.tsx"));
+  assert(matches("app/todos/[id]/page.tsx", "app/todos/[id]/page.tsx"));
+  assert(!matches("app/todos/[id]/page.tsx", "app/todos/i/page.tsx"));
+  assert(matches("lib/?.ts", "lib/a.ts"));
+  assert(!matches("lib/?.ts", "lib/ab.ts"));
+  assert(!matches("a.b", "axb"));
+  for (const bad of ["", "/abs", "a\\b", "a/../b"]) {
+    assert.throws(() => compileMapPattern(bad), DxTokensFailure);
+  }
 });
 
 test("a file that no rule or exclusion covers fails the run and is named", () => {

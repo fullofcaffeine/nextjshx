@@ -19,14 +19,15 @@ This is a standalone app with its own lockfile, not an npm workspace.
 The markup claim comes from one comparison, made when this twin was written. Both production
 builds ran with `next start`, and `curl` saved four pages from each: `/`,
 `/products/frame-window-farm`, `/products/soil-block-press`, and `/products/not-in-this-season`
-(the 404 page). A short Python script, not kept in this repository, parsed each page into a tree
-of elements and text, and then diffed the two trees line by line. The whole document was
-compared. Before the diff, the script:
+(the 404 page). The script [`normalize-html.py`](../../scripts/benchmarks/normalize-html.py)
+parsed each page into a tree of elements and text, and then diffed the two trees line by line.
+The whole document was compared. Before the diff, the script:
 
 - Dropped every `<script>` element with its content. These hold the JavaScript chunk list and
   the React Server Components payload, which differ between the apps (see the deviations). On the
   home page, the twin's `<body>` ends in four of them: 10.8 of its 23.6 KB. So the claim covers
-  the rendered elements and text, not the scripts.
+  the rendered elements and text, not the scripts. The script also drops `<template>` elements,
+  but these pages have none.
 - Dropped HTML comments: React's `<!--$-->` and `<!--/$-->` markers, and its empty text
   separator. The twin's `Bag{" "}` is two text nodes, so it renders `Bag<!-- --> <span`. The Haxe
   app writes one text run and renders `Bag <span`.
@@ -41,6 +42,28 @@ compared. Before the diff, the script:
 Result: the `<head>` differs by design (see the deviations). In the `<body>`, the only difference
 is the footer note. The saved home and product pages of the twin give the same trees as its final
 build, apart from the name of its CSS file.
+
+The 404 page is different. On both sides, its HTML `<body>` is empty outside the scripts: it
+holds only one hidden `<div>`, with no element or text inside. The browser renders the not-found view from the React
+Server Components payload in the scripts. So for this page, the diff covers only the `<head>`.
+The browser smoke checks the not-found view instead: it asserts the 404 status and the heading
+text "This bed is empty.".
+
+To repeat the comparison, build both apps (see [Test it](#test-it)), start each one with
+`next start` on its own port, save the four pages of each with `curl`, and compare each pair. For
+example, from the repository root, with the Haxe app on port 3101 and this twin on port 3102:
+
+```sh
+out=$(mktemp -d)
+for route in / /products/frame-window-farm /products/soil-block-press /products/not-in-this-season; do
+  name=$(echo "$route" | tr / _)
+  curl -s -o "$out/haxe$name.html" "http://127.0.0.1:3101$route"
+  curl -s -o "$out/twin$name.html" "http://127.0.0.1:3102$route"
+  python3 -I scripts/benchmarks/normalize-html.py "$out/haxe$name.html" "$out/twin$name.html"
+done
+```
+
+The script needs only the Python standard library. With one file, it prints that page's tree.
 
 ## Run it
 
