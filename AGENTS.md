@@ -70,8 +70,9 @@ detail: [architecture](docs/architecture.md), [ADRs](docs/adr/README.md),
   composition. Check the pinned genes API first, prove a gap with a minimal
   framework-neutral fixture, and never add Next.js behavior to genes.
 - Build the dev loop from `@genes-ts/tooling` primitives. NextJsHx owns `dev`,
-  `typecheck`, `build`, the Next process and validation, keeping the last good
-  output live when a compile fails, ownership policy, and `NXHX-*` diagnostics.
+  `typecheck`, `build`, the Next process and validation, deciding which
+  generated output is accepted and keeping the last accepted output live when a
+  compile or check fails, ownership policy, and `NXHX-*` diagnostics.
 - `@genes-ts/tooling` is not on the npm registry. Use the exact GitHub Release
   archive recorded in `support_matrix.json`. Do not replace it with a registry
   version, moving Git reference, `file:` dependency, or copied source, and do
@@ -95,9 +96,10 @@ detail: [architecture](docs/architecture.md), [ADRs](docs/adr/README.md),
   `npm run test:loop:explain -- --staged`, then
   `npm run test:focused -- --id <lane-id>`, then `npm run test:smoke`. CI runs
   every lane. See [docs/testing.md](docs/testing.md).
-- For a behavior change, record the scenario, a command that fails before the
-  change, and an independent check that decides the expected result. Start a
-  new capability with one real Haxe → Genes → strict TypeScript → production
+- For a behavior change, record the scenario, the red command (a command that
+  fails before the change), and an independent oracle (a source of the
+  expected result that does not come from the code under test). Start a new
+  capability with one real Haxe → Genes → strict TypeScript → production
   Next → runtime or browser tracer bullet.
   High-risk changes get a separate verification pass.
 - Pull requests state the origin, the change and its limits, a positive
