@@ -107,8 +107,22 @@ only the `hook` lanes that own the staged paths. An unknown or cross-cutting
 path runs every `hook` lane. It does not start Next servers or browsers.
 
 **Pre-push** scans every reachable Git revision and the decoded Beads history
-for secrets, runs `npm run test:security-tooling` (pins, hook wiring, and
-machine-local paths in tracked files), and runs `npm run test:smoke`.
+for secrets, runs `scripts/ci/check_security_tooling.py` (pins, hook wiring,
+and machine-local paths in tracked files), and runs `npm run test:smoke`.
+
+The Beads scan (`scripts/security/run-beads-gitleaks.sh`, also run by
+`npm run beads:push`) decodes the history of every issue with `bd history`,
+about one second per issue. `bd` prints a full snapshot of each issue for every
+Dolt commit, so the script gives Gitleaks each distinct line once, byte for
+byte. After a clean scan it records one SHA-256 hash, never record text, in
+`.cache/beads-gitleaks/`, which Git ignores. The hash covers the Dolt branch
+and HEAD commit, the exported records, the scanner, the Gitleaks binary and
+config, and the `bd` binary. When all of them are unchanged, the next scan
+takes seconds. Any change, a malformed record, or a Beads write during the scan
+means a full scan. A finding is never recorded. `npm run security:beads-history`
+passes `--full`, which ignores the record; `public:preflight` uses it. The
+tests are in `scripts/security/run-beads-gitleaks.test.mjs` and run in
+`npm run test:security-tooling`.
 
 **CI is the push gate** (owner decision of 2026-12-02). Work is pushed to
 `main` after the pre-push hook passes, and CI then runs every lane on that
@@ -124,8 +138,8 @@ reported but does not block. A daily scheduled run is a cold full backstop.
 The final job fails unless every declared job succeeded.
 
 **The full preflight runs at release.** `npm run public:preflight` combines
-Haxe formatting, whitespace, both history scans, the full dependency audit,
-and `npm test`.
+Haxe formatting, whitespace, both history scans (the Beads scan in `--full`
+mode), the full dependency audit, and `npm test`.
 
 ### Feedback rings
 

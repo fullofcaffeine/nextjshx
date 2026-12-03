@@ -1,12 +1,53 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Scans the current Beads records and the decoded history of every issue with
+# Gitleaks before Beads data can leave the machine.
+#
+# `bd history` prints one full snapshot of an issue for every Dolt commit, so
+# the decoded history is hundreds of megabytes of mostly identical lines.
+# Gitleaks matches within lines, so this script gives it each distinct line
+# once, byte for byte, in first-seen order.
+#
+# Decoding costs about one second per issue. Default mode (pre-push and
+# npm run beads:push) therefore skips the whole scan when the exact same Beads
+# data was already scanned clean by the exact same scanner. It records one
+# SHA-256 "state key", never content, in .cache/beads-gitleaks/ (ignored by
+# Git). The key covers:
+#   - the Dolt branch and HEAD commit: a Dolt commit hash covers the whole
+#     commit history, so the same commit means the same decoded history;
+#   - the SHA-256 of `bd export --all`, which holds uncommitted changes too;
+#   - the scanner script, the Gitleaks version, binary, and config, and the bd
+#     version and binary.
+# Any difference, a malformed or unreadable cache, or Beads changing while the
+# scan runs means a full decode and scan. A finding is never recorded.
+#
+# --full (npm run security:beads-history, which public:preflight runs at
+# release) ignores the recorded key and always decodes and scans everything.
+
+usage() {
+  echo "usage: run-beads-gitleaks.sh [--full]" >&2
+  exit 2
+}
+
+mode="incremental"
+if [[ $# -gt 1 ]]; then
+  usage
+fi
+case "${1:-}" in
+  "") ;;
+  --full) mode="full" ;;
+  *) usage ;;
+esac
+
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 readonly GITLEAKS_VERSION="8.30.0"
 readonly BEADS_VERSION="1.1.0"
 readonly BEADS_COMMIT="7eb428cde13c6d2c4743a76533be8df2d418aff5"
 readonly BEADS_BUILD_LABEL="nextjshx-pinned"
 readonly DEFAULT_BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"
+readonly CACHE_DIR="$ROOT_DIR/.cache/beads-gitleaks"
+readonly CACHE_FILE="$CACHE_DIR/clean-state-v1"
 BD_BIN="${NEXTJSHX_BD_BIN:-$DEFAULT_BD_BIN}"
 
 for command_name in jq gitleaks; do
@@ -15,6 +56,15 @@ for command_name in jq gitleaks; do
     exit 1
   fi
 done
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256_of() { sha256sum "$@" | awk '{ print $1 }'; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha256_of() { shasum -a 256 "$@" | awk '{ print $1 }'; }
+else
+  echo "[beads-gitleaks] ERROR: sha256sum or shasum is required." >&2
+  exit 1
+fi
 
 if [[ ! -x "$BD_BIN" ]]; then
   echo "[beads-gitleaks] ERROR: the reviewed Beads binary is missing: $BD_BIN" >&2
@@ -41,27 +91,74 @@ if ! "$BD_BIN" -C "$ROOT_DIR" context >/dev/null 2>&1; then
   exit 1
 fi
 
+# Each assignment stops the script if its file cannot be read.
+scanner_hash="$(sha256_of "${BASH_SOURCE[0]}")"
+gitleaks_bin="$(command -v gitleaks)"
+gitleaks_hash="$(sha256_of "$gitleaks_bin")"
+config_hash="$(sha256_of "$ROOT_DIR/.gitleaks.toml")"
+bd_hash="$(sha256_of "$BD_BIN")"
+
+umask 077
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/nextjshx-beads-history.XXXXXX")"
+cleanup() {
+  rm -rf "$work_dir"
+}
+trap cleanup EXIT
+history_dir="$work_dir/history"
+mkdir "$history_dir"
+
+# Writes the export to $1 and prints the state key.
+beads_state() {
+  # Command substitutions do not inherit set -e, so every step checks itself.
+  local export_file="$1" status head export_hash
+  status="$("$BD_BIN" -C "$ROOT_DIR" vc status --json)" || return 1
+  head="$(jq -er 'select((.branch | type) == "string" and (.commit | type) == "string") | .branch + " " + .commit' <<<"$status")" || return 1
+  if [[ ! "$head" =~ ^[^[:space:]]+\ [0-9a-v]{32}$ ]]; then
+    echo "[beads-gitleaks] ERROR: unexpected Dolt branch or commit from bd vc status." >&2
+    return 1
+  fi
+  "$BD_BIN" -C "$ROOT_DIR" export --all >"$export_file" || return 1
+  export_hash="$(sha256_of "$export_file")" || return 1
+  printf 'cache-format 1\nscanner %s\ngitleaks %s %s\nconfig %s\nbd %s %s\nbeads %s\nexport %s\n' \
+    "$scanner_hash" "$reported_version" "$gitleaks_hash" "$config_hash" \
+    "$reported_bd_version" "$bd_hash" "$head" "$export_hash" | sha256_of
+}
+
+export_file="$work_dir/export.jsonl"
+state_key="$(beads_state "$export_file")"
+
+if [[ "$mode" == "full" ]]; then
+  echo "[beads-gitleaks] --full: ignoring the recorded clean state"
+elif [[ ! -e "$CACHE_FILE" ]]; then
+  echo "[beads-gitleaks] No recorded clean state: scanning everything"
+elif ! recorded_state="$(awk 'NR == 1 && /^[0-9a-f]{64}$/ { key = $0 } END { if (NR != 1 || key == "") exit 1; print key }' "$CACHE_FILE" 2>/dev/null)"; then
+  echo "[beads-gitleaks] The recorded clean state is unreadable or malformed: scanning everything"
+elif [[ "$recorded_state" == "$state_key" ]]; then
+  echo "[beads-gitleaks] Beads data, scanner, config, and tools are unchanged since the last clean scan: nothing new to scan"
+  echo "[beads-gitleaks] OK"
+  exit 0
+else
+  echo "[beads-gitleaks] Beads data, the scanner, its config, or a tool changed since the last clean scan: scanning everything"
+fi
+
 issue_ids="$(
-  "$BD_BIN" -C "$ROOT_DIR" export --all |
-    jq -r 'select(type == "object" and ._type == "issue" and (.id | type == "string")) | .id'
+  jq -r 'select(type == "object" and ._type == "issue" and (.id | type == "string")) | .id' \
+    <"$export_file"
 )"
 issue_count="$(printf '%s\n' "$issue_ids" | awk 'NF { count++ } END { print count + 0 }')"
 
 echo "[beads-gitleaks] Scanning current records and the decoded history of $issue_count issues"
-umask 077
-decoded_history="$(mktemp "${TMPDIR:-/tmp}/nextjshx-beads-history.XXXXXX")"
-cleanup() {
-  rm -f "$decoded_history"
-}
-trap cleanup EXIT
-
-"$BD_BIN" -C "$ROOT_DIR" export --all >"$decoded_history"
+scan_inputs=("$export_file")
+index=0
 while IFS= read -r issue_id; do
   if [[ -z "$issue_id" ]]; then
     continue
   fi
-  if ! history_json="$("$BD_BIN" -C "$ROOT_DIR" history "$issue_id" --json 2>&1)"; then
-    if [[ "$history_json" == *"converting NULL to string is unsupported"* ]]; then
+  index=$((index + 1))
+  history_file="$history_dir/$index.json"
+  scan_inputs+=("$history_file")
+  if ! "$BD_BIN" -C "$ROOT_DIR" history "$issue_id" --json >"$history_file" 2>&1; then
+    if grep -q "converting NULL to string is unsupported" "$history_file"; then
       echo "[beads-gitleaks] ERROR: bd cannot decode migrated history for $issue_id because of upstream beads issue #4867." >&2
       echo "[beads-gitleaks] Refusing to skip Dolt history. Use a beads build containing the NULL-history fix from PR #4912, then rerun this gate." >&2
     else
@@ -69,12 +166,32 @@ while IFS= read -r issue_id; do
     fi
     exit 1
   fi
-  printf '%s\n' "$history_json" >>"$decoded_history"
 done <<<"$issue_ids"
+
+# Every distinct line of the export and the histories, byte for byte, in
+# first-seen order. awk reads each file separately, so the last line of one
+# file never joins the first line of the next. LC_ALL=C makes awk compare
+# bytes, so no line is merged with another or dropped as invalid text.
+decoded_history="$work_dir/distinct-lines"
+LC_ALL=C awk '!seen[$0]++' "${scan_inputs[@]}" >"$decoded_history"
+echo "[beads-gitleaks] $(awk 'END { print NR }' "$decoded_history") distinct lines to scan"
 
 gitleaks stdin \
   --redact \
   --config "$ROOT_DIR/.gitleaks.toml" \
   --no-banner <"$decoded_history"
+
+# Gitleaks found nothing. Record the state only if Beads did not change while
+# the scan ran. A lost record costs time on the next push, not safety.
+if [[ "$(beads_state "$work_dir/export-after.jsonl")" != "$state_key" ]]; then
+  echo "[beads-gitleaks] Beads changed during the scan; the next run scans everything again"
+elif ! {
+  mkdir -p "$CACHE_DIR" &&
+    printf '%s\n' "$state_key" >"$CACHE_FILE.tmp.$$" &&
+    mv -f "$CACHE_FILE.tmp.$$" "$CACHE_FILE"
+}; then
+  rm -f "$CACHE_FILE.tmp.$$"
+  echo "[beads-gitleaks] WARNING: could not record the clean state; the next run scans everything" >&2
+fi
 
 echo "[beads-gitleaks] OK"
