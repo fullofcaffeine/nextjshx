@@ -18,16 +18,24 @@
  * Stages (docs/dx-mistake-catalogue.md and its rulings of 2026-12-02):
  * - Field Ledger: 1 `nextjshx generate --no-check` (the Haxe compile and the
  *   adapter plan); 2 the repository's React Hooks lint of the generated
- *   client modules; 3 `nextjshx build`, which runs `next typegen`, strict
- *   `tsc` on the generated TypeScript (ruling 4), and `next build`.
+ *   client modules; 3 `nextjshx build`. Stage 1 already published the
+ *   output, so the build finds it unchanged and skips its own strict `tsc`
+ *   and route parity check. The type check inside `next build` reads the same
+ *   strict tsconfig.json, so a `tsc` error on generated TypeScript still
+ *   lands at stage 3 (ruling 4). Forcing the CLI check would repeat the Haxe
+ *   compile on every row to check the same files with the same options.
  * - Twin: 1 `next typegen`, `tsc --noEmit`, and the errors and warnings of the
  *   Next TypeScript plugin through a scripted tsserver (ruling 2); 2
  *   `eslint . --max-warnings 0` (ruling 3); 3 `next build`.
  * - Both: 4 `next start`, the mistake's witness scenario, then the shared
- *   Playwright spec (two retries per test); a witness problem must repeat on
- *   a second fresh server; 5 nothing rejects the mistake, but the witness's defect
- *   check proves that the mistake is live. A false defect check makes the row
- *   invalid, not "never".
+ *   Playwright spec (two retries per test). The witness rejects only when two
+ *   runs on fresh servers each see a problem and the mistake's defect
+ *   (`witnessDecision`); a witness step that fails twice makes the row
+ *   invalid. 5 nothing rejects the mistake, but the witness's defect check
+ *   proves that the mistake is live. A false defect check makes the row
+ *   invalid, not "never". The JSON report records, per cell, the witness runs
+ *   and the tests that needed a retry. The exit code is 1 when the run or any
+ *   row is invalid.
  * Bands (ruling 1): compile = stages 1 to 3, runtime = 4, never = 5. A side
  * rejects strictly earlier only when its band is earlier.
  *
@@ -69,8 +77,12 @@ const HAXE_LINKED_PACKAGES = [
   "tailwindcss",
   "typescript",
 ];
-/** The generated client modules that scripts/examples/todoapp-next.mjs lints with the React Hooks rules. */
-const HAXE_LINTED_MODULES = [
+/**
+ * The generated client modules that scripts/examples/todoapp-next.mjs lints
+ * with the React Hooks rules (verifyReactLint). A test keeps the two lists
+ * equal. They cover 6 of the 10 client modules.
+ */
+export const HAXE_LINTED_MODULES = [
   "todoapp/client/MutationHook.tsx",
   "todoapp/client/FailureRecoveryHook.tsx",
   "todoapp/client/CreateTodoForm.tsx",
@@ -106,25 +118,32 @@ export function bandOf(stage) {
  * Runs `stages` in order and stops at the first one that rejects.
  *
  * Each stage is `{ stage, step, run }`, and `run(context)` resolves to
- * `{ ok, diagnostic?, defect? }`. A harness fault (a timeout, a missing tool)
- * is thrown, not returned, so it can never look like a rejection.
+ * `{ ok, diagnostic?, defect?, invalid?, record? }`. A harness fault (a
+ * timeout, a missing tool) is thrown, not returned, so it can never look like
+ * a rejection. `invalid` (such as a witness step that failed twice) stops the
+ * row as invalid. `record` fields (witness runs, retried tests) are copied
+ * into the result.
  * Returns `{ stage, band, step, diagnostic, defect }` for the first rejection,
  * stage 5 when nothing rejects and the defect check is true, or
  * `{ invalid }` when nothing rejects and the defect check is not true.
  */
 export async function runStages(stages, context) {
   let defect = null;
+  const record = {};
   for (const { stage, step, run } of stages) {
     const outcome = await run(context);
     if (outcome.defect !== undefined) defect = outcome.defect;
+    Object.assign(record, outcome.record);
+    if (outcome.invalid !== undefined) return { invalid: outcome.invalid, defect, ...record };
     if (!outcome.ok) {
-      return { stage, band: bandOf(stage), step, diagnostic: outcome.diagnostic ?? "", defect };
+      return { stage, band: bandOf(stage), step, diagnostic: outcome.diagnostic ?? "", defect, ...record };
     }
   }
-  if (defect === true) return { stage: 5, band: bandOf(5), step: "none", diagnostic: "", defect };
+  if (defect === true) return { stage: 5, band: bandOf(5), step: "none", diagnostic: "", defect, ...record };
   return {
     invalid: "every stage passed, but the witness defect check did not prove that the mistake is live",
     defect,
+    ...record,
   };
 }
 
@@ -139,10 +158,20 @@ export function baselineProblems(result) {
     problems.push(`stage ${result.stage} (${result.step}) rejected the unpatched app: ${result.diagnostic}`);
   }
   for (const witness of result.witnesses ?? []) {
+    if (witness.invalid !== undefined) {
+      problems.push(`${witness.id} witness: ${witness.invalid}`);
+      continue;
+    }
     for (const problem of witness.problems) problems.push(`${witness.id} witness: ${problem}`);
     if (witness.defect !== false) problems.push(`${witness.id} witness: the defect check is ${witness.defect} on the unpatched app`);
   }
   return problems;
+}
+
+/** The process exit code: 1 when the run or any row is invalid, else 0. */
+export function exitCode(report) {
+  if (!report.valid) return 1;
+  return report.rows.some((row) => SIDES.some((side) => row[side]?.invalid !== undefined)) ? 1 : 0;
 }
 
 /** Compares one row by band: "earlier" means Field Ledger rejects in an earlier band. */
@@ -293,22 +322,47 @@ function sanitize(text, workspace) {
 /**
  * The lines that name a compile or build error, best first. The summary line
  * "Turbopack build failed with N errors" and the build's experiment list
- * ("⨯ agentUpgrade") name no error, so they never match.
+ * ("⨯ agentUpgrade") name no error, so they never match. A bundler crash
+ * reads "Error [TurbopackInternalError]: ...".
  */
-export const BUILD_PATTERNS = [/\.hx:\d+/, /error TS\d+/, /Type error:/, /Module not found/, /^Error: (?!Turbopack build failed)/];
+export const BUILD_PATTERNS = [
+  /\.hx:\d+/,
+  /error TS\d+/,
+  /Type error:/,
+  /Module not found/,
+  /^Error: (?!Turbopack build failed)/,
+  /^Error \[\w+\]: /,
+];
 
-/** The first line of `text` that matches one of `patterns`, else the first non-empty line. */
-export function firstLine(text, patterns = []) {
-  const lines = text
+function meaningfulLines(text) {
+  return text
     .replace(/\x1b\[[0-9;]*m/g, "")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
+}
+
+function firstIndex(lines, patterns) {
   for (const pattern of patterns) {
-    const match = lines.find((line) => pattern.test(line));
-    if (match !== undefined) return match.slice(0, 400);
+    const index = lines.findIndex((line) => pattern.test(line));
+    if (index !== -1) return index;
   }
-  return (lines[0] ?? "").slice(0, 400);
+  return 0;
+}
+
+/** The first line of `text` that matches one of `patterns`, else the first non-empty line. */
+export function firstLine(text, patterns = []) {
+  const lines = meaningfulLines(text);
+  return (lines[firstIndex(lines, patterns)] ?? "").slice(0, 400);
+}
+
+/** The first build error line, with its first "Caused by" reason when the tool prints one. */
+export function buildDiagnostic(text) {
+  const lines = meaningfulLines(text);
+  const index = firstIndex(lines, BUILD_PATTERNS);
+  let line = lines[index] ?? "";
+  if (lines[index + 1] === "Caused by:" && lines[index + 2]?.startsWith("- ")) line += ` (caused by: ${lines[index + 2].slice(2)})`;
+  return line.slice(0, 400);
 }
 
 /** Runs one command and resolves to `{ status, output }`. A timeout throws; it is a harness fault. */
@@ -455,7 +509,7 @@ function cliDiagnostic(output) {
   try {
     const envelope = JSON.parse(output.slice(start));
     const error = envelope.error ?? {};
-    const detail = firstLine(String(error.actual ?? ""), BUILD_PATTERNS);
+    const detail = buildDiagnostic(String(error.actual ?? ""));
     return `${error.code ?? "error"}: ${error.message ?? ""} ${detail}`.trim();
   } catch {
     return firstLine(output, [/error|Error/]);
@@ -485,7 +539,7 @@ function haxeStages(workspace, log) {
     },
     {
       stage: 3,
-      step: "nextjshx build (tsc, next build)",
+      step: "nextjshx build (next build)",
       run: async () => {
         const tailwind = path.join(workspace.root, "node_modules/@tailwindcss/cli/dist/index.mjs");
         const styles = await runCommand(node, [tailwind, "-i", "styles/app.css", "-o", "public/styles.css", "--minify"], { cwd: workspace.app, env, timeoutMs: TIMEOUTS.lint, log });
@@ -572,7 +626,7 @@ function tsStages(workspace, log) {
       step: "next build",
       run: async () => {
         const { status, output } = await runCommand(node, [bin("next/dist/bin/next"), "build"], { cwd: workspace.app, env, timeoutMs: TIMEOUTS.build, log });
-        return { ok: status === 0, diagnostic: sanitize(firstLine(output, BUILD_PATTERNS), workspace.root) };
+        return { ok: status === 0, diagnostic: sanitize(buildDiagnostic(output), workspace.root) };
       },
     },
   ];
@@ -728,23 +782,48 @@ class BrowserStartFailure extends DxMistakesFailure {}
 const BROWSER_ATTEMPTS = 5;
 
 /**
- * Runs one witness and confirms what it sees. The witness module exports
+ * Decides a witness from its runs so far, or returns null when it needs one
+ * more run. Each run is `{ problems, defect, stepFailed }`.
+ * - A clean run (no problem, no failed step) means no rejection; its defect
+ *   check is the witness's defect.
+ * - A rejection needs two runs that each see a problem and the
+ *   mistake-specific defect, so host load alone cannot invent one.
+ * - Problems in two runs without the defect are reported but reject nothing.
+ * - A witness step that fails twice makes the witness invalid. A failed step
+ *   is never a rejection.
+ * At most three runs decide: a failed step plus two runs with problems.
+ */
+export function witnessDecision(runs) {
+  const failed = runs.filter((run) => run.stepFailed !== null);
+  if (failed.length >= 2) return { invalid: `the witness step failed twice: ${failed.at(-1).stepFailed}` };
+  const usable = runs.filter((run) => run.stepFailed === null);
+  const clean = usable.find((run) => run.problems.length === 0);
+  if (clean !== undefined) return { rejected: false, defect: clean.defect, problems: [], detail: clean.detail ?? "" };
+  if (usable.length < 2) return null;
+  const last = usable.at(-1);
+  const rejected = usable.every((run) => run.defect === true);
+  return { rejected, defect: last.defect, problems: last.problems, detail: last.detail ?? "" };
+}
+
+/**
+ * Runs one witness until `witnessDecision` decides. The witness module exports
  * `default async ({ page, baseURL, statePath, readState, side })` that
  * resolves to `{ defect, detail }`, and may export `state` (the TSV to seed),
  * `allowedResponses` (such as "404 /todos/missing"), `allowedErrors`, and
- * `viewport`. Browser errors, failed responses, server errors, and a failed
- * witness step are problems. A problem counts only when a second run on a
- * fresh server sees one too, so host load cannot fake a runtime rejection.
- * A browser that does not start is retried, up to BROWSER_ATTEMPTS times.
+ * `viewport`. Browser errors, failed responses, and server errors are
+ * problems. Each run uses a fresh server. A browser that does not start is
+ * retried, up to BROWSER_ATTEMPTS times. Returns the decision and `runs`.
  */
 export async function runWitness(workspace, witnessFile, id, log) {
-  const first = await witnessWithRetries(workspace, witnessFile, id, log);
-  log?.(`${id} witness: ${JSON.stringify(first)}\n`);
-  if (first.problems.length === 0) return first;
-  log?.(`${id} witness saw problems; running it again to confirm\n`);
-  const second = await witnessWithRetries(workspace, witnessFile, id, log);
-  log?.(`${id} witness, second run: ${JSON.stringify(second)}\n`);
-  return second;
+  const runs = [];
+  let decision = null;
+  while (decision === null) {
+    const run = await witnessWithRetries(workspace, witnessFile, id, log);
+    runs.push(run);
+    log?.(`${id} witness run ${runs.length}: ${JSON.stringify(run)}\n`);
+    decision = witnessDecision(runs);
+  }
+  return { id, ...decision, runs: runs.length };
 }
 
 async function witnessWithRetries(workspace, witnessFile, id, log) {
@@ -772,7 +851,12 @@ async function witnessOnce(workspace, witnessFile, id, log) {
       .split("\n")
       .filter((line) => /^\s*⨯/.test(line) && !allowed(line))
       .map((line) => `server error: ${line.trim()}`);
-  const result = (defect, detail) => ({ id, problems: [...new Set(problems)].map((problem) => sanitize(problem, workspace.root)), defect, detail });
+  const result = (defect, detail, stepFailed = null) => ({
+    problems: [...new Set(problems)].map((problem) => sanitize(problem, workspace.root)),
+    defect,
+    detail,
+    stepFailed: stepFailed === null ? null : sanitize(stepFailed, workspace.root),
+  });
   let browser;
   let page;
   try {
@@ -810,9 +894,9 @@ async function witnessOnce(workspace, witnessFile, id, log) {
       ]).finally(() => clearTimeout(timer));
     } catch (error) {
       if (error instanceof DxMistakesFailure) throw error;
-      // A witness step that fails (a missing element, a failed assertion) is a problem.
-      problems.push(`witness step failed: ${String(error.message).split("\n")[0]}`, ...serverProblems());
-      return result(null, "");
+      // A witness step that fails (a missing element, a failed assertion) decides nothing.
+      problems.push(...serverProblems());
+      return result(null, "", String(error.message).split("\n")[0]);
     }
     problems.push(...serverProblems());
     return result(outcome.defect === true, outcome.detail ?? "");
@@ -824,9 +908,10 @@ async function witnessOnce(workspace, witnessFile, id, log) {
 
 /**
  * Runs the frozen shared spec against the copied app. Unlike the zero-retry
- * E2E lane, each test gets two retries: on a loaded host the twin's
- * pointer-drag journeys fail now and then on the unpatched app. A test fails
- * only when all three attempts fail, on both sides alike.
+ * E2E lane, each test gets two retries: on a loaded host, pointer-drag
+ * journeys and browser starts fail now and then in both apps. A test fails
+ * only when all three attempts fail, on both sides alike. The result lists
+ * the tests that passed only on a retry and those that failed every attempt.
  */
 export async function runSpec(workspace, { maxFailures, log } = {}) {
   const env = cleanEnv(process.env, { FIELD_LEDGER_APP_DIR: workspace.app });
@@ -845,7 +930,33 @@ export async function runSpec(workspace, { maxFailures, log } = {}) {
   ];
   const { status, output } = await runCommand(process.execPath, args, { cwd: ROOT, env, timeoutMs: TIMEOUTS.spec, log });
   const failed = firstLine(output, [/^\d+\) .*›/, /Error:/]);
-  return { ok: status === 0, diagnostic: sanitize(`shared spec: ${failed}`, workspace.root) };
+  const summary = specSummary(output);
+  return {
+    ok: status === 0,
+    diagnostic: sanitize(`shared spec: ${failed}`, workspace.root),
+    retriedTests: { passedOnRetry: summary.flaky, failedAllAttempts: summary.failed },
+  };
+}
+
+/**
+ * Reads the "N failed" and "N flaky" lists from the end of a line-reporter
+ * run. A flaky test failed and then passed on a retry; a failed test failed
+ * all its attempts.
+ */
+export function specSummary(output) {
+  const summary = { failed: [], flaky: [] };
+  let list = null;
+  for (const raw of output.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
+    const heading = /^\s+\d+ (failed|flaky)$/.exec(raw);
+    if (heading !== null) {
+      list = summary[heading[1]];
+      continue;
+    }
+    const entry = /^\s+(tests\/\S+:\d+:\d+ › .*?)\s*$/.exec(raw);
+    if (list !== null && entry !== null) list.push(entry[1]);
+    else list = null;
+  }
+  return summary;
 }
 
 function runtimeStage(workspace, mistake, log) {
@@ -854,9 +965,13 @@ function runtimeStage(workspace, mistake, log) {
     step: "runtime (witness, shared spec)",
     run: async () => {
       const witness = await runWitness(workspace, mistake.witness, mistake.id, log);
-      if (witness.problems.length > 0) return { ok: false, diagnostic: witness.problems[0], defect: witness.defect };
+      const record = { witnessRuns: witness.runs };
+      if (witness.invalid !== undefined) return { invalid: witness.invalid, record };
+      if (witness.rejected) return { ok: false, diagnostic: witness.problems[0], defect: true, record };
+      // Problems seen twice without the mistake's defect are recorded; the spec still decides.
+      if (witness.problems.length > 0) record.witnessProblems = witness.problems;
       const spec = await runSpec(workspace, { maxFailures: 1, log });
-      return { ok: spec.ok, diagnostic: spec.diagnostic, defect: witness.defect };
+      return { ok: spec.ok, diagnostic: spec.diagnostic, defect: witness.defect, record: { ...record, retriedTests: spec.retriedTests } };
     },
   };
 }
@@ -896,8 +1011,8 @@ async function runBaseline(workspace, mistakes, logs) {
     }
     progress(`baseline ${workspace.side}: shared spec`);
     const spec = await runSpec(workspace, { log });
-    if (!spec.ok) return { stage: 4, step: "shared spec", diagnostic: spec.diagnostic, witnesses };
-    return { stage: 5, witnesses };
+    if (!spec.ok) return { stage: 4, step: "shared spec", diagnostic: spec.diagnostic, witnesses, retriedTests: spec.retriedTests };
+    return { stage: 5, witnesses, retriedTests: spec.retriedTests };
   } catch (error) {
     if (!(error instanceof DxMistakesFailure)) throw error;
     return { error: sanitize(error.message, workspace.root) };
@@ -938,7 +1053,11 @@ async function measure({ only, logs }) {
       progress(`copying ${SIDE_LABELS[side]} to a temporary workspace`);
       workspaces[side] = createWorkspace(side, tmpRoot);
       const result = await runBaseline(workspaces[side], mistakes, logs);
-      baseline[side] = { problems: baselineProblems(result) };
+      baseline[side] = {
+        problems: baselineProblems(result),
+        repeatedWitnesses: (result.witnesses ?? []).filter((witness) => witness.runs > 1).map((witness) => `${witness.id} (${witness.runs} runs)`),
+        retriedTests: result.retriedTests ?? null,
+      };
     }
     const valid = SIDES.every((side) => baseline[side].problems.length === 0);
     const rows = [];
@@ -965,12 +1084,28 @@ function cell(result) {
   return `${result.stage} ${result.band}`;
 }
 
+/** What a cell needed beyond one witness run and first-attempt tests. */
+export function cellNotes(result) {
+  const notes = [];
+  if (result.witnessRuns > 1) notes.push(`decided after ${result.witnessRuns} witness runs`);
+  if (result.witnessProblems !== undefined) notes.push(`witness problems without the defect: ${result.witnessProblems.join("; ")}`);
+  const retried = result.retriedTests;
+  if (retried !== undefined && retried !== null) {
+    if (retried.passedOnRetry.length > 0) notes.push(`passed only on a retry: ${retried.passedOnRetry.join("; ")}`);
+    if (retried.failedAllAttempts.length > 0) notes.push(`failed all three attempts: ${retried.failedAllAttempts.join("; ")}`);
+  }
+  return notes;
+}
+
 /** Formats the report as Markdown. Row order and text depend only on the results. */
 export function formatReport(report) {
   const lines = ["# D4 earlier errors", ""];
   for (const side of SIDES) {
-    const problems = report.baseline[side].problems;
-    lines.push(`- Unpatched ${SIDE_LABELS[side]}: ${problems.length === 0 ? "passes every stage" : `INVALID: ${problems.join(" | ")}`}`);
+    const { problems, repeatedWitnesses = [], retriedTests } = report.baseline[side];
+    const notes = cellNotes({ retriedTests });
+    if (repeatedWitnesses.length > 0) notes.unshift(`witnesses run more than once: ${repeatedWitnesses.join(", ")}`);
+    const suffix = notes.length === 0 ? "" : ` (${notes.join("; ")})`;
+    lines.push(`- Unpatched ${SIDE_LABELS[side]}: ${problems.length === 0 ? "passes every stage" : `INVALID: ${problems.join(" | ")}`}${suffix}`);
   }
   if (!report.valid) {
     lines.push("", "The run is invalid: an unpatched side did not pass every stage. No mistake was measured.", "");
@@ -986,7 +1121,9 @@ export function formatReport(report) {
     for (const side of SIDES) {
       const result = row[side];
       const text = result.invalid ?? (result.stage === 5 ? "nothing rejected it; the witness defect check is true" : `${result.step}: ${result.diagnostic}`);
-      lines.push(`- ${row.id} ${SIDE_LABELS[side]}: ${text.replace(/\|/g, "\\|")}`);
+      const notes = cellNotes(result);
+      const suffix = notes.length === 0 ? "" : ` (${notes.join("; ")})`;
+      lines.push(`- ${row.id} ${SIDE_LABELS[side]}: ${`${text}${suffix}`.replace(/\|/g, "\\|")}`);
     }
   }
   const d4 = report.d4;
@@ -1003,7 +1140,7 @@ async function main(args) {
   const options = parseArgs(args);
   const report = await measure(options);
   process.stdout.write(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report));
-  if (!report.valid) process.exitCode = 1;
+  process.exitCode = exitCode(report);
 }
 
 if (process.argv[1] === SELF) {

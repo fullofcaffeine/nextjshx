@@ -11,17 +11,23 @@ import {
   bandOf,
   BUILD_PATTERNS,
   baselineProblems,
+  buildDiagnostic,
+  cellNotes,
   cleanEnv,
   compareRow,
   d4Verdict,
   DxMistakesFailure,
+  exitCode,
   firstLine,
   formatReport,
+  HAXE_LINTED_MODULES,
   loadMistakes,
   parseArgs,
   patchProblems,
   runStages,
   SIDES,
+  specSummary,
+  witnessDecision,
 } from "./dx-mistakes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -100,6 +106,81 @@ test("a harness fault is thrown, never recorded as a rejection", async () => {
   await assert.rejects(runStages([stage(1, { ok: true }), fault], {}), /timed out/);
 });
 
+test("an invalid stage outcome stops the row as invalid, and per-cell records reach the result", async () => {
+  const record = { witnessRuns: 2 };
+  const invalid = await runStages([stage(1, { ok: true }), stage(4, { invalid: "the witness step failed twice: x", record })], {});
+  assert.deepEqual(invalid, { invalid: "the witness step failed twice: x", defect: null, witnessRuns: 2 });
+  const retriedTests = { passedOnRetry: ["tests/e2e/a.spec.mjs:1:1 › a"], failedAllAttempts: [] };
+  const never = await runStages([stage(4, { ok: true, defect: true, record: { witnessRuns: 1, retriedTests } })], {});
+  assert.deepEqual(never.retriedTests, retriedTests);
+  assert.equal(never.stage, 5);
+});
+
+// ------------------------------------------------------------ the witness rule
+
+const run = (problems, defect, stepFailed = null) => ({ problems, defect, detail: "", stepFailed });
+
+test("a clean witness run decides at once and rejects nothing", () => {
+  assert.deepEqual(witnessDecision([run([], true)]), { rejected: false, defect: true, problems: [], detail: "" });
+  assert.equal(witnessDecision([run(["browser error: x"], true)]), null, "one run with a problem needs a second run");
+});
+
+test("a witness rejection needs a problem and the mistake's defect on both runs", () => {
+  const both = witnessDecision([run(["unexpected HTTP 404 /style.css"], true), run(["unexpected HTTP 404 /style.css"], true)]);
+  assert.equal(both.rejected, true);
+  assert.deepEqual(both.problems, ["unexpected HTTP 404 /style.css"]);
+  const noDefect = witnessDecision([run(["browser error: load"], true), run(["browser error: load"], false)]);
+  assert.equal(noDefect.rejected, false, "problems without the defect on one run reject nothing");
+  assert.deepEqual(noDefect.problems, ["browser error: load"]);
+  const cleared = witnessDecision([run(["browser error: load"], true), run([], true)]);
+  assert.deepEqual(cleared, { rejected: false, defect: true, problems: [], detail: "" });
+});
+
+test("a failed witness step is never a rejection: twice makes the witness invalid", () => {
+  assert.equal(witnessDecision([run([], null, "timeout")]), null, "one failed step asks for another run");
+  assert.match(witnessDecision([run([], null, "timeout"), run([], null, "timeout 2")]).invalid, /failed twice: timeout 2/);
+  assert.equal(witnessDecision([run([], null, "timeout"), run(["x"], true)]), null, "a failed step does not count as a confirming run");
+  assert.equal(witnessDecision([run([], null, "timeout"), run(["x"], true), run(["x"], true)]).rejected, true);
+  assert.equal(witnessDecision([run(["x"], true), run([], null, "timeout")]), null);
+  assert.match(witnessDecision([run(["x"], true), run([], null, "a"), run([], null, "b")]).invalid, /failed twice/);
+});
+
+// ------------------------------------------------------------ the exit code
+
+test("the run exits non-zero when the run or any row is invalid", () => {
+  const at = (stageNumber) => ({ stage: stageNumber, band: bandOf(stageNumber) });
+  assert.equal(exitCode({ valid: false, rows: [] }), 1);
+  assert.equal(exitCode({ valid: true, rows: [{ haxe: at(1), ts: at(4) }] }), 0);
+  assert.equal(exitCode({ valid: true, rows: [{ haxe: at(1), ts: at(4) }, { haxe: { invalid: "x" }, ts: at(1) }] }), 1);
+  assert.equal(exitCode({ valid: true, rows: [{ haxe: at(1), ts: { invalid: "harness fault: y" } }] }), 1);
+});
+
+// ------------------------------------------------------------ spec retries
+
+test("the spec summary separates tests that passed on a retry from tests that failed every attempt", () => {
+  const output = [
+    "[16/14] tests/e2e/todoapp-next.spec.mjs:1020:1 › contains a deliberate client failure",
+    "  1 failed",
+    "    tests/e2e/todoapp-next.spec.mjs:914:1 › rolls optimistic mutations back ",
+    "  2 flaky",
+    "    tests/e2e/todoapp-next.spec.mjs:343:1 › streams loading UI ",
+    "    tests/e2e/todoapp-next.spec.mjs:427:1 › keeps pointer sorting usable ",
+    "  1 did not run",
+    "  12 passed (5.4m)",
+  ].join("\n");
+  assert.deepEqual(specSummary(output), {
+    failed: ["tests/e2e/todoapp-next.spec.mjs:914:1 › rolls optimistic mutations back"],
+    flaky: ["tests/e2e/todoapp-next.spec.mjs:343:1 › streams loading UI", "tests/e2e/todoapp-next.spec.mjs:427:1 › keeps pointer sorting usable"],
+  });
+  assert.deepEqual(specSummary("  14 passed (2.0m)\n"), { failed: [], flaky: [] });
+});
+
+test("the report names each cell's retried tests and repeated witness runs", () => {
+  const notes = cellNotes({ witnessRuns: 2, retriedTests: { passedOnRetry: ["t:914 › drag"], failedAllAttempts: ["t:343 › not found"] } });
+  assert.deepEqual(notes, ["decided after 2 witness runs", "passed only on a retry: t:914 › drag", "failed all three attempts: t:343 › not found"]);
+  assert.deepEqual(cellNotes({ stage: 1 }), []);
+});
+
 // ------------------------------------------------------------ the invalid-baseline rule
 
 test("a clean baseline passes every stage and every witness sees nothing", () => {
@@ -121,12 +202,14 @@ test("a witness that sees a problem or a defect on the unpatched app makes the r
       { id: "M03", problems: ["unexpected HTTP 500 /"], defect: false },
       { id: "M04", problems: [], defect: true },
       { id: "M05", problems: [], defect: null },
+      { id: "M06", invalid: "the witness step failed twice: timeout" },
     ],
   });
   assert.deepEqual(problems, [
     "M03 witness: unexpected HTTP 500 /",
     "M04 witness: the defect check is true on the unpatched app",
     "M05 witness: the defect check is null on the unpatched app",
+    "M06 witness: the witness step failed twice: timeout",
   ]);
 });
 
@@ -254,6 +337,35 @@ test("the first build diagnostic names the error, not the experiment list or the
   const haxe = "exit 1: haxe/todoapp/app/TodoDetailPage.hx:56: lines 56-65 : [NXHX-ROUTE-PARAM-MISSING-0001] Params are missing\nBuild failure";
   assert.match(firstLine(haxe, BUILD_PATTERNS), /TodoDetailPage\.hx:56/);
   assert.equal(firstLine("plain failure\nsecond", BUILD_PATTERNS), "plain failure", "with no match, the first line");
+});
+
+test("a bundler crash shows its error line and its first cause", () => {
+  const crash = [
+    "exit 1: ▲ Next.js (Turbopack)",
+    "  ⨯ agentUpgrade",
+    "FATAL: An unexpected Turbopack error occurred:",
+    "Failed to write app endpoint /page",
+    "> Build error occurred",
+    "Error [TurbopackInternalError]: Failed to write app endpoint /page",
+    "",
+    "Caused by:",
+    "- the chunking context (unknown) does not support external modules (request: node:fs)",
+    "",
+    "Debug info:",
+  ].join("\n");
+  assert.equal(
+    buildDiagnostic(crash),
+    "Error [TurbopackInternalError]: Failed to write app endpoint /page (caused by: the chunking context (unknown) does not support external modules (request: node:fs))",
+  );
+  assert.equal(buildDiagnostic("Type error: Type 'string' is not assignable\n  197 | code"), "Type error: Type 'string' is not assignable");
+});
+
+test("the generated-Hooks lint list is the one that the example build lints", () => {
+  const source = fs.readFileSync(path.join(ROOT, "scripts/examples/todoapp-next.mjs"), "utf8");
+  const block = /async function verifyReactLint\(\) \{\s*const files = \[([^\]]*)\];/.exec(source);
+  assert.ok(block, "scripts/examples/todoapp-next.mjs still declares verifyReactLint's file list");
+  const files = [...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(HAXE_LINTED_MODULES, files);
 });
 
 test("options: --only, --json, and --logs", () => {

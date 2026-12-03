@@ -1242,7 +1242,11 @@ file uses an excluded UI primitive. CI runs it in the harness job.
 [the DX benchmark](dx-benchmark.md#d4-earlier-errors). It checks that a patch
 applies to a temporary copy as a whole or not at all, that the run stops at
 the first stage that rejects a mistake, that stages map to the right band, and
-that an unpatched app that fails a stage makes the run invalid. It also checks
+that an unpatched app that fails a stage makes the run invalid. It checks the
+witness rule (a rejection needs the mistake's defect on two runs, and a failed
+witness step makes the row invalid, never a rejection), the non-zero exit code
+for an invalid row, and that the generated-Hooks lint list equals the one in
+`scripts/examples/todoapp-next.mjs`. It also checks
 that each of the 20 catalogue mistakes has a folder in
 `benchmarks/dx-mistakes/` whose two patches apply to the current Field Ledger
 and twin files. CI runs it in the harness job.
