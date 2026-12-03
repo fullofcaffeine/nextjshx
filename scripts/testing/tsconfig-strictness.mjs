@@ -13,9 +13,12 @@ import ts from "typescript";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-// The only allowed difference: the TypeScript benchmark twin follows the
+// The only allowed difference: the TypeScript benchmark twins follow the
 // create-next-app defaults, which skip library checks.
-const SKIP_LIB_CHECK_ALLOWED = new Set(["benchmarks/field-ledger-ts/tsconfig.json"]);
+const SKIP_LIB_CHECK_ALLOWED = new Set([
+  "benchmarks/field-ledger-ts/tsconfig.json",
+  "benchmarks/commerce-ts/tsconfig.json",
+]);
 
 // Options that these projects set today and must keep. A project that drops
 // `extends` must still declare them itself.
