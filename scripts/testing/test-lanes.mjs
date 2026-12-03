@@ -333,6 +333,8 @@ function isContent(line) {
   return trimmed !== "" && !trimmed.startsWith("#");
 }
 
+// Removes YAML quotes without decoding escapes. A value that holds an escape
+// keeps its `\` or `''`, so it never matches a whole-line command or a job id.
 function unquote(value) {
   const trimmed = value.trim();
   if (
@@ -357,8 +359,9 @@ function blockEnd(lines, start, indent, limit = lines.length) {
 
 // Reads `key: value` pairs written at exactly `indent`, including the first
 // key of a list item ("- key: value"). Block scalars (| and >) keep their
-// following lines. `raw` is the value without its comment and before quotes
-// are removed. A plain value followed by deeper lines (a multi-line plain
+// following lines; a folded (`>`) scalar has no value, because the reader
+// does not apply YAML's folding rules. `raw` is the value without its comment
+// and before quotes are removed. A plain value followed by deeper lines (a multi-line plain
 // scalar) is marked `continued`, because its full text is not `value`. A line
 // at `indent` that is not a simple `key:` (an alias merge, a flow mapping, a
 // quoted key) marks the whole mapping `unreadable`.
@@ -394,7 +397,7 @@ function keysAt(lines, start, end, indent) {
     const bodyIndent = Math.min(...body.filter((bodyLine) => bodyLine.trim() !== "").map(indentOf));
     const dedented = body.map((bodyLine) => bodyLine.slice(bodyIndent)).join("\n").trimEnd();
     keys.set(match[1], {
-      value: style[1] === ">" ? dedented.split("\n").filter(Boolean).join(" ") : dedented,
+      value: style[1] === ">" ? undefined : dedented,
       raw,
       line: index,
       continued: false,
@@ -461,7 +464,9 @@ function matrixValues(lines, strategy, end, strategyIndent) {
         continue;
       }
       for (const [field, entry] of keysAt(lines, item, itemEnd, list.itemIndent + 2).keys) {
-        add(`${name}.${field}`, entry.value);
+        if (entry.value !== undefined) {
+          add(`${name}.${field}`, entry.value);
+        }
       }
     }
   }
@@ -480,20 +485,21 @@ function runsUnconditionally(keys) {
   return continueOnError === undefined || continueOnError.raw === "false";
 }
 
-// Lists the shell commands that the blocking steps of a GitHub Actions
-// workflow always run. This is a deliberately small reader for the subset of
-// YAML the governance workflow uses (block mappings, step lists, and `|`/`>`
-// scalars), so the repository needs no YAML dependency. It fails closed: when
-// it cannot tell that a step always runs, blocks CI when it fails, and runs in
-// the repository root with the default shell, it leaves the step out, which
-// can only make a lane look uncovered. A job or step is left out when it has
-// an `if:` other than `always()`, a `continue-on-error` other than a literal
-// `false`, a `working-directory`, `shell`, or `defaults`, a line the reader
-// cannot parse, or (for a job) a `needs` entry that is itself left out.
+// Lists the `run:` values of the steps that a GitHub Actions workflow runs
+// unconditionally and whose failure fails the job. This is a deliberately
+// small reader for the subset of YAML the governance workflow uses (block
+// mappings, step lists, plain or `|` scalars), so the repository needs no YAML
+// dependency. When in doubt it leaves a step out, which can only make a lane
+// look uncovered. A job or step is left out when it has an `if:` other than
+// `always()`, a `continue-on-error` other than a literal `false`, a
+// `working-directory`, `shell`, or `defaults`, a line the reader cannot parse,
+// or a folded scalar. A job is also left out
+// when its `runs-on` is not a literal ubuntu runner (other runners may use
+// another shell) or when it needs a job that is left out.
 // `${{ matrix.<key>.<field> }}` expands to every value that the job's literal
-// matrix lists. npmScriptReferences then reads each command the same way.
-// The reader does not model what earlier steps change (files, PATH, or npm
-// configuration in `env:`); reviewers own those.
+// matrix lists. Limits: the reader does not model what earlier steps change
+// (files or PATH), npm configuration such as `npm_config_*` in `env:`, or
+// trigger filters under `on:`; reviewers own those.
 export function workflowRunCommands(source) {
   const lines = source.split(/\r?\n/);
   const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
@@ -519,7 +525,13 @@ export function workflowRunCommands(source) {
     const { keys: jobKeys, unreadable } = keysAt(lines, jobStart + 1, jobEnd, jobIndent + 2);
     const job = { counts: false, needs: [], commands: [] };
     jobs.set(jobId ?? `unreadable job at line ${jobStart + 1}`, job);
-    if (jobId === undefined || unreadable || !runsUnconditionally(jobKeys) || jobKeys.has("defaults")) {
+    if (
+      jobId === undefined ||
+      unreadable ||
+      !runsUnconditionally(jobKeys) ||
+      jobKeys.has("defaults") ||
+      !/^ubuntu-[A-Za-z0-9.-]+$/.test(jobKeys.get("runs-on")?.raw ?? "")
+    ) {
       continue;
     }
     const needs = jobKeys.get("needs");
@@ -561,7 +573,7 @@ export function workflowRunCommands(source) {
       const step = keysAt(lines, itemStart, itemEnd, itemIndent + 2);
       const run = step.keys.get("run");
       if (
-        run === undefined ||
+        run?.value === undefined ||
         run.continued ||
         step.unreadable ||
         !runsUnconditionally(step.keys) ||
@@ -591,228 +603,46 @@ export function workflowRunCommands(source) {
   return [...jobs.keys()].filter((jobId) => counted(jobId)).flatMap((jobId) => jobs.get(jobId).commands);
 }
 
-// Splits shell text into words and operators. A word records whether it was
-// written without quotes or escapes (`plain`) and whether it expands anything
-// (`dynamic`). Comments, line continuations, and here-document bodies are
-// removed. Command substitution, backquotes, and an unterminated quote become
-// the `unreadable` operator.
-function shellTokens(text) {
-  const tokens = [];
-  const heredocs = [];
-  let word = null;
-  let expectDelimiter = false;
-  let index = 0;
-  const current = () => (word ??= { text: "", plain: true, dynamic: false });
-  const flush = () => {
-    if (word === null) {
-      return;
-    }
-    if (expectDelimiter) {
-      heredocs.push(word.text);
-      expectDelimiter = false;
-    } else {
-      tokens.push({ type: "word", ...word });
-    }
-    word = null;
-  };
-  const operator = (value) => {
-    flush();
-    tokens.push({ type: "operator", value });
-  };
-  while (index < text.length) {
-    const character = text[index];
-    if (character === "\\") {
-      if (text[index + 1] === "\n") {
-        index += 2;
-        continue;
-      }
-      current().text += text[index + 1] ?? "";
-      word.plain = false;
-      index += 2;
-    } else if (character === "'" || character === '"') {
-      const close = text.indexOf(character, index + 1);
-      if (close < 0) {
-        operator("unreadable");
-        return tokens;
-      }
-      const quoted = text.slice(index + 1, close);
-      current().text += quoted;
-      word.plain = false;
-      word.dynamic ||= character === '"' && /[$`\\]/.test(quoted);
-      index = close + 1;
-    } else if (character === "`" || (character === "$" && text[index + 1] === "(")) {
-      operator("unreadable");
-      index += 1;
-    } else if (character === "#" && word === null) {
-      while (index < text.length && text[index] !== "\n") {
-        index += 1;
-      }
-    } else if (character === "\n") {
-      const previous = tokens.at(-1);
-      if (word !== null || !(previous?.type === "operator" && ["&&", "||", "|"].includes(previous.value))) {
-        operator("\n");
-      }
-      index += 1;
-      for (const delimiter of heredocs.splice(0)) {
-        while (index < text.length) {
-          const lineEnd = text.indexOf("\n", index) < 0 ? text.length : text.indexOf("\n", index);
-          const bodyLine = text.slice(index, lineEnd);
-          index = lineEnd + 1;
-          if (bodyLine.trim() === delimiter) {
-            break;
-          }
-        }
-      }
-    } else if (/[ \t\r]/.test(character)) {
-      flush();
-      index += 1;
-    } else if (/[&|;()<>]/.test(character)) {
-      const value = /^(?:&&|\|\||;;|<<-|<<<|<<|>>|>&|<&|&>|>\||[&|;()<>])/.exec(text.slice(index))[0];
-      operator(value);
-      expectDelimiter = value === "<<" || value === "<<-";
-      index += value.length;
-    } else {
-      current().text += character;
-      word.dynamic ||= character === "$";
-      index += 1;
-    }
-  }
-  flush();
-  return tokens;
-}
+const WHOLE_NPM_RUN = /^npm run ([A-Za-z0-9:_.-]+)$/;
 
-// Reserved words and grouping change which commands run, so a statement that
-// starts with one stops the reader. Builtins that change the working
-// directory, shell options, or what later names mean stop it too.
-const SHELL_CONTROL_WORDS = new Set([
-  "if", "then", "elif", "else", "fi", "case", "esac", "for", "select", "while",
-  "until", "do", "done", "function", "{", "}", "!", "[[", "time", "coproc",
-]);
-const SHELL_STATE_WORDS = new Set([
-  "cd", "pushd", "popd", "exec", "exit", "return", "trap", "source", ".", "eval",
-  "alias", "shopt", "export", "declare", "typeset", "readonly", "local", "unset",
-]);
-const SHELL_SEPARATORS = new Set(["\n", ";"]);
-const SHELL_LISTS = new Set(["&&", "||", "|"]);
-// npm options that change neither which package nor which script runs.
-const NPM_QUIET_OPTIONS = new Set(["-s", "--silent", "-q", "--quiet"]);
-
-// Returns the script name when `words` is exactly `npm run <name>` or
-// `npm test` (with only quiet options), and nothing else: extra arguments,
-// options such as --workspace or --prefix, and redirections do not count.
-function npmScriptOf(words) {
-  if (words[0]?.text !== "npm" || !words[0].plain) {
-    return undefined;
-  }
-  const rest = words.slice(1).filter((word) => !(word.plain && NPM_QUIET_OPTIONS.has(word.text)));
-  if (rest.some((word) => word.dynamic)) {
-    return undefined;
-  }
-  if (rest.length === 2 && ["run", "run-script"].includes(rest[0].text)) {
-    return rest[1].text;
-  }
-  if (rest.length === 1 && ["test", "t", "tst"].includes(rest[0].text)) {
-    return "test";
-  }
-  return undefined;
-}
-
-// Returns the root package.json script names that a shell command runs with
-// `npm run <name>` or `npm test` and whose failure fails the command. Names
-// are whole words, so a script whose name only starts with another script's
-// name is a different script.
-//
-// The reader fails closed. With `errexit` (GitHub's default `bash -e`), every
-// top-level statement counts, but inside `a && b` only the last command counts
-// unless it is the final statement. Without it (npm's `sh -c` for package
-// scripts), only the final statement counts. A statement that uses `||` or a
-// pipe does not count, and neither does a command with a redirection.
-// Comments and here-document bodies are not commands. Reading stops, so nothing after counts, at control flow
-// (`if`, `case`, loops, `!`, groups, subshells, background jobs), a command
-// name it cannot read (quoted, `$`-expanded, or an assignment), `set +...`,
-// and builtins such as `cd` that change how later commands run.
-export function npmScriptReferences(command, { errexit = false } = {}) {
-  const tokens = shellTokens(command.replace(/\$\{\{.*?\}\}/g, "$GITHUB_EXPRESSION"));
-  const statements = [[]];
-  for (const token of tokens) {
-    if (token.type === "operator" && SHELL_SEPARATORS.has(token.value)) {
-      statements.push([]);
-    } else {
-      statements.at(-1).push(token);
-    }
-  }
-  const nonEmpty = statements.filter((statement) => statement.length > 0);
-  const references = [];
-  for (const [position, statement] of nonEmpty.entries()) {
-    const commands = [[]];
-    const listOperators = new Set();
-    for (const token of statement) {
-      if (token.type === "word") {
-        commands.at(-1).push(token);
-      } else if (SHELL_LISTS.has(token.value)) {
-        listOperators.add(token.value);
-        commands.push([]);
-      } else if (/^[<>]|^&>$/.test(token.value)) {
-        commands.at(-1).push({ type: "word", text: token.value, plain: false, dynamic: true });
-      } else {
-        return references;
-      }
-    }
-    for (const words of commands) {
-      const name = words[0];
-      if (
-        name === undefined ||
-        !name.plain ||
-        name.dynamic ||
-        /^[A-Za-z_][A-Za-z0-9_]*=/.test(name.text) ||
-        SHELL_CONTROL_WORDS.has(name.text) ||
-        SHELL_STATE_WORDS.has(name.text) ||
-        (name.text === "set" && words.some((word) => word.text.startsWith("+")))
-      ) {
-        return references;
-      }
-    }
-    if (listOperators.has("||") || listOperators.has("|")) {
-      continue;
-    }
-    const final = position === nonEmpty.length - 1;
-    const blocking = final ? commands : errexit ? commands.slice(-1) : [];
-    for (const words of blocking) {
-      const script = npmScriptOf(words);
-      if (script !== undefined) {
-        references.push(script);
-      }
-    }
-  }
-  return references;
+// Returns the npm script names that `command` runs when every part of it,
+// split at `separator` and trimmed, is exactly `npm run <name>`; otherwise
+// returns nothing. Workflow `run:` values are split into lines (empty lines
+// are skipped) and package script bodies at `&&`. The reader counts only
+// these exact whole-line commands: anything else, such as `cd`, `||`, a
+// comment, an option, or extra arguments, makes the whole command count for
+// nothing. With bash -e (GitHub's default on ubuntu) or an `&&` chain, every
+// such command blocks when it fails.
+export function npmScriptReferences(command, separator = "\n") {
+  const parts = command.split(separator).map((part) => part.trim());
+  const names = parts
+    .filter((part) => separator !== "\n" || part !== "")
+    .map((part) => WHOLE_NPM_RUN.exec(part)?.[1]);
+  return names.length > 0 && names.every((name) => name !== undefined) ? names : [];
 }
 
 // Returns every root npm script that CI runs. A script is reached when the
-// workflow runs it, when a reached script runs it, or when its whole body is
-// `npm run a && npm run b ...` and every one of those parts is reached (CI then
-// runs everything that script would run, for example in separate jobs).
+// workflow runs it, when a reached script's whole body is
+// `npm run a && npm run b ...` and names it, or when such a body names only
+// reached scripts (CI then runs everything that script would run, for example
+// in separate jobs).
 export function ciReachedScripts(scripts, workflowSource) {
   const reached = new Set();
-  const pending = workflowRunCommands(workflowSource).flatMap((command) =>
-    npmScriptReferences(command, { errexit: true }),
-  );
+  const pending = workflowRunCommands(workflowSource).flatMap((command) => npmScriptReferences(command));
   while (pending.length > 0) {
     const name = pending.pop();
     if (reached.has(name) || !Object.hasOwn(scripts, name)) {
       continue;
     }
     reached.add(name);
-    pending.push(...npmScriptReferences(scripts[name]));
+    pending.push(...npmScriptReferences(scripts[name], "&&"));
   }
   let changed = true;
   while (changed) {
     changed = false;
     for (const [name, body] of Object.entries(scripts)) {
-      if (reached.has(name)) {
-        continue;
-      }
-      const parts = body.split("&&").map((part) => /^npm run (\S+)$/.exec(part.trim())?.[1]);
-      if (parts.every((part) => part !== undefined && reached.has(part))) {
+      const parts = npmScriptReferences(body, "&&");
+      if (!reached.has(name) && parts.length > 0 && parts.every((part) => reached.has(part))) {
         reached.add(name);
         changed = true;
       }

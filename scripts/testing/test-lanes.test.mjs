@@ -360,19 +360,23 @@ test("npm run compositions expand recursively, including matrix values", () => {
   const synthetic = [
     "jobs:",
     "  build:",
+    "    runs-on: ubuntu-latest",
     "    steps:",
     "      - run: npm run outer",
     "",
   ].join("\n");
   const scripts = {
-    outer: "node first.mjs && npm run middle",
+    outer: "npm run middle && npm run mixed",
     middle: "npm run inner",
     inner: "node inner.mjs",
+    // A body that is not only `npm run` parts reaches nothing beyond itself.
+    mixed: "node first.mjs && npm run hidden",
+    hidden: "node hidden.mjs",
     unrelated: "node unrelated.mjs",
   };
   assert.deepEqual(
     [...ciReachedScripts(scripts, synthetic)].sort(),
-    ["inner", "middle", "outer"],
+    ["inner", "middle", "mixed", "outer"],
   );
 });
 
@@ -398,16 +402,18 @@ test("comments, other packages, and non-blocking steps do not count as CI covera
     [],
   );
   assert.deepEqual(npmScriptReferences("npm --prefix other run test:loop:self"), []);
-  assert.deepEqual(npmScriptReferences("npm test && npm run --silent lint"), ["test", "lint"]);
-  assert.deepEqual(npmScriptReferences("npm run -s lint"), ["lint"]);
+  assert.deepEqual(npmScriptReferences("npm test"), []);
+  assert.deepEqual(npmScriptReferences("npm run -s lint"), []);
   const synthetic = [
     "jobs:",
     "  # - run: npm run commented-job",
     "  advisory:",
+    "    runs-on: ubuntu-latest",
     "    continue-on-error: true",
     "    steps:",
     "      - run: npm run advisory-job",
     "  checks:",
+    "    runs-on: ubuntu-24.04",
     "    strategy:",
     "      matrix:",
     "        tool:",
@@ -427,11 +433,8 @@ test("comments, other packages, and non-blocking steps do not count as CI covera
     "          --if-present",
     "",
   ].join("\n");
-  assert.deepEqual(workflowRunCommands(synthetic), [
-    "npm run first",
-    "npm run second",
-    "npm run folded --if-present",
-  ]);
+  // The folded scalar is left out: the reader does not apply YAML folding.
+  assert.deepEqual(workflowRunCommands(synthetic), ["npm run first", "npm run second"]);
 });
 
 test("coveredBy must name a lane that CI runs directly", () => {
@@ -464,9 +467,10 @@ test("coveredBy must name a lane that CI runs directly", () => {
   );
 });
 
-// The workflow reader fails closed: each case below would otherwise let a lane
-// look covered while CI could skip it, ignore its failure, or run something
-// else. The cases come from the S4a review probes.
+// The workflow reader counts only exact whole-line commands in steps that it
+// can read: each case below would otherwise let a lane look covered while CI
+// could skip it, ignore its failure, or run something else. The cases come
+// from the S4a and S4b review probes.
 const MIXED_STEP =
   "      - name: Build and browser-test the mixed TypeScript and Haxe adoption example\n" +
   "        run: npm run test:example:mixed-adoption\n";
@@ -527,6 +531,10 @@ test("conditional and non-blocking steps and jobs do not count as CI coverage", 
 test("commands that run elsewhere, ignore failure, or never run do not count", () => {
   const runs = (body) => edited(MIXED_RUN, `run: ${body}\n`);
   const cases = {
+    "working-directory": edited(
+      MIXED_STEP,
+      MIXED_STEP.replace("        run:", "        working-directory: examples/mixed-adoption\n        run:"),
+    ),
     "|| true": runs("npm run test:example:mixed-adoption || true"),
     "|| fallback": runs("npm run test:example:mixed-adoption || echo failed"),
     "pipe without pipefail": runs("npm run test:example:mixed-adoption | tee mixed.log"),
@@ -585,6 +593,7 @@ test("a matrix with exclude entries does not expand matrix commands", () => {
     [
       "jobs:",
       "  build:",
+      "    runs-on: ubuntu-latest",
       "    strategy:",
       "      matrix:",
       "        tool:",
@@ -605,13 +614,12 @@ test("equivalent spellings of a blocking command still count", () => {
     edited(MIXED_STEP, MIXED_STEP.replace("        run:", `        ${line}\n        run:`));
   const cases = {
     "quoted run": edited(MIXED_RUN, 'run: "npm run test:example:mixed-adoption"\n'),
+    "single-quoted run": edited(MIXED_RUN, "run: 'npm run test:example:mixed-adoption'\n"),
     "block run": edited(
       MIXED_RUN,
-      "run: |\n          set -euo pipefail\n          npm run test:example:mixed-adoption\n",
+      "run: |\n          npm run test:example:todoapp\n\n          npm run test:example:mixed-adoption\n",
     ),
-    "folded run": edited(MIXED_RUN, "run: >-\n          npm run\n          test:example:mixed-adoption\n"),
     "run as the first key": edited(MIXED_STEP, "      - run: npm run test:example:mixed-adoption\n"),
-    "quiet npm option": edited(MIXED_RUN, "run: npm run -s test:example:mixed-adoption\n"),
     "if: always()": withStepKey("if: always()"),
     "continue-on-error: false": withStepKey("continue-on-error: false"),
     CRLF: workflow.replace(/\n/g, "\r\n"),
@@ -621,29 +629,62 @@ test("equivalent spellings of a blocking command still count", () => {
   }
 });
 
-test("only commands whose failure fails the shell count", () => {
-  // npm runs package scripts with `sh -c`, which has no errexit; GitHub runs
-  // `run:` blocks with `bash -e`.
-  assert.deepEqual(npmScriptReferences("npm run a && npm run b"), ["a", "b"]);
-  assert.deepEqual(npmScriptReferences("npm run a; npm run b"), ["b"]);
-  assert.deepEqual(npmScriptReferences("npm run a\nnpm run b", { errexit: true }), ["a", "b"]);
-  assert.deepEqual(npmScriptReferences("npm run a && npm run b\ntrue", { errexit: true }), ["b"]);
-  assert.deepEqual(npmScriptReferences("# it's a note\nnpm run a # run a", { errexit: true }), ["a"]);
-  assert.deepEqual(npmScriptReferences("PATH=./fake-bin\nnpm run a", { errexit: true }), []);
+test("a command counts only when every line is exactly npm run <name>", () => {
+  assert.deepEqual(npmScriptReferences("npm run a\n\n  npm run b  "), ["a", "b"]);
+  assert.deepEqual(npmScriptReferences("npm run a && npm run b", "&&"), ["a", "b"]);
+  // Shell text that bash may skip, ignore, or reinterpret counts for nothing,
+  // including the probes that fooled the earlier shell tokenizer.
   for (const command of [
+    "npm run a\ntrue",
+    "set -e\nnpm run a",
+    "# note\nnpm run a",
+    "npm run a # note",
+    "npm run a && true",
+    "npm run a || true",
+    "npm run a | cat",
     "npm run a > log.txt",
-    "npm run a <<'EOF'\ninput\nEOF",
-    "npm run a extra",
-    "npm run a &",
-    "(npm run a)",
-    "CI=1 npm run a",
-    'npm run "$SCRIPT"',
-    "npm run ${{ inputs.script }}",
+    "npm run a -- --flag",
+    "npm run -s a",
     "npm run a --workspace other",
-    "$(echo npm) run a",
-    "! npm run a",
-    "npm run 'a",
+    "cd tools/cli\nnpm run a",
+    'echo "Run \\"this\\":\nnpm run a\ndone"',
+    "echo ${X:-a; npm run a; b}\ntrue",
+    "echo $'a\\'; npm run a; '",
+    "cat <<EOF\n  EOF\nnpm run a\nEOF",
+    "hash -p /usr/bin/true npm\nnpm run a",
+    "npm() { true; }\nnpm run a",
+    "npm run ${{ inputs.script }}",
+    "npm run a\r\ntrue",
   ]) {
-    assert.deepEqual(npmScriptReferences(command, { errexit: true }), [], command);
+    assert.deepEqual(npmScriptReferences(command), [], command);
+  }
+  for (const body of ["npm run a; npm run b", "npm run a && npm run b || true", "node x.mjs && npm run a"]) {
+    assert.deepEqual(npmScriptReferences(body, "&&"), [], body);
+  }
+});
+
+test("quoted escapes, folded scalars, and other runners do not count", () => {
+  const cases = {
+    "double-quoted escape": edited(
+      MIXED_RUN,
+      'run: "echo \\"; npm run test:example:mixed-adoption; echo \\""\n',
+    ),
+    "single-quoted escape": edited(
+      MIXED_RUN,
+      "run: 'echo ''; npm run test:example:mixed-adoption; ''" + "'\n",
+    ),
+    "folded run": edited(MIXED_RUN, "run: >-\n          npm run\n          test:example:mixed-adoption\n"),
+    "windows runner": edited(
+      "    name: Todo app production Playwright E2E\n    runs-on: ubuntu-latest\n",
+      "    name: Todo app production Playwright E2E\n    runs-on: windows-latest\n",
+    ),
+    "runner expression": edited(
+      "    name: Todo app production Playwright E2E\n    runs-on: ubuntu-latest\n",
+      "    name: Todo app production Playwright E2E\n    runs-on: ${{ matrix.os }}\n",
+    ),
+    "unknown needed job": edited(TODO_JOB, `${TODO_JOB}    needs: nope\n`),
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    requireUncovered(label, source, MIXED_UNCOVERED);
   }
 });

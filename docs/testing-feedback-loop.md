@@ -123,12 +123,16 @@ npm run test:loop:self
 
 Validation also requires every lane to run in CI. A lane passes when it is in
 the `harness` group, or when `.github/workflows/governance.yml` runs its npm
-script, directly or through `npm run` chains in `package.json`. Only a command
-whose failure fails CI counts. A step or job with an `if:` other than
-`always()`, a `continue-on-error` other than `false`, or a
-`working-directory` does not count. Neither does a command after `cd`, behind
-`||` or a pipe, inside `if` or a here-document, or with extra arguments. When
-the reader cannot tell, the lane counts as not covered. A subset lane
+script, directly or through `package.json` scripts whose whole body is
+`npm run a && npm run b`. The reader counts only exact whole-line commands: a
+`run:` value counts only when every non-empty line is exactly
+`npm run <name>`. Anything else is not counted, including comments, options,
+extra arguments, `cd`, `||`, and quoted values with escapes. A step or job
+also does not count when it has an `if:` other than `always()`, a
+`continue-on-error` other than `false`, a `working-directory`, `shell`, or
+`defaults`, or a `runs-on` that is not an ubuntu runner. The reader does not
+model `npm_config_*` variables in `env:`, trigger filters, or what earlier
+steps change; reviewers own those. A subset lane
 that CI does not run by itself, such as one showcase, sets `coveredBy` to the
 aggregate lane that CI runs and that runs the same checks, for example
 `showcases.all`. Keep that claim true when you change either lane.
