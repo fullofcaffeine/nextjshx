@@ -73,7 +73,7 @@ EXPECTED_OVERRIDES = (
 PUBLIC_PREFLIGHT_COMMAND = (
     "npm run format:haxe:check && npm run lint:whitespace && "
     "npm run security:gitleaks && npm run security:beads-history && "
-    "npm run security:audit && npm test"
+    "npm run security:audit:full && npm test"
 )
 REQUIRED_IGNORES = {
     "node_modules/",
@@ -650,13 +650,17 @@ def validate_package_contract() -> None:
     # and for the entry points CI calls. Without these pins, an alias such as
     # beads:push could be changed to skip its scans, or test:harness could be
     # emptied, and every other check would still pass. public:preflight is the
-    # release gate until the release workflow owns it.
+    # release gate until the release workflow owns it. CI's security:audit
+    # checks production dependencies at high severity; security:audit:full,
+    # which public:preflight runs, is the blocking owner of the whole tree,
+    # development tools included.
     scripts = package.get("scripts")
     if not isinstance(scripts, dict):
         raise SecurityToolingFailure("package.json scripts must be an object")
     for name, command in (
         ("public:preflight", PUBLIC_PREFLIGHT_COMMAND),
-        ("security:audit", "npm audit --audit-level=moderate"),
+        ("security:audit", "npm audit --omit=dev --audit-level=high"),
+        ("security:audit:full", "npm audit --audit-level=moderate"),
         ("security:gitleaks", "bash scripts/security/run-gitleaks.sh"),
         ("security:gitleaks:staged", "bash scripts/security/run-gitleaks.sh --staged"),
         ("security:beads-history", "bash scripts/security/run-beads-gitleaks.sh"),
