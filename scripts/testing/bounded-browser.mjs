@@ -113,11 +113,22 @@ function startsWithExecutable(args, executable) {
   return args === executable || args.startsWith(`${executable} `);
 }
 
+// Playwright always starts Chromium with this flag and talks to it over the
+// pipe. It identifies the browser even when a wrapper script (such as Linux
+// /usr/bin/google-chrome, which no longer execs with `-a "$0"`) replaces the
+// command name with the real binary's path.
+const PLAYWRIGHT_PIPE_FLAG = "--remote-debugging-pipe";
+
+function hasPlaywrightPipeFlag(args) {
+  return args.split(/\s+/).includes(PLAYWRIGHT_PIPE_FLAG);
+}
+
 /**
  * Return the browser processes that this Node process owns: direct children of
  * `parentPid` whose command starts with the configured executable (or its
- * resolved real path). Any other process, including a desktop Chrome with the
- * same executable, is never returned.
+ * resolved real path) or carries Playwright's `--remote-debugging-pipe` flag.
+ * Ownership always requires the parent match, so any other process, including
+ * a desktop Chrome or another harness's browser, is never returned.
  */
 export async function findOwnedBrowserProcesses({
   executablePath,
@@ -136,7 +147,8 @@ export async function findOwnedBrowserProcesses({
     (candidate) =>
       candidate.ppid === parentPid &&
       candidate.pid !== parentPid &&
-      [...executables].some((executable) => startsWithExecutable(candidate.args, executable)),
+      (hasPlaywrightPipeFlag(candidate.args) ||
+        [...executables].some((executable) => startsWithExecutable(candidate.args, executable))),
   );
 }
 
@@ -218,7 +230,7 @@ export async function launchBoundedBrowser({
     }
     log(
       terminated.length === 0
-        ? `${label}: ${reason}; no owned browser process remained`
+        ? `${label}: ${reason}; found no owned browser process to stop (it already exited, or it was not recognized and may keep this process alive)`
         : `${label}: ${reason}; terminated owned browser process ${terminated.join(", ")}`,
     );
   }

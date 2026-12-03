@@ -859,7 +859,7 @@
       "npmScript": "test:bounded-browser",
       "owners": ["test harness browser deadlines"],
       "paths": ["scripts/testing/bounded-browser.mjs", "scripts/testing/bounded-browser.test.mjs"],
-      "reverseDependencies": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.smoke", "showcases.all", "fixture.stable.primary"],
+      "reverseDependencies": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.smoke", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"],
       "evidence": ["test-topology", "governance"],
       "ring": "R1",
       "costClass": "tiny",

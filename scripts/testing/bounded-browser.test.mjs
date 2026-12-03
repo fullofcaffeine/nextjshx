@@ -211,6 +211,46 @@ test("the process-kill path only targets owned children", { timeout: 5_000 }, as
   );
 });
 
+test("a wrapper that execs the real binary is still recognized by Playwright's pipe flag", { timeout: 5_000 }, async () => {
+  // Newer Linux wrappers exec /opt/google/chrome/chrome without keeping the
+  // configured name, so neither the configured path nor its real path appears.
+  const wrapped = fakeProcessControl([
+    { pid: 4_700, ppid: SELF, pgid: 4_700, args: "/opt/google/chrome/chrome --remote-debugging-pipe --headless" },
+    { pid: 4_710, ppid: 1, pgid: 4_710, args: "/opt/google/chrome/chrome --remote-debugging-pipe" },
+    { pid: 4_720, ppid: 4_700, pgid: 4_700, args: "/opt/google/chrome/chrome --type=renderer --remote-debugging-pipe" },
+    { pid: 4_730, ppid: SELF, pgid: 4_730, args: "/usr/bin/env node --remote-debugging-pipe-like" },
+  ]);
+  wrapped.processControl.realpath = async () => "/opt/google/chrome/google-chrome";
+  const owned = await findOwnedBrowserProcesses({
+    executablePath: "/usr/bin/google-chrome",
+    ...wrapped.processControl,
+  });
+  assert.deepEqual(
+    owned.map(({ pid }) => pid),
+    [4_700],
+    "only the direct child with the exact flag is owned; another parent, a grandchild, and a look-alike flag are not",
+  );
+});
+
+test("the real process table finds a child by its pipe flag when the path differs", { timeout: 15_000 }, async () => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", "--remote-debugging-pipe"], {
+    detached: true,
+    stdio: "ignore",
+  });
+  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve(signal)));
+  try {
+    const owned = await findOwnedBrowserProcesses({ executablePath: "/nonexistent/google-chrome" });
+    assert.deepEqual(owned.map(({ pid }) => pid), [child.pid]);
+    const terminated = await terminateOwnedBrowserProcesses({ executablePath: "/nonexistent/google-chrome" });
+    assert.deepEqual(terminated, [child.pid]);
+    assert.equal(await exited, "SIGKILL");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+    }
+  }
+});
+
 test("the real process table identifies and stops an owned child group", { timeout: 15_000 }, async () => {
   // Node itself plays the browser so the real `ps` columns are exercised on
   // macOS and Linux. The child is detached, like Playwright's Chrome.
