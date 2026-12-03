@@ -37,10 +37,10 @@ function requireIds(changedPath, expected) {
 }
 
 test("ordinary documentation uses the declared fast path", () => {
-  assert.deepEqual(
-    [...idsFor("docs/getting-started.md")].sort(),
-    ["docs.general", "loop.validate"],
-  );
+  // A CLI design page is prose too: editing it must not build the apps.
+  for (const doc of ["docs/getting-started.md", "docs/generated-output-publication.md"]) {
+    assert.deepEqual([...idsFor(doc)].sort(), ["docs.general", "loop.validate"], doc);
+  }
 });
 
 test("route semantics select their focused and downstream owners", () => {
@@ -53,42 +53,132 @@ test("route semantics select their focused and downstream owners", () => {
   ]);
 });
 
-// Each maintained example whose Haxe calls a generated route href companion
-// (`SomeRoute.href(...)`) compiles the route href sources. The examples come
-// from `git grep`, not from a list here, so a new example is checked too.
-function hrefConsumerFiles() {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-  );
-  const workspaces = (packageValue.workspaces ?? []).filter((workspace) => workspace.startsWith("examples/"));
-  const result = spawnSync(
-    "git",
-    ["grep", "-l", "-F", ".href(", "--", ...workspaces.map((workspace) => `${workspace}/*.hx`)],
-    { cwd: ROOT, encoding: "utf8", env },
-  );
-  assert.equal(result.status, 0, `git grep found no href() callers: ${result.stderr}`);
-  const files = result.stdout.split(/\r?\n/).filter(Boolean);
-  return workspaces
-    .map((workspace) => files.find((file) => file.startsWith(`${workspace}/`)))
-    .filter((file) => file !== undefined);
+// Child Git processes must read this checkout, not the repository or index
+// that a Git hook names in GIT_DIR or GIT_INDEX_FILE.
+const GIT_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+);
+
+function trackedFiles(...roots) {
+  const result = spawnSync("git", ["ls-files", "-z", "--", ...roots], {
+    cwd: ROOT,
+    encoding: "utf8",
+    env: GIT_ENV,
+  });
+  assert.equal(result.status, 0, `git ls-files failed: ${result.stderr}`);
+  return result.stdout.split("\0").filter(Boolean);
 }
 
-test("route href changes select a build of every example that calls href()", () => {
-  const consumers = hrefConsumerFiles();
-  assert(consumers.length > 1, "expected several examples to call href()");
-  // R3 and later lanes build the app; R0 to R2 lanes only check its source.
-  const buildRings = new Set(["R3", "R4", "R5"]);
-  for (const changedPath of ["src/nextjs/route/RouteHrefSegment.hx", "src/nextjshx/route/RouteHrefMacro.hx"]) {
-    const builds = selectLanes(manifest, [changedPath])
-      .selectedLanes.map(({ lane }) => lane)
-      .filter((lane) => buildRings.has(lane.ring));
-    for (const consumer of consumers) {
-      assert(
-        builds.some((lane) => lane.paths.some((pattern) => compilePattern(pattern).test(consumer))),
-        `${changedPath} selects no lane that builds ${consumer}`,
-      );
+function owns(lane, file) {
+  return lane.paths.some((pattern) => compilePattern(pattern).test(file));
+}
+
+// R3 and later lanes build an app; R0 to R2 lanes only check its source.
+const BUILD_RINGS = new Set(["R3", "R4", "R5"]);
+
+const exampleWorkspaces = (packageValue.workspaces ?? []).filter((workspace) =>
+  workspace.startsWith("examples/"),
+);
+const isApp = (workspace) => fs.existsSync(path.join(ROOT, workspace, "nextjshx.config.json"));
+
+// A maintained app is an example workspace with a NextJsHx config. Its text is
+// the Haxe in every source root that it compiles (shared roots such as
+// examples/showcase-ui/haxe included) and its package.json. Comment lines are
+// left out, so a teaching comment that names an API is not a use.
+const apps = exampleWorkspaces.filter(isApp).map((workspace) => {
+  const configPath = path.join(ROOT, workspace, "nextjshx.config.json");
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  const roots = config.haxe.sourceRoots.map((root) => path.posix.normalize(`${workspace}/${root}`));
+  const haxe = trackedFiles(...roots).filter((file) => file.endsWith(".hx"));
+  const text = [...haxe, `${workspace}/package.json`]
+    .flatMap((file) => fs.readFileSync(path.join(ROOT, file), "utf8").split("\n"))
+    .filter((line) => !/^\s*(?:\*|\/\/|\/\*)/.test(line))
+    .join("\n");
+  return { workspace, text };
+});
+
+// Library code that apps use: the lane that owns it, and the exact text that
+// marks a use in an app. Each `@:next.page` gets a generated href() companion
+// that calls RouteHrefMacro, so a page uses the route href code.
+const CODE_USES = {
+  "route.patterns": /@:next\.(?:page|layout|route|loading|error|notFound|default)\b/,
+  "route.hrefs": /@:next\.page\b|\bnextjs\.(?:route|navigation)\./,
+  "page.layouts": /@:next\.(?:page|layout)\b/,
+  "metadata.segment": /\bnextjs\.raw\.metadata\.|\bSegment(?:Config|Runtime)\b/,
+  "special.files": /@:next\.(?:loading|error|notFound|default)\b/,
+  "next.components": /\bnextjs\.(?:raw\.)?(?:components|font)\./,
+  "integration.dnd-kit": /\bnextjs\.(?:raw\.)?integrations\.dndkit\./,
+  "integration.recharts": /\bnextjs\.(?:raw\.)?integrations\.recharts\./,
+  // The app's build script runs runBuildCommand.
+  "cli.commands": /\bnextjshx build\b/,
+  // The app compiles the shared UI Haxe and imports the shared UI package.
+  "showcase.ui": /"@nextjshx\/showcase-ui"/,
+};
+
+test("a change to code that apps use selects a build of every app that uses it", () => {
+  // Library code: the framework, the CLI, and example workspaces that apps
+  // share but that are not apps themselves, such as examples/showcase-ui.
+  const shared = exampleWorkspaces.filter((workspace) => !isApp(workspace));
+  const code = trackedFiles("src", "tools/cli/src", ...shared);
+  const missing = new Map();
+  for (const [id, signal] of Object.entries(CODE_USES)) {
+    const lane = manifest.lanes.find((candidate) => candidate.id === id);
+    assert(lane !== undefined, `unknown lane ${id}`);
+    const users = apps.filter((app) => signal.test(app.text));
+    assert(users.length > 0, `no app matches ${signal}, so the ${id} check proves nothing`);
+    const owned = code.filter((file) => owns(lane, file));
+    assert(owned.length > 0, `${id} owns no library code`);
+    for (const file of owned) {
+      const builds = selectLanes(manifest, [file])
+        .selectedLanes.map((selected) => selected.lane)
+        .filter((selected) => BUILD_RINGS.has(selected.ring));
+      for (const { workspace } of users) {
+        if (!builds.some((build) => owns(build, `${workspace}/nextjshx.config.json`))) {
+          missing.set(`${id} -> ${workspace}`, file);
+        }
+      }
     }
   }
+  assert.deepEqual(
+    [...missing].map(([gap, file]) => `${gap} (e.g. ${file})`),
+    [],
+    "these library changes select no build of an app that uses the code",
+  );
+});
+
+// An aggregate build covers the single builds that name it in `coveredBy`:
+// showcases.all builds every showcase. A change that selects the aggregate
+// must not also select a single build through a reverse dependency. The single
+// build still runs when the change is inside that app.
+test("no change builds a showcase twice", () => {
+  const twice = new Map();
+  for (const file of trackedFiles()) {
+    const selection = selectLanes(manifest, [file]);
+    if (selection.fullExpansion) {
+      continue;
+    }
+    const ids = new Set(selection.selectedLanes.map(({ lane }) => lane.id));
+    for (const { lane } of selection.selectedLanes) {
+      if (BUILD_RINGS.has(lane.ring) && ids.has(lane.coveredBy) && !owns(lane, file)) {
+        twice.set(`${lane.id} and ${lane.coveredBy}`, file);
+      }
+    }
+  }
+  assert.deepEqual([...twice].map(([pair, file]) => `${pair} (e.g. ${file})`), []);
+});
+
+// Lanes that own all of `src/` only prove that the package compiles. Each route
+// source file also needs the lane that tests what it does.
+test("every route source file has a focused lane", () => {
+  const files = trackedFiles("src/nextjshx/route", "src/nextjs/route");
+  assert(files.length > 0, "found no route sources");
+  const unowned = files.filter((file) => {
+    const directory = `${path.posix.dirname(file)}/`;
+    return !manifest.lanes.some((lane) =>
+      lane.paths.some((pattern) => pattern.startsWith(directory) && compilePattern(pattern).test(file)),
+    );
+  });
+  assert.deepEqual(unowned, []);
 });
 
 test("the plan explains why each lane was selected or omitted", () => {
@@ -212,12 +302,11 @@ test("one showcase stays selectable and shared UI expands to every consumer", ()
     "showcase.blog",
     "showcases.all",
   ]);
+  // Every app depends on the shared UI; showcases.all builds all showcases.
   requireIds("examples/showcase-ui/src/components/ui/button.tsx", [
     "showcase.ui",
-    "showcase.landing",
-    "showcase.blog",
-    "showcase.commerce",
-    "showcase.field-atlas",
+    "showcases.all",
+    "example.mixed.full",
     "todo.build",
   ]);
 });

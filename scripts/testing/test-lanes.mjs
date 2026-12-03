@@ -504,7 +504,15 @@ function escapeRegex(character) {
   return /[\\^$.*+?()[\]{}|]/.test(character) ? `\\${character}` : character;
 }
 
+// Selection matches every lane pattern against every changed path, so each
+// pattern is compiled once. The expressions have no flags and keep no state.
+const compiledPatterns = new Map();
+
 export function compilePattern(pattern) {
+  const compiled = compiledPatterns.get(pattern);
+  if (compiled !== undefined) {
+    return compiled;
+  }
   if (
     pattern.startsWith("/") ||
     pattern.includes("\\") ||
@@ -532,7 +540,9 @@ export function compilePattern(pattern) {
       source += escapeRegex(character);
     }
   }
-  return new RegExp(`${source}$`);
+  const expression = new RegExp(`${source}$`);
+  compiledPatterns.set(pattern, expression);
+  return expression;
 }
 
 function laneMatchesPath(lane, changedPath) {
