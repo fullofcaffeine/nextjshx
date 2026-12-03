@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import ts from "typescript";
 
+import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+
 import { prepareStableCssModule } from "./next-stable-css-modules.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -1100,10 +1102,17 @@ async function browserExecutable() {
 
 async function browserNavigationProofs(port) {
   const executablePath = await browserExecutable();
-  const browser = await chromium.launch({
+  // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+  // a named step instead of hanging the smoke (see bounded-browser.mjs).
+  const browser = await launchBoundedBrowser({
+    label: "next-stable",
     executablePath,
-    headless: true,
-    args: ["--disable-dev-shm-usage", "--no-sandbox"],
+    launch: () =>
+      chromium.launch({
+        executablePath,
+        headless: true,
+        args: ["--disable-dev-shm-usage", "--no-sandbox"],
+      }),
   });
   try {
     const cssModulePage = await browser.newPage();
@@ -1214,9 +1223,11 @@ async function browserNavigationProofs(port) {
     await page.locator("#error-proof-ready").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(await boundary.count(), 0, "the typed reset callback did not clear the boundary");
     console.log("[next-stable] smoke: OK: error.tsx caught and reset a client render failure");
-  } finally {
-    await browser.close();
+  } catch (error) {
+    await browser.close({ cause: error });
+    throw error;
   }
+  await browser.close();
 }
 
 async function smoke() {

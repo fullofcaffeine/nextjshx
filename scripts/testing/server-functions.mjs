@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { chromium } from "playwright-core";
 
+import { launchBoundedBrowser } from "./bounded-browser.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/server-functions");
 const NEXT_APP = path.join(FIXTURE, "next-app");
@@ -479,10 +481,18 @@ async function verifyNativeSubmission() {
   const exitPromise = new Promise((resolve) => child.once("exit", resolve));
   try {
     await waitForServer(port);
-    const browser = await chromium.launch({
-      executablePath: await browserExecutable(),
-      headless: true,
-      args: ["--disable-dev-shm-usage", "--no-sandbox"],
+    const executablePath = await browserExecutable();
+    // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+    // a named step instead of hanging the proof (see bounded-browser.mjs).
+    const browser = await launchBoundedBrowser({
+      label: "server-functions",
+      executablePath,
+      launch: () =>
+        chromium.launch({
+          executablePath,
+          headless: true,
+          args: ["--disable-dev-shm-usage", "--no-sandbox"],
+        }),
     });
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -516,7 +526,7 @@ async function verifyNativeSubmission() {
           sameSite: "Lax",
         },
       ]);
-      const page = await context.newPage();
+      const page = await browser.newContextPage(context);
       const pageErrors = [];
       const consoleErrors = [];
       const failedResponses = [];
@@ -655,9 +665,11 @@ async function verifyNativeSubmission() {
         false,
         "a native action response exposed the server-only audit secret",
       );
-    } finally {
-      await browser.close();
+    } catch (error) {
+      await browser.close({ cause: error });
+      throw error;
     }
+    await browser.close();
   } finally {
     await stopServer(child, exitPromise);
   }

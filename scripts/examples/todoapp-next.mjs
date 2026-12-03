@@ -16,6 +16,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 import ts from "typescript";
 
+import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXAMPLE = path.join(ROOT, "examples/todoapp-next");
 const GENERATED = path.join(EXAMPLE, "src-gen");
@@ -1183,10 +1185,17 @@ async function browserExecutable() {
 
 async function browserProof(port, statePath) {
   const executablePath = await browserExecutable();
-  const browser = await chromium.launch({
+  // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+  // a named step instead of hanging the smoke (see bounded-browser.mjs).
+  const browser = await launchBoundedBrowser({
+    label: "todoapp-next",
     executablePath,
-    headless: true,
-    args: ["--disable-dev-shm-usage", "--no-sandbox"],
+    launch: () =>
+      chromium.launch({
+        executablePath,
+        headless: true,
+        args: ["--disable-dev-shm-usage", "--no-sandbox"],
+      }),
   });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -1419,9 +1428,11 @@ async function browserProof(port, statePath) {
     console.log(
       "[todoapp-next] browser: OK: typed API errors/context, visible cache invalidation, action hydration, navigation, and clean diagnostics",
     );
-  } finally {
-    await browser.close();
+  } catch (error) {
+    await browser.close({ cause: error });
+    throw error;
   }
+  await browser.close();
 }
 
 async function smoke() {

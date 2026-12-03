@@ -22,7 +22,7 @@
       "producedOutputs": ["Validated test plan, policy result, and structured lane records"],
       "supportedProfiles": ["repository-internal"],
       "requiredEvidence": ["test-topology", "governance", "security"],
-      "laneIds": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
+      "laneIds": ["loop.validate", "loop.self", "browser.bounded", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
       "oracles": [
         {
           "kind": "invariant",
@@ -37,18 +37,18 @@
       "owner": "NextJsHx maintainers",
       "archetype": "security",
       "testedProfiles": ["repository-internal"],
-      "focusedOwners": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
+      "focusedOwners": ["loop.validate", "loop.self", "browser.bounded", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
       "verticalIntegrationOwners": [],
       "realRuntimeOrSystemOwners": [],
       "browserE2EOwners": [],
       "evidenceOwners": [
         {
           "evidence": "test-topology",
-          "laneIds": ["loop.validate", "loop.self", "docs.general"]
+          "laneIds": ["loop.validate", "loop.self", "browser.bounded", "docs.general"]
         },
         {
           "evidence": "governance",
-          "laneIds": ["loop.validate", "loop.self", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
+          "laneIds": ["loop.validate", "loop.self", "browser.bounded", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
         },
         {
           "evidence": "security",
@@ -64,7 +64,7 @@
       "profileOwners": [
         {
           "profile": "repository-internal",
-          "laneIds": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
+          "laneIds": ["loop.validate", "loop.self", "browser.bounded", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
         }
       ]
     },
@@ -849,6 +849,33 @@
       "groups": ["main", "nightly", "release", "smoke"],
       "hook": true,
       "expansion": "full",
+      "quarantine": null,
+      "surfaceIds": ["repository-governance"],
+      "exampleIds": []
+    },
+    {
+      "id": "browser.bounded",
+      "description": "Prove that harness browser launch, page, context, and close steps fail at a named deadline and that cleanup only terminates the Chrome process this harness launched.",
+      "npmScript": "test:bounded-browser",
+      "owners": ["test harness browser deadlines"],
+      "paths": ["scripts/testing/bounded-browser.mjs", "scripts/testing/bounded-browser.test.mjs"],
+      "reverseDependencies": ["client.components", "server.functions", "cli.dev", "example.mixed.full", "todo.smoke", "showcases.all", "fixture.stable.primary", "fixture.stable.matrix"],
+      "evidence": ["test-topology", "governance"],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean-and-warm",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "isolated-process",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:bounded-browser",
+      "claimStatus": "internal",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": false,
+      "expansion": "none",
       "quarantine": null,
       "surfaceIds": ["repository-governance"],
       "exampleIds": []

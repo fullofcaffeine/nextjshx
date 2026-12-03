@@ -15,6 +15,8 @@ import { ESLint } from "eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 
+import { launchBoundedBrowser } from "./bounded-browser.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/client-components");
 const NEXT_APP = path.join(FIXTURE, "next-app");
@@ -1214,10 +1216,18 @@ async function verifyHydration(viewport, verifyAllInteractions) {
   const exitPromise = new Promise((resolve) => child.once("exit", resolve));
   try {
     await waitForServer(port);
-    const browser = await chromium.launch({
-      executablePath: await browserExecutable(),
-      headless: true,
-      args: ["--disable-dev-shm-usage", "--no-sandbox"],
+    const executablePath = await browserExecutable();
+    // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+    // a named step instead of hanging the proof (see bounded-browser.mjs).
+    const browser = await launchBoundedBrowser({
+      label: "client-components",
+      executablePath,
+      launch: () =>
+        chromium.launch({
+          executablePath,
+          headless: true,
+          args: ["--disable-dev-shm-usage", "--no-sandbox"],
+        }),
     });
     try {
       const page = await browser.newPage({ viewport });
@@ -1384,9 +1394,11 @@ async function verifyHydration(viewport, verifyAllInteractions) {
         `browser console errors; failed responses: ${failedResponses.join(", ")}`,
       );
       assert.deepEqual(failedResponses, []);
-    } finally {
-      await browser.close();
+    } catch (error) {
+      await browser.close({ cause: error });
+      throw error;
     }
+    await browser.close();
   } finally {
     await stopServer(child, exitPromise);
   }
