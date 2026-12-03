@@ -1,0 +1,150 @@
+{
+  "description": "Area map for the D1 token count (npm run benchmark:dx-tokens; see docs/dx-benchmark.md). Each side lists its files with git under its roots. Exclusions are checked first, then the rules in order, and the first matching pattern decides. A file that nothing covers fails the run, and so does a pattern that covers no file. Patterns use the path syntax of config/test-lanes.json: * stays inside one folder and ** crosses folders.",
+  "areas": [
+    { "id": "routes", "title": "1 Routes, pages, cached reads", "kind": "feature" },
+    { "id": "actions", "title": "2 Server Actions and result states", "kind": "feature", "boundary": true },
+    { "id": "codecs", "title": "3 Domain types, codecs, validation", "kind": "feature", "boundary": true },
+    { "id": "store", "title": "4 Persistence store", "kind": "feature" },
+    { "id": "client", "title": "5 Client components and Hooks", "kind": "feature" },
+    { "id": "api", "title": "6 API Route Handler", "kind": "feature", "boundary": true },
+    { "id": "externs", "title": "7a App-owned externs and bindings", "kind": "support" },
+    { "id": "ui", "title": "7b shadcn primitives", "kind": "support" },
+    { "id": "styles", "title": "8 Styles (CSS)", "kind": "styles" },
+    { "id": "config", "title": "9 Config", "kind": "config" }
+  ],
+  "sides": {
+    "haxe": {
+      "roots": ["examples/todoapp-next", "examples/showcase-ui"],
+      "exclude": [
+        {
+          "paths": ["examples/todoapp-next/README.md", "examples/showcase-ui/README.md"],
+          "reason": "Documentation, not code."
+        },
+        {
+          "paths": ["examples/todoapp-next/.gitignore", "examples/todoapp-next/app/.gitkeep"],
+          "reason": "Git housekeeping files."
+        },
+        {
+          "paths": ["examples/todoapp-next/app/icon.svg"],
+          "reason": "Image. The twin has the same file."
+        },
+        {
+          "paths": ["examples/todoapp-next/data/**"],
+          "reason": "Seed data for the shared browser tests. The twin has the same file."
+        },
+        {
+          "paths": ["examples/showcase-ui/package.json", "examples/showcase-ui/tsconfig.json"],
+          "reason": "Package files of the UI workspace that every showcase shares. The first measurement on 2026-12-02 left them out too."
+        },
+        {
+          "paths": [
+            "examples/showcase-ui/haxe/showcase/ui/Icons.hx",
+            "examples/showcase-ui/haxe/showcase/ui/Separator.hx",
+            "examples/showcase-ui/haxe/showcase/ui/Sheet.hx",
+            "examples/showcase-ui/haxe/showcase/ui/Slot.hx",
+            "examples/showcase-ui/src/components/ui/separator.tsx",
+            "examples/showcase-ui/src/components/ui/sheet.tsx",
+            "examples/showcase-ui/src/icons.ts"
+          ],
+          "reason": "Shared UI primitives that Field Ledger does not use. Move a file to an area when Field Ledger starts to use it."
+        }
+      ],
+      "rules": [
+        {
+          "area": "routes",
+          "paths": ["examples/todoapp-next/haxe/todoapp/app/**", "examples/todoapp-next/haxe/todoapp/cache/**"]
+        },
+        {
+          "area": "actions",
+          "paths": [
+            "examples/todoapp-next/haxe/todoapp/actions/**",
+            "examples/todoapp-next/haxe/todoapp/mutations/TodoMutationState.hx"
+          ]
+        },
+        {
+          "area": "codecs",
+          "paths": [
+            "examples/todoapp-next/haxe/todoapp/input/**",
+            "examples/todoapp-next/haxe/todoapp/domain/**",
+            "examples/todoapp-next/haxe/todoapp/mutations/TodoMutationId.hx"
+          ]
+        },
+        {
+          "area": "externs",
+          "paths": [
+            "examples/todoapp-next/haxe/todoapp/persistence/NodeFiles.hx",
+            "examples/todoapp-next/haxe/todoapp/persistence/NodeProcess.hx",
+            "examples/showcase-ui/haxe/**"
+          ]
+        },
+        { "area": "store", "paths": ["examples/todoapp-next/haxe/todoapp/persistence/**"] },
+        { "area": "client", "paths": ["examples/todoapp-next/haxe/todoapp/client/**"] },
+        { "area": "api", "paths": ["examples/todoapp-next/haxe/todoapp/routes/**"] },
+        {
+          "area": "ui",
+          "paths": ["examples/showcase-ui/src/components/ui/**", "examples/showcase-ui/src/lib/**"]
+        },
+        {
+          "area": "styles",
+          "paths": [
+            "examples/todoapp-next/haxe/todoapp/ui/**",
+            "examples/todoapp-next/styles/**",
+            "examples/showcase-ui/src/styles/**"
+          ]
+        },
+        {
+          "area": "config",
+          "paths": [
+            "examples/todoapp-next/app/environment.d.ts",
+            "examples/todoapp-next/*",
+            "examples/showcase-ui/components.json"
+          ]
+        }
+      ]
+    },
+    "twin": {
+      "roots": ["benchmarks/field-ledger-ts"],
+      "exclude": [
+        { "paths": ["benchmarks/field-ledger-ts/README.md"], "reason": "Documentation, not code." },
+        { "paths": ["benchmarks/field-ledger-ts/.gitignore"], "reason": "Git housekeeping file." },
+        { "paths": ["benchmarks/field-ledger-ts/package-lock.json"], "reason": "Lockfile that npm writes." },
+        {
+          "paths": ["benchmarks/field-ledger-ts/playwright.config.mjs"],
+          "reason": "Test setup that points the shared browser tests at the twin. Tests do not count on either side."
+        },
+        { "paths": ["benchmarks/field-ledger-ts/app/icon.svg"], "reason": "Image. The Haxe app has the same file." },
+        {
+          "paths": ["benchmarks/field-ledger-ts/data/**"],
+          "reason": "Seed data for the shared browser tests. The Haxe app has the same file."
+        }
+      ],
+      "rules": [
+        { "area": "api", "paths": ["benchmarks/field-ledger-ts/app/api/**"] },
+        { "area": "styles", "paths": ["benchmarks/field-ledger-ts/app/**/*.css"] },
+        {
+          "area": "routes",
+          "paths": ["benchmarks/field-ledger-ts/app/**", "benchmarks/field-ledger-ts/lib/todos/queries.ts"]
+        },
+        {
+          "area": "actions",
+          "paths": ["benchmarks/field-ledger-ts/lib/todos/actions.ts", "benchmarks/field-ledger-ts/lib/safe-action.ts"]
+        },
+        { "area": "codecs", "paths": ["benchmarks/field-ledger-ts/lib/todos/schema.ts"] },
+        { "area": "store", "paths": ["benchmarks/field-ledger-ts/lib/todos/store.ts"] },
+        {
+          "area": "ui",
+          "paths": ["benchmarks/field-ledger-ts/components/ui/**", "benchmarks/field-ledger-ts/lib/utils.ts"]
+        },
+        {
+          "area": "client",
+          "paths": [
+            "benchmarks/field-ledger-ts/components/**",
+            "benchmarks/field-ledger-ts/lib/mutation-feedback.ts",
+            "benchmarks/field-ledger-ts/lib/todos/lens.ts"
+          ]
+        },
+        { "area": "config", "paths": ["benchmarks/field-ledger-ts/*"] }
+      ]
+    }
+  }
+}

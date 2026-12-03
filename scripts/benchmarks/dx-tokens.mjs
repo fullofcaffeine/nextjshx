@@ -1,0 +1,596 @@
+#!/usr/bin/env node
+/**
+ * Counts authored code tokens for the D1 density target in docs/vision.md.
+ *
+ * Why: D1 compares how much code Field Ledger needs in Haxe with how much its
+ * TypeScript twin needs. The number must come from the repository, not from a
+ * reviewer's notes.
+ * What: lists the authored files of both apps with Git, puts each file in one
+ * area of benchmarks/dx-areas.json, and counts tokens, non-comment lines, and
+ * import statements. A file that no rule covers fails the run.
+ * How: `npm run benchmark:dx-tokens [-- --json] [-- --files]`.
+ * docs/dx-benchmark.md explains the rules for beginners.
+ *
+ * Counting rules (the same on both sides):
+ * - Comments and whitespace are not tokens.
+ * - TS, TSX, and MJS: the leaf tokens of the TypeScript parser from the
+ *   repository's locked `typescript` package. JSDoc comments are comments. A
+ *   JSX text run is one token; a run of only whitespace is none. A template
+ *   literal counts its head, middle, and tail pieces.
+ * - Haxe: the lexer below. A string, regex, number, identifier, keyword, or
+ *   operator is one token. `@:` is one token. An interpolated '...' string
+ *   counts like a TS template: 1, plus 2 per `$name`, plus 1 and the
+ *   expression's tokens per `${expr}`. HXX is lexed like JSX: `<`, name,
+ *   attribute name, `=`, string, `{`, `}`, `/`, `>`, and one token per text run.
+ * - CSS: identifiers, numbers with units, strings, hashes, and punctuation.
+ *   A Haxe file in a styles area holds CSS in a string table. Each string of an
+ *   array literal counts as CSS, and the code around the table counts as Haxe,
+ *   so the table cannot look free.
+ * - JSON: strings, numbers, true, false, null, and punctuation.
+ * - A line is authored when a token covers part of it.
+ * - An import statement is a TS import declaration or a Haxe `import` or
+ *   `using` statement.
+ */
+
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+import { compilePattern } from "../testing/test-lanes.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+export const AREA_MAP = "benchmarks/dx-areas.json";
+const SELF = fileURLToPath(import.meta.url);
+const ts = createRequire(import.meta.url)("typescript");
+
+export class DxTokensFailure extends Error {}
+
+// ------------------------------------------------------------------ Haxe lexer
+
+const HAXE_OPERATORS = ["...", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "??", "?.", "<<"];
+// After one of these tokens, `<` opens an HXX element. After a name, it compares
+// or opens type parameters.
+const HXX_AFTER = new Set(["", "return", "=", "(", ")", ",", "?", ":", "->", "=>", "[", "{", "&&", "||"]);
+const isIdStart = (character) => /[A-Za-z_]/.test(character ?? "");
+const isIdPart = (character) => /[A-Za-z0-9_]/.test(character ?? "");
+
+// A text run token covers its text without the surrounding whitespace.
+function textToken(src, start, end) {
+  const text = src.slice(start, end);
+  const from = start + (text.length - text.trimStart().length);
+  return { text: "<text>", start: from, end: from + text.trim().length };
+}
+
+/** Returns the tokens of one Haxe module as `{ text, start, end }` records. */
+export function lexHaxe(src) {
+  const tokens = [];
+  const n = src.length;
+  let i = 0;
+  const push = (text, start, end = i) => tokens.push({ text, start, end });
+  const lastText = () => (tokens.length === 0 ? "" : tokens[tokens.length - 1].text);
+
+  function skipTrivia() {
+    for (;;) {
+      while (i < n && /\s/.test(src[i])) i += 1;
+      if (src.startsWith("//", i)) {
+        while (i < n && src[i] !== "\n") i += 1;
+      } else if (src.startsWith("/*", i)) {
+        const close = src.indexOf("*/", i + 2);
+        i = close === -1 ? n : close + 2;
+      } else {
+        return;
+      }
+    }
+  }
+
+  // A '...' string interpolates `$name` and `${expr}`; `$$` is a plain `$`.
+  function lexString() {
+    const quote = src[i];
+    const start = i;
+    const inner = [];
+    let pieces = 0;
+    i += 1;
+    while (i < n && src[i] !== quote) {
+      if (src[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (quote === "'" && src[i] === "$") {
+        if (src[i + 1] === "$") {
+          i += 2;
+          continue;
+        }
+        if (src[i + 1] === "{") {
+          i += 2;
+          const before = tokens.length;
+          lexCode("}");
+          i += 1;
+          inner.push(...tokens.splice(before));
+          pieces += 1;
+          continue;
+        }
+        if (isIdStart(src[i + 1])) {
+          i += 1;
+          const nameStart = i;
+          while (i < n && isIdPart(src[i])) i += 1;
+          inner.push({ text: src.slice(nameStart, i), start: nameStart, end: i });
+          pieces += 1;
+          continue;
+        }
+      }
+      i += 1;
+    }
+    const value = src.slice(start + 1, Math.min(i, n));
+    i += 1;
+    tokens.push({ text: src.slice(start, i), start, end: i, value, interpolated: pieces > 0 });
+    tokens.push(...inner);
+    for (let piece = 0; piece < pieces; piece += 1) push("<template-piece>", start);
+  }
+
+  function lexBraced() {
+    push("{", i, i + 1);
+    i += 1;
+    lexCode("}");
+    push("}", i, i + 1);
+    i += 1;
+  }
+
+  // Lexes one HXX element that starts at `<`, with its children.
+  function lexElement() {
+    push("<", i, i + 1);
+    i += 1;
+    let start = i;
+    while (i < n && /[A-Za-z0-9_.-]/.test(src[i])) i += 1;
+    if (i > start) push(src.slice(start, i), start);
+    for (;;) {
+      skipTrivia();
+      if (src.startsWith("/>", i)) {
+        push("/", i, i + 1);
+        push(">", i + 1, i + 2);
+        i += 2;
+        return;
+      }
+      if (src[i] === ">") {
+        push(">", i, i + 1);
+        i += 1;
+        break;
+      }
+      if (src[i] === "{") {
+        lexBraced();
+        continue;
+      }
+      start = i;
+      while (i < n && /[A-Za-z0-9_:-]/.test(src[i])) i += 1;
+      if (i === start) {
+        throw new DxTokensFailure(`HXX attribute parse error at offset ${i}: ${JSON.stringify(src.slice(i, i + 40))}`);
+      }
+      push(src.slice(start, i), start);
+      skipTrivia();
+      if (src[i] === "=") {
+        push("=", i, i + 1);
+        i += 1;
+        skipTrivia();
+        if (src[i] === '"' || src[i] === "'") lexString();
+        else if (src[i] === "{") lexBraced();
+      }
+    }
+    for (;;) {
+      start = i;
+      while (i < n && src[i] !== "<" && src[i] !== "{") i += 1;
+      if (src.slice(start, i).trim() !== "") tokens.push(textToken(src, start, i));
+      if (src[i] === "{") {
+        lexBraced();
+      } else if (src.startsWith("</", i)) {
+        // TypeScript reports the `<` and `/` of a closing tag separately.
+        push("<", i, i + 1);
+        push("/", i + 1, i + 2);
+        i += 2;
+        start = i;
+        while (i < n && src[i] !== ">") i += 1;
+        if (i > start) push(src.slice(start, i), start);
+        push(">", i, i + 1);
+        i += 1;
+        return;
+      } else if (src[i] === "<") {
+        lexElement();
+      } else {
+        return;
+      }
+    }
+  }
+
+  // Lexes code until `stop` at bracket depth 0, or to the end of the source.
+  function lexCode(stop) {
+    let depth = 0;
+    for (;;) {
+      skipTrivia();
+      if (i >= n) return;
+      const character = src[i];
+      if (stop !== undefined && depth === 0 && character === stop) return;
+      const start = i;
+      if (character === '"' || character === "'") {
+        lexString();
+      } else if (character === "~" && src[i + 1] === "/") {
+        i += 2;
+        while (i < n && src[i] !== "/") i += src[i] === "\\" ? 2 : 1;
+        i += 1;
+        while (i < n && /[a-z]/.test(src[i])) i += 1;
+        push(src.slice(start, i), start);
+      } else if (character === "@") {
+        i += src[i + 1] === ":" ? 2 : 1;
+        push("@:", start);
+        for (;;) {
+          const nameStart = i;
+          while (i < n && isIdPart(src[i])) i += 1;
+          if (i > nameStart) push(src.slice(nameStart, i), nameStart);
+          if (src[i] === "." && isIdStart(src[i + 1])) {
+            push(".", i, i + 1);
+            i += 1;
+          } else {
+            break;
+          }
+        }
+        if (src[i] === "(") {
+          push("(", i, i + 1);
+          i += 1;
+          lexCode(")");
+          push(")", i, i + 1);
+          i += 1;
+        }
+      } else if (/[0-9]/.test(character)) {
+        while (i < n && /[0-9A-Fa-fxX._]/.test(src[i]) && !(src[i] === "." && src[i + 1] === ".")) i += 1;
+        push(src.slice(start, i), start);
+      } else if (isIdStart(character)) {
+        while (i < n && isIdPart(src[i])) i += 1;
+        const text = src.slice(start, i);
+        const previous = lastText();
+        push(text, start);
+        if ((text === "import" || text === "using") && previous !== "@:" && previous !== ".") {
+          tokens[tokens.length - 1].import = true;
+        }
+      } else if (character === "<" && (isIdStart(src[i + 1]) || src[i + 1] === ">") && HXX_AFTER.has(lastText())) {
+        lexElement();
+      } else {
+        const text = HAXE_OPERATORS.find((operator) => src.startsWith(operator, i)) ?? character;
+        i += text.length;
+        push(text, start);
+        if ("([{".includes(text)) depth += 1;
+        if (")]}".includes(text)) depth -= 1;
+      }
+    }
+  }
+
+  lexCode(undefined);
+  return tokens;
+}
+
+/**
+ * Lexes a Haxe module that holds CSS in a string table. Each string that is
+ * an element of an array literal becomes CSS tokens; every other token stays
+ * a Haxe token.
+ */
+export function lexHaxeCssTable(src) {
+  const tokens = lexHaxe(src);
+  const brackets = [];
+  return tokens.flatMap((token, index) => {
+    if ("([{".includes(token.text)) brackets.push(token.text);
+    if (")]}".includes(token.text)) brackets.pop();
+    const element =
+      token.value !== undefined &&
+      !token.interpolated &&
+      brackets.at(-1) === "[" &&
+      ["[", ","].includes(tokens[index - 1]?.text) &&
+      [",", "]"].includes(tokens[index + 1]?.text);
+    if (!element) return [token];
+    const offset = token.start + 1;
+    return lexCss(token.value).map((css) => ({ ...css, start: offset + css.start, end: offset + css.end }));
+  });
+}
+
+// --------------------------------------------------------------- TS lexer
+
+const { SyntaxKind } = ts;
+const IMPORT_PARENTS = new Set([SyntaxKind.ImportDeclaration, SyntaxKind.ImportEqualsDeclaration]);
+
+/** Returns the leaf tokens of one TS, TSX, or MJS module. */
+export function lexTs(fileName, src) {
+  const kind = /\.[jt]sx$/.test(fileName) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, kind);
+  const tokens = [];
+  function visit(node, parent) {
+    // The parser attaches JSDoc comments to declarations. They are comments.
+    if (node.kind >= SyntaxKind.FirstJSDocNode && node.kind <= SyntaxKind.LastJSDocNode) return;
+    const children = node.getChildren(sourceFile);
+    if (children.length > 0) {
+      for (const child of children) visit(child, node);
+      return;
+    }
+    if (node.kind === SyntaxKind.EndOfFileToken || node.kind === SyntaxKind.SyntaxList) return;
+    if (node.kind === SyntaxKind.JsxText) {
+      if (!node.containsOnlyTriviaWhiteSpaces) tokens.push(textToken(src, node.pos, node.end));
+      return;
+    }
+    const token = { text: node.getText(sourceFile), start: node.getStart(sourceFile), end: node.getEnd() };
+    if (node.kind === SyntaxKind.ImportKeyword && IMPORT_PARENTS.has(parent?.kind)) token.import = true;
+    tokens.push(token);
+  }
+  visit(sourceFile, undefined);
+  return tokens;
+}
+
+// ----------------------------------------------------------- CSS and JSON
+
+const CSS_TOKEN =
+  /\/\*[\s\S]*?\*\/|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|#[0-9A-Za-z_-]+|-?(?:\d*\.)?\d+[A-Za-z%]*|@?-{0,2}[A-Za-z_][A-Za-z0-9_-]*|::|\S/g;
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|true|false|null|[{}[\]:,]/g;
+
+function regexTokens(src, pattern) {
+  return [...src.matchAll(pattern)]
+    .filter((match) => !match[0].startsWith("/*"))
+    .map((match) => ({ text: match[0], start: match.index, end: match.index + match[0].length }));
+}
+
+export const lexCss = (src) => regexTokens(src, CSS_TOKEN);
+export const lexJson = (src) => regexTokens(src, JSON_TOKEN);
+
+/** Picks the lexer for one file. A Haxe file in a styles area is a CSS table. */
+export function lexFile(file, src, areaKind) {
+  if (file.endsWith(".hx")) return areaKind === "styles" ? lexHaxeCssTable(src) : lexHaxe(src);
+  if (/\.(?:[cm]?[jt]s|[jt]sx)$/.test(file)) return lexTs(file, src);
+  if (file.endsWith(".css")) return lexCss(src);
+  if (file.endsWith(".json")) return lexJson(src);
+  throw new DxTokensFailure(`${file}: no lexer for this file type; exclude it with a reason in ${AREA_MAP}`);
+}
+
+/** Counts the lines that some token covers. */
+export function authoredLines(src, tokens) {
+  const lineStarts = [0];
+  for (let index = 0; index < src.length; index += 1) {
+    if (src[index] === "\n") lineStarts.push(index + 1);
+  }
+  const lineOf = (offset) => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (lineStarts[middle] <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return low;
+  };
+  const lines = new Set();
+  for (const token of tokens) {
+    const last = lineOf(Math.max(token.start, token.end - 1));
+    for (let line = lineOf(token.start); line <= last; line += 1) lines.add(line);
+  }
+  return lines.size;
+}
+
+// ---------------------------------------------------------- area map
+
+const AREA_KINDS = new Set(["feature", "support", "styles", "config"]);
+const SIDES = ["haxe", "twin"];
+const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+
+// Patterns use the path syntax of config/test-lanes.json.
+function compileMapPattern(pattern) {
+  try {
+    return compilePattern(pattern);
+  } catch (error) {
+    throw new DxTokensFailure(`${AREA_MAP}: bad path pattern ${JSON.stringify(pattern)}: ${error.message}`);
+  }
+}
+
+function checkAreaMap(map) {
+  const ids = new Set();
+  for (const area of map.areas) {
+    if (ids.has(area.id) || !AREA_KINDS.has(area.kind) || typeof area.title !== "string") {
+      throw new DxTokensFailure(`${AREA_MAP}: area ${JSON.stringify(area.id)} needs a unique id, a title, and a known kind`);
+    }
+    ids.add(area.id);
+  }
+  for (const id of SIDES) {
+    const side = map.sides[id];
+    if (side === undefined) throw new DxTokensFailure(`${AREA_MAP}: side ${id} is missing`);
+    for (const root of side.roots) compileMapPattern(root);
+    for (const entry of side.exclude) {
+      if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
+        throw new DxTokensFailure(`${AREA_MAP}: ${id} exclusion ${entry.paths.join(", ")} needs a reason`);
+      }
+    }
+    for (const rule of side.rules) {
+      if (!ids.has(rule.area)) throw new DxTokensFailure(`${AREA_MAP}: ${id} rule names unknown area ${rule.area}`);
+    }
+  }
+}
+
+/**
+ * Puts each file in an area. Exclusions are checked first, then the rules in
+ * order; the first matching pattern decides. A file that nothing covers, and
+ * a pattern that covers no file, both fail.
+ */
+export function classifyFiles(files, side, label) {
+  const patterns = [];
+  const compile = (list) =>
+    list.map((pattern) => {
+      const entry = { pattern, regex: compileMapPattern(pattern), used: false };
+      patterns.push(entry);
+      return entry;
+    });
+  const matches = (entries, file) => {
+    const hit = entries.find((entry) => entry.regex.test(file));
+    if (hit !== undefined) hit.used = true;
+    return hit !== undefined;
+  };
+  const exclusions = side.exclude.map((entry) => ({ reason: entry.reason, patterns: compile(entry.paths) }));
+  const rules = side.rules.map((rule) => ({ area: rule.area, patterns: compile(rule.paths) }));
+  const counted = [];
+  const excluded = [];
+  const unclassified = [];
+  for (const file of files) {
+    const exclusion = exclusions.find((entry) => matches(entry.patterns, file));
+    if (exclusion !== undefined) {
+      excluded.push({ path: file, reason: exclusion.reason });
+      continue;
+    }
+    const rule = rules.find((entry) => matches(entry.patterns, file));
+    if (rule === undefined) unclassified.push(file);
+    else counted.push({ path: file, area: rule.area });
+  }
+  const problems = [];
+  if (unclassified.length > 0) {
+    problems.push(
+      `${label}: no area rule or exclusion covers ${unclassified.join(", ")}. ` +
+        `Add each file to an area, or to an exclusion with a reason, in ${AREA_MAP}.`,
+    );
+  }
+  const stale = patterns.filter((entry) => !entry.used).map((entry) => entry.pattern);
+  if (stale.length > 0) {
+    problems.push(`${label}: these patterns cover no file: ${stale.join(", ")}. Remove or fix them in ${AREA_MAP}.`);
+  }
+  if (problems.length > 0) throw new DxTokensFailure(problems.join("\n"));
+  return { counted, excluded };
+}
+
+/** Lists the tracked and untracked, not ignored, files under the roots. */
+export function gitFiles(roots, root = ROOT) {
+  const result = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...roots], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+  });
+  if (result.error !== undefined || result.status !== 0) {
+    throw new DxTokensFailure(`git ls-files failed: ${result.error?.message ?? result.stderr.trim()}`);
+  }
+  const files = new Set(result.stdout.split("\0").filter((file) => file !== ""));
+  return [...files].filter((file) => fs.existsSync(path.join(root, file))).sort(compareText);
+}
+
+// ---------------------------------------------------------- measurement
+
+const emptyTotals = () => ({ tokens: 0, lines: 0, imports: 0, files: 0 });
+
+function addTotals(totals, file) {
+  totals.tokens += file.tokens;
+  totals.lines += file.lines;
+  totals.imports += file.imports;
+  totals.files += 1;
+}
+
+const ratio = (haxe, twin) => (twin === 0 ? null : Number((haxe / twin).toFixed(4)));
+
+/** Measures both apps of the area map and returns a deterministic report. */
+export function measure({ root = ROOT, map = JSON.parse(fs.readFileSync(path.join(root, AREA_MAP), "utf8")), listFiles = gitFiles } = {}) {
+  checkAreaMap(map);
+  const kindOf = new Map(map.areas.map((area) => [area.id, area.kind]));
+  const files = [];
+  const excluded = [];
+  for (const side of SIDES) {
+    const classified = classifyFiles(listFiles(map.sides[side].roots, root), map.sides[side], side);
+    for (const { path: file, area } of classified.counted) {
+      const src = fs.readFileSync(path.join(root, file), "utf8");
+      const tokens = lexFile(file, src, kindOf.get(area));
+      files.push({
+        side,
+        path: file,
+        area,
+        tokens: tokens.length,
+        lines: authoredLines(src, tokens),
+        imports: tokens.filter((token) => token.import === true).length,
+      });
+    }
+    excluded.push(...classified.excluded.map((entry) => ({ side, ...entry })));
+  }
+  const total = (areaIds) => {
+    const result = { haxe: emptyTotals(), twin: emptyTotals() };
+    for (const file of files) if (areaIds.includes(file.area)) addTotals(result[file.side], file);
+    return { ...result, ratio: ratio(result.haxe.tokens, result.twin.tokens) };
+  };
+  const label = (areas) => areas.map((area) => area.title.split(" ")[0]).join(", ");
+  const code = map.areas.filter((area) => area.kind === "feature" || area.kind === "support");
+  const boundary = map.areas.filter((area) => area.boundary === true);
+  const groups = [
+    ["code", `Code: areas ${label(code)}`, code],
+    ["boundary", `Boundary: areas ${label(boundary)}`, boundary],
+    ["all", `All: areas ${label(map.areas)}`, map.areas],
+  ];
+  const codeIds = code.map((area) => area.id);
+  const mostImports = (side) => {
+    const candidates = files.filter((file) => file.side === side && codeIds.includes(file.area));
+    const best = candidates.reduce((top, file) => (file.imports > top.imports ? file : top), { path: null, imports: 0 });
+    return { path: best.path, imports: best.imports };
+  };
+  return {
+    areas: map.areas.map((area) => ({ ...area, ...total([area.id]) })),
+    groups: groups.map(([id, title, areas]) => ({ id, title, ...total(areas.map((area) => area.id)) })),
+    mostImports: { haxe: mostImports("haxe"), twin: mostImports("twin") },
+    files,
+    excluded,
+  };
+}
+
+// ---------------------------------------------------------------- output
+
+export function formatReport(report, { files = false } = {}) {
+  const lines = [];
+  const width = Math.max(...[...report.areas, ...report.groups].map((row) => row.title.length)) + 2;
+  const cell = (value, size) => String(value).padStart(size);
+  const row = (title, item) =>
+    title.padEnd(width) +
+    cell(item.haxe.tokens, 7) +
+    cell(item.twin.tokens, 7) +
+    cell(item.ratio === null ? "-" : item.ratio.toFixed(2), 7) +
+    cell(item.haxe.lines, 12) +
+    cell(item.twin.lines, 12) +
+    cell(item.haxe.imports, 14) +
+    cell(item.twin.imports, 14);
+  lines.push("D1 authored code tokens. Haxe: Field Ledger in Haxe. Twin: its TypeScript twin.");
+  lines.push("");
+  lines.push(
+    "Area".padEnd(width) +
+      cell("Haxe", 7) +
+      cell("Twin", 7) +
+      cell("Ratio", 7) +
+      cell("Haxe lines", 12) +
+      cell("Twin lines", 12) +
+      cell("Haxe imports", 14) +
+      cell("Twin imports", 14),
+  );
+  for (const area of report.areas) lines.push(row(area.title, area));
+  lines.push("");
+  for (const group of report.groups) lines.push(row(group.title, group));
+  lines.push("");
+  const most = (side) => `${report.mostImports[side].imports} in ${report.mostImports[side].path ?? "no file"}`;
+  lines.push(`Most imports in one code file: Haxe ${most("haxe")}; twin ${most("twin")}`);
+  lines.push(`Excluded files: ${report.excluded.length}. Add --files to list every file and each exclusion reason.`);
+  if (files) {
+    lines.push("");
+    lines.push(`${cell("Tokens", 7)}${cell("Lines", 7)}${cell("Imports", 9)}  ${"Area".padEnd(9)} File`);
+    for (const file of report.files) {
+      lines.push(`${cell(file.tokens, 7)}${cell(file.lines, 7)}${cell(file.imports, 9)}  ${file.area.padEnd(9)} ${file.path}`);
+    }
+    lines.push("");
+    for (const entry of report.excluded) lines.push(`excluded  ${entry.path}: ${entry.reason}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function main(args) {
+  const unknown = args.filter((arg) => arg !== "--json" && arg !== "--files");
+  if (unknown.length > 0) throw new DxTokensFailure(`unknown option ${unknown[0]}; expected --json or --files`);
+  const report = measure();
+  process.stdout.write(args.includes("--json") ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report, { files: args.includes("--files") }));
+}
+
+if (process.argv[1] === SELF) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    if (!(error instanceof DxTokensFailure)) throw error;
+    console.error(`[dx-tokens] ERROR: ${error.message}`);
+    process.exitCode = 1;
+  }
+}

@@ -1207,6 +1207,17 @@ input, desired TypeScript and JavaScript output, current output, workaround,
 risk, priority, and owning Bead. Repro source must not contain downstream
 framework names or paths.
 
+### DX benchmark counter evidence
+
+`npm run test:dx-tokens` tests the token counter behind target D1 in
+[the DX benchmark](dx-benchmark.md). It checks Haxe comments, `@:` metadata,
+interpolated strings, regex literals, HXX markup that must count exactly like
+the same JSX, TypeScript comments and template literals, and CSS held in a
+Haxe string table. It also proves that a file with no area fails the run, and
+that every authored file of Field Ledger and its TypeScript twin has an area or
+an exclusion with a reason in `benchmarks/dx-areas.json`. CI runs it in the
+harness job.
+
 ### Compiler-upstream changes
 
 If a fixture exposes a genes-ts compiler gap, first reduce it to a generic,

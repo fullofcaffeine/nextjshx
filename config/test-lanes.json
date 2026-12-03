@@ -69,6 +69,28 @@
       "expansion": "none"
     },
     {
+      "id": "benchmark.dx-tokens",
+      "description": "Prove the D1 token counter's Haxe, HXX, TS, JSX, CSS-table, and JSON counting rules, and require every authored file of Field Ledger and its TypeScript twin to have an area or an exclusion with a reason.",
+      "npmScript": "test:dx-tokens",
+      "owners": ["DX density benchmark"],
+      "paths": ["scripts/benchmarks/**", "benchmarks/dx-areas.json"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:dx-tokens",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "docs.general",
       "description": "Keep ordinary prose on a declared fast path while executable and claim-bearing documents retain their specific owners.",
       "npmScript": "test:loop:validate",
