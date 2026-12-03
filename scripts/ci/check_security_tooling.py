@@ -90,6 +90,79 @@ PUBLIC_PREFLIGHT_COMMAND = (
     "npm run security:gitleaks && npm run security:beads-history && "
     "npm run security:audit:full && npm test"
 )
+# Exact script bodies for the commands that guard secrets and publication,
+# and for the entry points CI calls. Without these pins, an alias such as
+# beads:push could be changed to skip its scans, or test:harness could be
+# emptied, and every other check would still pass. public:preflight is the
+# release gate until the release workflow owns it. CI's security:audit checks
+# production dependencies at high severity; security:audit:full, which
+# public:preflight runs, is the blocking owner of the whole tree, development
+# tools included. test:smoke is what pre-push runs.
+#
+# The rest are the root scripts that CI reaches. loop.validate trusts their
+# names when it decides that a lane runs in CI, so a pin keeps an emptied body
+# from making a lane look covered. scripts/testing/test-lanes.test.mjs fails
+# when ciReachedScripts in scripts/testing/test-lanes.mjs reaches a script
+# that has no pin here. Lane scripts that test:harness runs by group (such as
+# test:snapshots) are not pinned: test:harness itself is, and reviewers own
+# what each lane script runs.
+PINNED_SCRIPTS = (
+    ("public:preflight", PUBLIC_PREFLIGHT_COMMAND),
+    ("test", ROOT_TEST_COMMAND),
+    ("format:haxe:check", "bash scripts/lint/hx_format_guard.sh"),
+    ("lint:whitespace", "bash scripts/lint/whitespace_guard.sh --tracked"),
+    ("security:audit", "npm audit --omit=dev --audit-level=high"),
+    ("security:audit:full", "npm audit --audit-level=moderate"),
+    ("security:gitleaks", "bash scripts/security/run-gitleaks.sh"),
+    ("security:gitleaks:staged", "bash scripts/security/run-gitleaks.sh --staged"),
+    ("security:beads-history", "bash scripts/security/run-beads-gitleaks.sh"),
+    ("beads:push", "bash scripts/beads/push-safe.sh"),
+    ("beads:install-pinned", "bash scripts/ci/install-beads.sh --install-dir .cache/beads-bin"),
+    ("hooks:install", "bash scripts/hooks/install.sh"),
+    ("test:harness", "node scripts/testing/test-lanes.mjs harness"),
+    ("test:loop:validate", "node scripts/testing/test-lanes.mjs validate"),
+    (
+        "test:loop:self",
+        "node scripts/testing/test-lanes.mjs self-test && "
+        "node --test scripts/testing/test-lanes.test.mjs",
+    ),
+    ("test:example:mixed-adoption", "node scripts/examples/mixed-adoption.mjs verify"),
+    ("test:security-tooling", "python3 scripts/ci/check_security_tooling.py"),
+    ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
+    ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
+    ("test:architecture", "python3 scripts/ci/check_architecture_docs.py"),
+    ("test:plan", "python3 nextjshx-seed-beads.py --dry-run"),
+    ("test:showcases", "node scripts/examples/showcases.mjs verify"),
+    (
+        "test:example:todoapp",
+        "npm run test:example:todoapp:build && npm run test:example:todoapp:smoke && "
+        "npm run test:example:todoapp:e2e",
+    ),
+    ("test:example:todoapp:build", "node scripts/examples/todoapp-next.mjs verify"),
+    ("test:example:todoapp:smoke", "node scripts/examples/todoapp-next.mjs smoke"),
+    (
+        "test:example:todoapp:e2e",
+        "playwright test tests/e2e/todoapp-next.spec.mjs --config playwright.config.mjs",
+    ),
+    (
+        "test:fixture",
+        "npm run test:fixture:next-stable && npm run test:fixture:next-stable:smoke",
+    ),
+    ("test:fixture:next-stable", "npm run test:fixture:next-stable:turbopack"),
+    (
+        "test:fixture:next-stable:primary",
+        "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke",
+    ),
+    (
+        "test:fixture:next-stable:matrix",
+        "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke && "
+        "npm run test:fixture:next-stable:webpack && npm run test:fixture:next-stable:smoke",
+    ),
+    ("test:fixture:next-stable:turbopack", "node scripts/fixtures/next-stable.mjs verify --turbopack"),
+    ("test:fixture:next-stable:webpack", "node scripts/fixtures/next-stable.mjs verify --webpack"),
+    ("test:fixture:next-stable:smoke", "node scripts/fixtures/next-stable.mjs smoke"),
+    ("drift:next:stable", "node scripts/bindings/next-compatibility.mjs stable"),
+)
 REQUIRED_IGNORES = {
     "node_modules/",
     ".next/",
@@ -357,7 +430,6 @@ def validate_workflows() -> int:
         # Each trigger keeps its own concurrency group, so a push cannot
         # replace a pending nightly run.
         "group: governance-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}\n",
-        "fetch-depth: 0",
         "bash scripts/ci/install-gitleaks.sh --install-dir",
         "bash scripts/security/run-gitleaks.sh",
         f"npx --no-install haxelib install formatter {EXPECTED_FORMATTER_VERSION} --quiet",
@@ -384,6 +456,31 @@ def validate_workflows() -> int:
                 "governance workflow lost required guard: " + fragment.strip()
             )
 
+    # Two jobs need the full history: the secret scan reads every revision,
+    # and the diagnostics inventory (in the harness) reads its baseline at the
+    # merge base. Without the base variable, a push to main would compare the
+    # baseline with itself.
+    for job_id, fragments in (
+        ("secret-scan", ("fetch-depth: 0\n", "bash scripts/security/run-gitleaks.sh\n")),
+        (
+            "baseline-test-harness",
+            (
+                "fetch-depth: 0\n",
+                "NEXTJSHX_DIAGNOSTIC_BASE: "
+                "${{ github.event.pull_request.base.sha || github.event.before }}\n",
+                "run: npm run test:harness\n",
+            ),
+        ),
+    ):
+        job = re.search(
+            rf"(?ms)^  {re.escape(job_id)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow
+        )
+        for fragment in fragments:
+            if job is None or fragment not in job.group(1):
+                raise SecurityToolingFailure(
+                    f"governance job {job_id} lost required guard: {fragment.strip()}"
+                )
+
     dependabot = read_text(DEPENDABOT)
     for ecosystem in ("package-ecosystem: npm", "package-ecosystem: github-actions"):
         if ecosystem not in dependabot:
@@ -407,29 +504,49 @@ def validate_gitleaks_config() -> None:
 
 
 def validate_hook_wiring() -> None:
-    pre_commit = read_text(ROOT / "scripts/hooks/pre-commit")
-    for fragment in (
-        'scripts/lint/hx_format_guard.sh" --tool-only',
-        'scripts/testing/test-lanes.mjs" check-staged',
-        'scripts/testing/test-lanes.mjs" changed --staged --hook',
-        "scripts/lint/local_path_guard_staged.sh",
-        'scripts/lint/whitespace_guard.sh" --staged',
-        'scripts/security/run-gitleaks.sh" --staged',
-        "Validating staged JSON contracts",
-        'BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"',
+    # Each command must be a whole line once spaces and tabs are trimmed, so a
+    # commented-out command, an appended `|| true`, or extra arguments fail.
+    # This does not prove the line runs: reviewers own the control flow
+    # around it, such as an early `exit 0`.
+    for hook, commands in (
+        (
+            "pre-commit",
+            (
+                "set -euo pipefail",
+                'BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"',
+                'node "$ROOT_DIR/scripts/testing/test-lanes.mjs" check-staged',
+                'bash "$ROOT_DIR/scripts/lint/hx_format_guard.sh" --tool-only',
+                'bash "$ROOT_DIR/scripts/lint/local_path_guard_staged.sh"',
+                'bash "$ROOT_DIR/scripts/lint/whitespace_guard.sh" --staged',
+                'jq empty "$json_file"',
+                'bash "$ROOT_DIR/scripts/security/run-gitleaks.sh" --staged',
+                'node "$ROOT_DIR/scripts/testing/test-lanes.mjs" changed --staged --hook',
+            ),
+        ),
+        (
+            "pre-push",
+            (
+                "set -euo pipefail",
+                'bash "$ROOT_DIR/scripts/security/run-gitleaks.sh"',
+                'bash "$ROOT_DIR/scripts/security/run-beads-gitleaks.sh"',
+                'python3 "$ROOT_DIR/scripts/ci/check_security_tooling.py"',
+                'npm --prefix "$ROOT_DIR" run test:smoke',
+            ),
+        ),
     ):
-        if fragment not in pre_commit:
-            raise SecurityToolingFailure(f"pre-commit lost required behavior: {fragment}")
+        # Split at newlines only: splitlines() would also split at characters
+        # such as a form feed, which bash does not treat as a line end.
+        lines = {
+            line.strip(" \t")
+            for line in read_text(ROOT / "scripts/hooks" / hook).split("\n")
+        }
+        for command in commands:
+            if command not in lines:
+                raise SecurityToolingFailure(
+                    f"{hook} lost required command line: {command}"
+                )
 
     pre_push = read_text(ROOT / "scripts/hooks/pre-push")
-    for fragment in (
-        'scripts/security/run-gitleaks.sh"',
-        'scripts/security/run-beads-gitleaks.sh"',
-        "scripts/ci/check_security_tooling.py",
-        'npm --prefix "$ROOT_DIR" run test:smoke',
-    ):
-        if fragment not in pre_push:
-            raise SecurityToolingFailure(f"pre-push lost required behavior: {fragment}")
     if "--staged" in pre_push:
         raise SecurityToolingFailure("pre-push must scan full history, not staged content")
 
@@ -661,76 +778,11 @@ def validate_package_contract() -> None:
     if package.get("engines") != {"node": ">=20.9.0"}:
         raise SecurityToolingFailure("package.json must retain the Next.js Node floor")
 
-    # Exact script bodies for the commands that guard secrets and publication,
-    # and for the entry points CI calls. Without these pins, an alias such as
-    # beads:push could be changed to skip its scans, or test:harness could be
-    # emptied, and every other check would still pass. public:preflight is the
-    # release gate until the release workflow owns it. CI's security:audit
-    # checks production dependencies at high severity; security:audit:full,
-    # which public:preflight runs, is the blocking owner of the whole tree,
-    # development tools included. test:smoke is what pre-push runs. The rest
-    # are every root script that CI reaches (loop.validate's coverage rule
-    # trusts these names), so emptying one cannot make a lane look covered.
     scripts = package.get("scripts")
     if not isinstance(scripts, dict):
         raise SecurityToolingFailure("package.json scripts must be an object")
-    for name, command in (
-        ("public:preflight", PUBLIC_PREFLIGHT_COMMAND),
-        ("test", ROOT_TEST_COMMAND),
-        ("format:haxe:check", "bash scripts/lint/hx_format_guard.sh"),
-        ("lint:whitespace", "bash scripts/lint/whitespace_guard.sh --tracked"),
-        ("security:audit", "npm audit --omit=dev --audit-level=high"),
-        ("security:audit:full", "npm audit --audit-level=moderate"),
-        ("security:gitleaks", "bash scripts/security/run-gitleaks.sh"),
-        ("security:gitleaks:staged", "bash scripts/security/run-gitleaks.sh --staged"),
-        ("security:beads-history", "bash scripts/security/run-beads-gitleaks.sh"),
-        ("beads:push", "bash scripts/beads/push-safe.sh"),
-        ("beads:install-pinned", "bash scripts/ci/install-beads.sh --install-dir .cache/beads-bin"),
-        ("hooks:install", "bash scripts/hooks/install.sh"),
-        ("test:harness", "node scripts/testing/test-lanes.mjs harness"),
-        ("test:loop:validate", "node scripts/testing/test-lanes.mjs validate"),
-        (
-            "test:loop:self",
-            "node scripts/testing/test-lanes.mjs self-test && "
-            "node --test scripts/testing/test-lanes.test.mjs",
-        ),
-        ("test:example:mixed-adoption", "node scripts/examples/mixed-adoption.mjs verify"),
-        ("test:security-tooling", "python3 scripts/ci/check_security_tooling.py"),
-        ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
-        ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
-        ("test:architecture", "python3 scripts/ci/check_architecture_docs.py"),
-        ("test:plan", "python3 nextjshx-seed-beads.py --dry-run"),
-        ("test:showcases", "node scripts/examples/showcases.mjs verify"),
-        (
-            "test:example:todoapp",
-            "npm run test:example:todoapp:build && npm run test:example:todoapp:smoke && "
-            "npm run test:example:todoapp:e2e",
-        ),
-        ("test:example:todoapp:build", "node scripts/examples/todoapp-next.mjs verify"),
-        ("test:example:todoapp:smoke", "node scripts/examples/todoapp-next.mjs smoke"),
-        (
-            "test:example:todoapp:e2e",
-            "playwright test tests/e2e/todoapp-next.spec.mjs --config playwright.config.mjs",
-        ),
-        (
-            "test:fixture",
-            "npm run test:fixture:next-stable && npm run test:fixture:next-stable:smoke",
-        ),
-        ("test:fixture:next-stable", "npm run test:fixture:next-stable:turbopack"),
-        (
-            "test:fixture:next-stable:primary",
-            "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke",
-        ),
-        (
-            "test:fixture:next-stable:matrix",
-            "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke && "
-            "npm run test:fixture:next-stable:webpack && npm run test:fixture:next-stable:smoke",
-        ),
-        ("test:fixture:next-stable:turbopack", "node scripts/fixtures/next-stable.mjs verify --turbopack"),
-        ("test:fixture:next-stable:webpack", "node scripts/fixtures/next-stable.mjs verify --webpack"),
-        ("test:fixture:next-stable:smoke", "node scripts/fixtures/next-stable.mjs smoke"),
-        ("drift:next:stable", "node scripts/bindings/next-compatibility.mjs stable"),
-    ):
+    # PINNED_SCRIPTS says why each script is pinned.
+    for name, command in PINNED_SCRIPTS:
         if scripts.get(name) != command:
             raise SecurityToolingFailure(f"package.json lost {name}: {command}")
 

@@ -18,7 +18,7 @@
       "mutatingRoots": [".nextjshx/testing"],
       "isolation": "shared-readonly",
       "preparation": ["locked-npm"],
-      "artifacts": [".nextjshx/testing/plan.json"],
+      "artifacts": [],
       "reproduction": "npm run test:loop:validate",
       "groups": ["main", "nightly", "release", "smoke"],
       "hook": true,

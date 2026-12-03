@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -272,6 +273,27 @@ test("every maintained workspace has a test-lane owner", () => {
 
 test("every lane runs in CI through the harness, a workflow command, or coveredBy", () => {
   assert.doesNotThrow(() => validateManifestValue(manifest, packageValue, workflow));
+});
+
+// The security checker pins the exact body of every root script that CI
+// reaches, because the coverage rule above trusts those names. This test ties
+// its PINNED_SCRIPTS list to the same reader.
+test("every root script that CI reaches has an exact pin in the security checker", () => {
+  const listPins =
+    "import json, sys; sys.path.insert(0, sys.argv[1]); import check_security_tooling as c; " +
+    "print(json.dumps([name for name, _ in c.PINNED_SCRIPTS]))";
+  const result = spawnSync("python3", ["-I", "-B", "-c", listPins, path.join(ROOT, "scripts/ci")], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, `cannot list the security checker's pins: ${result.stderr}`);
+  const pinned = new Set(JSON.parse(result.stdout));
+  const reached = [...ciReachedScripts(packageValue.scripts, workflow)];
+  assert(reached.length > 0, "the workflow reader found no CI-reached scripts");
+  assert.deepEqual(
+    reached.filter((name) => !pinned.has(name)).sort(),
+    [],
+    "CI reaches these root scripts, but PINNED_SCRIPTS in scripts/ci/check_security_tooling.py does not pin them",
+  );
 });
 
 test("a harness lane that leaves the harness without other CI coverage fails", () => {
