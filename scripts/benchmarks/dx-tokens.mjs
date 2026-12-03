@@ -548,6 +548,71 @@ function sharedFiles(files) {
   return shared;
 }
 
+// ------------------------------------------------- excluded code in use
+//
+// An exclusion says that a pair does not use a file, so the file does not
+// count. A counted file that uses an excluded code file would make that code
+// free. So measure() fails, and names both files, when that happens.
+
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const CODE_FILE = /\.(?:hx|[cm]?[jt]sx?)$/;
+
+// The Haxe package of a module under a `haxe/` source root, such as `showcase.ui`.
+function haxePackage(file) {
+  const start = file.lastIndexOf("/haxe/");
+  return start === -1 ? null : file.slice(start + "/haxe/".length, file.lastIndexOf("/")).split("/").join(".");
+}
+
+// Returns a check for whether a source names an excluded code file: by its
+// Haxe module path, by its bare type name from a module that sees the package
+// (the same package, or a wildcard import of it), by its package export, or by
+// a relative import of its file name. The bare-name check reads identifier
+// tokens, so a comment or string that mentions the name does not count.
+function referenceCheck(file, root) {
+  const name = path.basename(file).replace(/\.[^.]+$/, "");
+  if (file.endsWith(".hx")) {
+    const pkg = haxePackage(file);
+    const modulePath = new RegExp(`\\b${escapeRegex(pkg === null ? name : `${pkg}.${name}`)}\\b`);
+    return (text, counted) => {
+      if (modulePath.test(text)) return true;
+      if (pkg === null || !counted.endsWith(".hx")) return false;
+      const texts = lexHaxe(text).map((token) => token.text);
+      const wildcard = texts.join(" ").includes(`import ${pkg.split(".").join(" . ")} . * ;`);
+      return (haxePackage(counted) === pkg || wildcard) && texts.includes(name);
+    };
+  }
+  const patterns = [new RegExp(`["']\\.\\.?/(?:[^"'\\n]*/)?${escapeRegex(name)}(?:\\.tsx?)?["']`)];
+  for (let dir = path.dirname(file); dir !== "."; dir = path.dirname(dir)) {
+    const manifest = path.join(root, dir, "package.json");
+    if (!fs.existsSync(manifest)) continue;
+    const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    for (const [key, target] of Object.entries(pkg.exports ?? {})) {
+      if (target === `./${path.relative(dir, file)}`) patterns.push(new RegExp(`["']${escapeRegex(pkg.name + key.slice(1))}["']`));
+    }
+    break;
+  }
+  return (text) => patterns.some((pattern) => pattern.test(text));
+}
+
+/**
+ * Lists each counted code file that names a code file that the same pair
+ * excludes, as "pair: counted -> excluded". Exclusions are per pair: a
+ * primitive that one pair excludes can count in another pair. A package.json
+ * export map declares files; it does not use them.
+ */
+export function referencesToExcludedCode(report, root = ROOT) {
+  const findings = [];
+  for (const excludedFile of report.excluded.filter((entry) => CODE_FILE.test(entry.path))) {
+    const uses = referenceCheck(excludedFile.path, root);
+    const sameApp = (counted) => counted.pair === excludedFile.pair && counted.side === excludedFile.side;
+    for (const file of report.files.filter((counted) => sameApp(counted) && CODE_FILE.test(counted.path))) {
+      const text = fs.readFileSync(path.join(root, file.path), "utf8");
+      if (uses(text, file.path)) findings.push(`${excludedFile.pair}: ${file.path} -> ${excludedFile.path}`);
+    }
+  }
+  return findings;
+}
+
 /**
  * Measures every pair of the area map and returns a deterministic report:
  * one table per pair and the combined table, which is the sum of the pairs.
@@ -575,6 +640,13 @@ export function measure({ root = ROOT, map = JSON.parse(fs.readFileSync(path.joi
       }
       excluded.push(...classified.excluded.map((entry) => ({ pair: pair.id, side, ...entry })));
     }
+  }
+  const uses = referencesToExcludedCode({ files, excluded }, root);
+  if (uses.length > 0) {
+    throw new DxTokensFailure(
+      `a counted file uses a code file that its pair excludes in ${AREA_MAP}, so that code would count as free. ` +
+        `Give the excluded file an area in that pair, or stop using it:\n${uses.map((use) => `  ${use}`).join("\n")}`,
+    );
   }
   const shared = sharedFiles(files);
   const total = (subset, areaIds) => {

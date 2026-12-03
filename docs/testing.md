@@ -1256,9 +1256,9 @@ fails the run in each pair, and that every authored file of both pairs (Field
 Ledger, the
 measured pair, and the supplementary commerce showcase, each with its
 TypeScript twin) has an area or an exclusion with a reason in
-`benchmarks/dx-areas.json`. It checks that no counted file uses a UI
-primitive that its own pair excludes, also by a bare type name from the same
-Haxe package. It checks that a shared Haxe file counts once in each pair, that
+`benchmarks/dx-areas.json`. It checks that the run itself fails when a
+counted file uses a UI primitive that its own pair excludes, also by a bare
+type name from the same Haxe package. It checks that a shared Haxe file counts once in each pair, that
 the combined total is the sum of the pairs, and that the report calls only the
 measured pair D1. CI runs it in the harness job.
 
@@ -1287,15 +1287,20 @@ apps or the catalogue change.
 [the DX benchmark](dx-benchmark.md#freeze) did not change: the twins, the D4
 catalogue and its harness, and the D1 counting script and area map. It runs
 the check of `npm run benchmark:freeze:check`. The check compares each frozen
-file with its SHA-256 in `benchmarks/freeze.json`, and it names each file that
-is missing or changed, and each file in a frozen folder that the manifest does
-not list. It also fails when `docs/dx-benchmark.md` does not record the
-SHA-256 of the manifest. The tests prove the check in a temporary Git
-repository: it names a changed, a missing, and a new file, and it ignores
-files that Git ignores and files outside the frozen paths. They also check
-that the lane's paths cover every frozen path. CI runs it in the harness job.
-A change to a frozen file needs design-reviewer sign-off, and
-[the freeze section](dx-benchmark.md#freeze) says how to record it.
+file with its SHA-256 in `benchmarks/freeze.json`. It names each file that is
+missing or changed, each file in a frozen folder that the manifest does not
+list, and each file in a frozen folder that a rule from outside the frozen
+files ignores. Then it needs a row for the manifest's SHA-256 in the Freeze
+table of `docs/dx-benchmark.md`, with a design-reviewer verdict whose commit
+holds that manifest. The pre-commit hook sets `NEXTJSHX_FREEZE_ALLOW_PENDING=1`,
+so a commit may carry `pending review` instead. Pre-push runs this lane with
+the smoke lanes, and CI runs it in the harness job, both without the variable.
+The tests prove the check in a temporary Git repository: it names a changed, a
+missing, a new, and a hidden file, it accepts output that a frozen
+`.gitignore` ignores, it accepts `pending review` only in hook mode, and it
+rejects a missing row, an empty sign-off, and a verdict for another manifest.
+They also check that the lane's paths cover every frozen path and that the
+hooks set the variable as described.
 
 ### Compiler-upstream changes
 

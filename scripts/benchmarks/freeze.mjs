@@ -6,11 +6,15 @@
  * D4 mistake catalogue and its harness, and the D1 counting script before any
  * NextJsHx feature is measured. A later change needs design-reviewer sign-off.
  * What: benchmarks/freeze.json lists the frozen paths of each measure and the
- * SHA-256 of each file under them. `check` fails, and names the file, when a listed file is
- * missing or changed, or when a frozen folder holds a file that the manifest
- * does not list. It also fails when docs/dx-benchmark.md does not record the
- * manifest's own SHA-256, because that record is where the sign-off goes.
- * `update` rewrites the manifest from the working tree, after sign-off.
+ * SHA-256 of each file under them. `check` fails, and names the file, when a
+ * listed file is missing or changed, when a frozen folder holds a file that
+ * the manifest does not list, or when a rule from outside the frozen files
+ * hides a file in a frozen folder. It also fails unless the Freeze table in
+ * docs/dx-benchmark.md has a row for the manifest's own SHA-256 with a
+ * sign-off: `Verdict: approved <commit> by <reviewer>`, where <commit> holds
+ * this exact manifest. The pre-commit hook sets NEXTJSHX_FREEZE_ALLOW_PENDING=1,
+ * so a commit may carry `pending review` until the verdict; CI and pre-push
+ * do not set it. `update` rewrites the manifest from the working tree.
  * How: `npm run benchmark:freeze:check` and `npm run benchmark:freeze:update`.
  * docs/dx-benchmark.md#freeze explains the process.
  *
@@ -28,6 +32,9 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const MANIFEST = "benchmarks/freeze.json";
 export const RECORD = "docs/dx-benchmark.md";
+export const ALLOW_PENDING = "NEXTJSHX_FREEZE_ALLOW_PENDING";
+export const PENDING = "pending review";
+const VERDICT = /^Verdict: approved ([0-9a-f]{7,40}) by (\S+)$/;
 
 export class FreezeFailure extends Error {}
 
@@ -36,9 +43,13 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Git finds the repository from `root`: a hook's GIT_DIR or GIT_INDEX_FILE must
 // not point it at another repository or index.
-function git(args, root) {
+function runGit(args, root, input = undefined) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env, maxBuffer: 1 << 26 });
+  return spawnSync("git", args, { cwd: root, encoding: "utf8", env, input, maxBuffer: 1 << 26 });
+}
+
+function git(args, root) {
+  const result = runGit(args, root);
   if (result.error !== undefined || result.status !== 0) {
     throw new FreezeFailure(`git ${args[0]} failed: ${result.error?.message ?? result.stderr.trim()}`);
   }
@@ -88,8 +99,74 @@ export function hashFrozenFiles(paths, root = ROOT) {
     .map((file) => ({ path: file, sha256: sha256(fs.readFileSync(path.join(root, file))) }));
 }
 
-/** Lists each difference between the manifest and the working tree. */
-export function findFreezeProblems(root = ROOT) {
+/**
+ * Lists the ignored entries in frozen folders that no frozen `.gitignore`
+ * ignores. An ignored file is invisible to the listing above, but a tool can
+ * still read it from disk: the D4 runner loads every folder in
+ * benchmarks/dx-mistakes/. A twin's own `.gitignore` is frozen, so the build
+ * and install output that it ignores is safe. A rule from anywhere else
+ * (.git/info/exclude, the root .gitignore, a global excludes file) is not.
+ */
+function findHiddenFiles(paths, frozenFiles, root) {
+  const folders = paths.filter((frozen) => frozen.endsWith("/"));
+  if (folders.length === 0) return [];
+  const listed = git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ...folders], root);
+  const ignored = listed.split("\0").filter((entry) => entry !== "");
+  if (ignored.length === 0) return [];
+  // -z -v --non-matching prints four fields per path: source, line, pattern, path.
+  const result = runGit(["check-ignore", "-z", "-v", "--non-matching", "--stdin"], root, `${ignored.join("\0")}\0`);
+  if (result.error !== undefined || (result.status !== 0 && result.status !== 1)) {
+    throw new FreezeFailure(`git check-ignore failed: ${result.error?.message ?? result.stderr.trim()}`);
+  }
+  const fields = result.stdout.split("\0");
+  const hidden = [];
+  for (let index = 0; index + 3 < fields.length; index += 4) {
+    const [source, line, , entry] = fields.slice(index, index + 4);
+    if (!(source.endsWith(".gitignore") && frozenFiles.has(source))) {
+      hidden.push(`hidden: ${entry} (ignored by ${source === "" ? "no named rule" : `${source}:${line}`}, outside the frozen files)`);
+    }
+  }
+  return hidden.sort(compareText);
+}
+
+/** Returns the sign-off cell of the Freeze table row whose manifest cell is `digest`, or null. */
+export function signOffCell(record, digest) {
+  const lines = record.split("\n");
+  const start = lines.indexOf("## Freeze");
+  if (start === -1) return null;
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ")) break;
+    // | date | `manifest SHA-256` | made from | change | sign-off |
+    const cells = line.split("|").map((cell) => cell.trim());
+    if (cells.length === 7 && cells[0] === "" && cells[6] === "" && cells[2] === `\`${digest}\``) return cells[5];
+  }
+  return null;
+}
+
+function signOffProblem(root, digest, allowPending) {
+  const cell = signOffCell(readText(root, RECORD), digest);
+  if (cell === null) {
+    return `not recorded: the Freeze table in ${RECORD} has no row for the SHA-256 of ${MANIFEST} (${digest})`;
+  }
+  const verdict = VERDICT.exec(cell);
+  if (verdict !== null) {
+    // The approved commit must hold this exact manifest.
+    const approved = runGit(["cat-file", "blob", `${verdict[1]}:${MANIFEST}`], root);
+    if (approved.status === 0 && sha256(approved.stdout) === digest) return null;
+    return `not approved: the verdict names ${verdict[1]}, but ${MANIFEST} at that commit is not this manifest (${digest})`;
+  }
+  if (cell === PENDING) {
+    if (allowPending) return null;
+    return `pending review: the row for ${digest} in ${RECORD} has no verdict yet; CI and pre-push need "Verdict: approved <commit> by <reviewer>"`;
+  }
+  return `not signed off: the row for ${digest} in ${RECORD} must say "${PENDING}" or "Verdict: approved <commit> by <reviewer>", not ${JSON.stringify(cell)}`;
+}
+
+/**
+ * Lists each difference between the manifest and the working tree, then a
+ * missing sign-off. With `allowPending`, a `pending review` row passes.
+ */
+export function findFreezeProblems(root = ROOT, { allowPending = false } = {}) {
   const manifest = readManifest(root);
   const recorded = new Map(manifest.files.map((item) => [item.path, item.sha256]));
   const problems = [];
@@ -103,11 +180,10 @@ export function findFreezeProblems(root = ROOT) {
   for (const file of actual.keys()) {
     if (!recorded.has(file)) problems.push(`not listed: ${file}`);
   }
+  problems.push(...findHiddenFiles(manifest.paths, recorded, root));
   if (problems.length === 0) {
-    const digest = sha256(readText(root, MANIFEST));
-    if (!readText(root, RECORD).includes(digest)) {
-      problems.push(`not recorded: ${RECORD} does not record the SHA-256 of ${MANIFEST} (${digest})`);
-    }
+    const problem = signOffProblem(root, sha256(readText(root, MANIFEST)), allowPending);
+    if (problem !== null) problems.push(problem);
   }
   return problems;
 }
@@ -134,10 +210,12 @@ export function updateManifest(
 }
 
 const SIGN_OFF =
-  "These files are frozen benchmark inputs. A change needs design-reviewer sign-off first " +
+  "These files are frozen benchmark inputs. A change needs design-reviewer sign-off " +
   "(the no-gaming rule in docs/vision.md, and ruling 7 of docs/dx-mistake-catalogue.md). " +
-  "With that sign-off, run `npm run benchmark:freeze:update`, record the new manifest SHA-256 " +
-  `and the sign-off in ${RECORD}#freeze, and commit both with the change. Without it, undo the change.`;
+  "Run `npm run benchmark:freeze:update`, add a row for the new manifest SHA-256 with " +
+  `"${PENDING}" to the Freeze table in ${RECORD}, and commit it with the change. After the design ` +
+  'reviewer approves that commit, put "Verdict: approved <commit> by <reviewer>" in the row in a ' +
+  "second commit, and push both: CI and pre-push accept only the verdict. Without sign-off, undo the change.";
 
 function main(args) {
   const [command, ...rest] = args;
@@ -151,16 +229,18 @@ function main(args) {
       return 0;
     }
     console.log(`benchmark-freeze: wrote ${MANIFEST} with ${result.files} files; its SHA-256 is ${result.digest}`);
-    console.log(`benchmark-freeze: record that SHA-256 and the design-reviewer sign-off in ${RECORD}#freeze`);
+    console.log(`benchmark-freeze: add a row for it with "${PENDING}" to the Freeze table in ${RECORD}`);
     return 0;
   }
-  const problems = findFreezeProblems();
+  const allowPending = process.env[ALLOW_PENDING] === "1";
+  const problems = findFreezeProblems(ROOT, { allowPending });
   if (problems.length === 0) {
     const count = readManifest(ROOT).files.length;
-    console.log(`benchmark-freeze: OK: ${count} frozen files match ${MANIFEST}`);
+    const cell = signOffCell(readText(ROOT, RECORD), sha256(readText(ROOT, MANIFEST)));
+    console.log(`benchmark-freeze: OK: ${count} frozen files match ${MANIFEST}; sign-off: ${cell}`);
     return 0;
   }
-  console.error(`benchmark-freeze: FAIL: the frozen benchmark inputs differ from ${MANIFEST}:`);
+  console.error(`benchmark-freeze: FAIL${allowPending ? "" : " (strict: CI and pre-push)"}: the frozen benchmark inputs do not match ${MANIFEST} and its sign-off:`);
   for (const problem of problems) console.error(`  - ${problem}`);
   console.error(SIGN_OFF);
   return 1;

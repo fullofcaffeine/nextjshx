@@ -84,7 +84,7 @@ export function runNextVersionControls(root, version) {
     edit("tools/cli/src/toolchain-identities.ts", identity, `${identity}\n${identity}`);
     expectRefusal("tools/cli/src/toolchain-identities.ts", "an over-matched copy");
 
-    // 5. A benchmark twin whose React pin or locked Next leaves its Haxe app's pin is reported,
+    // 5. A benchmark twin whose React pin, locked Next, or lint pin leaves its Haxe app's pin is reported,
     // and so is a twin list that misses a pair of the benchmark's area map.
     assert.deepEqual(findTwinPinDrift(root), [], "the checked-in twins must pin their Haxe apps' Next and React");
     fresh();
@@ -107,6 +107,22 @@ export function runNextVersionControls(root, version) {
     assert.equal(drift.length, 2, `one problem per drifted twin; got ${JSON.stringify(drift)}`);
     assert.match(drift[0], new RegExp(`^${first.twin}/package\\.json pins react ${react}-drift, but its Haxe app ${first.app} pins ${react}`));
     assert.match(drift[1], new RegExp(`^${second.twin}/package-lock\\.json installs next@${FAKE_VERSION}`));
+
+    // The twin's lint, eslint-config-next, ships with each Next release, so its
+    // pin and its locked version must equal the Haxe app's next pin too.
+    for (const file of twinFiles) fs.copyFileSync(path.join(root, file), path.join(temp, file));
+    assert.deepEqual(findTwinPinDrift(temp), [], "restored twins must match before the lint edit");
+    edit(`${second.twin}/package.json`, `"eslint-config-next": "${version}"`, `"eslint-config-next": "${FAKE_VERSION}"`);
+    const lockedLint = new RegExp(`("node_modules/eslint-config-next": \\{\\s*"version": ")${version.replaceAll(".", "\\.")}"`);
+    const firstLock = `${first.twin}/package-lock.json`;
+    fs.writeFileSync(path.join(temp, firstLock), read(firstLock).replace(lockedLint, `$1${FAKE_VERSION}"`), "utf8");
+    const lint = findTwinPinDrift(temp);
+    assert.equal(lint.length, 2, `one lint problem per drifted twin; got ${JSON.stringify(lint)}`);
+    assert.match(lint[0], new RegExp(`^${first.twin}/package-lock\\.json installs eslint-config-next@${FAKE_VERSION}`));
+    assert.match(
+      lint[1],
+      new RegExp(`^${second.twin}/package\\.json pins eslint-config-next ${FAKE_VERSION}, but its Haxe app ${second.app} pins next ${version}`),
+    );
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

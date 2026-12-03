@@ -114,7 +114,7 @@
     },
     {
       "id": "benchmark.freeze",
-      "description": "Require every frozen DX benchmark input (the twins, the D4 catalogue and harness, the D1 counting script and area map) to match its SHA-256 in benchmarks/freeze.json, with no unlisted file in a frozen folder and the manifest's own SHA-256 recorded in docs/dx-benchmark.md, and prove that the check names a changed, missing, or new file.",
+      "description": "Require every frozen DX benchmark input (the twins, the D4 catalogue and harness, the D1 counting script and area map) to match its SHA-256 in benchmarks/freeze.json, with no unlisted or outside-hidden file in a frozen folder, and a design-reviewer verdict for the manifest in the Freeze table of docs/dx-benchmark.md (pre-commit accepts pending review; pre-push smoke and CI do not), and prove that the check names each such file.",
       "npmScript": "test:dx-freeze",
       "owners": ["DX benchmark freeze"],
       "paths": ["benchmarks/**", "scripts/benchmarks/**", "scripts/testing/bounded-browser.mjs", "tests/e2e/todoapp-next.spec.mjs", "playwright.config.mjs", "docs/dx-mistake-catalogue.md", "docs/dx-benchmark.md"],
@@ -130,7 +130,7 @@
       "preparation": ["locked-npm"],
       "artifacts": [],
       "reproduction": "npm run test:dx-freeze",
-      "groups": ["harness", "main", "nightly", "release"],
+      "groups": ["harness", "main", "nightly", "release", "smoke"],
       "hook": true,
       "expansion": "none"
     },

@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off; then run npm run benchmark:freeze:update and record the new manifest SHA-256 and the sign-off in docs/dx-benchmark.md#freeze, in the same commit. date and madeFrom say when, and on top of which commit, update last wrote this file.",
   "date": "2026-12-03",
-  "madeFrom": "22ed1f9cbf4e90bfafa6514363bf4b8ce182213e",
+  "madeFrom": "569ec6d54f9e365f8046fe13e62334f3c018b00c",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -662,7 +662,7 @@
     },
     {
       "path": "scripts/benchmarks/dx-tokens.mjs",
-      "sha256": "a5b4e7b6535308ac4d781cf568b08d25a73e28924056f8bd2a4cffa966eab90d"
+      "sha256": "e87f88078c87a8f6ec98063b3f11551c3f6405a9d3e48707211affb6b63ce6f6"
     },
     {
       "path": "scripts/testing/bounded-browser.mjs",

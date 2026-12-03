@@ -267,14 +267,23 @@ export const BENCHMARK_TWINS = Object.freeze([
   Object.freeze({ twin: "benchmarks/field-ledger-ts", app: "examples/todoapp-next" }),
   Object.freeze({ twin: "benchmarks/commerce-ts", app: "examples/showcase-commerce" }),
 ]);
-const TWIN_PINNED_PACKAGES = Object.freeze(["next", "react", "react-dom"]);
+// Each twin package, its package.json section, and the Haxe app's pin that it
+// must equal. eslint-config-next is the twin's lint (stage 2 of the D4
+// benchmark), and each Next release ships it with the same version.
+const TWIN_PINNED_PACKAGES = Object.freeze([
+  { name: "next", section: "dependencies", appPin: "next" },
+  { name: "react", section: "dependencies", appPin: "react" },
+  { name: "react-dom", section: "dependencies", appPin: "react-dom" },
+  { name: "eslint-config-next", section: "devDependencies", appPin: "next" },
+]);
 const AREA_MAP = "benchmarks/dx-areas.json";
 
 /**
  * Checks that `twins` names the same pairs as the area map, and that each
  * twin's package.json pins, and its own lockfile installs, the next, react,
- * and react-dom versions that its Haxe app's package.json pins. A twin is
- * bumped by hand, so a Next bump lists it here as a step.
+ * and react-dom versions that its Haxe app's package.json pins, and an
+ * eslint-config-next equal to the app's next. A twin is bumped by hand, so a
+ * Next bump lists it here as a step.
  */
 export function findTwinPinDrift(root, twins = BENCHMARK_TWINS) {
   const read = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
@@ -290,16 +299,18 @@ export function findTwinPinDrift(root, twins = BENCHMARK_TWINS) {
   }
   for (const { twin, app } of twins) {
     const appPins = read(`${app}/package.json`).dependencies ?? {};
-    const twinPins = read(`${twin}/package.json`).dependencies ?? {};
+    const twinManifest = read(`${twin}/package.json`);
     const lock = read(`${twin}/package-lock.json`);
-    for (const name of TWIN_PINNED_PACKAGES) {
-      const expected = appPins[name];
+    for (const { name, section, appPin } of TWIN_PINNED_PACKAGES) {
+      const expected = appPins[appPin];
+      const pinned = twinManifest[section]?.[name];
       const locked = lock.packages?.[`node_modules/${name}`]?.version;
+      const appLabel = appPin === name ? expected : `${appPin} ${expected}`;
       if (expected === undefined) {
-        problems.push(`${app}/package.json does not pin ${name}, so ${twin} has no version to match`);
-      } else if (twinPins[name] !== expected) {
+        problems.push(`${app}/package.json does not pin ${appPin}, so ${twin} has no version to match`);
+      } else if (pinned !== expected) {
         problems.push(
-          `${twin}/package.json pins ${name} ${twinPins[name] ?? "<missing>"}, but its Haxe app ${app} pins ${expected}; set ${expected} and run npm install in ${twin}`,
+          `${twin}/package.json pins ${name} ${pinned ?? "<missing>"}, but its Haxe app ${app} pins ${appLabel}; set ${expected} and run npm install in ${twin}`,
         );
       } else if (locked !== expected) {
         problems.push(`${twin}/package-lock.json installs ${name}@${locked ?? "<missing>"}; run npm install in ${twin} to lock ${expected}`);

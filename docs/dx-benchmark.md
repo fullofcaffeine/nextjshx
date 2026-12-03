@@ -166,9 +166,10 @@ These files do not count, on either side:
 - Shared UI primitives that a pair does not use. Each pair has its own list.
   Field Ledger leaves out Icons, Separator, Sheet, and Slot. Commerce leaves
   out Command, Input, Separator, Slot, and Textarea. Commerce does not use
-  Slot: its `asChild` controls come from `Button.hx` and `Sheet.hx`. A test
-  fails when a code file that a pair counts uses a primitive that the same
-  pair leaves out. Then move that primitive into an area.
+  Slot: its `asChild` controls come from `Button.hx` and `Sheet.hx`. The run
+  fails, and names both files, when a code file that a pair counts uses a
+  primitive that the same pair leaves out. Then move that primitive into an
+  area.
 
 `showcase-ui/package.json` counts in area 9 of both pairs. It holds the cmdk,
 Radix, and cva dependencies that each twin's counted `package.json` also
@@ -561,7 +562,13 @@ runs that in the harness job.
 ### Result
 
 Measured in full on 2026-12-03, with the app files of commit `98afdfc`, Node
-20.19.3, and the pinned Next release. The host was heavily loaded
+20.19.3, the pinned Next release, and Playwright 1.62.1 from the root
+lockfile. The browser was the host's own Chrome, not the Chromium build that
+Playwright pins (151.0.7922.34): the harness launches the Chrome that
+`NEXTJSHX_CHROME` or a standard install path names. The run did not log the
+Chrome version. That Chrome now reports 158.0.8127.108, but its app bundle
+changed at about 21:30 UTC that day, so the full run may have used an
+earlier version than the later re-runs. The host was heavily loaded
 (load average near 40). Both unpatched apps passed every stage, all 21
 witnesses, and all 14 spec tests. So the run is valid. Four rows were
 measured again after a review, and M03 after the start-fault fix. Neither
@@ -736,10 +743,10 @@ the benchmark inputs are frozen before any NextJsHx feature is measured. So a
 feature cannot meet a target because someone changed a twin, a mistake, or a
 counting rule. After the freeze, a change needs design-reviewer sign-off.
 
-**When.** The inputs were frozen on 2026-12-03. The manifest was written on
-top of commit `22ed1f9` (its `madeFrom` field). The commit that adds
-`benchmarks/freeze.json` holds exactly the hashed files. In that commit, two
-frozen files differ from `22ed1f9`:
+**When.** The inputs were frozen on 2026-12-03. The table at the end of this
+section lists each version of the manifest: the commit that it was written on
+top of (its `madeFrom` field), what changed, and the sign-off. Before the
+hashes, three frozen files changed:
 
 - `benchmarks/commerce-ts/README.md` gained the note on the 404 page and the
   link to its markup script. The review of `71fdf4e` asked for both before
@@ -747,7 +754,12 @@ frozen files differ from `22ed1f9`:
 - `scripts/benchmarks/dx-tokens.mjs` got its own copy of the path matcher
   that it imported from `scripts/testing/test-lanes.mjs`, which is not
   frozen. The copy gives the same result for every pattern of the area map
-  and every file of the pairs, and the counts did not change.
+  and every file of the pairs.
+- `scripts/benchmarks/dx-tokens.mjs` also took over the rule that no counted
+  file may use a primitive that its pair excludes. Before, only its test
+  checked that rule. Now the run itself fails and names both files.
+
+None of these changes moves a count.
 
 **What is frozen.** [`benchmarks/freeze.json`](../benchmarks/freeze.json)
 lists 163 files and the SHA-256 hash of each:
@@ -765,58 +777,86 @@ lists 163 files and the SHA-256 hash of each:
   `playwright.config.mjs`; and the Field Ledger twin, which D1 also freezes.
 
 The two twin folders and `benchmarks/dx-mistakes/` are frozen as folders.
-"Every file" means every file that Git does not ignore, tracked or not, as in
-the D4 runner's copy of an app. So a new file in one of these folders also
-fails the check.
+Every file in them that Git does not ignore, tracked or not, must be in the
+manifest, so a new file fails the check. An ignored file fails it too, unless
+the folder's own frozen `.gitignore` ignores it. That allows the build and
+install output that each twin's `.gitignore` names, such as `node_modules/`
+and `.next/`. The D4 runner copies a twin through Git, so it never copies
+that output, apart from `node_modules/`, which `npm ci` installs from the
+frozen lockfile. But the runner loads every folder in `benchmarks/dx-mistakes/`
+from disk, so a folder there that `.git/info/exclude` or another outside rule
+hides would still count. The check names such a file.
 
 The frozen scripts hold their own rules. The counting script imports no other
-repository file: it has its own copy of the test-lane path matcher. Apart from
-the witnesses, the runner imports only `scripts/testing/bounded-browser.mjs`,
-which is frozen.
+repository file, and every rule that decides what counts is in it, not in its
+test. Apart from the witnesses, the runner imports only
+`scripts/testing/bounded-browser.mjs`, which is frozen.
 
 **What is not frozen.**
 
 - The Haxe apps and the `nextjshx` CLI. They are the product that changes.
 - The test files of the two scripts, `dx-tokens.test.mjs` and
-  `dx-mistakes.test.mjs`. A test checks the rules of a script, but it makes
-  no count, stage, or band. Only the frozen scripts make those, so a changed
-  test cannot change a result. If the tests were frozen, each new test would
-  need sign-off. The catalogue also leaves the runner's test file out.
+  `dx-mistakes.test.mjs`. A test proves that a script keeps its rules, but it
+  makes no count, stage, or band, and it holds no rule that the script lacks.
+  So a weaker test cannot change a result: the frozen script still applies
+  every rule. If the tests were frozen, each new test would need sign-off.
+  The catalogue also leaves the runner's test file out.
 - Tool versions: Node, the root `typescript` package that the counter uses,
-  Next, Playwright, and Chrome. Each result records them. The frozen lockfiles
-  fix the packages of the twins.
+  Next, Playwright, and the browser. The D1 baseline and the D4 result record
+  the Node and Next versions, and the D4 result records Playwright and what it
+  knows of the browser. The frozen lockfiles fix the packages of the twins.
 
 **Check it.**
 
 ```sh
-npm run benchmark:freeze:check
+npm run benchmark:freeze:check                                  # strict: needs a verdict
+NEXTJSHX_FREEZE_ALLOW_PENDING=1 npm run benchmark:freeze:check  # as the pre-commit hook runs it
 ```
 
 The check fails, and names each file, when a frozen file is missing or
-changed, or when a frozen folder holds a file that the manifest does not list.
-It also fails when the table below does not hold the SHA-256 of the manifest
-itself. CI runs the check in the harness job, as the `benchmark.freeze` lane
-(`npm run test:dx-freeze`). The pre-commit hook runs that lane when a commit
-changes a frozen file.
+changed, when a frozen folder holds a file that the manifest does not list, or
+when a rule from outside the frozen files hides a file in a frozen folder.
+Then it reads the row of the table below whose manifest cell holds the
+SHA-256 of `benchmarks/freeze.json`. The sign-off cell of that row decides:
 
-**Change a frozen file.**
+- `Verdict: approved <commit> by <reviewer>` passes everywhere, but only when
+  that commit holds this exact manifest. A verdict cannot be copied to a later
+  manifest.
+- `pending review` passes only in the pre-commit hook, which sets
+  `NEXTJSHX_FREEZE_ALLOW_PENDING=1`. Pre-push runs the `benchmark.freeze` lane
+  with the smoke lanes, and CI runs it in the harness job. Neither sets the
+  variable, so both reject `pending review`.
+- Anything else, or no row, fails everywhere.
 
-1. Get design-reviewer sign-off for the change first. For a D4 file,
+**Change a frozen file.** A change takes two commits, and `main` never gets
+the first one alone:
+
+1. Make the change. Run `npm run benchmark:freeze:update`. It writes the new
+   hashes, the date, and the current commit to the manifest, and it prints
+   the new SHA-256 of the manifest.
+2. Add a row to the table below: the date, that SHA-256, the commit that the
+   manifest names, what changed, and `pending review`. Commit the change, the
+   manifest, and the row together. The pre-commit hook accepts this commit.
+   Do not push it yet: pre-push and CI reject it.
+3. Ask the design reviewer to review that exact commit. For a D4 file,
    catalogue ruling 7 says which rows are then measured again.
-2. Make the change. Then run `npm run benchmark:freeze:update`. It writes the
-   new hashes, the date, and the current commit to the manifest, and it
-   prints the new SHA-256 of the manifest.
-3. Add a row to the table below: the date, that SHA-256, the commit, what
-   changed, and the sign-off.
-4. Commit the change, the manifest, and the row together.
+4. After the approval, replace `pending review` with the verdict line, for
+   example `Verdict: approved 1a2b3c4 by claude-fable-5-2`, in a second
+   commit. This commit changes only this page, so the manifest and its
+   SHA-256 stay the same. Push both commits together.
+
+If the reviewer asks for changes, fix them and repeat from step 1. Keep the
+rejected row and write the reviewer's answer in its sign-off cell.
 
 A Next.js bump is such a change. `npm run test:support-matrix` requires each
-twin to pin the same `next`, `react`, and `react-dom` as its Haxe app. So a
-bump changes the `package.json` and `package-lock.json` of each twin, and it
-needs sign-off and a new row. Step 5 of
+twin to pin the same `next`, `react`, and `react-dom` as its Haxe app, and an
+`eslint-config-next` of the same version as `next`. So a bump changes the
+`package.json` and `package-lock.json` of each twin, and it needs a new row
+and a verdict. Step 5 of
 [Changing the Next.js version](compatibility.md#changing-the-nextjs-version)
 says how.
 
 | Date | Manifest SHA-256 | Made from | Change | Sign-off |
 | --- | --- | --- | --- | --- |
-| 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | The design reviewer approved each frozen input before the freeze. The verdicts are on Beads `nxhx-s8y.3.1`, `nxhx-s8y.6.9`, and `nxhx-s8y.3.18`. The review of the freeze itself goes on `nxhx-s8y.3.18`. |
+| 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | Changes requested 569ec6d by claude-fable-5-2. |
+| 2026-12-03 | `13d31a5f1a2c14aa2b99753d924f7bbed5cba1ef9e2ceaf3f9334a1cf3dae4d9` | `569ec6d` | `dx-tokens.mjs` now applies the excluded-primitive rule itself. 163 files. | pending review |
