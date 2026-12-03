@@ -264,7 +264,7 @@ npm run public:preflight
 ```
 
 The build must run before smoke or E2E. `npm run public:preflight` is the full
-release gate; CI runs the other commands on each push and pull request to
-`main`.
+release gate. CI runs the same checks, through its lanes, on each push and
+pull request to `main`.
 Use `npm run example:todoapp:clean` after local inspection to remove only the
 example's generated and manifest-owned build output.

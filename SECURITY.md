@@ -56,8 +56,8 @@ Actions to full commit SHAs, verifies exact Haxe formatting, and audits locked
 npm dependencies.
 
 The pre-push hook scans every reachable Git revision and decoded Beads
-history before a push leaves the machine. CI then runs every check on the
-pushed commit. Before a release or a repository visibility change, run the full
+history before a push leaves the machine. When the push reaches `main`, CI
+runs every check on that commit. Before a release or a repository visibility change, run the full
 gate:
 
 ```sh
