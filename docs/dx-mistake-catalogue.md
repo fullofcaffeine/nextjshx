@@ -1,14 +1,35 @@
 # DX mistake catalogue (D4)
 
-**Status: draft 1, not frozen.** Author: the design reviewer
-(claude-fable-5-2), 2026-12-02. This catalogue measures target D4 in
-`docs/vision.md`: each mistake is applied to Field Ledger and to its
-TypeScript twin, and we record the earliest stage that rejects it. The freeze
-task (`nxhx-s8y.3.18`) hashes this file, the patches, the witnesses, the
-runner, and the shared spec before any NextJsHx feature is measured. After the
-freeze, a change needs design-reviewer sign-off.
+**Status: draft 2, ready to freeze.** Author: the design reviewer
+(claude-fable-5-2), 2026-12-03. The freeze task (`nxhx-s8y.3.18`) hashes this
+file as it is, with the files that
+[What the freeze hashes](#what-the-freeze-hashes) names. The freeze does not
+edit this file. `docs/dx-benchmark.md` records the hashes and says that the
+catalogue is frozen.
 
-## Rulings adopted before the freeze (2026-12-02)
+This catalogue measures target D4 in `docs/vision.md`. Each mistake is applied
+to Field Ledger and to its TypeScript twin, and we record the earliest stage
+that rejects it.
+
+Draft 1 (commit `ce3c676`, 2026-12-02) was written before any patch existed.
+Draft 2 changes no mistake, no injection site, and no row of the mistake
+table. It does four things:
+
+- It records Field Ledger's stage 2. Draft 1 said that there was none.
+- It aligns stage 4 with the stricter rules of the harness.
+- It marks the predictions that the first measurement proved wrong.
+- It names the files that the freeze hashes.
+
+The measured stages are in the [result table](dx-benchmark.md#result) of
+`docs/dx-benchmark.md`. This file does not copy that table.
+
+## Rulings
+
+Rulings 1 to 4 were adopted on 2026-12-02, before any measurement. Their text
+is unchanged. Rulings 5 to 7 are new in draft 2 (2026-12-03). Rulings 5 and 6
+state what the reviewed harness already does. Ruling 7 was proposed by the
+author and adopted by the coordinator on 2026-12-03. All three take effect
+when this file is frozen.
 
 1. **Bands decide "strictly earlier".** The vision counts `tsc`, ESLint, and
    `next build` together as the twin's compile time. So a rejection is
@@ -20,8 +41,71 @@ freeze, a change needs design-reviewer sign-off.
 3. **Warnings count.** ESLint runs with `--max-warnings 0`.
 4. **Generated output.** A `tsc` error on NextJsHx-generated TypeScript counts
    as stage 3 for Field Ledger. Under ruling 1 it is in the compile band.
+5. **Field Ledger has a lint stage.** Draft 1 said "none today". That was
+   wrong. The Field Ledger build script (`scripts/examples/todoapp-next.mjs`)
+   runs the React Hooks lint on generated client modules, with the rules
+   `rules-of-hooks`, `exhaustive-deps`, and `purity`. That lint is Field
+   Ledger's stage 2. Every message counts, as on the twin (ruling 3).
+6. **Host load must not decide a cell.** Stage 4 rejects a mistake only on
+   repeated evidence:
+   - The witness rejects only when two usable runs each show a problem and
+     the mistake's own defect.
+   - A witness step that fails rejects nothing. Two failed steps make the row
+     invalid.
+   - A test of the shared spec fails on its third counted failure.
+   - Only a start fault is not counted.
 
-Field Ledger paths are relative to `examples/todoapp-next/haxe/todoapp/`. "TS stage" is my prediction for the twin, not a measurement. I did not read the twin draft. Stages: 1 editor/compile, 2 lint, 3 build, 4 test/runtime, 5 never.
+   [Stage 4](#stage-4) has the details.
+7. **A valid cell is not measured twice.** A measurement that counts for a
+   target or for the bet gate is one full run with the frozen files. An
+   invalid row may be measured again alone, with the same files. A valid cell
+   is measured again only after a frozen file changed with sign-off. Then
+   every row that the change can affect is measured again, and the record
+   names those rows.
+
+Notes on the rulings:
+
+- **Ruling 1.** Without bands, NextJsHx gets a free win for each row that the
+  twin rejects in lint or in the build.
+- **Ruling 2.** The plugin reports less than draft 1 said. See M05 in
+  [the corrected predictions](#predictions-that-the-first-measurement-corrected).
+- **Ruling 4.** In the harness, this error comes from the type check inside
+  `next build`. That check reads the same strict `tsconfig.json` as the CLI's
+  own `tsc` check. `docs/dx-benchmark.md` explains why the CLI check does not
+  run at stage 3.
+- **Ruling 5** has two limits, and `nxhx-s8y.6.8` tracks both.
+  - The lint list holds 6 of the 10 generated client modules. The harness
+    uses the list as it is, and a test keeps the two lists equal. This limit
+    changes no cell of this catalogue. Every injection site in a client
+    module is in a linted module, with one exception: M02
+    (`client/SortableTodoRow.hx`). M02 is a link path, and no Hooks rule
+    checks a link path.
+  - The lint is in the example's build script, not in the `nextjshx` CLI. So
+    stage 2 shows what Field Ledger's own build checks. It does not show what
+    `nextjshx` gives to a new app. In the first measurement, stage 2 decided
+    one cell: M09 on Field Ledger. The M09 witness cannot see the mistake on
+    that side, so without stage 2 the row would be invalid. Read that cell
+    with this limit until `nxhx-s8y.6.8` is done.
+- **Ruling 6.** The first measurement ran on a heavily loaded host. Pointer
+  drags, browser starts, and one optimistic-update journey failed now and
+  then in both apps. The repository's own E2E lane uses no retries, and that
+  does not change.
+- **Ruling 7.** The vision says that the design reviewer measures D4 once for
+  the bet gate. A second try for a valid cell would let a lucky run replace
+  an unlucky one.
+
+## The mistakes
+
+Field Ledger paths are relative to `examples/todoapp-next/haxe/todoapp/`.
+Stages: 1 editor/compile, 2 lint, 3 build, 4 test/runtime, 5 never.
+
+The "Expected TS stage" column is my prediction for the twin from draft 1. It
+is a prediction, not a measurement. I made it before I read the twin and
+before any patch existed. Draft 2 does not edit the column, because each
+`meta.json` holds a copy of its row, and `docs/dx-benchmark.md` compares the
+measurement with it.
+[The corrected predictions](#predictions-that-the-first-measurement-corrected)
+list the rows where it was wrong.
 
 | Id | Mistake | Category | Source | Field Ledger injection | TS twin injection | Expected TS stage |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -48,33 +132,239 @@ Field Ledger paths are relative to `examples/todoapp-next/haxe/todoapp/`. "TS st
 
 Seed changes: "unencoded slug" became M02, because Field Ledger ids are URL-safe by construction and no user text reaches a URL path. "Missing image" became M18, because Field Ledger renders no image and the stylesheet is its only referenced asset. Reserves, in order, if a row cannot be injected on both sides: a mutation without cache invalidation (Vercel list), then a form field name that differs from the action schema.
 
+No reserve was needed. All 20 rows have a patch on both sides.
+
+**Twin sites.** I wrote the "TS twin injection" column before I read the
+twin. For M09, M10, M17, and M19, the twin has no exact counterpart. The twin
+review (`nxhx-s8y.3.1`) chose the nearest site for each one, before any
+measurement, by the rule for
+[unrepresentable mistakes](#unrepresentable-mistakes). Each `meta.json` names
+its site. Two sites differ from the row in a way that the row does not show:
+
+- M09's twin site is the dependency list of an effect in the command desk.
+  The twin has no memoized callback.
+- M17's twin variable is `FIELD_LEDGER_DATA_DIR`. The twin does not read
+  `NEXTJSHX_TODO_RUN_ID`.
+
+The rows keep their draft 1 text.
+
 ## Harness shape
 
-**Files.** `benchmarks/dx-mistakes/Mxx/` holds `haxe.patch`, `ts.patch`, `witness.mjs`, and `meta.json`. Each patch is a `git diff` against a recorded base commit, contains one mistake, and touches no test, lint config, or suppression comment. A cast is allowed only where the cast is the mistake (M14).
+The runner is `scripts/benchmarks/dx-mistakes.mjs`, and `docs/dx-benchmark.md`
+explains how to run it. This section states the rules that decide a cell. If
+this section and the runner disagree, that is a defect, and the design
+reviewer rules on it.
 
-**Run.** For each mistake and side, the runner copies the tree to a temporary directory, applies the patch, runs the stage commands in order, and stops at the first rejection. It records the stage and the first diagnostic. The unpatched tree must pass every stage on both sides first.
+### Files
+
+Each folder `benchmarks/dx-mistakes/Mxx/` holds one mistake:
+
+- `haxe.patch` and `ts.patch`: the mistake as a `git diff` against the base
+  commit that `meta.json` records. A patch holds one mistake and changes only
+  its own app. It changes no test, lint configuration, or TypeScript
+  configuration, and it adds no suppression comment. A cast is allowed only
+  where the cast is the mistake (M14).
+- `witness.mjs`: a short browser scenario with one defect check. The check
+  proves that the mistake is live.
+- `meta.json`: the catalogue row, copied unchanged, and notes on where each
+  patch puts the mistake.
+
+`M12c` is a variant of M12 that coerces the raw form values to strings. The
+twin review asked for it. It is measured, but it does not count in the D4
+rule.
+
+### Run
+
+First, the runner checks both unpatched apps. Each one must pass stages 1 to
+3, every selected witness with no problem and no defect, and the full shared
+spec. If one fails, the run is invalid and measures nothing.
+
+Then, for each mistake and side, the runner copies the app to a temporary
+folder, applies the patch, runs the stages in order, and stops at the first
+rejection. It records the stage, the band, and the first diagnostic.
 
 | Stage | Field Ledger | TS twin |
 | --- | --- | --- |
-| 1 | `nextjshx generate --json` fails in the Haxe compile phase, at an authored `.hx` position | `next typegen && tsc --noEmit` |
-| 2 | none today | `eslint . --max-warnings 0` |
-| 3 | `nextjshx build`, or a `tsc` error on generated output | `next build` |
-| 4 | `next start`, then the shared Playwright spec and the witness scenario | the same |
-| 5 | stages 1 to 4 pass and the witness defect check is true | the same |
+| 1 | `nextjshx generate --no-check`: the Haxe compile and the adapter plan | `next typegen`, `tsc --noEmit`, and the errors and warnings of the Next TypeScript plugin through a scripted `tsserver` (ruling 2) |
+| 2 | The React Hooks lint of six generated client modules (ruling 5) | `eslint . --max-warnings 0` (ruling 3) |
+| 3 | `nextjshx build`, which runs `next build`. A type error in generated TypeScript fails here (ruling 4) | `next build` |
+| 4 | `next start`, the witness scenario, then the shared Playwright spec | the same |
+| 5 | Stages 1 to 4 pass, and the witness defect check is true | the same |
 
-**Stage 4 or 5.** `tests/e2e/todoapp-next.spec.mjs` gets an application-directory parameter and runs unchanged on both sides. Stage 4 means that this frozen spec fails, or that the witness scenario produces a server error, a browser error, or an unexpected HTTP status. Each witness also has one defect check that proves the mistake is live. If only that check sees the defect, the stage is 5. If the check is false, the row is invalid, not "never".
+Two limits of the record:
 
-**Unrepresentable.** If one side's normal API leaves no place for the mistake, the patch author writes the nearest hurried workaround. If none exists without a feature rewrite, record stage 0 with reviewer sign-off.
+- Draft 1 asked that Field Ledger's stage 1 fail "at an authored `.hx`
+  position". The runner does not check the position. It counts any failure
+  of the command as stage 1.
+- A band says when a tool rejects a mistake. It does not say whether the
+  message names the mistake. The record keeps the first diagnostic of each
+  cell for that reason.
 
-**Freeze.** Hash this catalogue, the TS patches, the witnesses, the runner, and the shared spec. Field Ledger will be rewritten in the new idioms, so its patches will need a rebase. Each rebase keeps the Mistake sentence unchanged and needs design-reviewer sign-off.
+### Stage 4
 
-**Rulings the author asked for** (decided above):
-1. Scoring. The vision calls `tsc`, ESLint, and `next build` together the twin's compile time. I recommend that "strictly earlier" counts only across bands: compile (1 to 3), runtime (4), never (5). The fine stages stay in the record. Without this, NextJsHx gets a free win for each lint or build row. With it, the five strict wins must come from the ten rows where I expect the twin at stage 4 or 5.
-2. Editor plugin. Stage 1 is "`tsc` with the editor". The Next TypeScript plugin reports M05, and warns on M06, in the editor only. Either add a scripted `tsserver` probe or exclude the plugin explicitly.
-3. Warnings. `exhaustive-deps` is a warning, so `--max-warnings 0` decides M09.
-4. Generated output. I put a `tsc` error on generated TypeScript at stage 3 for Field Ledger, because the task defines its stage 1 as `haxe`.
+The runner starts `next start` on the copied app. It runs the mistake's
+witness first, and then the shared spec. The rules are the same on both sides
+and on the unpatched apps.
+
+**The witness.**
+
+- Each witness run uses a fresh server. A problem is a server error, a
+  browser error, or an HTTP status of 400 or more that the witness does not
+  expect.
+- A run is usable when every step of its scenario completed.
+- The witness rejects the mistake only when two usable runs each show a
+  problem, and the defect check is true in both. The defect check is
+  specific to the mistake, so a problem that comes only from host load
+  rejects nothing.
+- One usable run with no problem ends the witness. It rejects nothing.
+- If two usable runs show a problem, but the defect check is not true in
+  both, the witness rejects nothing. The runner records the problems, and
+  the shared spec decides the cell.
+- A step that fails (a missing element, a timeout in the scenario) rejects
+  nothing, and its run is not usable. A second failed step makes the row
+  invalid.
+- A browser that does not start is not a run. The runner tries five times
+  at most. After that, it is a harness fault.
+
+**The shared spec.**
+
+- `tests/e2e/todoapp-next.spec.mjs` runs unchanged against each copied app.
+- The first pass decides that a test passed. The third counted failure
+  decides that it failed, and the cell is stage 4. Later attempts change
+  nothing.
+- A failed assertion, a failed locator, and a timeout inside the test are
+  counted failures.
+- Only a start fault is not counted. A start fault is an attempt that ended
+  before the test's first step, because the browser did not start:
+  Playwright's timeout while it sets up a fixture, or an error of
+  `browser.newContext`, `browserType.launch`, or `newPage`.
+- A test gets three extra attempts at most for start faults, so six attempts
+  in all. If it then has no pass and fewer than three counted failures, the
+  row is invalid. It is never stage 4.
+
+### Stage 5 and invalid rows
+
+- If no stage rejects the mistake and the witness defect check is true, the
+  stage is 5: the mistake is live, and nothing sees it.
+- If no stage rejects the mistake and the defect check is not true, the row
+  is invalid, not "never". The mistake did not take effect.
+- A harness fault (a timeout of a tool, a missing tool) makes the row
+  invalid. It is never a rejection.
+- A server that does not start is also a harness fault, even if the mistake
+  is the cause. No row does this today. If one does, the design reviewer
+  rules on it.
+- An invalid row is not earlier, later, or a tie. While a counted row is
+  invalid, the D4 rule is not met, and the runner exits with 1.
+
+### Unrepresentable mistakes
+
+If one side's normal API leaves no place for the mistake, the patch author
+writes the nearest hurried workaround. If none exists without a feature
+rewrite, the row gets stage 0 on that side, with design-reviewer sign-off.
+Stage 0 ranks before the compile band.
+
+No row needed stage 0 in the first measurement. The runner can rank stage 0,
+but it cannot record one yet. That needs a runner change, with sign-off, when
+a row first needs it.
+
+## What the freeze hashes
+
+The freeze task (`nxhx-s8y.3.18`) records a hash of each of these in
+`docs/dx-benchmark.md`:
+
+- this file, `docs/dx-mistake-catalogue.md`;
+- every file in `benchmarks/dx-mistakes/`: for each mistake, `haxe.patch`,
+  `ts.patch`, `witness.mjs`, and `meta.json`;
+- the runner, `scripts/benchmarks/dx-mistakes.mjs`. It holds the stage
+  commands, the stage 2 module list and rules, and every decision rule;
+- the shared spec, `tests/e2e/todoapp-next.spec.mjs`, and the root
+  `playwright.config.mjs` that the runner gives to it;
+- the tracked files of the twin, `benchmarks/field-ledger-ts/`. The same task
+  freezes the twin for D1, and D4 uses that hash.
+
+These are not hashed: Field Ledger, because it is the app that changes; the
+runner's test file; and tool versions. Each result records the commit of the
+app files, the Node version, and the Next release.
+
+After the freeze, a change to a hashed file needs design-reviewer sign-off,
+recorded with the new hash. Three kinds of change are expected:
+
+- **A rebase of a Field Ledger patch.** Field Ledger will be rewritten in the
+  new idioms, so each `haxe.patch` will need a rebase. A rebase keeps the
+  mistake sentence, and it puts the same mistake at the same place in the
+  rewritten code. If the rewritten code leaves no such place, the rule for
+  unrepresentable mistakes applies.
+- **The stage 2 list.** When `nxhx-s8y.6.8` moves the Hooks lint into
+  `nextjshx`, the runner changes to use it.
+- **A runner fault.** If a fix can change a decision, ruling 7 says which
+  rows are measured again.
+
+No change after the freeze edits a mistake sentence or moves an injection
+site to get a different result.
+
+## Predictions that the first measurement corrected
+
+The first full measurement ran on 2026-12-03, with the app files of commit
+`98afdfc`. Its [result table](dx-benchmark.md#result) is the record. This
+section says only where draft 1 was wrong, and why. Each "predicted" value is
+a prediction from draft 1. Each "measured" value comes from that table.
+
+**Twin stages.** The "Expected TS stage" column was right for 18 of the 20
+rows.
+
+- **M16: predicted 4, measured 5 on both sides.** I predicted that the shared
+  spec's overflow check at 390px would fail. It passes. I read the 720px rule
+  and missed the 860px rule before it. At 390px the 860px rule also applies,
+  and it already sets the grid to two flexible columns (`1fr 1fr`). So
+  without the 720px override, the filters stay in two narrow columns, and
+  the page does not overflow. The witness sees more than one column, so the
+  mistake is live, and no tool or test rejects it. Draft 1 said that this row
+  needed confirmation. The row and its site stay as written. A site that
+  overflows would be a new injection, chosen after a measurement. Both apps
+  use the same CSS rules here, so the row would be a tie with either site.
+- **M06: predicted 4, measured 1.** The row says that React throws at request
+  time. But draft 1's own ruling request said that the Next TypeScript plugin
+  warns on this mistake in the editor. Rulings 2 and 3 then made that warning
+  count, and I did not update the row. The plugin's warning (`TS71007`)
+  rejects the mistake at stage 1.
+- **M05: predicted 3, or 1 "if the Next editor plugin counts"; measured 3.**
+  The plugin counts (ruling 2), but it does not report this mistake. In the
+  pinned Next release, it checks for client-only React APIs only in `page`
+  and `layout` files under `app/`. The twin's failure probe is a component
+  file outside `app/`. So `next build` is the first tool that rejects the
+  mistake. Draft 1's ruling request said that the plugin reports M05. That is
+  true only for a page or layout file.
+
+M07 also needed confirmation in draft 1, and it held: stage 4 on both sides.
+
+**Field Ledger.** Draft 1 gave no stage for each Field Ledger row. Its
+selection rationale gave three group predictions.
+
+- **"Favor neither: I expect Haxe late or never."** This held for M03, M07,
+  M13, M16, M19, and M20. It was wrong for two rows. Haxe rejects M06 at
+  stage 1. And the Haxe `cast` of M14 compiles, but the strict type check of
+  the generated TypeScript rejects it at stage 3 (ruling 4). M14 is one of
+  the two rows that Field Ledger rejects in an earlier band.
+- **"Favor TypeScript: NextJsHx can only tie."** I meant that NextJsHx cannot
+  win these rows, and that held. But I did not predict a loss, and M18 is
+  one. Field Ledger links its stylesheet with a plain string, so the first
+  signal is a 404 in the browser. The twin imports its CSS file, and
+  `next build` rejects the wrong path. `nxhx-s8y.3.12` tracks compile-time
+  checked assets.
+- **"Favor Haxe: M15 and M17."** M17 held. M15 did not: nothing checks a
+  class name on either side today. It stays a row that Haxe could win.
+
+**The balance.** Draft 1 said that the five strict wins must come from the
+ten rows where I expected the twin at stage 4 or 5. The twin rejects M06 at
+stage 1, so nine such rows are left: M03, M07, M13, M14, M15, M16, M17, M19,
+and M20. The catalogue is a little harder for NextJsHx than I predicted. No
+row is replaced to change that.
 
 ## Selection rationale
+
+This section is the draft 1 text, unchanged. It is the reasoning that chose
+the rows, so it stays as written. Its stage statements are predictions. The
+section before this one corrects them.
 
 - **Favor TypeScript (10):** M01, M02, M10, M11, M12 stop at `tsc`; M08, M09 at lint; M04, M05, M18 at build. NextJsHx can only tie here. M09 can be unrepresentable under React Compiler, which is a real twin advantage.
 - **Favor neither (8):** M03, M07, M13, M14, M16, M20 are logic, data, CSS, or ordering mistakes with no type-level signal. M06 and M19 need boundary or effect knowledge that neither type system has by default. I expect Haxe late or never on these.
