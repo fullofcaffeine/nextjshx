@@ -49,6 +49,15 @@ layer. Choose the shortest path below for the work you are doing.
 - [Maintained showcase sites](showcases.md)
 - [Mixed native TypeScript and Haxe application](mixed-language-adoption.md)
 
+## Measure NextJsHx against TypeScript
+
+- [Vision](vision.md): the targets that say when NextJsHx is better than plain
+  Next.js and TypeScript.
+- [DX benchmark](dx-benchmark.md): the measured value of each target, the
+  counting rules, and the command that reproduces it.
+- [DX mistake catalogue](dx-mistake-catalogue.md): the realistic mistakes that
+  target D4 applies to both apps.
+
 ## Compiler and generated-output internals
 
 - [Binding policy](binding-policy.md)

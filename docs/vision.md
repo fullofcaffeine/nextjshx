@@ -83,8 +83,8 @@ D1 was restated on 2026-12-02 by owner decision. The density design review measu
 1.72x the twin's code tokens and projected a best of 0.89x with every proposed change. Markup and
 shadcn primitives are the same size on both sides, so 0.80x overall would need golfing.
 
-`docs/dx-benchmark.md` records the current value of each target and the
-command that measured it.
+[`docs/dx-benchmark.md`](dx-benchmark.md) records the current value of each
+target and the command that measured it.
 
 **No gaming.** Before any NextJsHx feature is measured, the twins, the mistake
 catalogue, and the counting script are frozen with recorded hashes. Any later
