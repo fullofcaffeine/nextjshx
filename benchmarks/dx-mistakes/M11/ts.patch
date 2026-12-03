@@ -1,0 +1,12 @@
+diff --git a/benchmarks/field-ledger-ts/components/planning-insight.tsx b/benchmarks/field-ledger-ts/components/planning-insight.tsx
+--- a/benchmarks/field-ledger-ts/components/planning-insight.tsx
++++ b/benchmarks/field-ledger-ts/components/planning-insight.tsx
+@@ -69,7 +69,7 @@
+               strokeDasharray="2 4"
+             />
+             <XAxis
+-              type="number"
++              type="numeric"
+               allowDecimals={false}
+               axisLine={false}
+               tickLine={false}

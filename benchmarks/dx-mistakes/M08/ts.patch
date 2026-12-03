@@ -1,0 +1,18 @@
+diff --git a/benchmarks/field-ledger-ts/components/todo-workbench.tsx b/benchmarks/field-ledger-ts/components/todo-workbench.tsx
+--- a/benchmarks/field-ledger-ts/components/todo-workbench.tsx
++++ b/benchmarks/field-ledger-ts/components/todo-workbench.tsx
+@@ -30,6 +30,14 @@
+  * Server props stay the source of todo content; optimistic state only holds the order.
+  */
+ export function TodoWorkbench({ todos }: { todos: Todo[] }) {
++  if (todos.length === 0) {
++    return (
++      <div className="empty-ledger" role="status">
++        <p className="eyebrow">Nothing in this lens</p>
++        <h3>The field desk is clear.</h3>
++      </div>
++    );
++  }
+   const [lens, setLens] = useLens();
+   const online = useOnline();
+   const [announcement, setAnnouncement] = useState(REORDER_HINT);

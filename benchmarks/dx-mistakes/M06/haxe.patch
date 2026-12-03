@@ -1,0 +1,32 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+--- a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
++++ b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+@@ -77,7 +77,7 @@
+ 				<p className="eyebrow">{todo.priority.value() + " / " + state}</p>
+ 				<h2>{todo.title}</h2>
+ 				<p id="todo-detail-note" className="detail-note">{todo.note}</p>
+-				<FailureProbe recordTitle={todo.title} />
++				<FailureProbe recordTitle={todo.title} formatTitle={title -> title.toUpperCase()} />
+ 				<Link className="back-link" href={TodoListPage.href()}>← Return to the ledger</Link>
+ 			</article>
+ 			<dl className="fact-sheet">
+diff --git a/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx b/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
+@@ -8,6 +8,7 @@
+ 
+ typedef FailureRecoveryProbeProps = {
+ 	final recordTitle:String;
++	final formatTitle:String->String;
+ }
+ 
+ /** Haxe-owned client drill that lets E2E prove Next's typed error reset contract. */
+@@ -24,7 +25,7 @@
+ 		return <aside className="failure-proof" aria-labelledby="failure-proof-title">
+ 			<p className="eyebrow">Recovery drill / opt-in</p>
+ 			<h3 id="failure-proof-title">Test this route's safety net.</h3>
+-			<p>Trigger one deliberate render fault for “{props.recordTitle}”. The Haxe error view will keep the route recoverable through Next's native reset callback.</p>
++			<p>Trigger one deliberate render fault for “{props.formatTitle(props.recordTitle)}”. The Haxe error view will keep the route recoverable through Next's native reset callback.</p>
+ 			<UiButton {...trigger}>Trigger recoverable fault</UiButton>
+ 		</aside>;
+ 	}

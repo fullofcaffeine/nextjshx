@@ -1,0 +1,23 @@
+{
+  "id": "M19",
+  "title": "Rejection handler of the Server Action call removed",
+  "counted": true,
+  "catalogue": {
+    "id": "M19",
+    "mistake": "The rejection handler of the Server Action call is removed.",
+    "category": "async",
+    "source": "seed; https://typescript-eslint.io/rules/no-floating-promises/",
+    "fieldLedgerInjection": "`execute` in `client/MutationHook.hx`",
+    "twinInjection": "Failure branch of the mutation flow",
+    "expectedTwinStage": "4: the transport-failure spec fails. The rule needs typed lint."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "execute keeps only the success handler of .then(...); `operation`, now unused there, leaves its deps(...).",
+    "ts": "Twin-review site lib/mutation-feedback.ts:46-53: the hasErrored branch that maps a thrown call to a transport failure is removed."
+  }
+}

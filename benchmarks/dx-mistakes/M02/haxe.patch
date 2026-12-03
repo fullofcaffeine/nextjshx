@@ -1,0 +1,20 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx b/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx
+@@ -4,7 +4,6 @@
+ import nextjs.integrations.dndkit.DndKit;
+ import nextjs.raw.components.Link;
+ import nextjs.raw.integrations.dndkit.Sortable.SortableElementRef;
+-import todoapp.app.TodoDetailPage;
+ import todoapp.domain.Todo;
+ 
+ using nextjs.client.ClientComponent;
+@@ -53,7 +52,7 @@
+ 			</button>
+ 			<span className="sequence">{sequence}</span>
+ 			<div>
+-				<Link className="todo-link" href={TodoDetailPage.href({id: props.todo.id})} prefetch={false}>{props.todo.title}</Link>
++				<Link className="todo-link" href={'/todo/${props.todo.id}'} prefetch={false}>{props.todo.title}</Link>
+ 				<p className="todo-note">{props.todo.note}</p>
+ 			</div>
+ 			<span className="stamp" aria-label={stateLabel}>{props.todo.priority.value()}</span>

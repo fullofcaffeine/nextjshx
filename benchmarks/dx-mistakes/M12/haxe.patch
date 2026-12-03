@@ -1,0 +1,33 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/actions/TodoActions.hx b/examples/todoapp-next/haxe/todoapp/actions/TodoActions.hx
+--- a/examples/todoapp-next/haxe/todoapp/actions/TodoActions.hx
++++ b/examples/todoapp-next/haxe/todoapp/actions/TodoActions.hx
+@@ -62,19 +62,16 @@
+ 	@:next.action
+ 	@:async
+ 	public static function toggle(_previous:TodoMutationState, formData:WebFormData):Promise<TodoMutationState> {
+-		return switch idMutationForm(formData) {
+-			case Decoded(input):
+-				if (wasApplied(Toggle, input.mutationId)) {
+-					replayed(Toggle);
+-				} else if (!toggleTodo(input.payload)) {
+-					missing(Toggle, input.payload);
+-				} else {
+-					rememberApplied(Toggle, input.mutationId);
+-					Cache.updateTag(current());
+-					TodoMutationStates.completed(Toggle, "Status updated in the shared ledger.");
+-				}
+-			case Rejected(issues):
+-				TodoMutationStates.rejected(Toggle, "The status request was rejected.", issues);
++		final mutationId = formData.get("mutationId");
++		final id = formData.get("id");
++		return if (wasApplied(Toggle, mutationId)) {
++			replayed(Toggle);
++		} else if (!toggleTodo(id)) {
++			missing(Toggle, id);
++		} else {
++			rememberApplied(Toggle, mutationId);
++			Cache.updateTag(current());
++			TodoMutationStates.completed(Toggle, "Status updated in the shared ledger.");
+ 		};
+ 	}
+ 

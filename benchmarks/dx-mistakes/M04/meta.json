@@ -1,0 +1,23 @@
+{
+  "id": "M04",
+  "title": "Client Component imports a helper that imports the file store",
+  "counted": true,
+  "catalogue": {
+    "id": "M04",
+    "mistake": "A Client Component imports a helper that imports the file store.",
+    "category": "client/server",
+    "source": "seed; https://nextjs.org/docs/app/getting-started/server-and-client-components#preventing-environment-poisoning",
+    "fieldLedgerInjection": "`client/CreateTodoForm.hx` imports `cache/TodoCacheTag.current`",
+    "twinInjection": "Create form imports the cache-tag helper",
+    "expectedTwinStage": "3: `server-only` fails `next build`. `tsc` and ESLint pass."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 3
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "CreateTodoForm imports cache/TodoCacheTag.current (which calls TodoStore.cacheScope) and renders it as data-cache-tag on the status.",
+    "ts": "The create form imports TODOS_TAG from lib/todos/queries.ts (\"server-only\", imports the store) and renders it as data-cache-tag."
+  }
+}

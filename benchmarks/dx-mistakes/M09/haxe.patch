@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
+@@ -104,7 +104,7 @@
+ 				optimistic(cloneFormData(submission));
+ 				dispatch(submission);
+ 			});
+-		}, deps(dispatch, online, optimistic, pending, state.retryable));
++		}, deps(dispatch, online, optimistic, pending));
+ 		return {
+ 			state: state,
+ 			action: actionSubmission,

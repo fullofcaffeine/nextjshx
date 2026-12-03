@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx b/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
+@@ -226,7 +226,7 @@
+ 				<div className="discovery-grid">
+ 					<div className="discovery-search">
+ 						<label htmlFor="todo-search">Search title or note</label>
+-						<UiInput id="todo-search" type={InputType.Search} value={discovery.search} placeholder="Try “production”" autoComplete="off" maxLength={80} className="ledger-input discovery-input" onChange={event -> discovery.setSearch(event.currentTarget.value)} />
++						<UiInput id="todo-search" type={InputType.Search} value={discovery.search} placeholder="Try “production”" autoComplete="off" maxLength={80} className="ledger-input discovery-input" onChange={discovery.setSearch} />
+ 					</div>
+ 					<fieldset className="lens-group"><legend>Status</legend><div>{statusButtons}</div></fieldset>
+ 					<fieldset className="lens-group"><legend>Priority</legend><div>{priorityButtons}</div></fieldset>

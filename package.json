@@ -53,6 +53,8 @@
     "test:bounded-browser": "node --test scripts/testing/bounded-browser.test.mjs",
     "test:dx-tokens": "node --test scripts/benchmarks/dx-tokens.test.mjs",
     "benchmark:dx-tokens": "node scripts/benchmarks/dx-tokens.mjs",
+    "test:dx-mistakes": "node --test scripts/benchmarks/dx-mistakes.test.mjs",
+    "benchmark:dx-mistakes": "node scripts/benchmarks/dx-mistakes.mjs",
     "test:loop:explain": "node scripts/testing/test-lanes.mjs explain",
     "test:focused": "node scripts/testing/test-lanes.mjs focused",
     "test:changed": "node scripts/testing/test-lanes.mjs changed",

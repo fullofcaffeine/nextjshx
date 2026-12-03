@@ -1,0 +1,25 @@
+diff --git a/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx b/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
+--- a/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
++++ b/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
+@@ -34,9 +34,18 @@
+ }
+ 
+ export default async function TodoPage({ params }: PageProps<"/todos/[id]">) {
+-  const todo = await loadTodo(params);
+-  await setTimeout(detailDelayMs);
+-  if (!todo) notFound();
++  let todo;
++  try {
++    todo = await loadTodo(params);
++    await setTimeout(detailDelayMs);
++    if (!todo) notFound();
++  } catch {
++    return (
++      <main id="todo-detail-page" className="page detail">
++        <p className="detail-note">This field note could not be loaded.</p>
++      </main>
++    );
++  }
+ 
+   const status = todo.completed ? "Complete" : "Open";
+   return (

@@ -1,0 +1,23 @@
+{
+  "id": "M10",
+  "title": "(text) => void setter passed as a DOM onChange",
+  "counted": true,
+  "catalogue": {
+    "id": "M10",
+    "mistake": "A `(text) => void` setter is passed directly as a DOM `onChange` handler.",
+    "category": "React",
+    "source": "seed",
+    "fieldLedgerInjection": "Search box in `client/SortableTodoList.hx`",
+    "twinInjection": "Search box",
+    "expectedTwinStage": "1: handler type mismatch."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 1
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Passes discovery.setSearch (String->Void) directly as the search box onChange.",
+    "ts": "Twin-review site components/lens-panel.tsx:52. The twin has no text setter, so the patch adds setSearch = (search: string) => setLens(...) and passes it directly."
+  }
+}

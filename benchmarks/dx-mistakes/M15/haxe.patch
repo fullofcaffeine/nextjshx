@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/CreateTodoForm.hx b/examples/todoapp-next/haxe/todoapp/client/CreateTodoForm.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/CreateTodoForm.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/CreateTodoForm.hx
+@@ -126,7 +126,7 @@
+ 					<div className="intake-field intake-priority"><label htmlFor="todo-priority">Priority</label><select id="todo-priority" name="priority" defaultValue="P1" disabled={mutation.pending || mutation.state.retryable} aria-invalid={hasIssue(mutation.state.issues, "form.priority")}><option value="P0">P0 / critical</option><option value="P1">P1 / important</option><option value="P2">P2 / routine</option></select></div>
+ 					<div className="intake-commit">
+ 						<UiButton {...submit}>{mutation.pending ? "Filing…" : "File the note"}</UiButton>
+-						<p id="create-todo-status" className={failed ? "mutation-status is-error" : "mutation-status"} data-phase={mutation.state.phase} aria-live="polite">{statusMessage}</p>
++						<p id="create-todo-status" className={failed ? "mutation-status is-eror" : "mutation-status"} data-phase={mutation.state.phase} aria-live="polite">{statusMessage}</p>
+ 						<button type="button" className="mutation-retry" hidden={!mutation.state.retryable} disabled={!mutation.canRetry} onClick={_ -> mutation.retry()}>Retry safely</button>
+ 					</div>
+ 					<ul id="create-todo-issues" className="mutation-issues">{issueRows}</ul>

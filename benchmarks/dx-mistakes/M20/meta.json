@@ -1,0 +1,23 @@
+{
+  "id": "M20",
+  "title": "Retry makes a new idempotency key",
+  "counted": true,
+  "catalogue": {
+    "id": "M20",
+    "mistake": "A retry makes a new idempotency key and does not replay the saved one.",
+    "category": "async",
+    "source": "https://docs.stripe.com/api/idempotent_requests",
+    "fieldLedgerInjection": "`retry` in `client/MutationHook.hx`",
+    "twinInjection": "Retry in the mutation flow",
+    "expectedTwinStage": "4: the retry spec expects one record and four receipts."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "retry sets a fresh mutationId on the saved submission; instanceId and operation join its deps(...), so the patch adds no lint finding of its own.",
+    "ts": "The create form's retry button calls action.execute(withMutationId(action.input)) instead of retry(action); the now-unused import goes. The shared retry() helper is generic over its input and cannot set a key without a cast."
+  }
+}

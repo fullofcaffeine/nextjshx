@@ -1,0 +1,27 @@
+{
+  "id": "M14",
+  "title": "Persisted field type-asserted, not parsed",
+  "counted": true,
+  "catalogue": {
+    "id": "M14",
+    "mistake": "A persisted field is type-asserted, not parsed.",
+    "category": "data boundary",
+    "source": "https://typescript-eslint.io/rules/no-unsafe-type-assertion/",
+    "fieldLedgerInjection": "Priority column of `decode` in `persistence/TodoStore.hx`",
+    "twinInjection": "Row decoder in the store",
+    "expectedTwinStage": "5: `as` compiles and the rule needs typed lint. Witness: a `P7` row."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 5
+  },
+  "baseCommit": "98afdfc",
+  "allowCast": {
+    "haxe": true,
+    "ts": true
+  },
+  "notes": {
+    "haxe": "decode uses `cast fields[2]` for the priority instead of TodoPriority.parse. The cast is the mistake.",
+    "ts": "The row decoder takes z.string() for the priority and asserts `priority as Todo[\"priority\"]`. The cast is the mistake."
+  }
+}

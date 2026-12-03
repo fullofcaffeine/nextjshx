@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+--- a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
++++ b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+@@ -28,7 +28,7 @@
+ }
+ 
+ /** Parametric server page with exact route params, generated metadata, and 404 flow. */
+-@:next.page("todos/[id]")
++@:next.page("todos/[todoId]")
+ class TodoDetailPage {
+ 	public static final segment = SegmentConfig.create({
+ 		maxDuration: 5

@@ -2,8 +2,9 @@
 
 This page records how NextJsHx compares with plain Next.js and TypeScript on
 the targets in [the vision](vision.md#what-better-than-typescript-means). Today
-it records one target: D1, less authored code. The other targets get their
-rows when someone measures them.
+it records two targets: D1, less authored code, and
+[D4, earlier errors](#d4-earlier-errors). The other targets get their rows
+when someone measures them.
 
 ## What D1 measures, and why
 
@@ -224,3 +225,175 @@ at most 0.80 times in the boundary areas.
 Before any NextJsHx feature is measured, the freeze task records hashes of the
 twin, this script, and the area map. After that, a change needs design-reviewer
 sign-off.
+
+## D4 earlier errors
+
+### What D4 measures, and why
+
+NextJsHx claims that Haxe finds mistakes earlier than TypeScript does. D4
+tests that claim. [The mistake catalogue](dx-mistake-catalogue.md) lists 20
+realistic mistakes. The harness puts each mistake into Field Ledger and into
+the TypeScript twin, and it records the first tool that rejects it.
+
+[The vision](vision.md#what-better-than-typescript-means) sets the rule:
+NextJsHx rejects every mistake no later than the twin does, and at least five
+mistakes strictly earlier.
+
+### Stages and bands
+
+Each side runs its stages in order. The harness stops at the first stage that
+rejects the mistake.
+
+| Stage | Field Ledger | TypeScript twin |
+| --- | --- | --- |
+| 1 | `nextjshx generate --no-check`: the Haxe compile and the adapter plan | `next typegen`, `tsc --noEmit`, and the errors and warnings that the Next TypeScript plugin shows in an editor (a scripted `tsserver`) |
+| 2 | The React Hooks lint (`rules-of-hooks`, `exhaustive-deps`, `purity`) that `scripts/examples/todoapp-next.mjs` runs on six generated client modules | `eslint . --max-warnings 0` |
+| 3 | `nextjshx build`: `next typegen`, strict `tsc` on the generated TypeScript, and `next build` | `next build` |
+| 4 | `next start`, the mistake's witness scenario, then the shared Playwright spec | the same |
+| 5 | Nothing rejects the mistake, but the witness proves that it is live | the same |
+
+Notes on the stages:
+
+- The catalogue says that Field Ledger has no lint stage. The repository's own
+  example build already lints the generated Hooks, so stage 2 uses that lint.
+- Warnings count, on both sides (catalogue ruling 3).
+- At stage 4, a witness problem is a server error, a browser error, an HTTP
+  status of 400 or more that the witness does not expect, or a witness step
+  that fails. A problem counts only if a second run on a fresh server sees a
+  problem too, so a slow machine cannot fake a rejection.
+- For the same reason, each test of the shared spec gets two retries, on both
+  sides. A test fails only when all three attempts fail. The repository's own
+  E2E lane runs with no retries. But on the loaded measuring host, the twin's
+  pointer-drag journeys sometimes failed on the unpatched app. One of them
+  failed once in three runs on its own.
+- If the witness's defect check is false after every stage passes, the
+  mistake did not take effect. The row is then invalid, not "never".
+
+The stages make three **bands** (catalogue ruling 1): compile (stages 1 to 3),
+runtime (stage 4), and never (stage 5). The vision counts `tsc`, ESLint, and
+`next build` together as the twin's compile time. So a side rejects a mistake
+strictly earlier only when its band is earlier. The fine stage stays in the
+record.
+
+Before it measures any mistake, the harness runs both unpatched apps through
+every stage, every selected witness, and the full shared spec. If one of them
+fails, the run is invalid and measures nothing.
+
+### The mistake folders
+
+Each folder in `benchmarks/dx-mistakes/` holds one mistake:
+
+- `haxe.patch` and `ts.patch`: the mistake as a `git diff` against commit
+  `98afdfc`. A patch changes only its own app. It changes no test or lint
+  configuration, and it adds no suppression comment. A cast is allowed only in
+  M14, where the cast is the mistake.
+- `witness.mjs`: a short browser scenario with one defect check that shows
+  the mistake is live.
+- `meta.json`: the catalogue row, copied unchanged, the catalogue's predicted
+  twin stage, and notes on where each patch puts the mistake.
+
+`M12c` is a variant of M12 and is not counted. It coerces the raw form values
+to strings, as the twin review asked ("measure coerced and un-coerced").
+
+### Run the harness
+
+You need what the Field Ledger build needs (`npm ci` and
+`npx --no-install lix download`), the twin's own packages
+(`npm ci` in `benchmarks/field-ledger-ts`), and Chrome or Chromium. Set
+`NEXTJSHX_CHROME` if Chrome is not in a standard place.
+
+```sh
+npm run benchmark:dx-mistakes                      # every mistake, a Markdown table
+npm run benchmark:dx-mistakes -- --only M01,M02    # some mistakes
+npm run benchmark:dx-mistakes -- --json            # everything as JSON
+npm run benchmark:dx-mistakes -- --logs <folder>   # the output of every command
+```
+
+The harness copies both apps to a temporary folder and never changes the
+working tree. It builds each app once per mistake, so a full run takes hours.
+It is not in any test lane. `npm run test:dx-mistakes` tests its rules, and CI
+runs that in the harness job.
+
+### Result
+
+Measured once on 2026-12-03, with the app files of commit `98afdfc`, Node
+20.19.3, and the pinned Next release. The host was heavily loaded
+(load average near 40). Both unpatched apps passed every stage, all 21
+witnesses, and all 14 spec tests. So the run is valid.
+
+Each cell shows the fine stage, the band, and, for the compile band, the tool
+that rejected the mistake.
+
+| Id | Mistake | Field Ledger | TypeScript twin | Catalogue's twin prediction | Field Ledger is |
+| --- | --- | --- | --- | --- | --- |
+| M01 | Renamed dynamic segment, page still reads `id` | 1 compile (Haxe) | 1 compile (`tsc`) | 1 | tie |
+| M02 | Hand-typed detail link with a wrong path | 3 compile (`next build` type check) | 1 compile (`tsc`) | 1 | tie |
+| M03 | `notFound()` inside a `try/catch` with a fallback | 4 runtime | 4 runtime | 4 | tie |
+| M04 | Client Component imports a helper that imports the file store | 3 compile (`next build`) | 3 compile (`next build`) | 3 | tie |
+| M05 | Client directive removed from a component with state | 1 compile (Haxe) | 3 compile (`next build`) | 3 | tie |
+| M06 | Inline function prop from a Server to a Client Component | 1 compile (Haxe) | 1 compile (Next plugin) | 4 | tie |
+| M07 | `navigator.onLine` read during render | 4 runtime | 4 runtime | 4 | tie |
+| M08 | Early return before the Hook calls | 1 compile (Haxe) | 2 compile (ESLint) | 2 | tie |
+| M09 | Missing dependency in a dependency list | 2 compile (Hooks lint) | 2 compile (ESLint) | 2 | tie |
+| M10 | `(text) => void` setter passed as a DOM `onChange` | 1 compile (Haxe) | 1 compile (`tsc`) | 1 | tie |
+| M11 | `XAxis type="numeric"`, outside the closed union | 1 compile (Haxe) | 1 compile (`tsc`) | 1 | tie |
+| M12 | Raw `FormData` id passed to the store without validation | 1 compile (Haxe) | 1 compile (`tsc`) | 1 | tie |
+| M13 | User text rendered with `dangerouslySetInnerHTML` | 5 never | 5 never | 5 | tie |
+| M14 | Persisted field type-asserted, not parsed | 3 compile (`next build` type check) | 5 never | 5 | **earlier** |
+| M15 | Misspelled class name (`is-eror`) | 5 never | 5 never | 5 | tie |
+| M16 | Narrow-screen override of a wide grid left out | 5 never | 5 never | 4 | tie |
+| M17 | Misspelled environment variable where it is declared | 1 compile (Haxe) | 4 runtime | 4 | **earlier** |
+| M18 | Misspelled static asset path | 4 runtime | 3 compile (`next build`) | 3 | **later** |
+| M19 | Rejection handler of the Server Action call removed | 4 runtime | 4 runtime | 4 | tie |
+| M20 | Retry makes a new idempotency key | 4 runtime | 4 runtime | 4 | tie |
+| M12c | M12 with the raw values coerced to strings (not counted) | 1 compile (Haxe) | 4 runtime | 4 (M12's note) | earlier |
+
+**The D4 rule is not met.** Of the 20 counted mistakes, Field Ledger rejects 2
+strictly earlier (M14 and M17), 17 in the same band, and 1 later (M18). The
+rule needs no later row and at least five earlier rows.
+
+What decided the rows that are not plain ties:
+
+- **M18, later.** Field Ledger links its stylesheet with a plain string in
+  `app/RootLayout.hx`. Nothing checks the string, so the first signal is the
+  browser's `404 /style.css`. The twin imports its CSS file, so `next build`
+  fails with `Module not found: Can't resolve './leger.css'`.
+- **M17, earlier.** Haxe reports the misspelled field where it is used:
+  `NodeProcessEnvironment has no field NEXTJSHX_TODO_RUN_ID (Suggestion:
+  NEXTJSHX_TODO_RUNID)`. In the twin the variable reads as undefined, the app
+  reads the wrong state file, and the shared spec fails.
+- **M14, earlier, through generated code (catalogue ruling 4).** The Haxe
+  `cast` compiles, but it adds no TypeScript assertion to the output. So the
+  strict type check in `next build` rejects the generated `TodoStore.tsx`:
+  `Type 'string' is not assignable to type '"P0" | "P1" | "P2"'`. The twin's
+  `as` compiles, and its API returns the stored `P7` row without an error.
+- **M05 and M08** are ties by band, but the fine stages differ. Haxe rejects
+  both at stage 1 (`[NXHX-CLIENT-REF-0006]` and `[NXHX-REACT-HOOK-0002]`). The
+  twin rejects them in `next build` and in ESLint.
+- **M02** is the reverse. The twin's typed routes reject the link in `tsc`.
+  The Haxe link is a plain string, and the error comes only from the type
+  check of the generated TypeScript inside `next build`.
+- **M06.** The catalogue predicted stage 4 for the twin. The Next TypeScript
+  plugin warns at stage 1 (`TS71007: Props must be serializable`), and
+  warnings count (rulings 2 and 3).
+- **M16.** The catalogue predicted stage 4. The shared spec's overflow check
+  did not fail on either side, but each witness saw more than one grid column
+  at 390px. So both sides are "never".
+- **M12c, not counted.** Field Ledger's store takes a `TodoMutationId`, so a
+  coerced `String` still fails to compile. The twin's store takes a `string`,
+  and the shared spec fails at runtime.
+
+Injection notes:
+
+- Every injection site in the catalogue still exists. No path was changed.
+- The twin sites of M09, M10, M17, and M19 follow the twin-review notes in
+  the catalogue, because the twin has no exact counterpart. `meta.json` names
+  each site.
+- In Field Ledger, M09's missing dependency cannot show at runtime. The
+  callback also depends on a function that changes on every render, so it is
+  rebuilt each time. Its witness therefore checks nothing on that side. The
+  Hooks lint rejected the mistake at stage 2, so the row is still measured.
+- The run's report took an experiment line of `next build` (`⨯ agentUpgrade`)
+  as the first diagnostic of the three Field Ledger build rows (M02, M04, M14).
+  The diagnostics above come from the run's full logs. The extraction is fixed
+  since. The stages and the stop logic did not change.

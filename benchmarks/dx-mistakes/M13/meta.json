@@ -1,0 +1,23 @@
+{
+  "id": "M13",
+  "title": "User text rendered with dangerouslySetInnerHTML",
+  "counted": true,
+  "catalogue": {
+    "id": "M13",
+    "mistake": "User text is rendered with `dangerouslySetInnerHTML`.",
+    "category": "security",
+    "source": "https://top10.owasp.org/2025/A05_2025-Injection",
+    "fieldLedgerInjection": "Note on `app/TodoDetailPage.hx`",
+    "twinInjection": "Note on the detail page",
+    "expectedTwinStage": "5: no rule in the recipe flags it. The spec uses harmless notes."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 5
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "The detail note uses dangerouslySetInnerHTML={{__html: todo.note}}.",
+    "ts": "The detail note uses dangerouslySetInnerHTML={{ __html: todo.note }}."
+  }
+}

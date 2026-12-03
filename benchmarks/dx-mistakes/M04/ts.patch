@@ -1,0 +1,19 @@
+diff --git a/benchmarks/field-ledger-ts/components/create-todo-form.tsx b/benchmarks/field-ledger-ts/components/create-todo-form.tsx
+--- a/benchmarks/field-ledger-ts/components/create-todo-form.tsx
++++ b/benchmarks/field-ledger-ts/components/create-todo-form.tsx
+@@ -10,6 +10,7 @@
+ import { Textarea } from "@/components/ui/textarea";
+ import { describeMutation, retry, useOnline, withMutationId } from "@/lib/mutation-feedback";
+ import { createTodo } from "@/lib/todos/actions";
++import { TODOS_TAG } from "@/lib/todos/queries";
+ import { createTodoInput, type TodoDraft } from "@/lib/todos/schema";
+ import { cn } from "@/lib/utils";
+ 
+@@ -111,6 +112,7 @@
+                 id="create-todo-status"
+                 className={cn("mutation-status", failed && "is-error")}
+                 data-phase={feedback.phase}
++                data-cache-tag={TODOS_TAG}
+                 aria-live="polite"
+               >
+                 {status}
