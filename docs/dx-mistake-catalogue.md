@@ -278,9 +278,10 @@ and on the unpatched apps.
 - A browser that does not start is not a run. The runner tries five times
   at most. After that, it is a harness fault.
 - The witness also gives the row its defect check, for stage 5. If a usable
-  run had no problem, the runner takes the check of that run. If not, it
-  takes the check of the last usable run, even when the two runs disagree.
-  In the result table, no cell depends on this.
+  run had no problem, the runner takes the check of that run. If not, the
+  usable runs must agree on the check. When they disagree, the row is
+  invalid, whatever their order, and ruling 7 lets it be measured again
+  alone. In the result table, no cell depends on this.
 
 **The shared spec.**
 

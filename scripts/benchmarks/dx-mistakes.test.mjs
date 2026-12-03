@@ -131,9 +131,14 @@ test("a witness rejection needs a problem and the mistake's defect on both runs"
   const both = witnessDecision([run(["unexpected HTTP 404 /style.css"], true), run(["unexpected HTTP 404 /style.css"], true)]);
   assert.equal(both.rejected, true);
   assert.deepEqual(both.problems, ["unexpected HTTP 404 /style.css"]);
-  const noDefect = witnessDecision([run(["browser error: load"], true), run(["browser error: load"], false)]);
-  assert.equal(noDefect.rejected, false, "problems without the defect on one run reject nothing");
+  const noDefect = witnessDecision([run(["browser error: load"], false), run(["browser error: load"], false)]);
+  assert.equal(noDefect.rejected, false, "problems without the defect reject nothing");
+  assert.equal(noDefect.defect, false);
   assert.deepEqual(noDefect.problems, ["browser error: load"]);
+  for (const order of [[true, false], [false, true]]) {
+    const split = witnessDecision(order.map((defect) => run(["browser error: load"], defect)));
+    assert.match(split.invalid, /disagree on the defect check/, `runs that disagree (${order}) make the row invalid, in either order`);
+  }
   const cleared = witnessDecision([run(["browser error: load"], true), run([], true)]);
   assert.deepEqual(cleared, { rejected: false, defect: true, problems: [], detail: "" });
 });

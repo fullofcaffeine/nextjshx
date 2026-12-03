@@ -802,8 +802,12 @@ export function witnessDecision(runs) {
   const clean = usable.find((run) => run.problems.length === 0);
   if (clean !== undefined) return { rejected: false, defect: clean.defect, problems: [], detail: clean.detail ?? "" };
   if (usable.length < 2) return null;
+  // Runs that disagree on the defect must not be settled by their order.
+  if (new Set(usable.map((run) => run.defect === true)).size > 1) {
+    return { invalid: `the witness runs disagree on the defect check: ${usable.map((run) => run.defect).join(", ")}` };
+  }
   const last = usable.at(-1);
-  const rejected = usable.every((run) => run.defect === true);
+  const rejected = last.defect === true;
   return { rejected, defect: last.defect, problems: last.problems, detail: last.detail ?? "" };
 }
 
