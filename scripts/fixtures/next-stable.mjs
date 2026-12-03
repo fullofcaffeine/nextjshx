@@ -6,7 +6,7 @@ import { promises as fs } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { chromium } from "playwright-core";
 import ts from "typescript";
@@ -259,6 +259,21 @@ async function verifyToolchain() {
   );
   assert(genesLock.includes(GENES_COMMIT), "genes-ts lock lost its exact commit");
   assert(!genesLock.includes(ROOT), "genes-ts lock contains a machine-local path");
+}
+
+// Next 16.4 turns on `experimental.agentUpgrade: "security"` by default. When
+// an AI agent runs `next build`, Next then asks the npm registry about Next
+// advisories and can stop the build with an upgrade notice. The fixture must
+// build the same way offline, and `npm run security:audit` owns that signal.
+async function verifyOfflineNextConfig() {
+  const { default: config } = await import(
+    pathToFileURL(path.join(FIXTURE, "next.config.mjs")).href
+  );
+  assert.equal(
+    config.experimental?.agentUpgrade,
+    false,
+    "the stable fixture must set experimental.agentUpgrade to false",
+  );
 }
 
 async function removeGeneratedState() {
@@ -938,6 +953,7 @@ async function verifyOwnedAdapters() {
 async function verifyBuild(bundlerFlag) {
   await removeGeneratedState();
   await verifyToolchain();
+  await verifyOfflineNextConfig();
   await verifyAuthoredTypes();
   await verifyMacroOwnedRetention();
   const firstCssPreparation = await prepareStableCssModule();

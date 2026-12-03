@@ -320,6 +320,21 @@ gate, runs `npm run security:audit:full`, which rejects moderate-or-higher
 findings in the whole tree, development tools included. The pinned production
 fixture proves those resolutions still build and run together.
 
+Next 16.4 has an upgrade reminder that is on by default
+(`experimental.agentUpgrade: "security"`). When Next finds that an AI coding
+agent runs `next build` or `next dev`, it asks the npm registry about Next
+security advisories. If the installed Next is affected, the first build stops
+with an upgrade notice, and a retry within five minutes continues. That makes
+the result depend on the network, the clock, and who runs the command. Every
+next.config in `tests/` and `examples/` therefore sets `agentUpgrade: false`:
+these builds stay offline and give the same result for a person, an agent, and
+CI. Security is not lost, because `npm run security:audit` and Dependabot
+report vulnerable packages. The stable fixture checks its own setting. The
+starter config from `nextjshx setup --typed-routes` keeps Next's default, so
+real applications still get the reminder. The TypeScript benchmark twin in
+`benchmarks/field-ledger-ts` also keeps the create-next-app default, because no
+harness lane builds it.
+
 ## Boundary-decision evidence
 
 `npm run test:architecture` validates every ADR's required metadata and
