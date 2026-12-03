@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   ciReachedScripts,
+  compilePattern,
   loadManifest,
   npmScriptReferences,
   planValue,
@@ -50,6 +51,44 @@ test("route semantics select their focused and downstream owners", () => {
     "route.hrefs",
     "fixture.stable.primary",
   ]);
+});
+
+// Each maintained example whose Haxe calls a generated route href companion
+// (`SomeRoute.href(...)`) compiles the route href sources. The examples come
+// from `git grep`, not from a list here, so a new example is checked too.
+function hrefConsumerFiles() {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  );
+  const workspaces = (packageValue.workspaces ?? []).filter((workspace) => workspace.startsWith("examples/"));
+  const result = spawnSync(
+    "git",
+    ["grep", "-l", "-F", ".href(", "--", ...workspaces.map((workspace) => `${workspace}/*.hx`)],
+    { cwd: ROOT, encoding: "utf8", env },
+  );
+  assert.equal(result.status, 0, `git grep found no href() callers: ${result.stderr}`);
+  const files = result.stdout.split(/\r?\n/).filter(Boolean);
+  return workspaces
+    .map((workspace) => files.find((file) => file.startsWith(`${workspace}/`)))
+    .filter((file) => file !== undefined);
+}
+
+test("route href changes select a build of every example that calls href()", () => {
+  const consumers = hrefConsumerFiles();
+  assert(consumers.length > 1, "expected several examples to call href()");
+  // R3 and later lanes build the app; R0 to R2 lanes only check its source.
+  const buildRings = new Set(["R3", "R4", "R5"]);
+  for (const changedPath of ["src/nextjs/route/RouteHrefSegment.hx", "src/nextjshx/route/RouteHrefMacro.hx"]) {
+    const builds = selectLanes(manifest, [changedPath])
+      .selectedLanes.map(({ lane }) => lane)
+      .filter((lane) => buildRings.has(lane.ring));
+    for (const consumer of consumers) {
+      assert(
+        builds.some((lane) => lane.paths.some((pattern) => compilePattern(pattern).test(consumer))),
+        `${changedPath} selects no lane that builds ${consumer}`,
+      );
+    }
+  }
 });
 
 test("the plan explains why each lane was selected or omitted", () => {
