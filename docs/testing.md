@@ -363,9 +363,9 @@ these builds stay offline and give the same result for a person, an agent, and
 CI. Security is not lost, because `npm run security:audit` and Dependabot
 report vulnerable packages. The stable fixture checks its own setting. The
 starter config from `nextjshx setup --typed-routes` keeps Next's default, so
-real applications still get the reminder. The TypeScript benchmark twin in
-`benchmarks/field-ledger-ts` also keeps the create-next-app default, because no
-harness lane builds it.
+real applications still get the reminder. The TypeScript benchmark twins in
+`benchmarks/field-ledger-ts` and `benchmarks/commerce-ts` also keep the
+create-next-app default, because no harness lane builds them.
 
 ## Part 2: What each lane proves
 
@@ -1250,10 +1250,15 @@ framework names or paths.
 [the DX benchmark](dx-benchmark.md). It checks Haxe comments, `@:` metadata,
 interpolated strings, regex literals, HXX markup that must count exactly like
 the same JSX, TypeScript comments and template literals, and CSS held in a
-Haxe string table. It also proves that a file with no area fails the run, and
-that every authored file of Field Ledger and its TypeScript twin has an area or
-an exclusion with a reason in `benchmarks/dx-areas.json`, and that no counted
-file uses an excluded UI primitive. CI runs it in the harness job.
+Haxe string table. It also proves that a file with no area fails the run in
+each pair, and that every authored file of both pairs (Field Ledger, the
+measured pair, and the supplementary commerce showcase, each with its
+TypeScript twin) has an area or an exclusion with a reason in
+`benchmarks/dx-areas.json`. It checks that no counted file uses a UI
+primitive that its own pair excludes, also by a bare type name from the same
+Haxe package. It checks that a shared Haxe file counts once in each pair, that
+the combined total is the sum of the pairs, and that the report calls only the
+measured pair D1. CI runs it in the harness job.
 
 ### DX benchmark earlier-errors evidence
 

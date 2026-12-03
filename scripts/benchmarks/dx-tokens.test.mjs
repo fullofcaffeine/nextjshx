@@ -6,9 +6,12 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AREA_MAP,
   authoredLines,
   classifyFiles,
   DxTokensFailure,
+  formatReport,
+  gitFiles,
   lexCss,
   lexHaxe,
   lexHaxeCssTable,
@@ -137,66 +140,208 @@ test("a pattern that covers no file fails the run", () => {
   );
 });
 
-test("measure counts a small tree and refuses an exclusion without a reason", () => {
+// Writes `files` into a new temporary folder and returns the folder and a
+// file lister that stands in for Git.
+function smallTree(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-dx-tokens-"));
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  }
+  const listFiles = (roots) => roots.flatMap((dir) => fs.readdirSync(path.join(root, dir)).map((name) => `${dir}/${name}`)).sort();
+  return { root, listFiles };
+}
+
+const AREAS = [
+  { id: "routes", title: "1 Routes", kind: "feature", boundary: true },
+  { id: "ui", title: "7b UI", kind: "support" },
+];
+
+test("measure counts a small tree and refuses an exclusion without a reason", () => {
+  const { root, listFiles } = smallTree({
+    "hx/Page.hx": "import a.B;\n\nfunction page() return 1;\n",
+    "hx/notes.txt": "not code",
+    "ts/page.ts": 'import b from "b";\nexport const page = () => 1;\n',
+  });
   try {
-    const write = (file, text) => {
-      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      fs.writeFileSync(path.join(root, file), text);
-    };
-    write("hx/Page.hx", "import a.B;\n\nfunction page() return 1;\n");
-    write("hx/notes.txt", "not code");
-    write("ts/page.ts", 'import b from "b";\nexport const page = () => 1;\n');
     const map = {
-      areas: [{ id: "routes", title: "1 Routes", kind: "feature", boundary: true }],
-      sides: {
-        haxe: { roots: ["hx"], exclude: [{ paths: ["hx/*.txt"], reason: "Notes." }], rules: [{ area: "routes", paths: ["hx/**"] }] },
-        twin: { roots: ["ts"], exclude: [], rules: [{ area: "routes", paths: ["ts/**"] }] },
-      },
+      areas: AREAS.slice(0, 1),
+      pairs: [
+        {
+          id: "one",
+          title: "One",
+          role: "measured",
+          haxe: { roots: ["hx"], exclude: [{ paths: ["hx/*.txt"], reason: "Notes." }], rules: [{ area: "routes", paths: ["hx/**"] }] },
+          twin: { roots: ["ts"], exclude: [], rules: [{ area: "routes", paths: ["ts/**"] }] },
+        },
+      ],
     };
-    const listFiles = (roots) => roots.flatMap((dir) => fs.readdirSync(path.join(root, dir)).map((name) => `${dir}/${name}`)).sort();
     const report = measure({ root, map, listFiles });
+    const [pair] = report.pairs;
     assert.deepEqual(
-      report.areas[0].haxe,
+      pair.areas[0].haxe,
       { tokens: 12, lines: 2, imports: 1, files: 1 },
       "import a . B ; function page ( ) return 1 ;",
     );
     assert.deepEqual(
-      report.areas[0].twin,
+      pair.areas[0].twin,
       { tokens: 14, lines: 2, imports: 1, files: 1 },
       'import b from "b" ; export const page = ( ) => 1 ;',
     );
-    assert.equal(report.groups.find((group) => group.id === "boundary").ratio, Number((12 / 14).toFixed(4)));
-    assert.deepEqual(report.excluded, [{ side: "haxe", path: "hx/notes.txt", reason: "Notes." }]);
+    assert.equal(pair.groups.find((group) => group.id === "boundary").ratio, Number((12 / 14).toFixed(4)));
+    assert.deepEqual(report.combined, { areas: pair.areas, groups: pair.groups }, "one pair is its own combined total");
+    assert.deepEqual(report.excluded, [{ pair: "one", side: "haxe", path: "hx/notes.txt", reason: "Notes." }]);
 
-    map.sides.haxe.exclude[0].reason = " ";
-    assert.throws(() => measure({ root, map, listFiles }), /exclusion hx\/\*\.txt needs a reason/);
+    map.pairs[0].haxe.exclude[0].reason = " ";
+    assert.throws(() => measure({ root, map, listFiles }), /one haxe exclusion hx\/\*\.txt needs a reason/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("the repository's area map covers every authored file and gives the same report twice", () => {
+test("a shared Haxe file counts once in each pair, and the combined total is the sum of the pairs", () => {
+  const { root, listFiles } = smallTree({
+    "hx-a/Page.hx": "function a() return 1;\n",
+    "hx-b/Page.hx": "function b() return 2;\n",
+    "ui/Button.hx": "extern class Button {}\n",
+    "ts-a/page.ts": "export const a = 1;\n",
+    "ts-a/button.ts": "export const Button = 1;\n",
+    "ts-b/page.ts": "export const b = 2;\n",
+    "ts-b/button.ts": "export const Button = 1;\n",
+  });
+  try {
+    const haxe = (dir, uiArea = "ui") => ({
+      roots: [dir, "ui"],
+      exclude: [],
+      rules: [
+        { area: uiArea, paths: ["ui/**"] },
+        { area: "routes", paths: [`${dir}/**`] },
+      ],
+    });
+    const twin = (dir) => ({
+      roots: [dir],
+      exclude: [],
+      rules: [
+        { area: "ui", paths: [`${dir}/button.ts`] },
+        { area: "routes", paths: [`${dir}/**`] },
+      ],
+    });
+    const map = {
+      areas: AREAS,
+      pairs: [
+        { id: "a", title: "A", role: "measured", haxe: haxe("hx-a"), twin: twin("ts-a") },
+        { id: "b", title: "B", role: "supplementary", haxe: haxe("hx-b"), twin: twin("ts-b") },
+      ],
+    };
+    const report = measure({ root, map, listFiles });
+    const ui = (table) => table.areas.find((area) => area.id === "ui");
+    // `extern class Button {}` is 5 tokens and `export const Button = 1;` is 6.
+    for (const pair of report.pairs) assert.deepEqual([ui(pair).haxe.tokens, ui(pair).twin.tokens], [5, 6]);
+    assert.deepEqual([ui(report.combined).haxe.tokens, ui(report.combined).twin.tokens], [10, 12], "both sides count one copy per pair");
+    for (const id of ["code", "all"]) {
+      const group = (table) => table.groups.find((entry) => entry.id === id);
+      const sum = (side) => report.pairs.reduce((total, pair) => total + group(pair)[side].tokens, 0);
+      assert.deepEqual([group(report.combined).haxe.tokens, group(report.combined).twin.tokens], [sum("haxe"), sum("twin")]);
+    }
+    assert.deepEqual(report.shared, [{ side: "haxe", path: "ui/Button.hx", area: "ui", tokens: 5, pairs: ["a", "b"] }]);
+
+    map.pairs[1].haxe = haxe("hx-b", "routes");
+    assert.throws(() => measure({ root, map, listFiles }), /ui\/Button\.hx has more than one area \(ui in a, routes in b\)/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("each pair fails closed on its own files and patterns", () => {
+  const { root, listFiles } = smallTree({
+    "hx-a/Page.hx": "function a() return 1;\n",
+    "hx-b/Page.hx": "function b() return 2;\n",
+    "hx-b/New.hx": "function c() return 3;\n",
+    "ts/page.ts": "export const a = 1;\n",
+  });
+  try {
+    const side = (dir, paths) => ({ roots: [dir], exclude: [], rules: [{ area: "routes", paths }] });
+    const map = {
+      areas: AREAS.slice(0, 1),
+      pairs: [
+        { id: "a", title: "A", role: "measured", haxe: side("hx-a", ["hx-a/**"]), twin: side("ts", ["ts/**"]) },
+        { id: "b", title: "B", role: "supplementary", haxe: side("hx-b", ["hx-b/Page.hx"]), twin: side("ts", ["ts/**"]) },
+      ],
+    };
+    assert.throws(() => measure({ root, map, listFiles }), /b haxe: no area rule or exclusion covers hx-b\/New\.hx/);
+    map.pairs[1].haxe = side("hx-b", ["hx-b/**", "hx-b/Gone.hx"]);
+    assert.throws(() => measure({ root, map, listFiles }), /b haxe: these patterns cover no file: hx-b\/Gone\.hx/);
+    map.pairs[1].haxe = side("hx-b", ["hx-b/**"]);
+    map.pairs[1].role = "headline";
+    assert.throws(() => measure({ root, map, listFiles }), /pair "b" needs a unique id, a title, and a role \(measured or supplementary\)/);
+    map.pairs[1].role = "supplementary";
+    map.pairs[1].id = "a";
+    assert.throws(() => measure({ root, map, listFiles }), /pair "a" needs a unique id, a title, and a role/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the repository's area map covers every authored file of both pairs and gives the same report twice", () => {
   const first = measure();
-  assert(first.files.some((file) => file.side === "haxe"));
-  assert(first.files.some((file) => file.side === "twin"));
+  // D1 reads only the pairs that docs/vision.md names. Commerce is supplementary.
+  assert.deepEqual(
+    first.pairs.map((pair) => [pair.id, pair.role]),
+    [
+      ["field-ledger", "measured"],
+      ["commerce", "supplementary"],
+    ],
+  );
+  for (const pair of first.pairs) {
+    for (const side of ["haxe", "twin"]) {
+      assert(first.files.some((file) => file.pair === pair.id && file.side === side), `${pair.id} ${side} counts files`);
+    }
+  }
+  // The printed report calls only the measured pair D1.
+  const headings = formatReport(first)
+    .split("\n")
+    .filter((line) => /^(Field Ledger|Common Ground|Combined)/.test(line));
+  assert.deepEqual(headings, [
+    "Field Ledger (measured pair, read by D1): Haxe app and TypeScript twin",
+    "Common Ground commerce (supplementary pair, not a D1 measure): Haxe app and TypeScript twin",
+    "Combined: the sum of all 2 pairs (informational, not a D1 measure)",
+  ]);
+  // Each twin is a standalone app, so no twin file counts in two pairs.
+  assert.deepEqual(
+    first.shared.filter((file) => file.side === "twin"),
+    [],
+  );
   assert.deepEqual(measure(), first);
 });
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
-// The ways a source can name an excluded code file: its Haxe module path, its
-// package export, and a relative import of its file name.
-function referencePatterns(file, root) {
+// The Haxe package of a module under a `haxe/` source root, such as `showcase.ui`.
+function haxePackage(file) {
+  const start = file.lastIndexOf("/haxe/");
+  return start === -1 ? null : file.slice(start + "/haxe/".length, file.lastIndexOf("/")).split("/").join(".");
+}
+
+// Returns a check for whether a source names an excluded code file: by its
+// Haxe module path, by its bare type name from a module that sees the package
+// (the same package, or a wildcard import of it), by its package export, or by
+// a relative import of its file name. The bare-name check reads identifier
+// tokens, so a comment or string that mentions the name does not count.
+function referenceCheck(file, root) {
   const name = path.basename(file).replace(/\.[^.]+$/, "");
-  const patterns = [];
   if (file.endsWith(".hx")) {
-    const start = file.lastIndexOf("/haxe/");
-    const module = start === -1 ? name : file.slice(start + "/haxe/".length, -".hx".length);
-    patterns.push(new RegExp(`\\b${escape(module.split("/").join("."))}\\b`));
-    return patterns;
+    const pkg = haxePackage(file);
+    const modulePath = new RegExp(`\\b${escape(pkg === null ? name : `${pkg}.${name}`)}\\b`);
+    return (text, counted) => {
+      if (modulePath.test(text)) return true;
+      if (pkg === null || !counted.endsWith(".hx")) return false;
+      const tokens = lexHaxe(text);
+      const texts = tokens.map((token) => token.text);
+      const wildcard = texts.join(" ").includes(`import ${pkg.split(".").join(" . ")} . * ;`);
+      return (haxePackage(counted) === pkg || wildcard) && texts.includes(name);
+    };
   }
-  patterns.push(new RegExp(`["']\\.\\.?/(?:[^"'\\n]*/)?${escape(name)}(?:\\.tsx?)?["']`));
+  const patterns = [new RegExp(`["']\\.\\.?/(?:[^"'\\n]*/)?${escape(name)}(?:\\.tsx?)?["']`)];
   for (let dir = path.dirname(file); dir !== "."; dir = path.dirname(dir)) {
     const manifest = path.join(root, dir, "package.json");
     if (!fs.existsSync(manifest)) continue;
@@ -206,30 +351,62 @@ function referencePatterns(file, root) {
     }
     break;
   }
-  return patterns;
+  return (text) => patterns.some((pattern) => pattern.test(text));
 }
 
 const CODE_FILE = /\.(?:hx|[cm]?[jt]sx?)$/;
 
-// Lists each counted code file that names a code file the area map excludes.
-// A package.json export map declares files; it does not use them.
+// Lists each counted code file that names a code file that the same pair
+// excludes. Exclusions are per pair: a primitive that one pair excludes can
+// count in another pair. A package.json export map declares files; it does not
+// use them.
 function referencesToExcludedCode(report, root) {
   const findings = [];
   for (const excludedFile of report.excluded.filter((entry) => CODE_FILE.test(entry.path))) {
-    const patterns = referencePatterns(excludedFile.path, root);
-    for (const file of report.files.filter((counted) => counted.side === excludedFile.side && CODE_FILE.test(counted.path))) {
+    const uses = referenceCheck(excludedFile.path, root);
+    const sameApp = (counted) => counted.pair === excludedFile.pair && counted.side === excludedFile.side;
+    for (const file of report.files.filter((counted) => sameApp(counted) && CODE_FILE.test(counted.path))) {
       const text = fs.readFileSync(path.join(root, file.path), "utf8");
-      if (patterns.some((pattern) => pattern.test(text))) findings.push(`${file.path} -> ${excludedFile.path}`);
+      if (uses(text, file.path)) findings.push(`${excludedFile.pair}: ${file.path} -> ${excludedFile.path}`);
     }
   }
   return findings;
 }
 
-test("no counted file uses a code file that the area map excludes", () => {
+test("no counted file uses a code file that its pair excludes", () => {
   assert.deepEqual(referencesToExcludedCode(measure(), ROOT), []);
 });
 
-test("the excluded-code check finds Haxe, package, and relative references", () => {
+test("the excluded-code check is per pair: commerce uses the Sheet that Field Ledger excludes", () => {
+  const map = JSON.parse(fs.readFileSync(path.join(ROOT, AREA_MAP), "utf8"));
+  const sheet = "examples/showcase-ui/haxe/showcase/ui/Sheet.hx";
+  assert(map.pairs.find((pair) => pair.id === "field-ledger").haxe.exclude.some((entry) => entry.paths.includes(sheet)));
+  map.pairs.find((pair) => pair.id === "commerce").haxe.exclude.push({ paths: [sheet], reason: "Negative control." });
+  assert.deepEqual(referencesToExcludedCode(measure({ map }), ROOT), [
+    `commerce: examples/showcase-commerce/haxe/commerce/client/ShopClient.hx -> ${sheet}`,
+  ]);
+});
+
+test("gitFiles ignores a GIT_DIR and GIT_INDEX_FILE that a Git hook sets", () => {
+  const names = ["GIT_DIR", "GIT_INDEX_FILE"];
+  const saved = names.map((name) => process.env[name]);
+  const sentinel = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-dx-tokens-git-"));
+  try {
+    const expected = gitFiles(["benchmarks/commerce-ts"]);
+    assert(expected.includes("benchmarks/commerce-ts/package.json"));
+    process.env.GIT_DIR = path.join(sentinel, ".git");
+    process.env.GIT_INDEX_FILE = path.join(sentinel, ".git", "index");
+    assert.deepEqual(gitFiles(["benchmarks/commerce-ts"]), expected);
+  } finally {
+    names.forEach((name, index) => {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    });
+    fs.rmSync(sentinel, { recursive: true, force: true });
+  }
+});
+
+test("the excluded-code check finds Haxe, bare same-package, package, and relative references", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-dx-tokens-"));
   try {
     const files = {
@@ -240,19 +417,34 @@ test("the excluded-code check finds Haxe, package, and relative references", () 
       "app/Page.hx": "import x.ui.Sheet;\n",
       "app/page.tsx": 'import { Sheet } from "@x/ui/sheet";\n',
       "app/Clean.hx": "// x.ui.SheetLike is another module.\nimport x.ui.Button;\n",
+      // Same package: the bare name `Sheet` needs no import.
+      "ui/haxe/x/ui/Button.hx": "package x.ui;\n\n/** Radix Sheet-backed. */\ntypedef ButtonProps = {\n\tfinal sheet:Sheet;\n}\n",
+      // Same package, but `Sheet` is only in a comment and strings.
+      "ui/haxe/x/ui/Card.hx": 'package x.ui;\n\n/** A Sheet-like card. */\n@:jsRequire("@x/ui/card", "Sheet")\nextern class Card {}\n',
+      // Another package sees the bare name through a wildcard import, and not without one.
+      "app/haxe/app/Wild.hx": "package app;\n\nimport x.ui.*;\n\nvar sheet:Sheet;\n",
+      "app/haxe/app/Other.hx": "package app;\n\nvar sheet:Sheet;\n",
     };
     for (const [file, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       fs.writeFileSync(path.join(root, file), text);
     }
+    const entries = (pair, paths) => paths.map((file) => ({ pair, side: "haxe", path: file }));
     const report = {
-      excluded: ["ui/src/sheet.tsx", "ui/haxe/x/ui/Sheet.hx", "ui/package.json"].map((file) => ({ side: "haxe", path: file })),
-      files: ["ui/src/command.tsx", "app/Page.hx", "app/page.tsx", "app/Clean.hx"].map((file) => ({ side: "haxe", path: file })),
+      excluded: entries("a", ["ui/src/sheet.tsx", "ui/haxe/x/ui/Sheet.hx", "ui/package.json"]),
+      // Pair b counts the Sheet that pair a excludes, and pair b's files may use it.
+      files: [
+        ...entries("a", ["ui/src/command.tsx", "app/Page.hx", "app/page.tsx", "app/Clean.hx"]),
+        ...entries("a", ["ui/haxe/x/ui/Button.hx", "ui/haxe/x/ui/Card.hx", "app/haxe/app/Wild.hx", "app/haxe/app/Other.hx"]),
+        ...entries("b", ["ui/src/sheet.tsx", "ui/haxe/x/ui/Sheet.hx", "app/Page.hx"]),
+      ],
     };
     assert.deepEqual(referencesToExcludedCode(report, root), [
-      "ui/src/command.tsx -> ui/src/sheet.tsx",
-      "app/page.tsx -> ui/src/sheet.tsx",
-      "app/Page.hx -> ui/haxe/x/ui/Sheet.hx",
+      "a: ui/src/command.tsx -> ui/src/sheet.tsx",
+      "a: app/page.tsx -> ui/src/sheet.tsx",
+      "a: app/Page.hx -> ui/haxe/x/ui/Sheet.hx",
+      "a: ui/haxe/x/ui/Button.hx -> ui/haxe/x/ui/Sheet.hx",
+      "a: app/haxe/app/Wild.hx -> ui/haxe/x/ui/Sheet.hx",
     ]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
