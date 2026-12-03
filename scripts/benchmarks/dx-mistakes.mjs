@@ -791,6 +791,8 @@ const BROWSER_ATTEMPTS = 5;
  * - A rejection needs two runs that each see a problem and the
  *   mistake-specific defect, so host load alone cannot invent one.
  * - Problems in two runs without the defect are reported but reject nothing.
+ * - Two runs with problems that disagree on the defect make the witness
+ *   invalid, whatever their order.
  * - A witness step that fails twice makes the witness invalid. A failed step
  *   is never a rejection.
  * At most three runs decide: a failed step plus two runs with problems.
@@ -802,8 +804,12 @@ export function witnessDecision(runs) {
   const clean = usable.find((run) => run.problems.length === 0);
   if (clean !== undefined) return { rejected: false, defect: clean.defect, problems: [], detail: clean.detail ?? "" };
   if (usable.length < 2) return null;
+  // Runs that disagree on the defect must not be settled by their order.
+  if (new Set(usable.map((run) => run.defect === true)).size > 1) {
+    return { invalid: `the witness runs disagree on the defect check: ${usable.map((run) => run.defect).join(", ")}` };
+  }
   const last = usable.at(-1);
-  const rejected = usable.every((run) => run.defect === true);
+  const rejected = last.defect === true;
   return { rejected, defect: last.defect, problems: last.problems, detail: last.detail ?? "" };
 }
 
@@ -921,13 +927,15 @@ export const SPEC_RETRIES = SPEC_FAILURES - 1 + SPEC_START_FAULT_ATTEMPTS;
 /**
  * The first lines of the errors of an attempt in which the browser did not
  * start. The harness logs show three of them: Playwright's timeout while it
- * sets up a fixture, so before the test's first step (`Test timeout of
- * 90000ms exceeded while setting up "context".`), the interrupted
- * `browser.newContext`, and `TimeoutError: browserType.launch: Timeout
- * 180000ms exceeded.`. A failed new page is the same fault one step later.
+ * sets up its own browser, context, or page fixture, so before the test's
+ * first step (`Test timeout of 90000ms exceeded while setting up "context".`),
+ * the interrupted `browser.newContext`, and `TimeoutError: browserType.launch:
+ * Timeout 180000ms exceeded.`. A failed new page is the same fault one step
+ * later. A setup timeout of any other fixture, such as the spec's app server,
+ * can come from the mistake, so it counts as a failure.
  */
 const START_FAULT_PATTERNS = [
-  /^Test timeout of \d+ms exceeded while setting up "[^"]+"\.$/,
+  /^Test timeout of \d+ms exceeded while setting up "(?:browser|context|page)"\.$/,
   /^(?:\w+: )?browser\.newContext: /,
   /^(?:\w+: )?browserType\.launch: /,
   /^(?:\w+: )?(?:browser|browserContext)\.newPage: /,
@@ -1199,7 +1207,7 @@ export function cellNotes(result) {
   const retried = result.retriedTests;
   if (retried !== undefined && retried !== null) {
     if (retried.passedOnRetry.length > 0) notes.push(`passed only on a retry: ${retried.passedOnRetry.join("; ")}`);
-    if (retried.failedAllAttempts.length > 0) notes.push(`failed all three attempts: ${retried.failedAllAttempts.join("; ")}`);
+    if (retried.failedAllAttempts.length > 0) notes.push(`failed three counted attempts: ${retried.failedAllAttempts.join("; ")}`);
     if (retried.startFaults.length > 0) notes.push(`browser start faults, not counted as attempts: ${retried.startFaults.join("; ")}`);
   }
   return notes;

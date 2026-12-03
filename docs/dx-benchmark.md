@@ -468,8 +468,8 @@ rejects the mistake.
 
 Notes on the stages:
 
-- The catalogue says that Field Ledger has no lint stage. The repository's own
-  example build already lints the generated Hooks, so stage 2 uses that lint.
+- Catalogue ruling 5 makes Field Ledger's stage 2 the repository's own lint of
+  the generated Hooks (6 of 10 client modules; nxhx-s8y.6.8 tracks the gap).
 - Warnings count, on both sides (catalogue ruling 3).
 - Stage 3 does not run the CLI's own strict `tsc`. `nextjshx build` runs its
   strict `tsc` check and its route parity probe only when it publishes changed
@@ -486,8 +486,9 @@ Notes on the stages:
   HTTP status of 400 or more that the witness does not expect. The witness
   rejects the mistake only when two runs, each on a fresh server, both see a
   problem and the mistake's defect. So a slow machine cannot fake a
-  rejection. Problems without the defect are recorded, and the shared spec
-  decides the cell. A witness step that fails (a missing element, a timeout)
+  rejection. Problems without the defect in both runs are recorded, and the
+  shared spec decides the cell. If the two runs disagree on the defect, the
+  row is invalid, whatever their order. A witness step that fails (a missing element, a timeout)
   rejects nothing. A second failed step makes the row invalid.
 - For the same reason, a test of the shared spec fails only when three of its
   attempts fail, on both sides. The repository's own E2E lane runs with no
@@ -496,8 +497,9 @@ Notes on the stages:
   [The result](#result) names every cell that needed a retry or a second
   witness run.
 - An attempt that fails only because the browser did not start does not
-  count. These are Playwright's timeout while it sets up the browser context,
-  and `browser.newContext` or `browserType.launch` errors. A failed assertion
+  count. These are Playwright's timeout while it sets up its own browser,
+  context, or page fixture, and `browser.newContext`, `browserType.launch`, or
+  `newPage` errors. A setup timeout of the spec's app-server fixture counts. A failed assertion
   or locator, or a timeout inside the test, counts. The harness gives a test
   up to three extra attempts for these faults, so six in all. If a test
   neither passes nor fails three times in those attempts, the row is invalid,
@@ -561,7 +563,9 @@ Measured in full on 2026-12-03, with the app files of commit `98afdfc`, Node
 (load average near 40). Both unpatched apps passed every stage, all 21
 witnesses, and all 14 spec tests. So the run is valid. Four rows were
 measured again after a review, and M03 after the start-fault fix. Neither
-re-run changed a cell (see the end of this section).
+re-run changed a cell (see the end of this section). Under catalogue ruling
+7, this run is the baseline, not a counting run: the run that counts for the
+bet gate is named in its Beads task before it starts.
 
 Each cell shows the fine stage, the band, and, for the compile band, the tool
 that rejected the mistake.
@@ -590,9 +594,18 @@ that rejected the mistake.
 | M20 | Retry makes a new idempotency key | 4 runtime | 4 runtime | 4 | tie |
 | M12c | M12 with the raw values coerced to strings (not counted) | 1 compile (Haxe) | 4 runtime | 4 (M12's note) | earlier |
 
-**The D4 rule is not met.** Of the 20 counted mistakes, Field Ledger rejects 2
-strictly earlier (M14 and M17), 17 in the same band, and 1 later (M18). The
-rule needs no later row and at least five earlier rows.
+**The D4 rule is not met.** Catalogue ruling 5 asks for two results until
+`nextjshx` itself ships the Hooks lint (nxhx-s8y.6.8), and the conclusion uses
+the second:
+
+- With the repository's lint of the generated Hooks: Field Ledger rejects 2
+  mistakes strictly earlier (M14 and M17), 17 in the same band, and 1 later
+  (M18).
+- Without that lint, which a user's app does not get today: M09's Field Ledger
+  cell counts as stage 5, so Field Ledger rejects 2 earlier, 16 in the same
+  band, and 2 later (M18 and M09).
+
+The rule needs no later row and at least five earlier rows.
 
 What decided the rows that are not plain ties:
 
