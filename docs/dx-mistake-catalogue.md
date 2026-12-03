@@ -3,20 +3,45 @@
 **Status: draft 2, ready to freeze.** Author: the design reviewer
 (claude-fable-5-2), 2026-12-03. The freeze task (`nxhx-s8y.3.18`) hashes this
 file as it is, with the files that
-[What the freeze hashes](#what-the-freeze-hashes) names. The freeze does not
-edit this file. `docs/dx-benchmark.md` records the hashes and says that the
-catalogue is frozen.
+[What the freeze hashes for D4](#what-the-freeze-hashes-for-d4) names. The
+freeze does not edit this file. `docs/dx-benchmark.md` records the hashes and
+says that the catalogue is frozen.
 
 This catalogue measures target D4 in `docs/vision.md`. Each mistake is applied
 to Field Ledger and to its TypeScript twin, and we record the earliest stage
 that rejects it.
 
+Words that this file uses:
+
+- **The D4 rule** is the target in the vision: NextJsHx rejects every mistake
+  no later than the twin does, and at least five strictly earlier.
+- **The bet-gate counts** are the softer D4 limits of the vision's bet gate:
+  at least three mistakes rejected in an earlier band, and at most three
+  rejected later, each with a task.
+- **A row** is one mistake. **A cell** is one mistake on one side: the stage
+  that rejected it there, the band, and the first diagnostic.
+- **Seed**, in the Source column, means that the mistake comes from the
+  examples in the task that asked for this catalogue (`nxhx-s8y.3.2`). A URL
+  in that column is an external source.
+- **The coordinator** is the agent that runs this repository's work loop
+  (claude-nextjshx). It commits the work of the other agents.
+- **Sign-off** is a recorded approval by the design reviewer.
+
 Draft 1 (commit `ce3c676`, 2026-12-02) was written before any patch existed.
 Draft 2 changes no mistake, no injection site, and no row of the mistake
-table. It does four things:
+table. It does five things:
 
 - It records Field Ledger's stage 2. Draft 1 said that there was none.
-- It aligns stage 4 with the stricter rules of the harness.
+- It aligns stage 4 with the stricter rules of the harness. Draft 1 said
+  that stage 4 means that the shared spec fails, and it named no retry. By
+  that literal rule, three cells of the first measurement would be stage 4,
+  not stage 5: M13 and M15 on the twin, and M16 on Field Ledger. In each of
+  them, a spec test failed once and passed on a retry, and the failure did
+  not come from the mistake. `docs/dx-benchmark.md` names the tests. So the
+  stricter rules turned two rows that would count as later for Field Ledger
+  (M13, M15), and one that would count as earlier (M16), into ties.
+- It ranks stage 0 before the compile band. Draft 1 defined stage 0 and did
+  not rank it. The runner already ranked it this way.
 - It marks the predictions that the first measurement proved wrong.
 - It names the files that the freeze hashes.
 
@@ -45,7 +70,10 @@ when this file is frozen.
    wrong. The Field Ledger build script (`scripts/examples/todoapp-next.mjs`)
    runs the React Hooks lint on generated client modules, with the rules
    `rules-of-hooks`, `exhaustive-deps`, and `purity`. That lint is Field
-   Ledger's stage 2. Every message counts, as on the twin (ruling 3).
+   Ledger's stage 2. Every message counts, as on the twin (ruling 3). The
+   `nextjshx` CLI does not run this lint yet (`nxhx-s8y.6.8`). Until it
+   does, each report of a D4 result gives two results, and its conclusion
+   uses the one without the lint. The notes say how.
 6. **Host load must not decide a cell.** Stage 4 rejects a mistake only on
    repeated evidence:
    - The witness rejects only when two usable runs each show a problem and
@@ -53,15 +81,29 @@ when this file is frozen.
    - A witness step that fails rejects nothing. Two failed steps make the row
      invalid.
    - A test of the shared spec fails on its third counted failure.
-   - Only a start fault is not counted.
+   - Only a browser start fault is not counted.
 
    [Stage 4](#stage-4) has the details.
-7. **A valid cell is not measured twice.** A measurement that counts for a
-   target or for the bet gate is one full run with the frozen files. An
-   invalid row may be measured again alone, with the same files. A valid cell
-   is measured again only after a frozen file changed with sign-off. Then
-   every row that the change can affect is measured again, and the record
-   names those rows.
+7. **One counting run, named before it starts.** A measurement that counts
+   for the D4 rule or for the bet-gate counts is one full run with the frozen
+   files.
+   - Before the run starts, its Beads task names it as the counting run and
+     names the commit that it measures. The working tree is clean at that
+     commit: no changed file, and no untracked file that Git does not ignore.
+   - A run that was not named first is a trial, and it never counts. A named
+     run counts with whatever it returns. Nobody can call it a trial
+     afterwards.
+   - A cell of a valid row is not measured again. The one exception is a
+     frozen file that changed with sign-off. Then every row that the change
+     can affect is measured again, and the record names those rows.
+   - An invalid row may be measured again alone, at the same commit and with
+     the same files. The first re-run that gives a valid row replaces the
+     whole row: both cells, even a cell that was valid before. That row
+     stands. The record keeps every run.
+   - If an unpatched app fails, the run measured nothing. It may start again
+     at the same commit, and the record keeps the failed start.
+   - While a counted row is invalid, no D4 result is reported: not the D4
+     rule, and not the bet-gate counts.
 
 Notes on the rulings:
 
@@ -84,15 +126,25 @@ Notes on the rulings:
     stage 2 shows what Field Ledger's own build checks. It does not show what
     `nextjshx` gives to a new app. In the first measurement, stage 2 decided
     one cell: M09 on Field Ledger. The M09 witness cannot see the mistake on
-    that side, so without stage 2 the row would be invalid. Read that cell
-    with this limit until `nxhx-s8y.6.8` is done.
+    that side, so without stage 2 the row would be invalid.
+  - So, until `nxhx-s8y.6.8` is done, each report of the D4 rule or of the
+    bet-gate counts gives two results: one with the cells as measured, and
+    one without the repository lint. In the second result, each Field Ledger
+    cell at stage 2 counts as stage 5. That is the worst case for NextJsHx,
+    because the run did not measure the later stages of that cell. The
+    report's conclusion uses the second result. In the first measurement,
+    this moves M09 from a tie to later, and `nxhx-s8y.6.8` is its task.
 - **Ruling 6.** The first measurement ran on a heavily loaded host. Pointer
   drags, browser starts, and one optimistic-update journey failed now and
   then in both apps. The repository's own E2E lane uses no retries, and that
   does not change.
 - **Ruling 7.** The vision says that the design reviewer measures D4 once for
-  the bet gate. A second try for a valid cell would let a lucky run replace
-  an unlucky one.
+  the bet gate. A second try would let a lucky run replace an unlucky one.
+  The name before the start stops a bad full run from becoming a trial
+  afterwards. A whole-row replacement means that nobody chooses between two
+  values of one cell. And an invalid row could hide a "later", so no count
+  is reported while one is open. The first measurement is the baseline. It
+  was not named first, so it is not a counting run.
 
 ## The mistakes
 
@@ -225,6 +277,10 @@ and on the unpatched apps.
   invalid.
 - A browser that does not start is not a run. The runner tries five times
   at most. After that, it is a harness fault.
+- The witness also gives the row its defect check, for stage 5. If a usable
+  run had no problem, the runner takes the check of that run. If not, it
+  takes the check of the last usable run, even when the two runs disagree.
+  In the result table, no cell depends on this.
 
 **The shared spec.**
 
@@ -234,10 +290,13 @@ and on the unpatched apps.
   nothing.
 - A failed assertion, a failed locator, and a timeout inside the test are
   counted failures.
-- Only a start fault is not counted. A start fault is an attempt that ended
-  before the test's first step, because the browser did not start:
-  Playwright's timeout while it sets up a fixture, or an error of
-  `browser.newContext`, `browserType.launch`, or `newPage`.
+- Only a start fault is not counted. A start fault is one of these:
+  Playwright's timeout while it sets up its own `browser`, `context`, or
+  `page` fixture; or an error of `browser.newContext`, `browserType.launch`,
+  or `newPage`.
+- A setup timeout of any other fixture is a counted failure. The spec's
+  app-server fixture (`todoApp`) is one of these, because the mistake can
+  cause its timeout.
 - A test gets three extra attempts at most for start faults, so six attempts
   in all. If it then has no pass and fewer than three counted failures, the
   row is invalid. It is never stage 4.
@@ -254,22 +313,31 @@ and on the unpatched apps.
   is the cause. No row does this today. If one does, the design reviewer
   rules on it.
 - An invalid row is not earlier, later, or a tie. While a counted row is
-  invalid, the D4 rule is not met, and the runner exits with 1.
+  invalid, the D4 rule is not met, and the runner exits with 1. The runner
+  still prints its partial counts, but nobody reports them as a D4 result:
+  not for the D4 rule, and not for the bet-gate counts (ruling 7). An
+  invalid row could hide a "later".
 
 ### Unrepresentable mistakes
 
 If one side's normal API leaves no place for the mistake, the patch author
 writes the nearest hurried workaround. If none exists without a feature
 rewrite, the row gets stage 0 on that side, with design-reviewer sign-off.
-Stage 0 ranks before the compile band.
+Stage 0 ranks before the compile band. So stage 0 on one side only makes that
+side strictly earlier, in any row. Each stage 0 needs its own sign-off, and
+the record states the workaround that the patch author tried.
 
 No row needed stage 0 in the first measurement. The runner can rank stage 0,
 but it cannot record one yet. That needs a runner change, with sign-off, when
 a row first needs it.
 
-## What the freeze hashes
+## What the freeze hashes for D4
 
-The freeze task (`nxhx-s8y.3.18`) records a hash of each of these in
+This list is for D4 only. The same task also freezes the D1 inputs: the
+twins, the counting script (`scripts/benchmarks/dx-tokens.mjs`), and the area
+map (`benchmarks/dx-areas.json`). `docs/dx-benchmark.md` records those.
+
+For D4, the freeze task (`nxhx-s8y.3.18`) records a hash of each of these in
 `docs/dx-benchmark.md`:
 
 - this file, `docs/dx-mistake-catalogue.md`;
@@ -277,14 +345,24 @@ The freeze task (`nxhx-s8y.3.18`) records a hash of each of these in
   `ts.patch`, `witness.mjs`, and `meta.json`;
 - the runner, `scripts/benchmarks/dx-mistakes.mjs`. It holds the stage
   commands, the stage 2 module list and rules, and every decision rule;
+- `scripts/testing/bounded-browser.mjs`. Apart from the witnesses, it is the
+  one repository file that the runner imports;
 - the shared spec, `tests/e2e/todoapp-next.spec.mjs`, and the root
   `playwright.config.mjs` that the runner gives to it;
-- the tracked files of the twin, `benchmarks/field-ledger-ts/`. The same task
-  freezes the twin for D1, and D4 uses that hash.
+- every tracked file under `benchmarks/field-ledger-ts/`, the twin. Its
+  lockfile is one of them. D1 freezes the same files, and D4 uses that hash.
 
-These are not hashed: Field Ledger, because it is the app that changes; the
-runner's test file; and tool versions. Each result records the commit of the
-app files, the Node version, and the Next release.
+The runner copies each app from the working tree. The copy holds the tracked
+files, and also each untracked file that Git does not ignore. So the hashes
+cover what a run measures only when the tree is clean. Ruling 7 requires a
+clean tree for a counting run. Then the runner's copy of the twin holds
+exactly the hashed files. For a counting run, the twin's packages are
+installed with `npm ci` from that lockfile.
+
+These are not hashed: Field Ledger and the `nextjshx` CLI, because they are
+the product that changes; the runner's test file; and tool versions. Each
+result records the commit of the app files, the Node version, and the Next
+release.
 
 After the freeze, a change to a hashed file needs design-reviewer sign-off,
 recorded with the new hash. Three kinds of change are expected:
@@ -309,8 +387,10 @@ The first full measurement ran on 2026-12-03, with the app files of commit
 section says only where draft 1 was wrong, and why. Each "predicted" value is
 a prediction from draft 1. Each "measured" value comes from that table.
 
-**Twin stages.** The "Expected TS stage" column was right for 18 of the 20
-rows.
+**Twin stages.** By the first stage that each row names, the "Expected TS
+stage" column was right for 18 of the 20 rows. The strict count is 17. M05
+named stage 1 on a condition, and ruling 2 met the condition, so its
+prediction was stage 1, and the measurement is stage 3.
 
 - **M16: predicted 4, measured 5 on both sides.** I predicted that the shared
   spec's overflow check at 390px would fail. It passes. I read the 720px rule
@@ -357,8 +437,15 @@ selection rationale gave three group predictions.
 **The balance.** Draft 1 said that the five strict wins must come from the
 ten rows where I expected the twin at stage 4 or 5. The twin rejects M06 at
 stage 1, so nine such rows are left: M03, M07, M13, M14, M15, M16, M17, M19,
-and M20. The catalogue is a little harder for NextJsHx than I predicted. No
-row is replaced to change that.
+and M20. In these rows, NextJsHx can win by a rejection in an earlier band.
+The catalogue is a little harder for NextJsHx than I predicted. No row is
+replaced to change that.
+
+Stage 0 is the other way to a strict win, in any of the 20 rows. If a
+mistake becomes unrepresentable in Field Ledger and stays representable in
+the twin, that row counts as earlier. The rule for
+[unrepresentable mistakes](#unrepresentable-mistakes) guards this with a
+sign-off for each row.
 
 ## Selection rationale
 
