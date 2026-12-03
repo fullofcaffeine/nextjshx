@@ -70,7 +70,7 @@ There are two measured pairs:
 
 | Id | Target | Measure |
 | --- | --- | --- |
-| D1 | Less authored code | Authored lexical tokens are at most 80% of the twin's. Application-owned externs and bindings count. Framework code counts as free only where the twin's counterpart is a published npm package. |
+| D1 | Less authored code | Authored code tokens are at most 0.90x the twin's overall, at most 0.75x in the boundary areas (Server Actions, codecs and validation, Route Handlers), and at most 1.00x in every feature area. Application-owned externs and bindings count, unless CI regenerates them byte-identically from `.d.ts` files. CSS counts as CSS on both sides. Framework code counts as free only where the twin's counterpart is a published npm package. |
 | D2 | Fewer imports | Total imports and the largest import count in one file are both at most the twin's. Package preludes (`import.hx`) carry the common imports. |
 | D3 | Small first app | A layout, a page, a dynamic route, and a client component need no more tokens than the twin, counting every file that is not generated. They need no hand-written configuration beyond defaults. |
 | D4 | Earlier errors | A catalogue of 20 realistic mistakes. The design reviewer chooses at least half of them from external lists, including mistakes that TypeScript tooling catches well. NextJsHx rejects every mistake no later than the twin does, and at least five strictly earlier. The twin's "compile time" is `tsc`, ESLint, and `next build` together. |
@@ -78,6 +78,10 @@ There are two measured pairs:
 | D6 | A fast loop | Warm edit-to-diagnostic p50 is at most the twin's. Warm edit-to-rendered p50 is at most the twin's plus 300 ms. We publish p50 and p95 for both. |
 | D7 | Editor support | Completion, hover, and go-to-definition work in HXX in VS Code with the Haxe extension. The setup is documented and tested on the starter. |
 | D8 | Agent outcomes | Fresh agents implement 10 sealed feature tasks on each side. (a) The NextJsHx clean-run rate is at most 10 points below the twin's, at 90% confidence. (b) NextJsHx has fewer failed boundary scenarios (invalid input, bad params, missing configuration), at 90% confidence. (c) Median cost per run is at most 1.25 times the twin's. |
+
+D1 was restated on 2026-12-02 by owner decision. The density design review measured Field Ledger at
+1.72x the twin's code tokens and projected a best of 0.89x with every proposed change. Markup and
+shadcn primitives are the same size on both sides, so 0.80x overall would need golfing.
 
 `docs/dx-benchmark.md` records the current value of each target and the
 command that measured it.
@@ -207,8 +211,10 @@ is version 0.1.0: production-quality, with an API that may still change.
   reports to the owner. The owner decides: continue, narrow the claim, keep
   NextJsHx as the genes-ts proving ground, or stop. The report recommends
   "continue" only if all hold:
-  - Authored tokens are at most 0.9x the twin's. An itemized list of remaining
-    changes, each measured on one file, reaches 0.8x.
+  - Authored code tokens are at most 1.2x the twin's overall, each slice change
+    lands within 20% of its projected saving, the boundary areas are at most
+    0.80x, and an itemized list of remaining changes, each measured on one
+    file, reaches 0.90x.
   - At least three catalogue mistakes are rejected in an earlier band. At
     most three are rejected later, each with a task.
   - The D8 clean-run rate is at most 15 points below the twin's, at 90%
