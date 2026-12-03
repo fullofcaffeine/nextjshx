@@ -1,4 +1,5 @@
 import type {JSX} from "react"
+import {RouteHrefSegment_Fields_} from "../nextjs/route/RouteHrefSegment"
 import {Register} from "../genes/Register"
 import type {PageProps} from "../nextjs/app/PageProps"
 import type {PhotoParams} from "./PhotoPage"
@@ -12,8 +13,7 @@ export class InterceptedPhotoPage {
 	}
 	static href(params: PhotoParams): import('next').Route<`/photo/${string}`> {
 		const __nextRoute0Params: PhotoParams = params;
-		const s: string = __nextRoute0Params.id;
-		const __nextRoute0Encoded0: string = encodeURIComponent(s);
+		const __nextRoute0Encoded0: string = RouteHrefSegment_Fields_.encodeSegment("id", __nextRoute0Params.id);
 		return `/photo/${__nextRoute0Encoded0}`;
 	}
 	static get __name__(): string {

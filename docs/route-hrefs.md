@@ -59,8 +59,9 @@ the caller:
 return "/about";
 ```
 
-No `AboutRoute` helper module, path parser, encoder, template marker, or page
-implementation appears in generated runtime output. Server and client Haxe
+No `AboutRoute` helper module, path parser, template marker, or page
+implementation appears in generated runtime output. Dynamic calls import only
+the shared segment check described below. Server and client Haxe
 modules call the same companion and receive the same call-site expansion.
 
 Every dynamic scalar is encoded with the platform `encodeURIComponent`
@@ -69,12 +70,35 @@ then join the encoded segments with `/`; an authored slash inside a segment can
 therefore never become a path separator. A codec-backed value is converted to
 `String` by its validated codec and then encoded exactly once.
 
+### Values that cannot be routed
+
+Some strings are valid for the param type but would send the user to a
+different page. `encodeURIComponent` keeps `.` and `..` unchanged, and the
+browser normalizes `/todos/..` to `/`. Next.js also matches a dynamic segment
+only when it holds at least one character, so `/todos/` does not reach
+`todos/[id]`. Static hrefs already reject such segments at compile time. For
+dynamic values, the generated code calls the small runtime module
+`nextjs.route.RouteHrefSegment`, which applies this rule:
+
+| Route segment | Rejected value | Diagnostic |
+| --- | --- | --- |
+| `[id]` | `""`, `"."`, `".."` | `NXHX-ROUTE-HREF-VALUE-0001` |
+| `[...slug]` | an empty array | `NXHX-ROUTE-HREF-VALUE-0002` |
+| `[...slug]`, `[[...slug]]` | an element that is `""`, `"."` or `".."` | `NXHX-ROUTE-HREF-VALUE-0001` |
+
+An optional catch-all accepts an empty array and an absent value; both produce
+the trailing-slash form described below. Dots inside a segment, such as
+`v1.2..3`, are ordinary characters. The check throws a JavaScript `Error` when
+the href is built, so validate untrusted values first, for example with the
+route's codec or a domain abstract.
+
 The internal macro uses `genes.TemplateLiteral.value` only after parsing the
 closed route grammar and validating params. TypeScript therefore retains a
 native template-literal expression and useful route shape:
 
 ```ts
-return `/todos/${encodeURIComponent(id)}`;
+const __nextRoute0Encoded0: string = RouteHrefSegment_Fields_.encodeSegment("id", id);
+return `/todos/${__nextRoute0Encoded0}`;
 ```
 
 Ordinary Haxe interpolation is the negative control: it becomes `+`

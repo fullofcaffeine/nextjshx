@@ -1,4 +1,5 @@
 import type {JSX} from "react"
+import {RouteHrefSegment_Fields_} from "../nextjs/route/RouteHrefSegment"
 import {Register} from "../genes/Register"
 import type {PageMetadataProps} from "../nextjs/app/PageMetadataProps"
 import type {PageProps} from "../nextjs/app/PageProps"
@@ -24,14 +25,12 @@ export class ProductPage {
 	}
 	static href(params: ProductParams): import('next').Route<`/products/${string}`> {
 		const __nextRoute0Params: ProductParams = params;
-		const s: string = __nextRoute0Params.slug;
-		const __nextRoute0Encoded0: string = encodeURIComponent(s);
+		const __nextRoute0Encoded0: string = RouteHrefSegment_Fields_.encodeSegment("slug", __nextRoute0Params.slug);
 		return `/products/${__nextRoute0Encoded0}`;
 	}
 	static hrefWithQuery(params: ProductParams, query: ProductQuery): import('next').Route<`/products/${string}` | `${Extract<`/products/${string}`, string>}?${string}`> {
 		const __nextRoute0Params: ProductParams = params;
-		const s: string = __nextRoute0Params.slug;
-		const __nextRoute0Encoded0: string = encodeURIComponent(s);
+		const __nextRoute0Encoded0: string = RouteHrefSegment_Fields_.encodeSegment("slug", __nextRoute0Params.slug);
 		const __nextQuery0Href: Extract<`/products/${string}`, string> = `/products/${__nextRoute0Encoded0}`;
 		const __nextQuery0Value: ProductQuery = query;
 		const __nextQuery0Params: globalThis.URLSearchParams = new URLSearchParams();

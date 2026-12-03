@@ -1,5 +1,6 @@
 import type {JSX} from "react"
 import __genes_import_styles from "./haxe-page.module.css"
+import {RouteHrefSegment_Fields_} from "../nextjs/route/RouteHrefSegment"
 import {Std} from "../Std"
 import {Register} from "../genes/Register"
 import type {PageProps} from "../nextjs/app/PageProps"
@@ -18,8 +19,7 @@ export class HaxePage {
 		const __nextQuery0Value_preview: boolean | undefined = preview;
 		const __nextQuery0Value_tags: string[] = ["haxe next", "typed"];
 		const __nextRoute0Params_slug: string = "first";
-		const s: string = __nextRoute0Params_slug;
-		const __nextRoute0Encoded0: string = encodeURIComponent(s);
+		const __nextRoute0Encoded0: string = RouteHrefSegment_Fields_.encodeSegment("slug", __nextRoute0Params_slug);
 		const __nextQuery0Href: Extract<`/products/${string}`, string> = `/products/${__nextRoute0Encoded0}`;
 		const __nextQuery0Params: globalThis.URLSearchParams = new URLSearchParams();
 		__nextQuery0Params.append("page", Std.string(__nextQuery0Value_page));

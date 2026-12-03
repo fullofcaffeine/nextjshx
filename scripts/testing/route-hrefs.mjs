@@ -211,7 +211,18 @@ function verifyGeneratedOutput() {
     assert(runtime.includes(template), `TypeScript output lost native template ${template}`);
   }
   assert(runtime.includes('return "/archive/";'), "optional catch-all lost its Next-compatible absent href");
-  assert(runtime.includes("encodeURIComponent"), "dynamic hrefs lost URL encoding");
+  assert(
+    runtime.includes('encodeSegment("id", __nextRoute0Params_id)') &&
+      runtime.includes('encodeCatchAll("slug", __nextRoute0Params_slug, true)') &&
+      runtime.includes('encodeCatchAll("slug", ((__nextRoute0Optional)! as string[]), false)'),
+    "dynamic hrefs no longer pass each value through the unroutable-segment check",
+  );
+  const segment = read("nextjs/route/RouteHrefSegment.ts");
+  assert(segment.includes("encodeURIComponent(value)"), "dynamic hrefs lost URL encoding");
+  assert(
+    segment.includes("NXHX-ROUTE-HREF-VALUE-0001") && segment.includes("NXHX-ROUTE-HREF-VALUE-0002"),
+    "the unroutable-segment check lost its diagnostic codes",
+  );
   assert(runtime.includes("NumericIdCodec.encode"), "domain codec no longer runs before encoding");
   assert(runtime.includes("new URLSearchParams()"), "query hrefs lost native URLSearchParams encoding");
   assert(runtime.includes("PageNumberCodec.encode"), "query domain codec no longer runs before native encoding");
@@ -356,11 +367,11 @@ try {
   run(process.execPath, [TSC_BIN, "--project", "tests/route-hrefs/tsconfig.json", "--noEmit"]);
   verifyGeneratedOutput();
   const runtime = run(process.execPath, ["tests/route-hrefs/runtime.mjs"]);
-  assert.equal(runtime.trim(), "route-hrefs-runtime: OK: 13 path/query and shared-consumer assertions");
+  assert.equal(runtime.trim(), "route-hrefs-runtime: OK: 28 path/query, shared-consumer, and unroutable-value assertions");
   verifyNegativeCases();
   verifyNextParity();
   console.log(
-    `route-hrefs: OK: 11 typed path/query calls, 1 native route-group shape, 13 runtime assertions, ${NEGATIVE_CASES.length + 1} compile failures, strict generated TypeScript, and Next Route<T> parity`,
+    `route-hrefs: OK: 11 typed path/query calls, 1 native route-group shape, 28 runtime assertions, ${NEGATIVE_CASES.length + 1} compile failures, strict generated TypeScript, and Next Route<T> parity`,
   );
 } catch (error) {
   console.error(`[route-hrefs] ERROR: ${error.message}`);

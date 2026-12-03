@@ -195,9 +195,12 @@ final destination = TodoPage.href({id: todo.id});
 ```
 
 Its return type projects to `` import("next").Route<`/todos/${string}`> ``. The
-call expands at its use site, URL-encodes dynamic values, and retains neither
-the page implementation nor a route helper module in a client bundle. Static
-pages receive a zero-argument companion such as `RootPage.href()`.
+call expands at its use site and retains neither the page implementation nor a
+per-route helper module in a client bundle. Each dynamic value passes through
+the shared `nextjs.route.RouteHrefSegment` check, which URL-encodes it and
+rejects values that Next.js cannot route back to the page, such as `""` or
+`".."` (see [route-hrefs.md](route-hrefs.md#values-that-cannot-be-routed)).
+Static pages receive a zero-argument companion such as `RootPage.href()`.
 
 Declaration paths preserve Next filesystem topology while companions expose
 only canonical request URLs. A grouped page such as

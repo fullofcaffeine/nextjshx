@@ -737,7 +737,7 @@ async function verifyGeneratedOutput() {
     "Todo command center dispatches cmdk search text instead of its checked Haxe command",
   );
   assert(
-    commandCenter.includes("encodeURIComponent") &&
+    commandCenter.includes('.encodeSegment("id", ') &&
       commandCenter.includes('props1.push(`/todos/${__nextRoute0Encoded0}`)'),
     "Todo command center lost its generated typed detail href",
   );

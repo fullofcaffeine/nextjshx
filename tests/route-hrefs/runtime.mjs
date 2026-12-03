@@ -27,4 +27,21 @@ assert.equal(
 );
 assert.equal(RuntimeConsumer.sparse(), "/about");
 
-console.log("route-hrefs-runtime: OK: 13 path/query and shared-consumer assertions");
+// Next.js matches a dynamic segment only when it is non-empty, and URL
+// normalization turns "." and ".." into another path. Such values must fail
+// at href construction instead of linking to a different page.
+const unroutableSegment = /\[NXHX-ROUTE-HREF-VALUE-0001\]/;
+const emptyCatchAll = /\[NXHX-ROUTE-HREF-VALUE-0002\]/;
+for (const value of ["", ".", ".."]) {
+  assert.throws(() => RuntimeConsumer.todo(value), unroutableSegment);
+  assert.throws(() => RuntimeConsumer.member("team", value), unroutableSegment);
+  assert.throws(() => RuntimeConsumer.docs(["a", value]), unroutableSegment);
+  assert.throws(() => RuntimeConsumer.archive([value, "b"]), unroutableSegment);
+}
+assert.throws(() => RuntimeConsumer.docs([]), emptyCatchAll);
+// An optional catch-all may be present and empty: Next spells it /archive/.
+assert.equal(RuntimeConsumer.archive([]), "/archive/");
+// Dots inside a segment are ordinary characters.
+assert.equal(RuntimeConsumer.todo("v1.2..3"), "/todos/v1.2..3");
+
+console.log("route-hrefs-runtime: OK: 28 path/query, shared-consumer, and unroutable-value assertions");

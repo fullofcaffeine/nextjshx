@@ -65,11 +65,17 @@ parameter record:
 <Link href={TodoDetailPage.href({id: todo.id})}>{todo.title}</Link>
 ```
 
-The generated call site looks like handwritten TypeScript:
+The generated call site stays close to handwritten TypeScript. The one extra
+call encodes the id and rejects a value that Next.js cannot route back to this
+page, such as `""` or `".."`:
 
 ```tsx
-<Link href={`/todos/${encodeURIComponent(todo.id)}`}>{todo.title}</Link>
+const __nextRoute0Encoded0: string = RouteHrefSegment_Fields_.encodeSegment("id", todo.id);
+<Link href={`/todos/${__nextRoute0Encoded0}`}>{todo.title}</Link>
 ```
+
+A hand-written TypeScript link such as
+`` `/todos/${encodeURIComponent(todo.id)}` `` accepts those values silently.
 
 The Haxe version also rejects missing, extra, or wrongly typed parameters. An
 arbitrary string cannot be assigned to the nominal route result. Next typegen

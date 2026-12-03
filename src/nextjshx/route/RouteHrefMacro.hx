@@ -69,17 +69,20 @@ class RouteHrefMacro {
 					pos: position
 				};
 		};
-		return macro @:pos(position) StringTools.urlEncode($source);
+		final param = binding.name;
+		return macro @:pos(position) nextjs.route.RouteHrefSegment.encodeSegment($v{param}, $source);
 	}
 
-	static function encodedCatchAll(value:Expr, position:Position):Expr {
-		return macro @:pos(position) $value.map(part -> StringTools.urlEncode(part)).join("/");
+	static function encodedCatchAll(binding:RouteParameterBinding, value:Expr, position:Position):Expr {
+		final param = binding.name;
+		final required = binding.kind == RouteParameterKind.CatchAll;
+		return macro @:pos(position) nextjs.route.RouteHrefSegment.encodeCatchAll($v{param}, $value, $v{required});
 	}
 
 	static function encoded(binding:RouteParameterBinding, value:Expr, position:Position):Expr {
 		return switch binding.kind {
 			case RouteParameterKind.Single: encodedSingle(binding, value, position);
-			case RouteParameterKind.CatchAll | RouteParameterKind.OptionalCatchAll: encodedCatchAll(value, position);
+			case RouteParameterKind.CatchAll | RouteParameterKind.OptionalCatchAll: encodedCatchAll(binding, value, position);
 			case _:
 				fail("NXHX-ROUTE-HREF-0001", 'Unsupported route parameter kind ${binding.kind}.', position);
 				macro "";
