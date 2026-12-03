@@ -1,0 +1,23 @@
+{
+  "id": "M06",
+  "title": "Inline function prop from a Server to a Client Component",
+  "counted": true,
+  "catalogue": {
+    "id": "M06",
+    "mistake": "A Server Component passes an inline function prop to a Client Component.",
+    "category": "client/server",
+    "source": "https://react.dev/reference/rsc/use-client#serializable-types",
+    "fieldLedgerInjection": "New `formatTitle` prop from `app/TodoDetailPage.hx` to `client/FailureRecoveryProbe.hx`",
+    "twinInjection": "Same prop on the failure probe",
+    "expectedTwinStage": "4: React throws at request time. The route is dynamic, so the build does not render it."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Adds formatTitle:String->String to FailureRecoveryProbeProps; the detail page passes title -> title.toUpperCase().",
+    "ts": "Adds formatTitle: (title: string) => string to FailureDrill; the detail page passes (title) => title.toUpperCase()."
+  }
+}

@@ -1,0 +1,20 @@
+diff --git a/benchmarks/field-ledger-ts/lib/todos/store.ts b/benchmarks/field-ledger-ts/lib/todos/store.ts
+--- a/benchmarks/field-ledger-ts/lib/todos/store.ts
++++ b/benchmarks/field-ledger-ts/lib/todos/store.ts
+@@ -28,14 +28,14 @@
+   .tuple([
+     todoSchema.shape.id,
+     z.stringbool({ truthy: ["true"], falsy: ["false"], case: "sensitive" }),
+-    todoSchema.shape.priority,
++    z.string(),
+     todoSchema.shape.title,
+     todoSchema.shape.note,
+   ])
+   .transform(([id, completed, priority, title, note]): Todo => ({
+     id,
+     completed,
+-    priority,
++    priority: priority as Todo["priority"],
+     title,
+     note,
+   }));

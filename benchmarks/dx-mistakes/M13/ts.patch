@@ -1,0 +1,18 @@
+diff --git a/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx b/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
+--- a/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
++++ b/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
+@@ -46,9 +46,11 @@
+           {todo.priority} / {status}
+         </p>
+         <h2>{todo.title}</h2>
+-        <p id="todo-detail-note" className="detail-note">
+-          {todo.note}
+-        </p>
++        <p
++          id="todo-detail-note"
++          className="detail-note"
++          dangerouslySetInnerHTML={{ __html: todo.note }}
++        />
+         <FailureDrill recordTitle={todo.title} />
+         <Link className="back-link" href="/">
+           ← Return to the ledger

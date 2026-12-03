@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx b/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
+@@ -253,7 +253,7 @@
+ 						<div className="planning-legend" aria-hidden="true"><span className="is-open">Open</span><span className="is-filed">Filed</span></div>
+ 						<BarChart data={chart.rows} responsive={true} accessibilityLayer={true} layout={BarChartLayout.Vertical} className="planning-chart" desc="Open and completed field notes grouped by P0, P1, and P2 priority." margin={chartMargin} tabIndex={0}>
+ 							<CartesianGrid horizontal={false} vertical={true} stroke="var(--planning-grid)" strokeDasharray="2 4" />
+-							<XAxis type={AxisType.Number} allowDecimals={false} axisLine={false} tickLine={false} tickCount={2} />
++							<XAxis type="numeric" allowDecimals={false} axisLine={false} tickLine={false} tickCount={2} />
+ 							<YAxis type={AxisType.Category} dataKey={StackedBarCategoryKey.Category} axisLine={false} tickLine={false} width={34} />
+ 							<Bar dataKey={chart.primary.key} name={chart.primary.label} fill={chart.primary.color} stackId="work" barSize={18} isAnimationActive={false} />
+ 							<Bar dataKey={chart.secondary.key} name={chart.secondary.label} fill={chart.secondary.color} stackId="work" barSize={18} isAnimationActive={false} />

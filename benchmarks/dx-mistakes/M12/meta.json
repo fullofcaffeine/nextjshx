@@ -1,0 +1,23 @@
+{
+  "id": "M12",
+  "title": "Raw FormData id passed to the store without validation",
+  "counted": true,
+  "catalogue": {
+    "id": "M12",
+    "mistake": "A Server Action passes the raw `FormData` id to the store without validation.",
+    "category": "security",
+    "source": "seed; https://nextjs.org/docs/app/guides/data-security#validating-client-input",
+    "fieldLedgerInjection": "`toggle` in `actions/TodoActions.hx`",
+    "twinInjection": "Toggle action",
+    "expectedTwinStage": "1: next-safe-action types `parsedInput` from the schema. 4 if the author casts."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 1
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "toggle reads formData.get(\"mutationId\") and formData.get(\"id\") and passes them on without the idMutationForm codec.",
+    "ts": "toggleTodo takes z.instanceof(FormData) and passes formData.get(\"mutationId\") and formData.get(\"id\") on without the schema. Twin-review note: M12c measures the coerced form."
+  }
+}

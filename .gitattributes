@@ -1,0 +1,3 @@
+# D4 mistake patches are `git diff` output. Their context lines start with a space, so a blank line
+# or a tab-indented Haxe line looks like a whitespace error to `git diff --check`.
+benchmarks/dx-mistakes/**/*.patch -whitespace

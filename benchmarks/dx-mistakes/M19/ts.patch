@@ -1,0 +1,18 @@
+diff --git a/benchmarks/field-ledger-ts/lib/mutation-feedback.ts b/benchmarks/field-ledger-ts/lib/mutation-feedback.ts
+--- a/benchmarks/field-ledger-ts/lib/mutation-feedback.ts
++++ b/benchmarks/field-ledger-ts/lib/mutation-feedback.ts
+@@ -43,14 +43,6 @@
+     const message = validationErrors.formErrors[0] ?? copy.rejected;
+     return { phase: "rejected", message, issues, retryable: false };
+   }
+-  if (action.hasErrored) {
+-    return {
+-      phase: "transport-failure",
+-      message: "The network did not confirm this change. Reconnect and retry safely.",
+-      issues: [],
+-      retryable: true,
+-    };
+-  }
+   return { phase: "ready", message: copy.ready, issues: [], retryable: false };
+ }
+ 

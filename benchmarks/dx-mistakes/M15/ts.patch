@@ -1,0 +1,12 @@
+diff --git a/benchmarks/field-ledger-ts/components/create-todo-form.tsx b/benchmarks/field-ledger-ts/components/create-todo-form.tsx
+--- a/benchmarks/field-ledger-ts/components/create-todo-form.tsx
++++ b/benchmarks/field-ledger-ts/components/create-todo-form.tsx
+@@ -109,7 +109,7 @@
+               </Button>
+               <p
+                 id="create-todo-status"
+-                className={cn("mutation-status", failed && "is-error")}
++                className={cn("mutation-status", failed && "is-eror")}
+                 data-phase={feedback.phase}
+                 aria-live="polite"
+               >

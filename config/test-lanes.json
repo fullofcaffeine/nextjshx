@@ -91,6 +91,28 @@
       "expansion": "none"
     },
     {
+      "id": "benchmark.dx-mistakes",
+      "description": "Prove the D4 harness rules (patch application in a temporary copy, the stop at the first rejecting stage, bands, the invalid-baseline rule, the D4 verdict), and require every catalogue mistake to have patches that apply to the current Field Ledger and twin files. The heavy measurement is npm run benchmark:dx-mistakes, outside every lane.",
+      "npmScript": "test:dx-mistakes",
+      "owners": ["DX earlier-errors benchmark"],
+      "paths": [".gitattributes", "scripts/benchmarks/dx-mistakes.mjs", "scripts/benchmarks/dx-mistakes.test.mjs", "benchmarks/dx-mistakes/**", "docs/dx-mistake-catalogue.md", "benchmarks/field-ledger-ts/**", "examples/todoapp-next/**"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:dx-mistakes",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "docs.general",
       "description": "Keep ordinary prose on a declared fast path while executable and claim-bearing documents retain their specific owners.",
       "npmScript": "test:loop:validate",

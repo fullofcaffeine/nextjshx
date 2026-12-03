@@ -1,0 +1,23 @@
+{
+  "id": "M03",
+  "title": "notFound() inside a try/catch with a fallback",
+  "counted": true,
+  "catalogue": {
+    "id": "M03",
+    "mistake": "`notFound()` is called inside a `try/catch` that renders a fallback.",
+    "category": "routing",
+    "source": "https://vercel.com/blog/common-mistakes-with-the-next-js-app-router-and-how-to-fix-them",
+    "fieldLedgerInjection": "Record lookup in `app/TodoDetailPage.hx`",
+    "twinInjection": "Detail page lookup",
+    "expectedTwinStage": "4: the shared spec expects `#todo-not-found`. No static rule exists."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Wraps the record lookup and its switch in try/catch (haxe.Exception) that renders a fallback.",
+    "ts": "Wraps the lookup, the delay, and notFound() in try/catch that renders a fallback."
+  }
+}

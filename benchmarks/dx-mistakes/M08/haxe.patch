@@ -1,0 +1,16 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx b/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/SortableTodoList.hx
+@@ -62,6 +62,12 @@
+ 	 * views project one server-owned collection rather than synchronized stores.
+ 	 */
+ 	public static function render(props:SortableTodoListProps):Element {
++		if (props.todos.length == 0) {
++			return <div className="empty-ledger" role="status">
++				<p className="eyebrow">Nothing in this lens</p>
++				<h3>The field desk is clear.</h3>
++			</div>;
++		}
+ 		final order = useOptimistic(todoIds(props.todos), (_current:Array<String>, next:Array<String>) -> next);
+ 		final mutation = MutationHook.useTodoMutation(ServerFunction.ref(TodoActions.reorder), TodoMutationOperation.Reorder,
+ 			"Drag a handle or focus it and press Space to reorder.", formData -> switch orderMutationForm(formData) {

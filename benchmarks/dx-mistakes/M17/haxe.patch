@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/persistence/NodeProcess.hx b/examples/todoapp-next/haxe/todoapp/persistence/NodeProcess.hx
+--- a/examples/todoapp-next/haxe/todoapp/persistence/NodeProcess.hx
++++ b/examples/todoapp-next/haxe/todoapp/persistence/NodeProcess.hx
+@@ -4,7 +4,7 @@
+ 
+ private typedef NodeProcessEnvironment = {
+ 	final NEXTJSHX_TODO_DETAIL_DELAY_MS:Undefinable<String>;
+-	final NEXTJSHX_TODO_RUN_ID:Undefinable<String>;
++	final NEXTJSHX_TODO_RUNID:Undefinable<String>;
+ }
+ 
+ /** Exact process identity used only to make atomic fixture writes collision-safe. */

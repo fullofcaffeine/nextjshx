@@ -1,0 +1,11 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx b/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
+@@ -11,7 +11,6 @@
+ }
+ 
+ /** Haxe-owned client drill that lets E2E prove Next's typed error reset contract. */
+-@:next.clientComponent
+ class FailureRecoveryProbe {
+ 	public static function render(props:FailureRecoveryProbeProps):Element {
+ 		final recovery = FailureRecoveryHook.useFailureRecovery();

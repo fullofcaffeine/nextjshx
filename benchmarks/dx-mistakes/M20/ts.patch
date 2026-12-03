@@ -1,0 +1,21 @@
+diff --git a/benchmarks/field-ledger-ts/components/create-todo-form.tsx b/benchmarks/field-ledger-ts/components/create-todo-form.tsx
+--- a/benchmarks/field-ledger-ts/components/create-todo-form.tsx
++++ b/benchmarks/field-ledger-ts/components/create-todo-form.tsx
+@@ -8,7 +8,7 @@
+ import { Card, CardContent, CardHeader } from "@/components/ui/card";
+ import { Input } from "@/components/ui/input";
+ import { Textarea } from "@/components/ui/textarea";
+-import { describeMutation, retry, useOnline, withMutationId } from "@/lib/mutation-feedback";
++import { describeMutation, useOnline, withMutationId } from "@/lib/mutation-feedback";
+ import { createTodo } from "@/lib/todos/actions";
+ import { createTodoInput, type TodoDraft } from "@/lib/todos/schema";
+ import { cn } from "@/lib/utils";
+@@ -118,7 +118,7 @@
+               <RetryButton
+                 hidden={!feedback.retryable}
+                 disabled={!online || action.isPending}
+-                onClick={() => retry(action)}
++                onClick={() => action.input && action.execute(withMutationId(action.input))}
+               />
+             </div>
+             <ul id="create-todo-issues" className="mutation-issues">

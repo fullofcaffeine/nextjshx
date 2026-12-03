@@ -1,0 +1,32 @@
+diff --git a/benchmarks/field-ledger-ts/lib/todos/actions.ts b/benchmarks/field-ledger-ts/lib/todos/actions.ts
+--- a/benchmarks/field-ledger-ts/lib/todos/actions.ts
++++ b/benchmarks/field-ledger-ts/lib/todos/actions.ts
+@@ -2,6 +2,7 @@
+ 
+ import { updateTag } from "next/cache";
+ import { returnValidationErrors } from "next-safe-action";
++import { z } from "zod";
+ 
+ import { actionClient } from "@/lib/safe-action";
+ 
+@@ -22,13 +23,15 @@
+   );
+ 
+ export const toggleTodo = actionClient
+-  .inputSchema(todoIdInput)
+-  .action(async ({ parsedInput: { mutationId, id } }) =>
+-    applyOnce("toggle", mutationId, () => {
++  .inputSchema(z.instanceof(FormData))
++  .action(async ({ parsedInput: formData }) => {
++    const mutationId = formData.get("mutationId");
++    const id = formData.get("id");
++    return applyOnce("toggle", mutationId, () => {
+       if (!store.toggleTodo(id)) recordMissing(id);
+       return "Status updated in the shared ledger.";
+-    }),
+-  );
++    });
++  });
+ 
+ export const removeTodo = actionClient
+   .inputSchema(todoIdInput)

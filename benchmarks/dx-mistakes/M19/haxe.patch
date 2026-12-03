@@ -1,0 +1,16 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
+@@ -69,11 +69,8 @@
+ 				}
+ 				active.current = false;
+ 				return result;
+-			}, _error -> {
+-				active.current = false;
+-				return TodoMutationStates.transportFailure(operation);
+ 			});
+-		}, deps(action, operation, router));
++		}, deps(action, router));
+ 		final actionState = RawReact.useActionState(execute, initialState);
+ 		final state = actionState.first;
+ 		final dispatch = actionState.second;

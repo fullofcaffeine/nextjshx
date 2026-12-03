@@ -1,0 +1,23 @@
+{
+  "id": "M01",
+  "title": "Renamed dynamic segment, page still reads id",
+  "counted": true,
+  "catalogue": {
+    "id": "M01",
+    "mistake": "The dynamic segment is renamed `[id]` to `[todoId]`, but the page still reads `id`.",
+    "category": "routing",
+    "source": "seed; https://nextjs.org/docs/app/api-reference/file-conventions/page#page-props-helper",
+    "fieldLedgerInjection": "Detail route path in `app/TodoDetailPage.hx`",
+    "twinInjection": "Detail route folder",
+    "expectedTwinStage": "1: `PageProps<'/todos/[id]'>` names no route after `next typegen`."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 1
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Changes the route of @:next.page to todos/[todoId]; TodoDetailParams still names `id`.",
+    "ts": "Renames app/todos/[id] to app/todos/[todoId]; the page still uses PageProps<\"/todos/[id]\"> and `.id`."
+  }
+}

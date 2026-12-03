@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/app/RootLayout.hx b/examples/todoapp-next/haxe/todoapp/app/RootLayout.hx
+--- a/examples/todoapp-next/haxe/todoapp/app/RootLayout.hx
++++ b/examples/todoapp-next/haxe/todoapp/app/RootLayout.hx
+@@ -23,7 +23,7 @@
+ 		return <html lang="en">
+ 			<head>
+ 				<meta name="theme-color" content="#f3eddf" />
+-				<link rel="stylesheet" href="/styles.css" />
++				<link rel="stylesheet" href="/style.css" />
+ 				<style>{css()}</style>
+ 			</head>
+ 			<body>

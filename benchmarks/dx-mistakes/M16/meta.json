@@ -1,0 +1,23 @@
+{
+  "id": "M16",
+  "title": "Narrow-screen override of a wide grid left out",
+  "counted": true,
+  "catalogue": {
+    "id": "M16",
+    "mistake": "The narrow-screen override of a wide grid is left out.",
+    "category": "styling",
+    "source": "https://css-tricks.com/preventing-a-grid-blowout/",
+    "fieldLedgerInjection": "`.discovery-grid` in the 720px rule of `ui/TodoStyles.hx`",
+    "twinInjection": "Discovery filter grid",
+    "expectedTwinStage": "4: the shared spec checks horizontal overflow at 390px."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Removes .discovery-grid { grid-template-columns: 1fr; } from the 720px rule in ui/TodoStyles.hx.",
+    "ts": "Removes the same declaration from the 720px rule in app/ledger.css. The witness confirms whether two columns overflow at 390px."
+  }
+}

@@ -1,0 +1,26 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+--- a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
++++ b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+@@ -57,11 +57,17 @@
+ 		await(Server.connection());
+ 		await(waitForDetail());
+ 		final params = await(props.params);
+-		final todo = find(params.id);
+-		return switch todo {
+-			case null: missing();
+-			case value: renderTodo(value);
+-		};
++		try {
++			final todo = find(params.id);
++			return switch todo {
++				case null: missing();
++				case value: renderTodo(value);
++			};
++		} catch (_:haxe.Exception) {
++			return <main id="todo-detail-page" className="page detail">
++				<p className="detail-note">This field note could not be loaded.</p>
++			</main>;
++		}
+ 	}
+ 
+ 	static function missing():Element {

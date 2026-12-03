@@ -1,0 +1,23 @@
+{
+  "id": "M05",
+  "title": "Client directive removed from a component with state",
+  "counted": true,
+  "catalogue": {
+    "id": "M05",
+    "mistake": "The client directive is removed from a component that uses state.",
+    "category": "client/server",
+    "source": "https://nextjs.org/docs/app/api-reference/directives/use-client",
+    "fieldLedgerInjection": "`@:next.clientComponent` on `client/FailureRecoveryProbe.hx`",
+    "twinInjection": "`'use client'` on the failure probe",
+    "expectedTwinStage": "3: build error for `useState` in the server graph. 1 if the Next editor plugin counts."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 3
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Removes @:next.clientComponent from client/FailureRecoveryProbe.hx.",
+    "ts": "Removes \"use client\" from components/failure-drill.tsx."
+  }
+}

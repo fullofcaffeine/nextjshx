@@ -1,0 +1,12 @@
+diff --git a/benchmarks/field-ledger-ts/components/sortable-todo-row.tsx b/benchmarks/field-ledger-ts/components/sortable-todo-row.tsx
+--- a/benchmarks/field-ledger-ts/components/sortable-todo-row.tsx
++++ b/benchmarks/field-ledger-ts/components/sortable-todo-row.tsx
+@@ -29,7 +29,7 @@
+       </button>
+       <span className="sequence">{String(index + 1).padStart(2, "0")}</span>
+       <div>
+-        <Link className="todo-link" href={`/todos/${todo.id}`} prefetch={false}>
++        <Link className="todo-link" href={`/todo/${todo.id}`} prefetch={false}>
+           {todo.title}
+         </Link>
+         <p className="todo-note">{todo.note}</p>

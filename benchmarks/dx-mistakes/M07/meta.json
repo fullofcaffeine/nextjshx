@@ -1,0 +1,23 @@
+{
+  "id": "M07",
+  "title": "navigator.onLine read during render",
+  "counted": true,
+  "catalogue": {
+    "id": "M07",
+    "mistake": "A Client Component reads `navigator.onLine` during render, not through `useSyncExternalStore`.",
+    "category": "client/server",
+    "source": "https://nextjs.org/docs/messages/react-hydration-error",
+    "fieldLedgerInjection": "Online status in `client/MutationHook.hx`",
+    "twinInjection": "Online status in the mutation hook",
+    "expectedTwinStage": "4: hydration mismatch in the browser console."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "The mutation Hook reads OnlineNavigator.onLine directly; the now-unused subscribe and snapshot functions are removed.",
+    "ts": "useOnline() returns navigator.onLine directly; the now-unused subscribe function and import are removed, so the patch adds no unused-code warning. Injectability confirmed: on Node 20 `navigator` is not defined during server rendering."
+  }
+}

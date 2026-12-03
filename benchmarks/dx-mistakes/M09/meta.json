@@ -1,0 +1,23 @@
+{
+  "id": "M09",
+  "title": "Missing dependency in a dependency list",
+  "counted": true,
+  "catalogue": {
+    "id": "M09",
+    "mistake": "A value that a memoized callback uses is missing from its dependency list.",
+    "category": "React",
+    "source": "https://react.dev/reference/eslint-plugin-react-hooks/lints/exhaustive-deps",
+    "fieldLedgerInjection": "`retry` drops `state.retryable` in `client/MutationHook.hx`",
+    "twinInjection": "A dependency list in the mutation flow",
+    "expectedTwinStage": "2: `exhaustive-deps`, a warning. Unrepresentable if React Compiler leaves no dependency list."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 2
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "`retry` drops state.retryable from its deps(...). Its `optimistic` dependency is a new function on every render, so no runtime scenario can see the stale value; only lint can catch it.",
+    "ts": "Twin-review note (nxhx-s8y.3.1): the twin has no memoized callback, so the site is the cmd-K effect at components/command-desk.tsx:160-169. The handler loses its useEffectEvent wrapper and stays out of the effect's [] list; no useCallback is added."
+  }
+}

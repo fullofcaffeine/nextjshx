@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
@@ -10,10 +10,13 @@ import { expect, test as base } from "@playwright/test";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // FIELD_LEDGER_APP_DIR runs these journeys against another standalone build of the same app,
-// such as the TypeScript twin in benchmarks/field-ledger-ts. Unset, they target the Haxe example.
+// such as the TypeScript twin in benchmarks/field-ledger-ts, or a built copy of the Haxe example
+// (the D4 harness, scripts/benchmarks/dx-mistakes.mjs). Unset, they target the Haxe example.
 const TWIN = process.env.FIELD_LEDGER_APP_DIR;
 const EXAMPLE = TWIN === undefined ? path.join(ROOT, "examples/todoapp-next") : path.resolve(TWIN);
-const CONTROL = path.join(EXAMPLE, TWIN === undefined ? ".nextjshx" : ".e2e");
+// The Haxe app reads its run state from .nextjshx/runs/<run id>; the twin reads FIELD_LEDGER_DATA_DIR.
+const HAXE_APP = existsSync(path.join(EXAMPLE, "nextjshx.config.json"));
+const CONTROL = path.join(EXAMPLE, HAXE_APP ? ".nextjshx" : ".e2e");
 const NEXT_BIN = path.join(TWIN === undefined ? ROOT : EXAMPLE, "node_modules/next/dist/bin/next");
 const LINKED_PACKAGES = TWIN !== undefined ? [] : [
   "@dnd-kit/helpers",

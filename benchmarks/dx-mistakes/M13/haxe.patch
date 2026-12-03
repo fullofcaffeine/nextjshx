@@ -1,0 +1,12 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+--- a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
++++ b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
+@@ -76,7 +76,7 @@
+ 			<article className="detail-copy">
+ 				<p className="eyebrow">{todo.priority.value() + " / " + state}</p>
+ 				<h2>{todo.title}</h2>
+-				<p id="todo-detail-note" className="detail-note">{todo.note}</p>
++				<p id="todo-detail-note" className="detail-note" dangerouslySetInnerHTML={{__html: todo.note}} />
+ 				<FailureProbe recordTitle={todo.title} />
+ 				<Link className="back-link" href={TodoListPage.href()}>← Return to the ledger</Link>
+ 			</article>

@@ -1,0 +1,23 @@
+{
+  "id": "M08",
+  "title": "Early return before the Hook calls",
+  "counted": true,
+  "catalogue": {
+    "id": "M08",
+    "mistake": "An early return is placed before the Hook calls.",
+    "category": "React",
+    "source": "seed; https://react.dev/reference/rules/rules-of-hooks",
+    "fieldLedgerInjection": "Empty-list return at the top of `client/SortableTodoList.hx`",
+    "twinInjection": "Sortable list component",
+    "expectedTwinStage": "2: `react-hooks/rules-of-hooks`."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 2
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Adds an empty-ledger return at the top of SortableTodoList.render, before useOptimistic.",
+    "ts": "Adds an empty-ledger return at the top of TodoWorkbench (the twin's sortable list component), before its Hooks."
+  }
+}

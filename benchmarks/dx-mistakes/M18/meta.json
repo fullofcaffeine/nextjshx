@@ -1,0 +1,23 @@
+{
+  "id": "M18",
+  "title": "Misspelled static asset path",
+  "counted": true,
+  "catalogue": {
+    "id": "M18",
+    "mistake": "A static asset path is misspelled.",
+    "category": "config",
+    "source": "seed",
+    "fieldLedgerInjection": "Stylesheet href in `app/RootLayout.hx`",
+    "twinInjection": "Global stylesheet import in the root layout",
+    "expectedTwinStage": "3: module not found in `next build`."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 3
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "The root layout links /style.css instead of /styles.css.",
+    "ts": "The root layout imports ./leger.css instead of ./ledger.css."
+  }
+}

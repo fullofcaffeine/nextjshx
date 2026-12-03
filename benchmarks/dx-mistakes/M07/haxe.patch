@@ -1,0 +1,44 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
+--- a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
++++ b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
+@@ -1,6 +1,5 @@
+ package todoapp.client;
+ 
+-import js.Browser;
+ import js.lib.Promise;
+ import genes.react.React.useCallback;
+ import genes.react.React.deps;
+@@ -57,7 +56,7 @@
+ 		final sequence = RawReact.useRef(0);
+ 		final active = RawReact.useRef(false);
+ 		final lastSubmission = RawReact.useRef((null : Null<WebFormData>));
+-		final online = RawReact.useSyncExternalStore(subscribeOnline, readOnline, readServerOnline);
++		final online = OnlineNavigator.onLine;
+ 		final initialState = TodoMutationStates.ready(operation, readyMessage);
+ 		final execute = useCallback(function(previous:TodoMutationState, formData:WebFormData):Promise<TodoMutationState> {
+ 			// Start the call inside a Promise continuation so a synchronous host
+@@ -115,24 +114,6 @@
+ 			canRetry: state.retryable && online && !pending};
+ 	}
+ 
+-	static function subscribeOnline(listener:Void->Void):Void->Void {
+-		final notify = (_:js.html.Event) -> listener();
+-		Browser.window.addEventListener("online", notify);
+-		Browser.window.addEventListener("offline", notify);
+-		return () -> {
+-			Browser.window.removeEventListener("online", notify);
+-			Browser.window.removeEventListener("offline", notify);
+-		};
+-	}
+-
+-	static function readOnline():Bool {
+-		return OnlineNavigator.onLine;
+-	}
+-
+-	static function readServerOnline():Bool {
+-		return true;
+-	}
+-
+ 	static function cloneFormData(source:WebFormData):WebFormData {
+ 		final clone = new WebFormData();
+ 		source.forEach((value, name, _source) -> clone.appendEntry(name, value));

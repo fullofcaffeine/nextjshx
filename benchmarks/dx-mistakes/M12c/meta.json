@@ -1,0 +1,23 @@
+{
+  "id": "M12c",
+  "title": "M12 with the raw values coerced to strings",
+  "counted": false,
+  "catalogue": {
+    "id": "M12",
+    "mistake": "A Server Action passes the raw `FormData` id to the store without validation.",
+    "category": "security",
+    "source": "seed; https://nextjs.org/docs/app/guides/data-security#validating-client-input",
+    "fieldLedgerInjection": "`toggle` in `actions/TodoActions.hx`",
+    "twinInjection": "Toggle action",
+    "expectedTwinStage": "1: next-safe-action types `parsedInput` from the schema. 4 if the author casts."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "As M12, with Std.string(...) around each raw value. Field Ledger's store takes TodoId, so a string still needs parsing or a cast.",
+    "ts": "As M12, with String(...) around each raw value. The twin's store takes string. Not counted in the D4 rule: the catalogue row is M12, and this variant only answers the twin-review note \"measure coerced vs un-coerced\"."
+  }
+}

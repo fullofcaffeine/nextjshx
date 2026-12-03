@@ -1,0 +1,23 @@
+{
+  "id": "M11",
+  "title": "npm component prop outside its closed union (XAxis type=\"numeric\")",
+  "counted": true,
+  "catalogue": {
+    "id": "M11",
+    "mistake": "An npm component prop gets a value outside its closed union (`XAxis type=\"numeric\"`).",
+    "category": "React",
+    "source": "seed",
+    "fieldLedgerInjection": "Planning chart in `client/SortableTodoList.hx`",
+    "twinInjection": "Planning chart",
+    "expectedTwinStage": "1: Recharts prop types."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 1
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Writes type=\"numeric\" on the planning chart's XAxis in HXX.",
+    "ts": "Writes type=\"numeric\" on the planning chart's XAxis."
+  }
+}

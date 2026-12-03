@@ -1,0 +1,39 @@
+diff --git a/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx b/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
+--- a/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
++++ b/benchmarks/field-ledger-ts/app/todos/[id]/page.tsx
+@@ -49,7 +49,7 @@
+         <p id="todo-detail-note" className="detail-note">
+           {todo.note}
+         </p>
+-        <FailureDrill recordTitle={todo.title} />
++        <FailureDrill recordTitle={todo.title} formatTitle={(title) => title.toUpperCase()} />
+         <Link className="back-link" href="/">
+           ← Return to the ledger
+         </Link>
+diff --git a/benchmarks/field-ledger-ts/components/failure-drill.tsx b/benchmarks/field-ledger-ts/components/failure-drill.tsx
+--- a/benchmarks/field-ledger-ts/components/failure-drill.tsx
++++ b/benchmarks/field-ledger-ts/components/failure-drill.tsx
+@@ -5,7 +5,13 @@
+ import { Button } from "@/components/ui/button";
+ 
+ /** Throws one deliberate render error so the route's error boundary and retry can be exercised. */
+-export function FailureDrill({ recordTitle }: { recordTitle: string }) {
++export function FailureDrill({
++  recordTitle,
++  formatTitle,
++}: {
++  recordTitle: string;
++  formatTitle: (title: string) => string;
++}) {
+   const [failing, setFailing] = useState(false);
+   if (failing) throw new Error("FIELD_LEDGER_RECOVERABLE_RENDER");
+ 
+@@ -14,7 +20,7 @@
+       <p className="eyebrow">Recovery drill / opt-in</p>
+       <h3 id="failure-proof-title">Test this route&apos;s safety net.</h3>
+       <p>
+-        Trigger one deliberate render fault for “{recordTitle}”. The error view will keep the route
++        Trigger one deliberate render fault for “{formatTitle(recordTitle)}”. The error view will keep the route
+         recoverable through Next&apos;s native retry callback.
+       </p>
+       <Button

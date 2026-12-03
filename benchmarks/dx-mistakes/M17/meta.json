@@ -1,0 +1,23 @@
+{
+  "id": "M17",
+  "title": "Misspelled environment variable where it is declared",
+  "counted": true,
+  "catalogue": {
+    "id": "M17",
+    "mistake": "An environment variable name is misspelled where it is declared (`NEXTJSHX_TODO_RUNID`).",
+    "category": "config",
+    "source": "seed; https://nextjs.org/docs/app/guides/environment-variables",
+    "fieldLedgerInjection": "`persistence/NodeProcess.hx`",
+    "twinInjection": "Env schema key or `process.env` read",
+    "expectedTwinStage": "4: the optional variable reads as undefined, and run isolation fails in the spec."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 4
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "The declaration in persistence/NodeProcess.hx becomes NEXTJSHX_TODO_RUNID; its uses keep the right name, as the catalogue says.",
+    "ts": "Twin-review site FIELD_LEDGER_DATA_DIR: the store's process.env read (its only declaration) becomes FIELD_LEDGER_DATADIR."
+  }
+}

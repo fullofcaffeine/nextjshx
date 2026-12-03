@@ -1,0 +1,12 @@
+diff --git a/benchmarks/field-ledger-ts/lib/todos/store.ts b/benchmarks/field-ledger-ts/lib/todos/store.ts
+--- a/benchmarks/field-ledger-ts/lib/todos/store.ts
++++ b/benchmarks/field-ledger-ts/lib/todos/store.ts
+@@ -13,7 +13,7 @@
+  * replace it atomically. The API is synchronous on purpose: each read-modify-write runs to
+  * completion without interleaving with another request in the same process.
+  */
+-const DATA_DIR = process.env.FIELD_LEDGER_DATA_DIR || path.join(process.cwd(), ".data");
++const DATA_DIR = process.env.FIELD_LEDGER_DATADIR || path.join(process.cwd(), ".data");
+ const STATE_FILE = path.join(DATA_DIR, "todoapp-state.tsv");
+ const RECEIPTS_FILE = path.join(DATA_DIR, "todoapp-mutations.tsv");
+ const SEED_FILE = path.join(process.cwd(), "data/seed.tsv");

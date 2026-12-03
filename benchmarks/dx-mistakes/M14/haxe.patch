@@ -1,0 +1,15 @@
+diff --git a/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx b/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx
+--- a/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx
++++ b/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx
+@@ -186,10 +186,7 @@
+ 			case "false": false;
+ 			case _: return fail(lineNumber, "completed must be exactly true or false");
+ 		};
+-		final priority = TodoPriority.parse(fields[2]);
+-		if (priority == null) {
+-			return fail(lineNumber, "priority must be exactly P0, P1, or P2");
+-		}
++		final priority:TodoPriority = cast fields[2];
+ 		validateText(fields[3], 120, "title", lineNumber);
+ 		validateText(fields[4], 240, "note", lineNumber);
+ 		todos.push({

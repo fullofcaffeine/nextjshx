@@ -1,0 +1,23 @@
+{
+  "id": "M02",
+  "title": "Hand-typed detail link with a wrong path",
+  "counted": true,
+  "catalogue": {
+    "id": "M02",
+    "mistake": "A detail link is typed by hand with a wrong path (`/todo/<id>`).",
+    "category": "routing",
+    "source": "https://nextjs.org/docs/app/api-reference/config/typescript#statically-typed-links",
+    "fieldLedgerInjection": "Row link in `client/SortableTodoRow.hx`",
+    "twinInjection": "Row link in the sortable list",
+    "expectedTwinStage": "1: `typedRoutes` rejects the template literal."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 1
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "Replaces the typed TodoDetailPage.href() with the string '/todo/${id}' and drops the now-unused import. The raw Link binding types href as String.",
+    "ts": "Changes the row link template to `/todo/${todo.id}`."
+  }
+}

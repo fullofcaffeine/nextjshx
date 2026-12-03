@@ -1,0 +1,23 @@
+{
+  "id": "M15",
+  "title": "Misspelled class name (is-eror)",
+  "counted": true,
+  "catalogue": {
+    "id": "M15",
+    "mistake": "A class name is misspelled (`is-eror`).",
+    "category": "styling",
+    "source": "seed",
+    "fieldLedgerInjection": "Create status in `client/CreateTodoForm.hx`",
+    "twinInjection": "Create form error status",
+    "expectedTwinStage": "5: class names are unchecked strings."
+  },
+  "expected": {
+    "haxe": null,
+    "ts": 5
+  },
+  "baseCommit": "98afdfc",
+  "notes": {
+    "haxe": "The create status uses \"mutation-status is-eror\".",
+    "ts": "The create status uses cn(\"mutation-status\", failed && \"is-eror\")."
+  }
+}
