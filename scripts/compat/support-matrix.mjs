@@ -14,6 +14,7 @@ import {
   planNextVersionSync,
   writeNextVersionSync
 } from "./next-version.mjs";
+import { runNextVersionControls } from "./next-version-controls.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SCRIPT_DIR, "../..");
@@ -142,7 +143,9 @@ function assertSemanticContract(matrix) {
     throw new MatrixFailure("Node CI versions must include currentLts.version");
   }
   if (!stableRangeContains(next.stable.range, next.stable.version)) {
-    throw new MatrixFailure("Next stable exact version is outside its declared range");
+    throw new MatrixFailure(
+      "Next stable exact version is outside its declared range; edit framework.next.stable.range too"
+    );
   }
   if (next.stable.nodeEngine !== node.engine) {
     throw new MatrixFailure("Next stable Node engine and project Node engine disagree");
@@ -201,7 +204,9 @@ function assertSemanticContract(matrix) {
     }
   }
   if (stableLane.versions.next !== next.stable.version) {
-    throw new MatrixFailure("stable-package lane and Next stable version disagree");
+    throw new MatrixFailure(
+      "stable-package lane and Next stable version disagree; run npm run next:sync-version"
+    );
   }
   if (upstreamLane.versions.next !== next.upstream.version) {
     throw new MatrixFailure("source-upstream lane and Next upstream version disagree");
@@ -281,10 +286,11 @@ function assertSemanticContract(matrix) {
 function assertNextVersionCopies(matrix) {
   const version = matrix.framework.next.stable.version;
   const plan = planNextVersionSync(ROOT, version);
-  const problems = plan.changes.map(
+  const problems = [...plan.errors];
+  problems.push(...plan.changes.map(
     (change) =>
       `${change.file} holds Next ${[...new Set(change.stale)].join(", ")} (${change.labels.join("; ")}); run npm run next:sync-version`
-  );
+  ));
   problems.push(...findReviewedPinDrift(ROOT, version));
   const unmanaged = findUnmanagedVersionCopies(ROOT, version, plan.managedCounts);
   if (unmanaged.length > 0) {
@@ -357,9 +363,9 @@ function renderCompatibilityDoc(matrix) {
     "`framework.next.stable.version` in `support_matrix.json` is the only Next.js version a person edits. Scripts import it as `NEXT_VERSION` from `scripts/compat/next-version.mjs`, and CLI tests import the CLI's `NEXT_VERSION`. A patch or minor bump has these steps:",
     "",
     "1. Edit `framework.next.stable.version`. For a minor bump, also edit `framework.next.stable.range`.",
-    "2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them.",
+    "2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the version comment in the curated `AppRouterInstance` extern, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them. It writes nothing when a copy has lost its managed shape or the matrix fails its checks.",
     "3. Run `npm install` to regenerate `package-lock.json`. Then set the version and integrity of the reviewed `@next/mdx` entry in `config/package-integrations.json` from the lockfile.",
-    "4. Run `npm run surface:next:update` and `npm run bindings:next:update` to regenerate the reviewed declaration surface, the generated externs, and the drift report. Review that diff.",
+    "4. Run `npm run surface:next:update`, then `npm run bindings:next:update`. The binding IR hashes the curated `AppRouterInstance` extern, so run this after step 2. The first bindings run refuses and prints the drift report, the from and to IR hashes, and the change classifications. Review that report, confirm the extern comment still describes the new release, and append an `acceptedTransitions` entry with those hashes, classifications, the owning bead, and a reason to `config/next-binding-overrides.json`. Then run `npm run bindings:next:update` again to regenerate the IR, the generated externs, and the drift report.",
     "",
     "`npm run test:support-matrix` fails when a copy disagrees with the matrix, and when a tracked file repeats the current version outside the managed copies and the declared generated or historical files.",
     "",
@@ -421,10 +427,9 @@ function renderCompatibilityDoc(matrix) {
   return lines.join("\n");
 }
 
-/** Reads support_matrix.json and validates only its schema. */
-function loadSchemaValidMatrix() {
+/** Validates only the schema of `matrix`, which defaults to support_matrix.json. */
+function loadSchemaValidMatrix(matrix = readJson(MATRIX_PATH)) {
   const schema = readJson(SCHEMA_PATH);
-  const matrix = readJson(MATRIX_PATH);
   const ajv = new Ajv2020({
     allErrors: true,
     strict: true,
@@ -701,8 +706,9 @@ function main() {
       throw new MatrixFailure("check does not accept options");
     }
     const matrix = loadValidatedMatrix({ checkNextCopies: true });
+    const controls = runNextVersionControls(ROOT, matrix.framework.next.stable.version);
     console.log(
-      `support-matrix: OK: schema v${matrix.schemaVersion}, Next.js ${matrix.framework.next.stable.version}, Node ${matrix.toolchain.node.ciVersions.join("/")}, Haxe ${matrix.toolchain.haxe.version}, genes-ts ${matrix.framework.genesTs.version}`
+      `support-matrix: OK: schema v${matrix.schemaVersion}, Next.js ${matrix.framework.next.stable.version} in ${controls.managed} managed files with ${controls.controls} sync controls, Node ${matrix.toolchain.node.ciVersions.join("/")}, Haxe ${matrix.toolchain.haxe.version}, genes-ts ${matrix.framework.genesTs.version}`
     );
     return;
   }
@@ -715,31 +721,47 @@ function main() {
     console.log("support-matrix: wrote docs/compatibility.md");
     return;
   }
+  if (command === "controls") {
+    if (args.length > 0) {
+      throw new MatrixFailure("controls does not accept options");
+    }
+    const controls = runNextVersionControls(ROOT, loadSchemaValidMatrix().framework.next.stable.version);
+    console.log(
+      `support-matrix: OK: ${controls.controls} Next version sync controls over ${controls.managed} managed files`
+    );
+    return;
+  }
   if (command === "sync-next") {
     const dryRun = args.length === 1 && args[0] === "--dry-run";
     if (args.length > 1 || (args.length === 1 && !dryRun)) {
       throw new MatrixFailure("sync-next accepts only --dry-run");
     }
-    // The stable-package lane is itself a managed copy, so rewrite before the
-    // semantic contract runs.
     const version = loadSchemaValidMatrix().framework.next.stable.version;
     const plan = planNextVersionSync(ROOT, version);
-    for (const change of plan.changes) {
-      console.log(`support-matrix: ${dryRun ? "would rewrite" : "rewrote"} ${change.file} (${change.labels.join("; ")})`);
+    if (plan.errors.length > 0) {
+      throw new MatrixFailure(
+        `refusing to sync Next version copies:\n  - ${plan.errors.join("\n  - ")}`
+      );
     }
+    // The stable-package lane is itself a managed copy. Check the matrix as it
+    // will be after the sync, including the range, before writing anything.
+    const matrixChange = plan.changes.find((change) => change.file === "support_matrix.json");
+    const matrix = loadSchemaValidMatrix(JSON.parse(matrixChange?.after ?? readText(MATRIX_PATH)));
+    assertSemanticContract(matrix);
+    const doc = renderCompatibilityDoc(matrix);
+    const docChanged = readText(DOC_PATH) !== doc;
     if (!dryRun) {
       writeNextVersionSync(ROOT, plan);
-    }
-    const matrixChange = plan.changes.find((change) => change.file === "support_matrix.json");
-    const matrix = dryRun
-      ? JSON.parse(matrixChange?.after ?? readText(MATRIX_PATH))
-      : loadValidatedMatrix({ checkDocs: false });
-    const doc = renderCompatibilityDoc(matrix);
-    if (readText(DOC_PATH) !== doc) {
-      console.log(`support-matrix: ${dryRun ? "would rewrite" : "rewrote"} docs/compatibility.md`);
-      if (!dryRun) {
+      if (docChanged) {
         fs.writeFileSync(DOC_PATH, doc, "utf8");
       }
+    }
+    const verb = dryRun ? "would rewrite" : "rewrote";
+    for (const change of plan.changes) {
+      console.log(`support-matrix: ${verb} ${change.file} (${change.labels.join("; ")})`);
+    }
+    if (docChanged) {
+      console.log(`support-matrix: ${verb} docs/compatibility.md`);
     }
     const reviewed = findReviewedPinDrift(ROOT, version);
     for (const problem of reviewed) {
@@ -757,7 +779,7 @@ function main() {
     return;
   }
   throw new MatrixFailure(
-    "usage: support-matrix.mjs check | docs --write | sync-next [--dry-run] | discover [--require-genes] [--require-upstream] [--json]"
+    "usage: support-matrix.mjs check | docs --write | controls | sync-next [--dry-run] | discover [--require-genes] [--require-upstream] [--json]"
   );
 }
 
