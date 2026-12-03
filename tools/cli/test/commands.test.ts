@@ -45,6 +45,7 @@ import {
   verifyLastGoodGeneratedTree,
 } from "../src/index.js";
 import { admitDevelopmentCandidate } from "../src/commands.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 const PLAN_DEFINE = "nextjshx.adapter-plan-output=";
 const BOUNDARY_PLAN_DEFINE = "nextjshx.boundary-plan-output=";
@@ -220,7 +221,7 @@ function plan(...intents: readonly Record<string, unknown>[]): AdapterPlan {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     },
     intents: sorted,
   });
@@ -311,7 +312,7 @@ function fixtureRoot(): string {
       typecheck: "nextjshx typecheck",
     },
     dependencies: {
-      next: "16.4.6",
+      next: NEXT_VERSION,
       react: "19.2.8",
       "react-dom": "19.2.8",
     },
@@ -359,7 +360,7 @@ function fixtureRoot(): string {
     include: [".next/types/**/*.ts", "src/**/*.ts", "src/**/*.tsx"],
   });
   for (const [name, version] of [
-    ["next", "16.4.6"],
+    ["next", NEXT_VERSION],
     ["react", "19.2.8"],
     ["react-dom", "19.2.8"],
     ["typescript", "6.0.2"],
@@ -588,7 +589,7 @@ function stateFor(value: AdapterPlan): FakeToolchain {
     haxeExit: 0,
     nextExit: 0,
     nextBuildExit: 0,
-    nextBuildOutput: "▲ Next.js 16.4.6\n  Running TypeScript ...\n",
+    nextBuildOutput: `▲ Next.js ${NEXT_VERSION}\n  Running TypeScript ...\n`,
     routeParityExit: 0,
     typescriptExit: 0,
     genesFiles: new Set<string>(),
@@ -1759,7 +1760,7 @@ test("boundaries joins sanitized Haxe evidence to compatible final Next chunks",
     writeFileSync(path.join(root, ".next/BUILD_ID"), "fixture-build\n", "utf8");
     writeJson(path.join(root, ".next/diagnostics/framework.json"), {
       name: "Next.js",
-      version: "16.4.6",
+      version: NEXT_VERSION,
     });
     const chunk = ".next/static/chunks/leaf.js";
     mkdirSync(path.dirname(path.join(root, chunk)), { recursive: true });

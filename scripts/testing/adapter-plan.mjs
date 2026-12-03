@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import Ajv2020 from "ajv/dist/2020.js";
 
+import { NEXT_VERSION } from "../compat/next-version.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE_ROOT = path.join(ROOT, "tests/adapter-plan");
 const OUTPUT_ROOT = path.join(FIXTURE_ROOT, ".tmp");
@@ -152,7 +154,7 @@ function validatePlanContract(plan, encoded) {
     nextjshx: "0.0.0-development",
     haxe: "4.3.7",
     genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-    next: "16.4.6",
+    next: NEXT_VERSION,
   });
   assert.deepEqual(
     plan.intents.map((intent) => intent.targetPath),

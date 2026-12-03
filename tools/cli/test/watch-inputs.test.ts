@@ -15,6 +15,7 @@ import {
   watchHaxeInputs,
   type WatchChange,
 } from "../src/index.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 function writeJson(file: string, value: object): void {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -33,7 +34,7 @@ function fixture(): string {
     name: "watch-fixture",
     private: true,
     packageManager: "npm@10.8.2",
-    dependencies: { next: "16.4.6" },
+    dependencies: { next: NEXT_VERSION },
   });
   writeJson(path.join(root, "package-lock.json"), {
     name: "watch-fixture",
@@ -41,7 +42,7 @@ function fixture(): string {
   });
   writeJson(path.join(root, "node_modules/next/package.json"), {
     name: "next",
-    version: "16.4.6",
+    version: NEXT_VERSION,
     bin: { next: "dist/bin/next" },
   });
   mkdirSync(path.join(root, "node_modules/next/dist/bin"), { recursive: true });

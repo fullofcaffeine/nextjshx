@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
+import { NEXT_VERSION } from "../compat/next-version.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const COMPATIBILITY = path.join(ROOT, "scripts/bindings/next-compatibility.mjs");
 const SURFACE = path.join(ROOT, "scripts/bindings/next-surface.mjs");
@@ -118,7 +120,7 @@ function candidateReport(tempRoot, id, mutateConfig, expectedStatus) {
 function unsupportedCandidateReport(tempRoot) {
   const packageRoot = path.join(tempRoot, "unsupported-next");
   fs.mkdirSync(packageRoot, { recursive: true });
-  writeJson(path.join(packageRoot, "package.json"), { name: "next", version: "16.4.6" });
+  writeJson(path.join(packageRoot, "package.json"), { name: "next", version: NEXT_VERSION });
   const declarationText = 'export type ServerRuntime = { [K in "nodejs"]: string };\n';
   const declarationPath = path.join(packageRoot, "unsupported.d.ts");
   fs.writeFileSync(declarationPath, declarationText, "utf8");

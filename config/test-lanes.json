@@ -117,7 +117,7 @@
       "description": "Validate the exact Haxe, Genes, TypeScript, Next, React, Node, and bundler compatibility contract.",
       "npmScript": "test:support-matrix",
       "owners": ["public compatibility"],
-      "paths": ["support_matrix.json", "schemas/support-matrix.schema.json", "scripts/compat/**", "docs/compatibility.md"],
+      "paths": ["support_matrix.json", "schemas/support-matrix.schema.json", "scripts/compat/**", "docs/compatibility.md", "package.json", "package-lock.json", "examples/**/package.json", "tests/**/package.json", "tests/snapshots/**", "tools/cli/src/toolchain-identities.ts", "src/nextjshx/app/SegmentConfigMacro.hx", "config/next-public-entrypoints.json", "config/package-integrations.json"],
       "reverseDependencies": ["fixture.stable.matrix"],
       "ring": "R1",
       "costClass": "tiny",

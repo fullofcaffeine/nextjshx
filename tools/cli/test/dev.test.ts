@@ -33,6 +33,7 @@ import {
   developmentExtraInputKind,
   requireStableDevelopmentExtraInputKind,
 } from "../src/development-session.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 test("development input kind keeps missing paths watchable", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "nextjshx-dev-input-"));
@@ -180,8 +181,8 @@ function projectFixture(root = "/fixture/app"): DevelopmentProject {
     }),
     nextPackage: Object.freeze({
       name: "next",
-      requestedVersion: "16.4.6",
-      installedVersion: "16.4.6",
+      requestedVersion: NEXT_VERSION,
+      installedVersion: NEXT_VERSION,
       packageJsonPath: `${root}/node_modules/next/package.json`,
     }),
     configuredPaths: Object.freeze({
@@ -461,20 +462,20 @@ test("Next dev flags are allowlisted and preserved byte-for-byte", () => {
 });
 
 test("the reviewed macOS pin defaults to webpack without rewriting explicit choices", () => {
-  assert.deepEqual(nextDevProcessArguments([], "darwin", "16.4.6"), [
+  assert.deepEqual(nextDevProcessArguments([], "darwin", NEXT_VERSION), [
     "--webpack",
   ]);
   assert.deepEqual(
-    nextDevProcessArguments(["-p", "3100"], "darwin", "16.4.6"),
+    nextDevProcessArguments(["-p", "3100"], "darwin", NEXT_VERSION),
     ["--webpack", "-p", "3100"],
   );
   for (const bundler of ["--turbo", "--turbopack", "--webpack"]) {
     assert.deepEqual(
-      nextDevProcessArguments([bundler, "-p", "3100"], "darwin", "16.4.6"),
+      nextDevProcessArguments([bundler, "-p", "3100"], "darwin", NEXT_VERSION),
       [bundler, "-p", "3100"],
     );
   }
-  assert.deepEqual(nextDevProcessArguments([], "linux", "16.4.6"), []);
+  assert.deepEqual(nextDevProcessArguments([], "linux", NEXT_VERSION), []);
   assert.deepEqual(nextDevProcessArguments([], "darwin", "16.2.11"), []);
 });
 

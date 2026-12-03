@@ -14,6 +14,7 @@ import ts from "typescript";
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 
 import { prepareStableCssModule } from "./next-stable-css-modules.mjs";
+import { NEXT_VERSION } from "../compat/next-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/fixtures/next-stable");
@@ -89,7 +90,7 @@ const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
 const TYPESCRIPT_VERSION = "6.0.2";
 const PLAYWRIGHT_VERSION = "1.62.1";
 const EXPECTED_VERSIONS = new Map([
-  ["next", "16.4.6"],
+  ["next", NEXT_VERSION],
   ["react", "19.2.8"],
   ["react-dom", "19.2.8"],
   ["typescript", TYPESCRIPT_VERSION],

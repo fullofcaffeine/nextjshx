@@ -33,6 +33,7 @@ import {
   publishGeneratedOutputs,
   recoverGeneratedOutputPublication,
 } from "../src/index.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 const TRANSACTION_SCHEMA_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -78,7 +79,7 @@ function options(
     manifestPath: MANIFEST_PATH,
     allowedOutputRoots: ["src/app"],
     allowedOutputFiles: [],
-    nextVersion: "16.4.6",
+    nextVersion: NEXT_VERSION,
     genesVersion: "1.37.1+test",
     outputProfile: DEFAULT_OUTPUT_PROFILE,
     outputs: fixtures.map(output),

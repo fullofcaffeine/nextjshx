@@ -8,6 +8,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { NEXT_VERSION } from "../compat/next-version.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/environment-boundaries");
 const OUTPUT = path.join(FIXTURE, ".tmp");
@@ -26,7 +28,6 @@ const HAXE_VERSION = "4.3.7";
 const NODE_VERSION = "20.19.3";
 const GENES_VERSION = "1.50.0";
 const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
-const NEXT_VERSION = "16.4.6";
 const SECRET_KEY = "NXHX_TEST_SERVER_SECRET";
 const SECRET_VALUE = "nextjshx-private-boundary-sentinel-7d1f4c";
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;

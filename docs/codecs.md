@@ -10,7 +10,7 @@ and URL query values without adding a transport runtime or replacing Next's
 While implementing the public `next/server` bindings and the production todo
 application, two unsafe or awkward host boundaries became concrete:
 
-- Next 16.4.6 inherits `Request.json(): Promise<any>` from the DOM
+- The pinned Next release inherits `Request.json(): Promise<any>` from the DOM
   declarations. That permits an unchecked body to be claimed as a domain type
   in TypeScript. The raw NextJsHx projection deliberately returns
   `Promise<genes.ts.Unknown>` instead, but application code still needed a

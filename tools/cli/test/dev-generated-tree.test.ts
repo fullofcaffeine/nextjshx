@@ -18,6 +18,7 @@ import type {
   AdapterPlan,
   AdapterSourcePosition,
 } from "../src/adapter-plan.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 function implementationPlan(sourceFile: string): AdapterPlan {
   const position: AdapterSourcePosition = Object.freeze({
@@ -35,7 +36,7 @@ function implementationPlan(sourceFile: string): AdapterPlan {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
       genesTs: "1.37.1+fixture",
-      next: "16.4.6",
+      next: NEXT_VERSION,
     }),
     intents: Object.freeze([
       Object.freeze({

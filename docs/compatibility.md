@@ -31,6 +31,17 @@ Planned fixture commands:
 
 - `npm run test:fixture:next-upstream` (source-upstream, owned by `nxhx-f34.1.6`)
 
+## Changing the Next.js version
+
+`framework.next.stable.version` in `support_matrix.json` is the only Next.js version a person edits. Scripts import it as `NEXT_VERSION` from `scripts/compat/next-version.mjs`, and CLI tests import the CLI's `NEXT_VERSION`. A patch or minor bump has these steps:
+
+1. Edit `framework.next.stable.version`. For a minor bump, also edit `framework.next.stable.range`.
+2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them.
+3. Run `npm install` to regenerate `package-lock.json`. Then set the version and integrity of the reviewed `@next/mdx` entry in `config/package-integrations.json` from the lockfile.
+4. Run `npm run surface:next:update` and `npm run bindings:next:update` to regenerate the reviewed declaration surface, the generated externs, and the drift report. Review that diff.
+
+`npm run test:support-matrix` fails when a copy disagrees with the matrix, and when a tracked file repeats the current version outside the managed copies and the declared generated or historical files.
+
 ## Read-only source discovery
 
 Sibling repositories are optional tooling oracles. They are never runtime dependencies and their paths may not be hardcoded in library code.

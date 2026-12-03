@@ -361,7 +361,7 @@ plan. It reports stable `NXHX-DOCTOR-*` checks for:
 - the Node engine and exact Haxe 4.3.7 compiler;
 - genes-ts 1.50.0 at the exact stable-release GitHub commit and the required `genes.ts`
   and `genes.ts.no_extension` defines;
-- installed Next 16.4.6, React/React DOM 19.2.8, and TypeScript 6.0.2;
+- installed Next at the version pinned in `support_matrix.json`, React/React DOM 19.2.8, and TypeScript 6.0.2;
 - the configured App Router root, Haxe build, generated root, and package
   scripts;
 - effective strict TypeScript and the `.next/types` include;
@@ -400,7 +400,7 @@ framework commands instead of emulating Next.js:
 7. compile a new no-output Haxe plan and require every rendered adapter to be
    byte-identical to the verified manifest.
 
-The reviewed value-free flags from pinned Next 16.4.6 pass through unchanged:
+The reviewed value-free flags from the pinned Next release pass through unchanged:
 `--debug`/`-d`, `--experimental-analyze`, `--experimental-cpu-prof`,
 `--experimental-debug-memory-usage`,
 `--experimental-next-config-strip-types`, `--no-mangling`, `--profile`, and
@@ -453,7 +453,7 @@ complete candidate before any public file changes. Genes then publishes the
 compiler output, Next adapters, and ownership records together. A rejected
 revision cannot leave a mixture of old and new generated files.
 
-On macOS with the reviewed Next 16.4.6 pin, a bare `nextjshx dev` selects
+On macOS with the reviewed Next pin, a bare `nextjshx dev` selects
 Next's supported Webpack backend. A Next-only test found that Turbopack missed
 a change to `app/page.tsx` on this exact setup. Webpack detected the same
 native and Haxe edits. This fallback applies only to this Next version on
@@ -484,7 +484,7 @@ After startup, a Haxe syntax or type error keeps the exact last working files
 and the same Next process alive. Fixing the source publishes the next complete
 result. Tool output uses stable `[haxe]`, `[next]`, and `[nextjshx]` prefixes.
 
-Reviewed Next 16.4.6 dev flags pass through byte-for-byte only after `--`:
+Reviewed pinned-Next dev flags pass through byte-for-byte only after `--`:
 `--turbopack`/`--turbo` or `--webpack`, `-p`/`--port`,
 `-H`/`--hostname`, `--inspect`, `--disable-source-maps`,
 `--no-server-fast-refresh`, `--experimental-cpu-prof`,

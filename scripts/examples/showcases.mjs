@@ -13,6 +13,7 @@ import { chromium } from "playwright-core";
 import ts from "typescript";
 
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { NEXT_VERSION } from "../compat/next-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLI_BIN = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
@@ -32,7 +33,7 @@ const COMMAND_ENV = Object.freeze({
 });
 const BASE_SHOWCASE_DEPENDENCIES = Object.freeze({
   "@nextjshx/showcase-ui": "0.0.0",
-  next: "16.4.6",
+  next: NEXT_VERSION,
   react: "19.2.8",
   "react-dom": "19.2.8",
 });
@@ -99,7 +100,7 @@ const SHOWCASES = Object.freeze([
     dependencies: Object.freeze({
       "@mdx-js/loader": "3.1.1",
       "@mdx-js/react": "3.1.1",
-      "@next/mdx": "16.4.6",
+      "@next/mdx": NEXT_VERSION,
       ...BASE_SHOWCASE_DEPENDENCIES,
       "react-is": "19.2.8",
       recharts: "3.10.1",
@@ -534,7 +535,7 @@ async function readOwnedOutputs(showcase, options = {}) {
   const manifest = await readJson(manifestPath);
   assert.equal(manifest.protocol, "nextjshx.generated-output");
   assert.equal(manifest.version, 3);
-  assert.equal(manifest.nextVersion, "16.4.6");
+  assert.equal(manifest.nextVersion, NEXT_VERSION);
   if (options.allowStaleCompilerIdentity !== true) {
     assert.equal(
       manifest.genesVersion,

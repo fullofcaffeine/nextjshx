@@ -25,6 +25,7 @@ import {
   parseNextJsHxConfig,
   readNextJsHxConfig,
 } from "../src/index.js";
+import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 const CONFIG_SCHEMA_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -142,7 +143,7 @@ function createPackage(
     name: "fixture-app",
     private: true,
     packageManager: manager,
-    dependencies: { next: "16.4.6" },
+    dependencies: { next: NEXT_VERSION },
   });
   const managerName = manager.slice(0, manager.indexOf("@"));
   const lockfile =
@@ -500,7 +501,7 @@ test("discovers a single npm package, src/app, versions, and configured paths", 
       result.packageManager.lockfile,
       path.join(root, "package-lock.json"),
     );
-    assert.equal(result.nextPackage.requestedVersion, "16.4.6");
+    assert.equal(result.nextPackage.requestedVersion, NEXT_VERSION);
     assert.equal(
       result.configuredPaths?.hxml,
       path.join(root, ".nextjshx/toolchain/nextjshx.hxml"),
@@ -532,7 +533,7 @@ test("distinguishes a pnpm workspace root from its Next package root", () => {
     writeJson(path.join(appPackage, "package.json"), {
       name: "fixture-web",
       private: true,
-      dependencies: { next: "16.4.6" },
+      dependencies: { next: NEXT_VERSION },
     });
     mkdirSync(path.join(appPackage, "app"), { recursive: true });
     writeJson(
@@ -546,7 +547,7 @@ test("distinguishes a pnpm workspace root from its Next package root", () => {
     assert.equal(result.appRootRelative, "app");
     assert.equal(result.packageManager.name, "pnpm");
     assert.equal(result.packageManager.version, "10.13.1");
-    assert.equal(result.nextPackage.requestedVersion, "16.4.6");
+    assert.equal(result.nextPackage.requestedVersion, NEXT_VERSION);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

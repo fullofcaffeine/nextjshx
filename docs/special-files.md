@@ -211,8 +211,8 @@ npm run test:special-files
 
 It checks exact plan bytes, schema validity, React's module-owned JSX import,
 strict generated TypeScript, precise `Error`/`reset` output, twelve isolated
-macro diagnostics, and a direct Haxe reset-arity control. The stable Next
-16.4.6 fixture then publishes all four special-file kinds among twelve owned
+macro diagnostics, and a direct Haxe reset-arity control. The stable pinned-Next
+fixture then publishes all four special-file kinds among twelve owned
 adapters, runs typegen and strict TypeScript, completes a Turbopack production
 build, and proves actual runtime behavior:
 
