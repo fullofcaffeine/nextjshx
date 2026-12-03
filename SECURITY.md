@@ -68,3 +68,31 @@ Publish Beads data only with `npm run beads:push`. Repository-host settings such
 as private vulnerability reporting, secret scanning, push protection,
 Dependabot security updates, and branch protection must be enabled and verified
 separately from repository files.
+
+### What the Beads scan covers
+
+`npm run beads:push` publishes the Dolt branch `main` with its full commit
+history: every committed table at every commit. Before the push,
+`scripts/security/run-beads-gitleaks.sh` reads Beads with `bd --readonly` and
+scans:
+
+- the current issues with their labels, dependencies, and comments;
+- the whole current config table: memories (`bd remember`), `bd kv` values,
+  and Beads settings;
+- every committed version of every current issue; and
+- the current audit events of every issue.
+
+Beads 1.1.0 cannot read the following published data, so the scan does not
+cover it:
+
+- earlier versions and deleted rows of every table except the issues table.
+  Examples are a memory or `bd kv` value that was later replaced or removed,
+  and the events, comments, labels, and dependencies of a deleted issue;
+- deleted issues, because no `bd` command lists the IDs of issues that exist
+  only in history; and
+- the current `metadata` table and the other small internal tables, which
+  hold IDs, counters, and settings.
+
+`bd` reads history only from the issues table, and `bd sql` does not work in
+the embedded mode that this repository uses. A record that you change or
+delete stays in the published history. If a secret reaches Beads, rotate it.

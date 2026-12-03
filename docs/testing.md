@@ -111,21 +111,27 @@ for secrets, runs `scripts/ci/check_security_tooling.py` (pins, hook wiring,
 and machine-local paths in tracked files), and runs `npm run test:smoke`.
 
 The Beads scan (`scripts/security/run-beads-gitleaks.sh`, also run by
-`npm run beads:push`) decodes the history of every issue with `bd history`,
-about one second per issue. `bd` prints a full snapshot of each issue for every
-Dolt commit, so the script gives Gitleaks each distinct line once, byte for
-byte. Gitleaks scans stdin in chunks that end at a blank line when one is
-within reach, so every line is followed by a blank line, and a line longer
-than 20,000 bytes is split into 20,000-byte windows that overlap by 10,000
-bytes. A single secret longer than 10,000 bytes inside such a long line could
-still be split. After a clean scan it records one SHA-256 hash, never record text, in
-`.cache/beads-gitleaks/`, which Git ignores. The hash covers the Dolt branch
-and HEAD commit, the exported records, the scanner, the Gitleaks binary and
+`npm run beads:push`) reads Beads with `bd --readonly`, so it never writes
+Beads data. It scans the exported records, the whole config table (memories and
+`bd kv` values), and for every issue its history and its audit events. That is
+two `bd` calls per issue, one or two seconds each. It refuses to run on a Dolt
+branch other than `main`, the only branch that `bd dolt push` publishes.
+[SECURITY.md](../SECURITY.md) lists the published data that `bd` cannot read.
+`bd` prints a full snapshot of each issue for every Dolt commit, so the script
+gives Gitleaks each distinct line once, byte for byte. Gitleaks scans stdin in
+chunks that end at a blank line when one is within reach, so every line is
+followed by a blank line, and a line longer than 20,000 bytes is split into
+20,000-byte windows that overlap by 10,000 bytes. A single secret longer than
+10,000 bytes inside such a long line could still be split. After a clean scan
+it records one SHA-256 hash, never record text, in `.cache/beads-gitleaks/`,
+which Git ignores. The hash covers the Dolt branch and HEAD commit, the
+exported records, the config table, the scanner, the Gitleaks binary and
 config, and the `bd` binary. When all of them are unchanged, the next scan
 takes seconds. Any change, a malformed record, or a Beads write during the scan
-means a full scan. A finding is never recorded. `npm run security:beads-history`
-passes `--full`, which ignores the record; `public:preflight` uses it. The
-tests are in `scripts/security/run-beads-gitleaks.test.mjs` and run in
+means a full scan. A finding is never recorded.
+`npm run security:beads-history` passes `--full`, which ignores the record;
+`public:preflight` uses it. The tests are in
+`scripts/security/run-beads-gitleaks.test.mjs` and run in
 `npm run test:security-tooling`.
 
 **CI is the push gate** (owner decision of 2026-12-02). Work is pushed to

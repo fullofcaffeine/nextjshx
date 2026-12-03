@@ -641,8 +641,18 @@ def validate_secret_scan_wiring() -> None:
         f'readonly BEADS_COMMIT="{EXPECTED_BEADS_COMMIT}"',
         'readonly DEFAULT_BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"',
         "beads:install-pinned",
-        "export --all",
-        'history "$issue_id" --json',
+        # Every database read is read-only and reads what beads:push publishes:
+        # branch main, the export (issues and memories), the whole config
+        # table, and each issue's history and audit events.
+        '"$BD_BIN" --readonly -C "$ROOT_DIR" "$@"',
+        'readonly PUBLISHED_BRANCH="main"',
+        'if [[ "${head%% *}" != "$PUBLISHED_BRANCH" ]]; then',
+        "bd_read export --all",
+        'bd_read config list --json >"$config_file"',
+        'bd_read history "$issue_id" --json',
+        'bd_read history "$issue_id" --events --json',
+        'scan_inputs+=("$history_file" "$events_file")',
+        'scan_inputs+=("$config_file")',
         "mktemp",
         "refusing a partial security scan",
         "gitleaks stdin",
@@ -658,7 +668,7 @@ def validate_secret_scan_wiring() -> None:
         "vc status --json",
         'readonly CACHE_DIR="$ROOT_DIR/.cache/beads-gitleaks"',
         '"$scanner_hash" "$reported_version" "$gitleaks_hash" "$config_hash"',
-        '"$reported_bd_version" "$bd_hash" "$head" "$export_hash"',
+        '"$reported_bd_version" "$bd_hash" "$head" "$export_hash" "$config_table_hash"',
         "NR == 1 && length($0) == 64 && $0 !~ /[^0-9a-f]/ { key = $0 } "
         'END { if (NR != 1 || key == "") exit 1; print key }',
         "seen[$0]++ { next }",
@@ -672,6 +682,12 @@ def validate_secret_scan_wiring() -> None:
             raise SecurityToolingFailure(
                 f"decoded Beads history scan lost required behavior: {fragment}"
             )
+    # A bd call that skips bd_read would open Beads writable and let bd run
+    # its maintenance writes (auto-backup, version tracking) during the scan.
+    if '"$BD_BIN" -C' in beads_scan:
+        raise SecurityToolingFailure(
+            "decoded Beads history scan calls bd without --readonly; use bd_read"
+        )
 
     # node --test passes a file with no tests, so an emptied test file would
     # still pass test:security-tooling. Require the cases that prove the cache
@@ -681,6 +697,14 @@ def validate_secret_scan_wiring() -> None:
         'test("an unchanged clean set skips decoding and Gitleaks"',
         'test("a fake secret in a new record is found on the incremental path and never recorded"',
         'test("a fake secret only in the history of a changed record is found"',
+        'test("a fake secret in a memory record is found"',
+        'test("a fake secret in a bd kv value, which the export leaves out, is found"',
+        'test("a fake secret in an audit event is found"',
+        'test("an uncommitted config change with the same Dolt commit and export is scanned"',
+        'test("an audit-event read failure refuses a partial scan and records nothing"',
+        'test("a scan that would read a branch other than main is refused"',
+        'test("every bd database call is read-only"',
+        'echo "fake bd: a database command without --readonly: $*" >&2',
         'test("only repeated identical lines are dropped: a line that differs is still scanned"',
         'test("a changed Gitleaks config forces a full rescan"',
         "test(`a corrupt record (${label}) forces a full rescan`",
