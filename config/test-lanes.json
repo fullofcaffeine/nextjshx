@@ -448,7 +448,7 @@
       "npmScript": "test:route-hrefs",
       "owners": ["typed route hrefs"],
       "paths": ["src/nextjshx/route/RouteHrefMacro.hx", "src/nextjshx/route/NavigationHrefMacro.hx", "src/nextjshx/route/RouteQueryMacro.hx", "src/nextjs/route/**", "src/nextjs/navigation/**", "tests/route-hrefs/**", "scripts/testing/route-hrefs.mjs", "docs/route-hrefs.md", "docs/route-queries.md"],
-      "reverseDependencies": ["fixture.stable.primary", "showcase.blog", "showcase.commerce", "todo.build"],
+      "reverseDependencies": ["fixture.stable.primary", "example.mixed.full", "showcases.all", "todo.build"],
       "ring": "R1",
       "costClass": "medium",
       "alwaysRun": false,
