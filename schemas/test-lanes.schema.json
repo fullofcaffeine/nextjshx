@@ -696,6 +696,11 @@
         },
         "quarantine": {
           "$ref": "#/$defs/quarantine"
+        },
+        "coveredBy": {
+          "description": "An aggregate lane whose command CI runs and which executes this lane's checks. Use it only for a subset lane that CI does not run directly.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9.-]*$"
         }
       }
     }

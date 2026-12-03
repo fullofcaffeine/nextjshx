@@ -121,6 +121,13 @@ npm run test:loop:validate
 npm run test:loop:self
 ```
 
+Validation also requires every lane to run in CI. A lane passes when it is in
+the `harness` group, or when `.github/workflows/governance.yml` runs its npm
+script, directly or through `npm run` chains in `package.json`. A subset lane
+that CI does not run by itself, such as one showcase, sets `coveredBy` to the
+aggregate lane that CI runs and that runs the same checks, for example
+`showcases.all`. Keep that claim true when you change either lane.
+
 Ask why a change maps to particular owners:
 
 ```sh

@@ -1,15 +1,24 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
+  ciReachedScripts,
   loadManifest,
+  npmScriptReferences,
   planValue,
   printPlan,
   selectLanes,
   validateManifestValue,
+  workflowRunCommands,
 } from "./test-lanes.mjs";
 
 const manifest = loadManifest();
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const packageValue = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+const workflow = fs.readFileSync(path.join(ROOT, ".github/workflows/governance.yml"), "utf8");
 
 function idsFor(changedPath) {
   return new Set(
@@ -295,5 +304,161 @@ test("compile-only examples cannot borrow build or browser claims", () => {
   assert.throws(
     () => validateManifestValue(invalid),
     /showcase-landing compile-only tier cannot advertise runtime evidence/,
+  );
+});
+
+test("every lane runs in CI through the harness, a workflow command, or coveredBy", () => {
+  assert.doesNotThrow(() => validateManifestValue(manifest, packageValue, workflow));
+});
+
+test("a harness lane that leaves the harness without other CI coverage fails", () => {
+  // tsconfig.strictness and diagnostics.inventory moved out of the security
+  // checker in S2, and browser.bounded guards every harness browser step.
+  for (const laneId of ["tsconfig.strictness", "diagnostics.inventory", "browser.bounded"]) {
+    const invalid = structuredClone(manifest);
+    const lane = invalid.lanes.find((candidate) => candidate.id === laneId);
+    lane.groups = lane.groups.filter((group) => group !== "harness");
+    assert.throws(
+      () => validateManifestValue(invalid, packageValue, workflow),
+      new RegExp(`test lanes run nowhere in CI: ${laneId.replaceAll(".", "\\.")}\\.`),
+    );
+  }
+});
+
+test("harness lanes are covered only while CI runs the harness script", () => {
+  const withoutHarness = workflow.replace("run: npm run test:harness\n", "run: echo skipped\n");
+  assert.notEqual(withoutHarness, workflow);
+  assert.throws(
+    () => validateManifestValue(manifest, packageValue, withoutHarness),
+    /test lanes run nowhere in CI: .*browser\.bounded/,
+  );
+});
+
+test("removing a workflow command leaves its lane uncovered", () => {
+  const withoutMixed = workflow.replace(
+    "run: npm run test:example:mixed-adoption\n",
+    "run: echo skipped\n",
+  );
+  assert.notEqual(withoutMixed, workflow);
+  assert.throws(
+    () => validateManifestValue(manifest, packageValue, withoutMixed),
+    /coveredBy example\.mixed\.full, but CI does not run example\.mixed\.full directly/,
+  );
+});
+
+test("npm run compositions expand recursively, including matrix values", () => {
+  const reached = ciReachedScripts(packageValue.scripts, workflow);
+  for (const script of [
+    "test:example:todoapp:build",
+    "test:example:todoapp:e2e",
+    "test:fixture:next-stable:webpack",
+    "test:fixture:next-stable:primary",
+    "test:fixture:next-stable:matrix",
+  ]) {
+    assert(reached.has(script), `CI does not reach ${script}`);
+  }
+  const synthetic = [
+    "jobs:",
+    "  build:",
+    "    steps:",
+    "      - run: npm run outer -- --flag",
+    "",
+  ].join("\n");
+  const scripts = {
+    outer: "node first.mjs && npm run middle",
+    middle: "npm run inner",
+    inner: "node inner.mjs",
+    unrelated: "node unrelated.mjs",
+  };
+  assert.deepEqual(
+    [...ciReachedScripts(scripts, synthetic)].sort(),
+    ["inner", "middle", "outer"],
+  );
+});
+
+test("a script name that only starts with a covered name is a different script", () => {
+  assert.deepEqual(npmScriptReferences("npm run test:loop:self-check"), ["test:loop:self-check"]);
+  const lookAlike = workflow.replace(
+    "run: npm run test:loop:self\n",
+    "run: npm run test:loop:self-check\n",
+  );
+  assert.notEqual(lookAlike, workflow);
+  const lookAlikePackage = structuredClone(packageValue);
+  lookAlikePackage.scripts["test:loop:self-check"] = "node --version";
+  assert.throws(
+    () => validateManifestValue(manifest, lookAlikePackage, lookAlike),
+    /test lanes run nowhere in CI: loop\.self\./,
+  );
+});
+
+test("comments, other packages, and non-blocking steps do not count as CI coverage", () => {
+  assert.deepEqual(npmScriptReferences("echo ok # npm run test:loop:self"), []);
+  assert.deepEqual(
+    npmScriptReferences("npm run test:config --workspace @nextjshx/cli-internal"),
+    [],
+  );
+  assert.deepEqual(npmScriptReferences("npm --prefix other run test:loop:self"), []);
+  assert.deepEqual(npmScriptReferences("npm test && npm run --silent lint"), ["test", "lint"]);
+  const synthetic = [
+    "jobs:",
+    "  # - run: npm run commented-job",
+    "  advisory:",
+    "    continue-on-error: true",
+    "    steps:",
+    "      - run: npm run advisory-job",
+    "  checks:",
+    "    strategy:",
+    "      matrix:",
+    "        tool:",
+    "          - name: First",
+    "            script: first",
+    "          - name: Second",
+    "            script: second",
+    "    steps:",
+    "      - name: Optional",
+    "        continue-on-error: true",
+    "        run: npm run optional-step",
+    "      - name: Matrix",
+    "        run: npm run ${{ matrix.tool.script }}",
+    "      - name: Folded",
+    "        run: >-",
+    "          npm run folded",
+    "          --if-present",
+    "",
+  ].join("\n");
+  assert.deepEqual(workflowRunCommands(synthetic), [
+    "npm run first",
+    "npm run second",
+    "npm run folded --if-present",
+  ]);
+});
+
+test("coveredBy must name a lane that CI runs directly", () => {
+  const unknown = structuredClone(manifest);
+  unknown.lanes.find((lane) => lane.id === "cli.config").coveredBy = "missing.lane";
+  assert.throws(
+    () => validateManifestValue(unknown, packageValue, workflow),
+    /cli\.config is coveredBy unknown lane missing\.lane/,
+  );
+
+  const chained = structuredClone(manifest);
+  chained.lanes.find((lane) => lane.id === "todo.source").coveredBy = "cli.config";
+  assert.throws(
+    () => validateManifestValue(chained, packageValue, workflow),
+    /todo\.source is coveredBy cli\.config, but CI does not run cli\.config directly/,
+  );
+
+  const stale = structuredClone(manifest);
+  stale.lanes.find((lane) => lane.id === "loop.validate").coveredBy = "cli.all";
+  assert.throws(
+    () => validateManifestValue(stale, packageValue, workflow),
+    /loop\.validate declares coveredBy cli\.all, but CI already runs it directly/,
+  );
+
+  const missing = structuredClone(manifest);
+  delete missing.lanes.find((lane) => lane.id === "cli.config").coveredBy;
+  assert.throws(
+    () => validateManifestValue(missing, packageValue, workflow),
+    /test lanes run nowhere in CI: cli\.config\./,
   );
 });

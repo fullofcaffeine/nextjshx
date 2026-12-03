@@ -15,12 +15,24 @@ const SCHEMA_PATH = path.join(ROOT, "schemas/test-lanes.schema.json");
 const RESULTS_ROOT = path.join(ROOT, ".nextjshx/testing");
 const PACKAGE_PATH = path.join(ROOT, "package.json");
 const SUPPORT_PATH = path.join(ROOT, "support_matrix.json");
+const WORKFLOW_PATH = path.join(ROOT, ".github/workflows/governance.yml");
+// The npm script that runs every lane in the `harness` group. Its exact body
+// is pinned by scripts/ci/check_security_tooling.py.
+const HARNESS_SCRIPT = "test:harness";
 const SELF = fileURLToPath(import.meta.url);
 
 class TestLaneFailure extends Error {}
 
 function portable(value) {
   return value.split(path.sep).join("/");
+}
+
+function readText(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (error) {
+    throw new TestLaneFailure(`cannot read ${portable(path.relative(ROOT, file))}: ${error.message}`);
+  }
 }
 
 function readJson(file) {
@@ -85,7 +97,11 @@ function laneOwnsProfile(lane, profile, stableVersions) {
   return false;
 }
 
-export function validateManifestValue(manifest, packageValue = readJson(PACKAGE_PATH)) {
+export function validateManifestValue(
+  manifest,
+  packageValue = readJson(PACKAGE_PATH),
+  workflowSource = readText(WORKFLOW_PATH),
+) {
   const schema = readJson(SCHEMA_PATH);
   const validate = new Ajv2020({ allErrors: true, strict: true }).compile(schema);
   if (!validate(manifest)) {
@@ -304,7 +320,268 @@ export function validateManifestValue(manifest, packageValue = readJson(PACKAGE_
       .map((example) => example.id);
     requireSameMembers(surface.examples, expectedExamples, `${surface.id} examples`);
   }
+  validateCiCoverage(manifest, scripts, workflowSource);
   return manifest;
+}
+
+function indentOf(line) {
+  return line.length - line.trimStart().length;
+}
+
+function isContent(line) {
+  const trimmed = line.trim();
+  return trimmed !== "" && !trimmed.startsWith("#");
+}
+
+function unquote(value) {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+// Returns the index after the last line of the block that starts at `start`:
+// the block ends at the next content line indented at or left of `indent`.
+function blockEnd(lines, start, indent, limit = lines.length) {
+  let index = start + 1;
+  while (index < limit && !(isContent(lines[index]) && indentOf(lines[index]) <= indent)) {
+    index += 1;
+  }
+  return index;
+}
+
+// Reads `key: value` pairs written at exactly `indent`, including the first
+// key of a list item ("- key: value"). Block scalars (| and >) keep their
+// following lines.
+function keysAt(lines, start, end, indent) {
+  const keys = new Map();
+  for (let index = start; index < end; index += 1) {
+    const line = lines[index];
+    if (!isContent(line)) {
+      continue;
+    }
+    let text = line;
+    if (indentOf(line) === indent - 2 && line.trimStart().startsWith("- ")) {
+      text = `${" ".repeat(indent)}${line.trimStart().slice(2)}`;
+    }
+    if (indentOf(text) !== indent) {
+      continue;
+    }
+    const match = /^\s*([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(text);
+    if (match === null) {
+      continue;
+    }
+    const value = (match[2] ?? "").replace(/\s+#.*$/, "");
+    const style = /^([|>])[-+]?$/.exec(value.trim());
+    if (style === null) {
+      keys.set(match[1], { value: unquote(value), line: index });
+      continue;
+    }
+    const bodyEnd = blockEnd(lines, index, indent, end);
+    const body = lines.slice(index + 1, bodyEnd);
+    const bodyIndent = Math.min(...body.filter((bodyLine) => bodyLine.trim() !== "").map(indentOf));
+    const dedented = body.map((bodyLine) => bodyLine.slice(bodyIndent)).join("\n").trimEnd();
+    keys.set(match[1], {
+      value: style[1] === ">" ? dedented.split("\n").filter(Boolean).join(" ") : dedented,
+      line: index,
+    });
+  }
+  return keys;
+}
+
+// Lists the shell commands that the blocking steps of a GitHub Actions
+// workflow run. This is a deliberately small reader for the subset of YAML the
+// governance workflow uses (block mappings, step lists, and `|`/`>` scalars),
+// so the repository needs no YAML dependency. A step or job marked
+// `continue-on-error: true` is skipped, because its failure cannot fail CI.
+// `${{ matrix.<name>.<field> }}` expands to every value that the job's
+// strategy block gives `<field>`. Anything the reader cannot resolve stays
+// unresolved, so it can only make a lane look uncovered, never covered.
+export function workflowRunCommands(source) {
+  const lines = source.split(/\r?\n/);
+  const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+  if (jobsLine < 0) {
+    throw new TestLaneFailure("governance workflow has no top-level jobs mapping");
+  }
+  const jobsEnd = blockEnd(lines, jobsLine, 0);
+  const firstJob = lines.slice(jobsLine + 1, jobsEnd).find(isContent);
+  if (firstJob === undefined) {
+    throw new TestLaneFailure("governance workflow declares no jobs");
+  }
+  const jobIndent = indentOf(firstJob);
+  const commands = [];
+  for (let jobStart = jobsLine + 1; jobStart < jobsEnd; jobStart += 1) {
+    if (!isContent(lines[jobStart]) || indentOf(lines[jobStart]) !== jobIndent) {
+      continue;
+    }
+    const jobEnd = blockEnd(lines, jobStart, jobIndent, jobsEnd);
+    const jobKeys = keysAt(lines, jobStart + 1, jobEnd, jobIndent + 2);
+    if (jobKeys.get("continue-on-error")?.value === "true") {
+      continue;
+    }
+    const matrixValues = new Map();
+    const strategy = jobKeys.get("strategy");
+    if (strategy !== undefined) {
+      const strategyEnd = blockEnd(lines, strategy.line, jobIndent + 2, jobEnd);
+      for (const line of lines.slice(strategy.line + 1, strategyEnd)) {
+        const match = /^\s*(?:-\s+)?([A-Za-z0-9_-]+):\s+(\S.*)$/.exec(line);
+        if (match !== null) {
+          const values = matrixValues.get(match[1]) ?? [];
+          values.push(unquote(match[2].replace(/\s+#.*$/, "")));
+          matrixValues.set(match[1], values);
+        }
+      }
+    }
+    const steps = jobKeys.get("steps");
+    if (steps === undefined) {
+      continue;
+    }
+    const stepsEnd = blockEnd(lines, steps.line, jobIndent + 2, jobEnd);
+    const firstItem = lines
+      .slice(steps.line + 1, stepsEnd)
+      .find((line) => isContent(line) && line.trimStart().startsWith("- "));
+    if (firstItem === undefined) {
+      continue;
+    }
+    const itemIndent = indentOf(firstItem);
+    for (let itemStart = steps.line + 1; itemStart < stepsEnd; itemStart += 1) {
+      const line = lines[itemStart];
+      if (!isContent(line) || indentOf(line) !== itemIndent || !line.trimStart().startsWith("- ")) {
+        continue;
+      }
+      const itemEnd = blockEnd(lines, itemStart, itemIndent, stepsEnd);
+      const stepKeys = keysAt(lines, itemStart, itemEnd, itemIndent + 2);
+      if (stepKeys.get("continue-on-error")?.value === "true" || !stepKeys.has("run")) {
+        continue;
+      }
+      let variants = [stepKeys.get("run").value];
+      for (const expression of new Set(variants[0].match(/\$\{\{\s*matrix\.[A-Za-z0-9_.-]+\s*\}\}/g) ?? [])) {
+        const field = expression.replace(/^\$\{\{\s*|\s*\}\}$/g, "").split(".").at(-1);
+        const values = matrixValues.get(field);
+        if (values !== undefined) {
+          variants = variants.flatMap((variant) => values.map((value) => variant.split(expression).join(value)));
+        }
+      }
+      commands.push(...variants);
+    }
+  }
+  return commands;
+}
+
+const NPM_RUN_COMMANDS = new Set(["run", "run-script"]);
+const NPM_TEST_COMMANDS = new Set(["test", "t", "tst"]);
+// These options make npm run a script from another package, not the root one.
+const NPM_OTHER_PACKAGE = /^(?:--prefix|-C|--workspace|-w|--workspaces|-ws)(?:=|$)/;
+
+// Returns the root package.json script names that a shell command runs with
+// `npm run <name>` or `npm test`. Names are whole tokens, so a script whose
+// name only starts with another script's name is a different script. Shell
+// comments are removed first, so a commented-out command does not count.
+export function npmScriptReferences(command) {
+  const references = [];
+  const uncommented = command
+    .split(/\r?\n/)
+    .map((line) => line.replace(/(^|\s)#.*$/, ""))
+    .join("\n");
+  for (const segment of uncommented.replace(/\\\n/g, " ").split(/&&|\|\||[;|\n()]/)) {
+    const tokens = segment.trim().split(/\s+/).filter(Boolean).map(unquote);
+    const npm = tokens.indexOf("npm");
+    if (npm < 0) {
+      continue;
+    }
+    const rest = tokens.slice(npm + 1);
+    const separator = rest.indexOf("--");
+    const npmArguments = separator < 0 ? rest : rest.slice(0, separator);
+    if (npmArguments.some((token) => NPM_OTHER_PACKAGE.test(token))) {
+      continue;
+    }
+    const positional = npmArguments.filter((token) => !token.startsWith("-"));
+    if (NPM_RUN_COMMANDS.has(positional[0]) && positional[1] !== undefined) {
+      references.push(positional[1]);
+    } else if (NPM_TEST_COMMANDS.has(positional[0])) {
+      references.push("test");
+    }
+  }
+  return references;
+}
+
+// Returns every root npm script that CI runs. A script is reached when the
+// workflow runs it, when a reached script runs it, or when its whole body is
+// `npm run a && npm run b ...` and every one of those parts is reached (CI then
+// runs everything that script would run, for example in separate jobs).
+export function ciReachedScripts(scripts, workflowSource) {
+  const reached = new Set();
+  const pending = workflowRunCommands(workflowSource).flatMap(npmScriptReferences);
+  while (pending.length > 0) {
+    const name = pending.pop();
+    if (reached.has(name) || !Object.hasOwn(scripts, name)) {
+      continue;
+    }
+    reached.add(name);
+    pending.push(...npmScriptReferences(scripts[name]));
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [name, body] of Object.entries(scripts)) {
+      if (reached.has(name)) {
+        continue;
+      }
+      const parts = body.split("&&").map((part) => /^npm run (\S+)$/.exec(part.trim())?.[1]);
+      if (parts.every((part) => part !== undefined && reached.has(part))) {
+        reached.add(name);
+        changed = true;
+      }
+    }
+  }
+  return reached;
+}
+
+// Every lane must run somewhere in CI. A lane is covered directly when it is
+// in the `harness` group (and CI runs the harness script) or when CI reaches
+// its npm script. A subset lane that CI does not run directly may name, with
+// `coveredBy`, an aggregate lane that CI runs directly and that executes the
+// same checks; reviewers keep that second claim true.
+export function validateCiCoverage(manifest, scripts, workflowSource) {
+  const reached = ciReachedScripts(scripts, workflowSource);
+  const harnessRuns = reached.has(HARNESS_SCRIPT);
+  const lanesById = new Map(manifest.lanes.map((lane) => [lane.id, lane]));
+  const direct = (lane) =>
+    (harnessRuns && lane.groups.includes("harness")) || reached.has(lane.npmScript);
+  const uncovered = [];
+  const problems = [];
+  for (const lane of manifest.lanes) {
+    if (lane.coveredBy === undefined) {
+      if (!direct(lane)) {
+        uncovered.push(lane.id);
+      }
+      continue;
+    }
+    const target = lanesById.get(lane.coveredBy);
+    if (target === undefined) {
+      problems.push(`${lane.id} is coveredBy unknown lane ${lane.coveredBy}`);
+    } else if (direct(lane)) {
+      problems.push(
+        `${lane.id} declares coveredBy ${lane.coveredBy}, but CI already runs it directly; remove coveredBy`,
+      );
+    } else if (target.coveredBy !== undefined || !direct(target)) {
+      problems.push(`${lane.id} is coveredBy ${target.id}, but CI does not run ${target.id} directly`);
+    }
+  }
+  if (uncovered.length > 0) {
+    problems.unshift(
+      `test lanes run nowhere in CI: ${uncovered.join(", ")}. Put each lane in the harness group, ` +
+        "run its npm script from .github/workflows/governance.yml, or set coveredBy to an aggregate lane that CI runs",
+    );
+  }
+  if (problems.length > 0) {
+    throw new TestLaneFailure(problems.join("; "));
+  }
 }
 
 export function loadManifest() {
@@ -758,7 +1035,7 @@ async function main() {
   const manifest = loadManifest();
   if (command === "validate") {
     console.log(
-      `[test-loop] manifest: OK: ${manifest.lanes.length} stable lanes; affected execution remains ${manifest.selectionMode}`,
+      `[test-loop] manifest: OK: ${manifest.lanes.length} stable lanes, each run in CI; affected execution remains ${manifest.selectionMode}`,
     );
     return;
   }
