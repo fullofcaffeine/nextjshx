@@ -42,5 +42,5 @@ python3 "$ROOT_DIR/scripts/ci/check_security_tooling.py"
 
 echo "[hooks] Installed repository checks through .beads/hooks."
 echo "[hooks] Pre-commit formats staged Haxe and scans staged content."
-echo "[hooks] Pre-push scans full Git history and decoded Beads history."
+echo "[hooks] Pre-push scans full Git history and decoded Beads history, then runs the smoke lanes."
 echo "[hooks] Use npm run beads:push for audited Dolt synchronization."

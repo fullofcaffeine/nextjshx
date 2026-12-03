@@ -270,11 +270,11 @@ source, profile, toolchain, and configuration identity matches exactly.
 
 Pre-commit owns complete staged-file safety, Haxe formatting, local-path and
 whitespace checks, JSON validation, staged secret scanning, manifest
-validation, and reliably fast affected lanes. It does not start production
-Next servers or browsers.
+validation, and the fast `hook` lanes that own the staged paths. It does not
+start production Next servers or browsers.
 
-Pre-push still scans full Git and decoded Beads history, then runs the measured
-medium `test:prepush` gate. Incremental history scanning remains deferred until
+Pre-push still scans full Git and decoded Beads history, checks security
+tooling and tracked paths, then runs `npm run test:smoke`. Incremental history scanning remains deferred until
 a fail-safe range algorithm is proven; speed is not a reason to weaken secret
 prevention.
 

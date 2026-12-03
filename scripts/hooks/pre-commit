@@ -80,7 +80,11 @@ done < <(
 echo "[pre-commit] Running staged secret scan..."
 bash "$ROOT_DIR/scripts/security/run-gitleaks.sh" --staged
 
-echo "[pre-commit] Running fast affected owners from the validated manifest..."
+# Only lanes marked "hook" in config/test-lanes.json run here, and only for the
+# staged paths. An unknown or cross-cutting path still expands to every hook
+# lane. Hook lanes are the fast ones; pre-push runs the smoke lanes and CI runs
+# every lane.
+echo "[pre-commit] Running the fast lanes that own the staged paths..."
 node "$ROOT_DIR/scripts/testing/test-lanes.mjs" changed --staged --hook
 
 echo "[pre-commit] OK"

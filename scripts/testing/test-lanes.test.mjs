@@ -75,6 +75,41 @@ test("the plan explains why each lane was selected or omitted", () => {
   assert.match(output, /haxe\.positive: no changed path/);
 });
 
+test("pre-commit runs only the hook lanes of the changed paths", () => {
+  const hookIds = (changedPath) =>
+    planValue(selectLanes(manifest, [changedPath]), true)
+      .selected.filter((lane) => lane.executeNow)
+      .map((lane) => lane.id)
+      .sort();
+  assert.deepEqual(hookIds("docs/getting-started.md"), ["docs.general", "loop.validate"]);
+  // A Haxe fixture selects haxe.positive, but that lane is slow, so pre-push
+  // (smoke) and CI (harness) run it instead of pre-commit.
+  const haxe = selectLanes(manifest, ["scripts/testing/haxe-fixtures.mjs"]);
+  assert(haxe.selectedLanes.some(({ lane }) => lane.id === "haxe.positive"));
+  assert(!hookIds("scripts/testing/haxe-fixtures.mjs").includes("haxe.positive"));
+});
+
+test("a cross-cutting change still expands, but pre-commit runs only the cheap hook lanes", () => {
+  const plan = planValue(selectLanes(manifest, ["package.json"]), true);
+  assert.equal(plan.fullExpansion, true);
+  assert.equal(plan.selected.length, manifest.lanes.length);
+  const executed = plan.selected.filter((lane) => lane.executeNow).map((lane) => lane.id);
+  assert.deepEqual(executed, manifest.lanes.filter((lane) => lane.hook).map((lane) => lane.id));
+  // These lanes take several seconds each; CI's harness runs all of them.
+  const slow = [
+    "haxe.positive",
+    "adapter.plan",
+    "route.patterns",
+    "next.surface",
+    "next.bindings",
+    "snapshots",
+    "compiler.gaps",
+  ];
+  for (const id of slow) {
+    assert(!executed.includes(id), `${id} runs in pre-commit`);
+  }
+});
+
 test("raw Next bindings select inventory, strict consumers, and the primary fixture", () => {
   requireIds("src/nextjs/raw/Navigation.hx", [
     "next.bindings",

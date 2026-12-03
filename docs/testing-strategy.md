@@ -261,12 +261,11 @@ The gates are deliberately cumulative:
 
 - **Pre-commit** formats fully staged repository-owned Haxe, rejects whitespace
   and machine-local paths, validates staged JSON, scans staged bytes with
-  Gitleaks, and selects only fast contracts affected by the staged paths.
+  Gitleaks, and runs only the fast `hook` lanes that own the staged paths
+  (an unknown or cross-cutting path runs every `hook` lane).
 - **Pre-push** scans every reachable Git revision and decoded Beads history,
-  validates the security bootstrap, and runs `npm run test:prepush`. That gate
-  covers Haxe positive/negative fixtures, adapter and route plans, snapshots,
-  compiler gaps, and the clean package shape without starting Next servers or
-  browsers.
+  validates the security bootstrap and tracked paths, and runs
+  `npm run test:smoke`. It does not start Next servers or browsers.
 - **GitHub Actions** runs independent parallel jobs for full-history secrets,
   exact Haxe formatting, dependency security, compatibility on the minimum and
   current Node versions, stable Next declarations, Turbopack and webpack

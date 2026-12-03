@@ -426,7 +426,7 @@ def validate_hook_wiring() -> None:
         'scripts/security/run-gitleaks.sh"',
         'scripts/security/run-beads-gitleaks.sh"',
         "scripts/ci/check_security_tooling.py",
-        'npm --prefix "$ROOT_DIR" run test:prepush',
+        'npm --prefix "$ROOT_DIR" run test:smoke',
     ):
         if fragment not in pre_push:
             raise SecurityToolingFailure(f"pre-push lost required behavior: {fragment}")
@@ -668,7 +668,7 @@ def validate_package_contract() -> None:
     # release gate until the release workflow owns it. CI's security:audit
     # checks production dependencies at high severity; security:audit:full,
     # which public:preflight runs, is the blocking owner of the whole tree,
-    # development tools included.
+    # development tools included. test:smoke is what pre-push runs.
     scripts = package.get("scripts")
     if not isinstance(scripts, dict):
         raise SecurityToolingFailure("package.json scripts must be an object")
@@ -695,6 +695,7 @@ def validate_package_contract() -> None:
         ("test:example:mixed-adoption", "node scripts/examples/mixed-adoption.mjs verify"),
         ("test:security-tooling", "python3 scripts/ci/check_security_tooling.py"),
         ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
+        ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
     ):
         if scripts.get(name) != command:
             raise SecurityToolingFailure(f"package.json lost {name}: {command}")

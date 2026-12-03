@@ -222,9 +222,9 @@ npm run public:preflight
 
 Pre-commit formats and re-stages only fully staged repository-owned Haxe files,
 rejects whitespace and machine-local absolute paths, scans staged content, and
-runs only fast contracts selected by the staged paths. Pre-push scans every
-reachable Git revision and decoded Beads history, then runs
-`npm run test:prepush`. Full Next builds, browser tests, framework matrices, and
+runs only the fast `hook` lanes that own the staged paths. Pre-push scans
+every reachable Git revision and decoded Beads history, checks security
+tooling and tracked paths, then runs `npm run test:smoke`. Full Next builds, browser tests, framework matrices, and
 the complete integration harness belong to CI and `npm run public:preflight`.
 
 Before publishing Beads data, use:

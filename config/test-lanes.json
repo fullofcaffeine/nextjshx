@@ -241,7 +241,7 @@
       "artifacts": [],
       "reproduction": "npm run test:haxe:positive",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
-      "hook": true,
+      "hook": false,
       "expansion": "none"
     },
     {
@@ -285,7 +285,7 @@
       "artifacts": ["tests/adapter-plan/.tmp"],
       "reproduction": "npm run test:adapter-plan",
       "groups": ["harness", "main", "nightly", "release", "smoke"],
-      "hook": true,
+      "hook": false,
       "expansion": "none"
     },
     {
@@ -307,7 +307,7 @@
       "artifacts": ["tests/routes/.tmp"],
       "reproduction": "npm run test:routes",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
+      "hook": false,
       "expansion": "none"
     },
     {
@@ -637,7 +637,7 @@
       "artifacts": ["tests/next-surface/.tmp"],
       "reproduction": "npm run test:next-surface",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
+      "hook": false,
       "expansion": "none"
     },
     {
@@ -659,7 +659,7 @@
       "artifacts": ["tests/next-bindings/.tmp", "tests/next-binding-pipeline/.tmp"],
       "reproduction": "npm run test:next-bindings",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
+      "hook": false,
       "expansion": "none"
     },
     {
@@ -1039,7 +1039,7 @@
       "artifacts": [],
       "reproduction": "npm run test:snapshots",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
+      "hook": false,
       "expansion": "none"
     },
     {
@@ -1083,7 +1083,7 @@
       "artifacts": ["tests/compiler-gaps/.tmp"],
       "reproduction": "npm run test:compiler-gaps",
       "groups": ["harness", "main", "nightly", "release"],
-      "hook": true,
+      "hook": false,
       "expansion": "none"
     },
     {
