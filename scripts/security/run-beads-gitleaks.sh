@@ -1,8 +1,72 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Scans the current Beads records and the decoded history of every issue with
-# Gitleaks before Beads data can leave the machine.
+# Scans the Beads data that `npm run beads:push` publishes with Gitleaks before
+# it can leave the machine.
+#
+# What beads:push publishes (bd 1.1.0, embedded mode). `bd dolt push` runs
+# CALL DOLT_PUSH('origin', <store branch>), and embedded mode always opens
+# branch main (beads cmd/bd/store_factory.go, internal/storage/
+# versioncontrolops/remotes.go). Dolt then copies every chunk reachable from
+# the HEAD commit of main (dolt libraries/doltcore/env/actions/remotes.go:
+# Push calls PullChunks on that one commit hash). So the push publishes every
+# committed table at every commit of main, and the commit messages. It does
+# not publish other branches or uncommitted changes. dolt_ignore (wisps,
+# wisp_*, leases, local_metadata, repo_mtimes, ignored_schema_migrations) keeps
+# a table only out of commits made after its pattern existed. Migration 0028
+# says that repo_mtimes (repository paths and modification times) was
+# committed before its pattern was added, so older commits can still hold it.
+#
+# What this script reads. Every bd call uses --readonly, which opens the
+# database read-only and skips bd's maintenance writes (auto-backup, version
+# tracking):
+#   - `bd export --all`: the current issues with their labels, dependencies,
+#     and comments, and the current memories (`bd remember`);
+#   - `bd config list --json`: the whole current config table, which holds
+#     the memories, the `bd kv` values (not in the export), and bd settings;
+#   - `bd history <id> --json` for every issue: 19 of the about 50 columns of
+#     the issue at every commit (ID, title, description, design, acceptance
+#     criteria, notes, status, priority, type, assignee, owner, creator,
+#     estimate, three timestamps, close reason, pinned, and mol_type; beads
+#     internal/storage/issueops/history.go);
+#   - `bd history <id> --events --json` for every issue: its current audit
+#     events. The events table deletes the events of an issue together with
+#     the issue (ON DELETE CASCADE), so this reads every current event. An
+#     update event stores the whole issue as it was before that update
+#     (issueops/update.go), so it also holds some earlier values of the other
+#     columns.
+# The scan refuses to run if bd reads a branch other than main, the branch
+# that `bd dolt push` publishes; if export.exclude_owners or
+# export.exclude_owner is set anywhere, because the export then leaves issues
+# out; if the export has fewer comments than its comment counts, because bd
+# export drops comment read errors; and if Beads keeps changing during
+# MAX_SCAN_ATTEMPTS scans in a row.
+#
+# What is published but NOT scanned, because bd 1.1.0 cannot read it:
+#   - Earlier values of the other issue columns, for example metadata,
+#     external_ref, spec_id, and payload, except where an update event kept
+#     them.
+#   - Earlier versions and deleted rows of every other table: an older memory
+#     or kv value (`bd remember` over a key, `bd forget`), the events,
+#     comments, labels, and dependencies of a deleted issue, and the history
+#     of every other bd and Dolt table. bd reads history only from
+#     dolt_history_issues; `bd diff` and `bd show --as-of` read only the issues
+#     table; `bd sql` refuses embedded mode (cmd/bd/sql.go).
+#   - Deleted issues: `bd history` needs the issue ID, and no bd command lists
+#     the IDs of issues that exist only in history.
+#   - compaction_snapshots: the text of an issue from before `bd compact`
+#     (issueops/compaction.go). `bd restore <id>` shows it, but only while the
+#     issue is still compacted, and `bd restore --apply` keeps the row.
+#   - federation_peers: the URL, user name, and encrypted password of each
+#     peer. No bd command reads the table (`bd federation list-peers` lists
+#     Dolt remotes).
+#   - Dolt commit messages, which `bd dolt commit` and `bd vc commit` accept as
+#     free text (cmd/bd/dolt.go). No bd command prints them.
+#   - The current rows of metadata (repository, clone, and project IDs and the
+#     last import time) and of the small internal tables (counters, routes,
+#     custom statuses and types, schema versions): no bd command lists them.
+# SECURITY.md records these limits. Scanning them needs a reader for the Dolt
+# history of every table, which bd 1.1.0 does not provide.
 #
 # `bd history` prints one full snapshot of an issue for every Dolt commit, so
 # the decoded history is hundreds of megabytes of mostly identical lines. This
@@ -20,18 +84,25 @@ set -euo pipefail
 # longer than 20,000 bytes can be split. Real keys and tokens are far shorter
 # (a JSON-escaped 8192-bit RSA PEM key is about 6,500 bytes).
 #
-# Decoding costs about one second per issue. Default mode (pre-push and
-# npm run beads:push) therefore skips the whole scan when the exact same Beads
-# data was already scanned clean by the exact same scanner. It records one
-# SHA-256 "state key", never content, in .cache/beads-gitleaks/ (ignored by
-# Git). The key covers:
-#   - the Dolt branch and HEAD commit: a Dolt commit hash covers the whole
-#     commit history, so the same commit means the same decoded history;
-#   - the SHA-256 of `bd export --all`, which holds uncommitted changes too;
+# Decoding costs one or two seconds per bd call, two calls per issue. Default
+# mode (pre-push and npm run beads:push) therefore skips the whole scan when
+# the exact same Beads data was already scanned clean by the exact same
+# scanner. It records one SHA-256 "state key", never content, in
+# .cache/beads-gitleaks/ (ignored by Git). The key covers:
+#   - the Dolt branch and HEAD commit: a Dolt commit hash covers every table
+#     at every earlier commit, which is exactly what the push publishes, so
+#     the same commit means the same decoded history and events;
+#   - the SHA-256 of `bd export --all` and of `bd config list --json`, which
+#     hold uncommitted changes too;
 #   - the scanner script, the Gitleaks version, binary, and config, and the bd
 #     version and binary.
-# Any difference, a malformed or unreadable cache, or Beads changing while the
-# scan runs means a full decode and scan. A finding is never recorded.
+# The key does not hash the audit events, because reading them costs one bd
+# call per issue. An uncommitted event is not published, and committing it
+# moves HEAD, which forces a full scan.
+# Any difference or a malformed or unreadable cache means a full decode and
+# scan. If Beads changes while a scan runs, the new state is scanned again from
+# the start; the key is recorded only for a state that stayed the same for a
+# whole scan. A finding is never recorded.
 #
 # --full (npm run security:beads-history, which public:preflight runs at
 # release) ignores the recorded key and always decodes and scans everything.
@@ -56,9 +127,12 @@ readonly GITLEAKS_VERSION="8.30.0"
 readonly BEADS_VERSION="1.1.0"
 readonly BEADS_COMMIT="7eb428cde13c6d2c4743a76533be8df2d418aff5"
 readonly BEADS_BUILD_LABEL="nextjshx-pinned"
+# The only Dolt branch that `bd dolt push` publishes in embedded mode.
+readonly PUBLISHED_BRANCH="main"
 readonly DEFAULT_BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"
 readonly CACHE_DIR="$ROOT_DIR/.cache/beads-gitleaks"
 readonly CACHE_FILE="$CACHE_DIR/clean-state-v1"
+readonly MAX_SCAN_ATTEMPTS=3
 BD_BIN="${NEXTJSHX_BD_BIN:-$DEFAULT_BD_BIN}"
 
 for command_name in jq gitleaks; do
@@ -97,7 +171,14 @@ if [[ "$reported_version" != "$GITLEAKS_VERSION" ]]; then
   exit 1
 fi
 
-if ! "$BD_BIN" -C "$ROOT_DIR" context >/dev/null 2>&1; then
+# Every database read goes through here. --readonly opens the database
+# read-only and turns off bd's post-command maintenance, so the scan never
+# writes Beads data.
+bd_read() {
+  "$BD_BIN" --readonly -C "$ROOT_DIR" "$@"
+}
+
+if ! bd_read context >/dev/null 2>&1; then
   echo "[beads-gitleaks] ERROR: the repository Beads database is unavailable." >&2
   exit 1
 fi
@@ -116,27 +197,142 @@ cleanup() {
 }
 trap cleanup EXIT
 history_dir="$work_dir/history"
-mkdir "$history_dir"
 
-# Writes the export to $1 and prints the state key.
+# bd export --all leaves out the issues of owners listed in
+# export.exclude_owners or export.exclude_owner (cmd/bd/export.go). This script
+# takes issue IDs only from the export, so those issues, their history, and
+# their events would go unscanned. `bd config get` reports the value that the
+# export reads from config files and the environment; beads_state checks the
+# config table.
+for key in export.exclude_owners export.exclude_owner; do
+  if ! owner_setting="$(bd_read config get "$key" --json)" ||
+    ! jq -e '(.value // "") == ""' <<<"$owner_setting" >/dev/null 2>&1; then
+    echo "[beads-gitleaks] ERROR: $key is set (or unreadable) in a Beads config file or the environment; bd export --all would leave those owners' issues out of the scan. Unset it, then retry." >&2
+    exit 1
+  fi
+done
+
+# Writes the export to $1, the config table to $2, and the parts of the state
+# (branch, commit, and hashes, never content) to $3, and prints the state key.
 beads_state() {
   # Command substitutions do not inherit set -e, so every step checks itself.
-  local export_file="$1" status head export_hash
-  status="$("$BD_BIN" -C "$ROOT_DIR" vc status --json)" || return 1
+  local export_file="$1" config_file="$2" parts_file="$3" status head export_hash config_table_hash
+  status="$(bd_read vc status --json)" || return 1
   head="$(jq -er 'select((.branch | type) == "string" and (.commit | type) == "string") | .branch + " " + .commit' <<<"$status")" || return 1
   if [[ ! "$head" =~ ^[^[:space:]]+\ [0-9a-v]{32}$ ]]; then
     echo "[beads-gitleaks] ERROR: unexpected Dolt branch or commit from bd vc status." >&2
     return 1
   fi
-  "$BD_BIN" -C "$ROOT_DIR" export --all >"$export_file" || return 1
+  if [[ "${head%% *}" != "$PUBLISHED_BRANCH" ]]; then
+    echo "[beads-gitleaks] ERROR: bd reads Dolt branch ${head%% *}, but bd dolt push publishes $PUBLISHED_BRANCH; refusing to scan the wrong data." >&2
+    return 1
+  fi
+  bd_read export --all >"$export_file" || return 1
+  bd_read config list --json >"$config_file" || return 1
+  if ! jq -e '(.["export.exclude_owners"] // "") == "" and (.["export.exclude_owner"] // "") == ""' \
+    "$config_file" >/dev/null 2>&1; then
+    echo "[beads-gitleaks] ERROR: the Beads config table sets export.exclude_owners or export.exclude_owner (or bd config list is unreadable); bd export --all would leave those owners' issues out of the scan. Unset it, then retry." >&2
+    return 1
+  fi
   export_hash="$(sha256_of "$export_file")" || return 1
-  printf 'cache-format 1\nscanner %s\ngitleaks %s %s\nconfig %s\nbd %s %s\nbeads %s\nexport %s\n' \
+  config_table_hash="$(sha256_of "$config_file")" || return 1
+  printf 'Dolt HEAD %s\nexport %s\nconfig table %s\n' "$head" "$export_hash" "$config_table_hash" >"$parts_file" || return 1
+  printf 'cache-format 2\nscanner %s\ngitleaks %s %s\nconfig %s\nbd %s %s\nbeads %s\nexport %s\nconfig-table %s\n' \
     "$scanner_hash" "$reported_version" "$gitleaks_hash" "$config_hash" \
-    "$reported_bd_version" "$bd_hash" "$head" "$export_hash" | sha256_of
+    "$reported_bd_version" "$bd_hash" "$head" "$export_hash" "$config_table_hash" | sha256_of
 }
 
-export_file="$work_dir/export.jsonl"
-state_key="$(beads_state "$export_file")"
+# Prints which parts differ between two parts files from beads_state.
+what_changed() {
+  local label changed=""
+  for label in "Dolt HEAD" "export" "config table"; do
+    if [[ "$(grep "^$label " "$1")" != "$(grep "^$label " "$2")" ]]; then
+      changed="${changed:+$changed, }$label"
+    fi
+  done
+  echo "${changed:-unknown}"
+}
+
+# Decodes and scans the state read into $1 (export) and $2 (config table).
+# Exits on a finding or on any read error.
+scan_state() {
+  local export_file="$1" config_file="$2" lost_comments issue_ids issue_count index issue_id history_file events_file
+  # bd export drops comment read errors (cmd/bd/export.go), so an issue whose
+  # comment_count differs from its exported comments lost some of them.
+  lost_comments="$(
+    jq -r 'select(type == "object" and ._type == "issue") | select((.comment_count // 0) != ((.comments // []) | length)) | .id' \
+      <"$export_file"
+  )"
+  if [[ -n "$lost_comments" ]]; then
+    echo "[beads-gitleaks] ERROR: bd export --all returned a comment count that differs from the exported comments for $(printf '%s\n' "$lost_comments" | awk 'END { print NR }') issues (first: $(printf '%s\n' "$lost_comments" | head -n 1)); refusing a partial security scan." >&2
+    exit 1
+  fi
+
+  issue_ids="$(
+    jq -r 'select(type == "object" and ._type == "issue" and (.id | type == "string")) | .id' \
+      <"$export_file"
+  )"
+  issue_count="$(printf '%s\n' "$issue_ids" | awk 'NF { count++ } END { print count + 0 }')"
+
+  echo "[beads-gitleaks] Scanning current records, the config table, and the decoded history and audit events of $issue_count issues"
+  rm -rf "$history_dir"
+  mkdir "$history_dir"
+  scan_inputs=("$export_file")
+  index=0
+  while IFS= read -r issue_id; do
+    if [[ -z "$issue_id" ]]; then
+      continue
+    fi
+    index=$((index + 1))
+    history_file="$history_dir/$index.json"
+    events_file="$history_dir/$index.events.json"
+    scan_inputs+=("$history_file" "$events_file")
+    if ! bd_read history "$issue_id" --json >"$history_file" 2>&1; then
+      if grep -q "converting NULL to string is unsupported" "$history_file"; then
+        echo "[beads-gitleaks] ERROR: bd cannot decode migrated history for $issue_id because of upstream beads issue #4867." >&2
+        echo "[beads-gitleaks] Refusing to skip Dolt history. Use a beads build containing the NULL-history fix from PR #4912, then rerun this gate." >&2
+      else
+        echo "[beads-gitleaks] ERROR: bd failed to decode history for $issue_id; refusing a partial security scan." >&2
+      fi
+      exit 1
+    fi
+    if ! bd_read history "$issue_id" --events --json >"$events_file" 2>&1; then
+      echo "[beads-gitleaks] ERROR: bd failed to read the audit events of $issue_id; refusing a partial security scan." >&2
+      exit 1
+    fi
+  done <<<"$issue_ids"
+  scan_inputs+=("$config_file")
+
+  # Every distinct line of the export, the histories, the events, and the
+  # config table, byte for byte, in first-seen order, each unit followed by a
+  # blank line (see the top of this file). awk reads each file separately, so
+  # the last line of one file never joins the first line of the next. LC_ALL=C
+  # makes awk count and compare bytes, so no line is merged with another or
+  # dropped as invalid text.
+  decoded_history="$work_dir/distinct-lines"
+  LC_ALL=C awk -v count_file="$work_dir/distinct-count" '
+    seen[$0]++ { next }
+    { distinct++ }
+    length($0) <= 20000 { print; print ""; next }
+    {
+      for (start = 1; ; start += 10000) {
+        print substr($0, start, 20000)
+        print ""
+        if (start + 19999 >= length($0)) break
+      }
+    }
+    END { print distinct + 0 > count_file }
+  ' "${scan_inputs[@]}" >"$decoded_history"
+  echo "[beads-gitleaks] $(cat "$work_dir/distinct-count") distinct lines to scan"
+
+  gitleaks stdin \
+    --redact \
+    --config "$ROOT_DIR/.gitleaks.toml" \
+    --no-banner <"$decoded_history"
+}
+
+attempt=1
+state_key="$(beads_state "$work_dir/export-1.jsonl" "$work_dir/config-1.json" "$work_dir/parts-1")"
 
 if [[ "$mode" == "full" ]]; then
   echo "[beads-gitleaks] --full: ignoring the recorded clean state"
@@ -152,64 +348,30 @@ else
   echo "[beads-gitleaks] Beads data, the scanner, its config, or a tool changed since the last clean scan: scanning everything"
 fi
 
-issue_ids="$(
-  jq -r 'select(type == "object" and ._type == "issue" and (.id | type == "string")) | .id' \
-    <"$export_file"
-)"
-issue_count="$(printf '%s\n' "$issue_ids" | awk 'NF { count++ } END { print count + 0 }')"
-
-echo "[beads-gitleaks] Scanning current records and the decoded history of $issue_count issues"
-scan_inputs=("$export_file")
-index=0
-while IFS= read -r issue_id; do
-  if [[ -z "$issue_id" ]]; then
-    continue
+# A scan passes only if Beads stayed the same from its first read to its last,
+# so the state it scanned is the state that a push would publish. If Beads
+# changes during a scan, the new state is scanned from the start, at most
+# MAX_SCAN_ATTEMPTS times in all.
+while :; do
+  scan_state "$work_dir/export-$attempt.jsonl" "$work_dir/config-$attempt.json"
+  next=$((attempt + 1))
+  next_key="$(beads_state "$work_dir/export-$next.jsonl" "$work_dir/config-$next.json" "$work_dir/parts-$next")"
+  if [[ "$next_key" == "$state_key" ]]; then
+    break
   fi
-  index=$((index + 1))
-  history_file="$history_dir/$index.json"
-  scan_inputs+=("$history_file")
-  if ! "$BD_BIN" -C "$ROOT_DIR" history "$issue_id" --json >"$history_file" 2>&1; then
-    if grep -q "converting NULL to string is unsupported" "$history_file"; then
-      echo "[beads-gitleaks] ERROR: bd cannot decode migrated history for $issue_id because of upstream beads issue #4867." >&2
-      echo "[beads-gitleaks] Refusing to skip Dolt history. Use a beads build containing the NULL-history fix from PR #4912, then rerun this gate." >&2
-    else
-      echo "[beads-gitleaks] ERROR: bd failed to decode history for $issue_id; refusing a partial security scan." >&2
-    fi
+  changed="$(what_changed "$work_dir/parts-$attempt" "$work_dir/parts-$next")"
+  if ((attempt >= MAX_SCAN_ATTEMPTS)); then
+    echo "[beads-gitleaks] ERROR: Beads changed during each of $MAX_SCAN_ATTEMPTS scans (last change: $changed), so no scan covered the data that a push would publish. Refusing; retry when Beads writes have stopped." >&2
     exit 1
   fi
-done <<<"$issue_ids"
+  echo "[beads-gitleaks] Beads changed during the scan ($changed): scanning the new state (attempt $next of $MAX_SCAN_ATTEMPTS)"
+  attempt=$next
+  state_key="$next_key"
+done
 
-# Every distinct line of the export and the histories, byte for byte, in
-# first-seen order, each unit followed by a blank line (see the top of this
-# file). awk reads each file separately, so the last line of one file never
-# joins the first line of the next. LC_ALL=C makes awk count and compare
-# bytes, so no line is merged with another or dropped as invalid text.
-decoded_history="$work_dir/distinct-lines"
-LC_ALL=C awk -v count_file="$work_dir/distinct-count" '
-  seen[$0]++ { next }
-  { distinct++ }
-  length($0) <= 20000 { print; print ""; next }
-  {
-    for (start = 1; ; start += 10000) {
-      print substr($0, start, 20000)
-      print ""
-      if (start + 19999 >= length($0)) break
-    }
-  }
-  END { print distinct + 0 > count_file }
-' "${scan_inputs[@]}" >"$decoded_history"
-echo "[beads-gitleaks] $(cat "$work_dir/distinct-count") distinct lines to scan"
-
-gitleaks stdin \
-  --redact \
-  --config "$ROOT_DIR/.gitleaks.toml" \
-  --no-banner <"$decoded_history"
-
-# Gitleaks found nothing. Record the state only if Beads did not change while
-# the scan ran. A lost record costs time on the next push, not safety.
-if [[ "$(beads_state "$work_dir/export-after.jsonl")" != "$state_key" ]]; then
-  echo "[beads-gitleaks] Beads changed during the scan; the next run scans everything again"
-elif ! {
+# Gitleaks found nothing in a state that did not change while it was scanned.
+# A lost record costs time on the next push, not safety.
+if ! {
   mkdir -p "$CACHE_DIR" &&
     printf '%s\n' "$state_key" >"$CACHE_FILE.tmp.$$" &&
     mv -f "$CACHE_FILE.tmp.$$" "$CACHE_FILE"

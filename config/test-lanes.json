@@ -190,7 +190,7 @@
       "alwaysRun": false,
       "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
       "mode": "clean",
-      "timeoutSeconds": 120,
+      "timeoutSeconds": 180,
       "mutatingRoots": [],
       "isolation": "shared-readonly",
       "preparation": ["locked-npm"],
