@@ -43,6 +43,8 @@
     "test:plan": "python3 nextjshx-seed-beads.py --dry-run",
     "test:support-matrix": "node scripts/compat/support-matrix.mjs check",
     "test:security-tooling": "python3 scripts/ci/check_security_tooling.py",
+    "test:tsconfig-strictness": "node scripts/testing/tsconfig-strictness.mjs",
+    "test:diagnostic-inventory": "node scripts/testing/diagnostic-inventory.mjs",
     "test:loop:validate": "node scripts/testing/test-lanes.mjs validate",
     "test:loop:self": "node scripts/testing/test-lanes.mjs self-test && node --test scripts/testing/test-lanes.test.mjs",
     "test:cli-preparation": "node --test scripts/testing/cli-build-preparation.test.mjs",
