@@ -28,11 +28,13 @@
  *   Next TypeScript plugin through a scripted tsserver (ruling 2); 2
  *   `eslint . --max-warnings 0` (ruling 3); 3 `next build`.
  * - Both: 4 `next start`, the mistake's witness scenario, then the shared
- *   Playwright spec (two retries per test). The witness rejects only when two
- *   runs on fresh servers each see a problem and the mistake's defect
- *   (`witnessDecision`); a witness step that fails twice makes the row
- *   invalid. 5 nothing rejects the mistake, but the witness's defect check
- *   proves that the mistake is live. A false defect check makes the row
+ *   Playwright spec. A spec test fails on its third failed attempt; an attempt
+ *   in which the browser did not start does not count, and a test left
+ *   undecided by such faults makes the row invalid (`specOutcome`). The
+ *   witness rejects only when two runs on fresh servers each see a problem
+ *   and the mistake's defect (`witnessDecision`); a witness step that fails
+ *   twice makes the row invalid. 5 nothing rejects the mistake, but the
+ *   witness's defect check proves that the mistake is live. A false defect check makes the row
  *   invalid, not "never". The JSON report records, per cell, the witness runs
  *   and the tests that needed a retry. The exit code is 1 when the run or any
  *   row is invalid.
@@ -906,15 +908,133 @@ async function witnessOnce(workspace, witnessFile, id, log) {
   }
 }
 
+/** A spec test fails when this many of its attempts fail for a reason other than a browser start fault. */
+const SPEC_FAILURES = 3;
+/** Extra attempts that replace attempts lost to browser start faults. */
+const SPEC_START_FAULT_ATTEMPTS = 3;
 /**
- * Runs the frozen shared spec against the copied app. Unlike the zero-retry
- * E2E lane, each test gets two retries: on a loaded host, pointer-drag
- * journeys and browser starts fail now and then in both apps. A test fails
- * only when all three attempts fail, on both sides alike. The result lists
- * the tests that passed only on a retry and those that failed every attempt.
+ * Playwright's `--retries`: three failures plus the start-fault allowance. A
+ * test with at most three start faults is always decided in these attempts.
+ */
+export const SPEC_RETRIES = SPEC_FAILURES - 1 + SPEC_START_FAULT_ATTEMPTS;
+
+/**
+ * The first lines of the errors of an attempt in which the browser did not
+ * start. The harness logs show three of them: Playwright's timeout while it
+ * sets up a fixture, so before the test's first step (`Test timeout of
+ * 90000ms exceeded while setting up "context".`), the interrupted
+ * `browser.newContext`, and `TimeoutError: browserType.launch: Timeout
+ * 180000ms exceeded.`. A failed new page is the same fault one step later.
+ */
+const START_FAULT_PATTERNS = [
+  /^Test timeout of \d+ms exceeded while setting up "[^"]+"\.$/,
+  /^(?:\w+: )?browser\.newContext: /,
+  /^(?:\w+: )?browserType\.launch: /,
+  /^(?:\w+: )?(?:browser|browserContext)\.newPage: /,
+];
+
+/**
+ * Classifies one attempt of a test in Playwright's JSON report: "passed",
+ * "fault" when every error shows that the browser did not start, "failure"
+ * for any other failed or timed-out attempt (an assertion, a locator, a
+ * timeout inside the test), or "stopped" (interrupted).
+ */
+export function attemptKind(result) {
+  if (result.status === "passed") return "passed";
+  if (result.status !== "failed" && result.status !== "timedOut") return "stopped";
+  const lines = (result.errors ?? []).map((error) => firstLine(String(error.message ?? "")));
+  const fault = lines.length > 0 && lines.every((line) => START_FAULT_PATTERNS.some((pattern) => pattern.test(line)));
+  return fault ? "fault" : "failure";
+}
+
+/** The first line of an attempt's first error, with the locator that it names. */
+function attemptError(result) {
+  const lines = meaningfulLines(String(result.errors?.[0]?.message ?? ""));
+  const locator = lines.find((line) => line.startsWith("Locator: "));
+  return `${lines[0] ?? `the attempt ${result.status}`}${locator === undefined ? "" : ` (${locator})`}`.slice(0, 400);
+}
+
+/** Lists the tests of a Playwright JSON report, named as the line reporter names them (`file:line:col › title`). */
+function specTests(report, root) {
+  const tests = [];
+  const visit = (suite, titles) => {
+    for (const spec of suite.specs ?? []) {
+      const file = path.relative(root, path.resolve(String(report.config?.rootDir ?? root), spec.file)).split(path.sep).join("/");
+      const name = `${file}:${spec.line}:${spec.column} › ${[...titles, spec.title].join(" › ")}`;
+      for (const test of spec.tests ?? []) tests.push({ name, results: test.results ?? [] });
+    }
+    for (const child of suite.suites ?? []) visit(child, [...titles, child.title]);
+  };
+  for (const fileSuite of report.suites ?? []) visit(fileSuite, []);
+  return tests;
+}
+
+/**
+ * Decides the shared spec from Playwright's JSON report and exit status.
+ * Each test's attempts are read in order. An attempt that fails only because
+ * the browser did not start does not count. The first pass, or the third
+ * failure that counts, decides the test; later attempts change nothing.
+ * Returns `{ ok: false, diagnostic }` when a test failed, `{ ok: false,
+ * invalid }` when a test that ran was not decided (its attempts ran out on
+ * start faults, or the run stopped) or the run failed without a failed test,
+ * else `{ ok: true }`. `retriedTests` lists the tests that passed only on a
+ * retry, those that failed, and each start-fault attempt.
+ */
+export function specOutcome(report, status, root = ROOT) {
+  const retriedTests = { passedOnRetry: [], failedAllAttempts: [], startFaults: [] };
+  const failed = [];
+  const undecided = [];
+  for (const { name, results } of specTests(report, root)) {
+    const attempts = results.filter((result) => result.status !== "skipped");
+    // A test with no attempt did not run: --max-failures stopped the spec before it.
+    if (attempts.length === 0) continue;
+    let failures = 0;
+    let verdict = null;
+    let error = "";
+    for (const [index, result] of attempts.entries()) {
+      const kind = attemptKind(result);
+      if (kind === "passed") {
+        verdict = "passed";
+        if (index > 0) retriedTests.passedOnRetry.push(name);
+      } else if (kind === "fault") {
+        retriedTests.startFaults.push(`${name} (attempt ${index + 1})`);
+      } else if (kind === "failure") {
+        failures += 1;
+        error = attemptError(result);
+        if (failures === SPEC_FAILURES) verdict = "failed";
+      }
+      if (verdict !== null || kind === "stopped") break;
+    }
+    if (verdict === "failed") {
+      retriedTests.failedAllAttempts.push(name);
+      failed.push(`${name}: ${error}`);
+    } else if (verdict === null) {
+      undecided.push(`${name}: no decision after ${attempts.length} attempts (${failures} failed, the others did not start the browser or stopped)`);
+    }
+  }
+  if (failed.length > 0) return { ok: false, diagnostic: `shared spec: ${failed[0]}`, retriedTests };
+  if (undecided.length > 0) return { ok: false, invalid: `shared spec: ${undecided.join("; ")}`, retriedTests };
+  if (status !== 0) {
+    const reason = firstLine(String(report.errors?.[0]?.message ?? ""));
+    return { ok: false, invalid: `the shared spec exited with ${status}, but no test failed: ${reason}`, retriedTests };
+  }
+  return { ok: true, retriedTests };
+}
+
+/**
+ * Runs the frozen shared spec against the copied app and decides it with
+ * `specOutcome`. Unlike the zero-retry E2E lane, a test fails only when three
+ * attempts fail, on both sides alike: on a loaded host, pointer-drag journeys
+ * fail now and then in both apps. An attempt in which the browser did not
+ * start is not counted, and Playwright's extra retries replace it, at most
+ * three times; a test that runs out of attempts on such faults makes the row
+ * invalid, never stage 4. Playwright cannot stop on the third failure, so a
+ * failed test also uses its extra attempts; they change nothing.
  */
 export async function runSpec(workspace, { maxFailures, log } = {}) {
-  const env = cleanEnv(process.env, { FIELD_LEDGER_APP_DIR: workspace.app });
+  const reportFile = path.join(workspace.root, ".playwright-report.json");
+  fs.rmSync(reportFile, { force: true });
+  const env = cleanEnv(process.env, { FIELD_LEDGER_APP_DIR: workspace.app, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile });
   const args = [
     path.join(ROOT, "node_modules/@playwright/test/cli.js"),
     "test",
@@ -923,40 +1043,23 @@ export async function runSpec(workspace, { maxFailures, log } = {}) {
     "--output",
     path.join(workspace.root, ".playwright-results"),
     "--reporter",
-    "line",
+    "line,json",
     "--retries",
-    "2",
+    String(SPEC_RETRIES),
     ...(maxFailures === undefined ? [] : ["--max-failures", String(maxFailures)]),
   ];
   const { status, output } = await runCommand(process.execPath, args, { cwd: ROOT, env, timeoutMs: TIMEOUTS.spec, log });
-  const failed = firstLine(output, [/^\d+\) .*›/, /Error:/]);
-  const summary = specSummary(output);
-  return {
-    ok: status === 0,
-    diagnostic: sanitize(`shared spec: ${failed}`, workspace.root),
-    retriedTests: { passedOnRetry: summary.flaky, failedAllAttempts: summary.failed },
-  };
-}
-
-/**
- * Reads the "N failed" and "N flaky" lists from the end of a line-reporter
- * run. A flaky test failed and then passed on a retry; a failed test failed
- * all its attempts.
- */
-export function specSummary(output) {
-  const summary = { failed: [], flaky: [] };
-  let list = null;
-  for (const raw of output.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
-    const heading = /^\s+\d+ (failed|flaky)$/.exec(raw);
-    if (heading !== null) {
-      list = summary[heading[1]];
-      continue;
-    }
-    const entry = /^\s+(tests\/\S+:\d+:\d+ › .*?)\s*$/.exec(raw);
-    if (list !== null && entry !== null) list.push(entry[1]);
-    else list = null;
+  let report;
+  try {
+    report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
+  } catch {
+    throw new DxMistakesFailure(`the shared spec wrote no readable JSON report (exit ${status}): ${sanitize(firstLine(output, [/Error/]), workspace.root)}`);
   }
-  return summary;
+  const outcome = specOutcome(report, status);
+  for (const key of ["diagnostic", "invalid"]) {
+    if (outcome[key] !== undefined) outcome[key] = sanitize(outcome[key], workspace.root);
+  }
+  return outcome;
 }
 
 function runtimeStage(workspace, mistake, log) {
@@ -971,7 +1074,10 @@ function runtimeStage(workspace, mistake, log) {
       // Problems seen twice without the mistake's defect are recorded; the spec still decides.
       if (witness.problems.length > 0) record.witnessProblems = witness.problems;
       const spec = await runSpec(workspace, { maxFailures: 1, log });
-      return { ok: spec.ok, diagnostic: spec.diagnostic, defect: witness.defect, record: { ...record, retriedTests: spec.retriedTests } };
+      record.retriedTests = spec.retriedTests;
+      // A test that only start faults left undecided rejects nothing: the row is invalid.
+      if (spec.invalid !== undefined) return { invalid: spec.invalid, defect: witness.defect, record };
+      return { ok: spec.ok, diagnostic: spec.diagnostic, defect: witness.defect, record };
     },
   };
 }
@@ -1011,6 +1117,7 @@ async function runBaseline(workspace, mistakes, logs) {
     }
     progress(`baseline ${workspace.side}: shared spec`);
     const spec = await runSpec(workspace, { log });
+    if (spec.invalid !== undefined) return { error: spec.invalid, witnesses, retriedTests: spec.retriedTests };
     if (!spec.ok) return { stage: 4, step: "shared spec", diagnostic: spec.diagnostic, witnesses, retriedTests: spec.retriedTests };
     return { stage: 5, witnesses, retriedTests: spec.retriedTests };
   } catch (error) {
@@ -1093,6 +1200,7 @@ export function cellNotes(result) {
   if (retried !== undefined && retried !== null) {
     if (retried.passedOnRetry.length > 0) notes.push(`passed only on a retry: ${retried.passedOnRetry.join("; ")}`);
     if (retried.failedAllAttempts.length > 0) notes.push(`failed all three attempts: ${retried.failedAllAttempts.join("; ")}`);
+    if (retried.startFaults.length > 0) notes.push(`browser start faults, not counted as attempts: ${retried.startFaults.join("; ")}`);
   }
   return notes;
 }
