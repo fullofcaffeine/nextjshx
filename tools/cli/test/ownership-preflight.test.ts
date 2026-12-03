@@ -734,3 +734,60 @@ test(
     }
   },
 );
+
+test("ownership preflight reads the filesystem and never changes it", () => {
+  // The preflight only plans changes. Publication owns every write, so a
+  // mutation here could change files before the plan is validated.
+  const source = readFileSync(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../..",
+      "src/ownership-preflight.ts",
+    ),
+    "utf8",
+  );
+  const readOnly = new Set([
+    "existsSync",
+    "lstatSync",
+    "readFileSync",
+    "readdirSync",
+    "realpathSync",
+    "statSync",
+    "Stats",
+  ]);
+  const fsImports = [
+    ...source.matchAll(
+      /import\s*\{([^}]*)\}\s*from\s*"node:fs(?:\/promises)?"/g,
+    ),
+  ].flatMap((match) =>
+    (match[1] ?? "")
+      .split(",")
+      .map((name) => name.replace(/^\s*type\s+/, "").trim())
+      .filter((name) => name.length > 0),
+  );
+  assert.ok(fsImports.length > 0, "the read-only node:fs import was not found");
+  assert.deepEqual(
+    fsImports.filter((name) => !readOnly.has(name)),
+    [],
+    "ownership preflight imported a filesystem API outside the read-only set",
+  );
+  assert.doesNotMatch(
+    source,
+    /import\s+(?:\*\s+as\s+)?\w+\s+from\s*"node:fs(?:\/promises)?"/,
+    "ownership preflight imported a whole filesystem namespace",
+  );
+  for (const mutation of [
+    /\bwriteFile(?:Sync)?\s*\(/,
+    /\bmkdir(?:Sync)?\s*\(/,
+    /\brename(?:Sync)?\s*\(/,
+    /\brm(?:Sync)?\s*\(/,
+    /\bunlink(?:Sync)?\s*\(/,
+    /\btruncate(?:Sync)?\s*\(/,
+  ]) {
+    assert.doesNotMatch(
+      source,
+      mutation,
+      `ownership preflight gained a filesystem mutation: ${String(mutation)}`,
+    );
+  }
+});

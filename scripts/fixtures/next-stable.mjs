@@ -355,6 +355,34 @@ async function verifyAuthoredTypes() {
   }
 }
 
+// Full DCE stays on, and the App Router macros alone keep annotated
+// declarations alive. A hand-written @:keep, or a call from FixtureMain,
+// would let the adapters build without proving macro-owned retention.
+async function verifyMacroOwnedRetention() {
+  for (const build of ["build.hxml", "nextjshx.hxml"]) {
+    const source = await fs.readFile(path.join(FIXTURE, build), "utf8");
+    assert(/^-dce full$/m.test(source), `tests/fixtures/next-stable/${build} must keep -dce full`);
+  }
+  const haxeRoot = path.join(FIXTURE, "haxe");
+  const fixtureMain = path.join(haxeRoot, "FixtureMain.hx");
+  const fixtureMainSource = await fs.readFile(fixtureMain, "utf8");
+  for (const file of await walk(haxeRoot)) {
+    if (!file.endsWith(".hx")) {
+      continue;
+    }
+    const source = await fs.readFile(file, "utf8");
+    assert(
+      !source.includes("@:keep"),
+      `${path.relative(ROOT, file)} must rely on macro-owned DCE retention, not @:keep`,
+    );
+    const typeName = path.basename(file, ".hx");
+    assert(
+      file === fixtureMain || !new RegExp(`\\b${typeName}\\b`).test(fixtureMainSource),
+      `FixtureMain.hx restored a fake Haxe reachability reference to ${typeName}`,
+    );
+  }
+}
+
 async function verifyGeneratedOutput() {
   const files = await walk(GENERATED);
   const relativeFiles = files.map((file) => path.relative(GENERATED, file));
@@ -909,6 +937,7 @@ async function verifyBuild(bundlerFlag) {
   await removeGeneratedState();
   await verifyToolchain();
   await verifyAuthoredTypes();
+  await verifyMacroOwnedRetention();
   const firstCssPreparation = await prepareStableCssModule();
   await verifyCssModuleMissingField();
   // Genes must compile into a tree that contains only compiler-owned files.

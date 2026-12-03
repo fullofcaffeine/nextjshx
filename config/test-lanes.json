@@ -22,7 +22,7 @@
       "producedOutputs": ["Validated test plan, policy result, and structured lane records"],
       "supportedProfiles": ["repository-internal"],
       "requiredEvidence": ["test-topology", "governance", "security"],
-      "laneIds": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling"],
+      "laneIds": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
       "oracles": [
         {
           "kind": "invariant",
@@ -37,7 +37,7 @@
       "owner": "NextJsHx maintainers",
       "archetype": "security",
       "testedProfiles": ["repository-internal"],
-      "focusedOwners": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling"],
+      "focusedOwners": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"],
       "verticalIntegrationOwners": [],
       "realRuntimeOrSystemOwners": [],
       "browserE2EOwners": [],
@@ -48,7 +48,7 @@
         },
         {
           "evidence": "governance",
-          "laneIds": ["loop.validate", "loop.self", "seed.plan", "architecture", "security.tooling"]
+          "laneIds": ["loop.validate", "loop.self", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
         },
         {
           "evidence": "security",
@@ -64,7 +64,7 @@
       "profileOwners": [
         {
           "profile": "repository-internal",
-          "laneIds": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling"]
+          "laneIds": ["loop.validate", "loop.self", "docs.general", "seed.plan", "architecture", "security.tooling", "tsconfig.strictness", "diagnostics.inventory"]
         }
       ]
     },
@@ -984,6 +984,60 @@
       "groups": ["main", "nightly", "release"],
       "hook": true,
       "expansion": "full",
+      "quarantine": null,
+      "surfaceIds": ["repository-governance"],
+      "exampleIds": []
+    },
+    {
+      "id": "tsconfig.strictness",
+      "description": "Resolve extends and require every tracked TypeScript project to stay strict, keep library checks, and keep the reviewed fail-closed options.",
+      "npmScript": "test:tsconfig-strictness",
+      "owners": ["TypeScript strictness"],
+      "paths": ["scripts/testing/tsconfig-strictness.mjs", "tools/cli/tsconfig*.json", "examples/*/tsconfig.json", "tests/**/tsconfig*.json"],
+      "reverseDependencies": [],
+      "evidence": ["governance", "strict-typescript"],
+      "ring": "R0",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:tsconfig-strictness",
+      "claimStatus": "required",
+      "groups": ["harness", "main", "nightly", "release", "smoke"],
+      "hook": true,
+      "expansion": "none",
+      "quarantine": null,
+      "surfaceIds": ["repository-governance"],
+      "exampleIds": []
+    },
+    {
+      "id": "diagnostics.inventory",
+      "description": "Compare the NXHX codes that the framework raises with the codes that test lanes assert, against a shrink-only baseline.",
+      "npmScript": "test:diagnostic-inventory",
+      "owners": ["diagnostic coverage"],
+      "paths": ["scripts/testing/**", "src/**", "tools/cli/src/**", "tools/cli/test/**", "tests/haxe/**", "config/test-lanes.json"],
+      "reverseDependencies": [],
+      "evidence": ["governance", "haxe-negative"],
+      "ring": "R0",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:diagnostic-inventory",
+      "claimStatus": "required",
+      "groups": ["harness", "main", "nightly", "release", "smoke"],
+      "hook": true,
+      "expansion": "none",
       "quarantine": null,
       "surfaceIds": ["repository-governance"],
       "exampleIds": []
