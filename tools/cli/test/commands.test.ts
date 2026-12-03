@@ -936,6 +936,10 @@ test("a tree published with --no-check is checked, not reported as passed, when 
             error.diagnostic.code,
             "NXHX-TRANSACTION-VALIDATION-0008",
           );
+          assert.match(
+            error.diagnostic.message,
+            /Nothing was published or restored/,
+          );
           return true;
         },
       );

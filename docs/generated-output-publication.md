@@ -99,12 +99,21 @@ reverse order. It verifies the fully restored state before deleting recovery
 evidence and reports `NXHX-TRANSACTION-VALIDATION-0008`.
 
 When every output and the manifest are already exactly as intended, the
-publisher writes no journal and changes no live file. It still runs a supplied
-validation oracle, because the manifest does not record whether an earlier
-publication was validated. For example, `generate --no-check` publishes a tree
-without the check. A later `generate` that finds no change must check that
-tree. It must not report a check that never ran. If the oracle fails, there is
-nothing to restore, and the publisher reports `NXHX-TRANSACTION-VALIDATION-0008`.
+publisher writes no journal and changes no live file. It removes its private
+workspace, then still runs a supplied validation oracle, for two reasons:
+
+- the manifest does not record whether an earlier publication was validated.
+  For example, `generate --no-check` publishes a tree without the check; and
+- the oracle reads inputs that the manifest does not hash, such as
+  `tsconfig.json`, native TypeScript files, and installed dependencies. A
+  native edit can break a tree that passed before.
+
+A later `generate` that finds no change must check the tree. It must not
+report a check that never ran. After the oracle, the publisher verifies that
+the live outputs and manifest did not change during the check. If the oracle
+fails, there is nothing to restore: the failing adapters stay live, and the
+publisher reports `NXHX-TRANSACTION-VALIDATION-0008` with a message that says
+so.
 
 The higher-level `nextjshx build` command continues only after that transaction
 commits. It runs native `next build` with framework type errors enabled, then
@@ -157,7 +166,9 @@ failed repair without treating those unreviewed bytes as owned output.
 - `NXHX-TRANSACTION-FORMAT-0005`: formatter failure or non-idempotence.
 - `NXHX-TRANSACTION-SYNTAX-0006`: invalid formatted TypeScript/TSX.
 - `NXHX-TRANSACTION-RECOVERY-0007`: unsafe or changed recovery control state.
-- `NXHX-TRANSACTION-VALIDATION-0008`: validation failed after exact rollback.
+- `NXHX-TRANSACTION-VALIDATION-0008`: validation failed. After a publication,
+  the exact previous tree was restored. On an unchanged tree, nothing was
+  written or restored, and the failing adapters stay live.
 - `NXHX-TRANSACTION-FILESYSTEM-0009`: atomic I/O or durability failure.
 
 Focused evidence is available through:

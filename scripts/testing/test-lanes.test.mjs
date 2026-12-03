@@ -190,11 +190,14 @@ test("Server Function, cache, and codec changes select focused production eviden
 });
 
 test("CLI publication and dev-loop changes expand beyond unit tests", () => {
-  requireIds("tools/cli/src/generated-output-publisher.ts", [
+  requireIds("tools/cli/src/publisher.ts", [
     "cli.publication",
     "cli.all",
     "fixture.stable.primary",
     "cli.dev",
+    "todo.build",
+    "todo.smoke",
+    "showcases.all",
   ]);
   requireIds("tools/cli/src/dev.ts", [
     "cli.dev",

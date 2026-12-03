@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -43,6 +44,7 @@ const TRANSACTION_SCHEMA_PATH = path.resolve(
 const MANIFEST_PATH = ".nextjshx/manifest.json";
 const JOURNAL_PATH = ".nextjshx/transaction.json";
 const LOCK_PATH = ".nextjshx/publish.lock";
+const TRANSACTIONS_PATH = ".nextjshx/transactions";
 
 interface OutputFixture {
   readonly path: string;
@@ -90,6 +92,11 @@ function options(
 
 function live(root: string, relative: string): string {
   return readFileSync(path.join(root, ...relative.split("/")), "utf8");
+}
+
+function transactionWorkspaces(root: string): readonly string[] {
+  const directory = path.join(root, ...TRANSACTIONS_PATH.split("/"));
+  return existsSync(directory) ? readdirSync(directory) : [];
 }
 
 function expectPublicationDiagnostic(
@@ -615,7 +622,7 @@ test("post-publication validation failure restores exact prior adapters and mode
     const previousManifest = await previousState(root);
     const updatedPath = path.join(root, "src/app/b/page.tsx");
     chmodSync(updatedPath, 0o604);
-    await expectRejectedDiagnostic(
+    const failure = await expectRejectedDiagnostic(
       publishGeneratedOutputs(
         options(root, INTENDED, {
           postValidate(): never {
@@ -625,6 +632,7 @@ test("post-publication validation failure restores exact prior adapters and mode
       ),
       "NXHX-TRANSACTION-VALIDATION-0008",
     );
+    assert.match(failure.diagnostic.message, /prior adapters were restored/);
     assertPreviousState(root, previousManifest);
     assert.equal(statSync(updatedPath).mode & 0o777, 0o604);
     assert.equal(existsSync(path.join(root, JOURNAL_PATH)), false);
@@ -644,13 +652,16 @@ test("an unchanged tree still runs requested validation because no earlier check
       options(root, PREVIOUS, {
         postValidate(): void {
           validations += 1;
+          // An interrupt during a long check must not leave a private
+          // workspace that has no journal to recover it.
+          assert.deepEqual(transactionWorkspaces(root), []);
         },
       }),
     );
     assert.equal(unchanged.action, "unchanged");
     assert.equal(validations, 1);
 
-    await expectRejectedDiagnostic(
+    const failure = await expectRejectedDiagnostic(
       publishGeneratedOutputs(
         options(root, PREVIOUS, {
           postValidate(): never {
@@ -660,8 +671,32 @@ test("an unchanged tree still runs requested validation because no earlier check
       ),
       "NXHX-TRANSACTION-VALIDATION-0008",
     );
+    assert.match(
+      failure.diagnostic.message,
+      /Nothing was published or restored/,
+    );
+    assert.doesNotMatch(failure.diagnostic.message, /were restored/);
     assertPreviousState(root, previousManifest);
+    assert.deepEqual(transactionWorkspaces(root), []);
     assert.equal(existsSync(path.join(root, JOURNAL_PATH)), false);
+    assert.equal(existsSync(path.join(root, LOCK_PATH)), false);
+
+    // A live edit during the check is reported, as on the published path.
+    const editedPath = path.join(root, "src/app/a/page.tsx");
+    const edited = "export const value = 'edited during the check';\n";
+    await expectRejectedDiagnostic(
+      publishGeneratedOutputs(
+        options(root, PREVIOUS, {
+          postValidate(): void {
+            writeFileSync(editedPath, edited, "utf8");
+          },
+        }),
+      ),
+      "NXHX-TRANSACTION-STATE-0003",
+    );
+    assert.equal(readFileSync(editedPath, "utf8"), edited);
+    assert.equal(live(root, MANIFEST_PATH), previousManifest);
+    assert.deepEqual(transactionWorkspaces(root), []);
     assert.equal(existsSync(path.join(root, LOCK_PATH)), false);
   } finally {
     rmSync(root, { recursive: true, force: true });

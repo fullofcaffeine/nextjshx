@@ -20,7 +20,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const APP = path.join(ROOT, "examples/mixed-adoption");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const NEXT = path.join(ROOT, "node_modules/next/dist/bin/next");
-const TSC = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 const PORT = 3417;
 const EXPECTED_OUTPUTS = Object.freeze([
   "app/_nextjshx/client/c7daa5458af6/HaxePatchConsole.tsx",
@@ -444,7 +443,6 @@ async function verify() {
   execute("npm", ["run", "styles", "--workspace", "@nextjshx/mixed-adoption"]);
   await verifyBoundaryNegatives();
   execute("npm", ["run", "build", "--workspace", "@nextjshx/mixed-adoption"]);
-  execute(TSC, ["--project", "tsconfig.json", "--noEmit"], { cwd: APP });
   await verifyReactLint();
   await verifyGeneratedShape();
   await verifyBrowser();
