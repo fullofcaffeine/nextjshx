@@ -791,6 +791,8 @@ const BROWSER_ATTEMPTS = 5;
  * - A rejection needs two runs that each see a problem and the
  *   mistake-specific defect, so host load alone cannot invent one.
  * - Problems in two runs without the defect are reported but reject nothing.
+ * - Two runs with problems that disagree on the defect make the witness
+ *   invalid, whatever their order.
  * - A witness step that fails twice makes the witness invalid. A failed step
  *   is never a rejection.
  * At most three runs decide: a failed step plus two runs with problems.

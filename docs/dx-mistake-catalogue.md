@@ -269,7 +269,7 @@ and on the unpatched apps.
   specific to the mistake, so a problem that comes only from host load
   rejects nothing.
 - One usable run with no problem ends the witness. It rejects nothing.
-- If two usable runs show a problem, but the defect check is not true in
+- If two usable runs show a problem, but the defect check is false in
   both, the witness rejects nothing. The runner records the problems, and
   the shared spec decides the cell.
 - A step that fails (a missing element, a timeout in the scenario) rejects
