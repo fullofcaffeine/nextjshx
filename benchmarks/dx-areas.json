@@ -1,5 +1,5 @@
 {
-  "description": "Area map for the D1 token count (npm run benchmark:dx-tokens; see docs/dx-benchmark.md). Each pair compares one Haxe app with its TypeScript twin. Each side of a pair lists its files with git under its roots. Exclusions are checked first, then the rules in order, and the first matching pattern decides. In each pair, a file that nothing covers fails the run, and so does a pattern that covers no file. A shared Haxe file counts once in each pair that counts it, and it must have the same area in each of them. Config files are named one by one, so a new top-level file such as proxy.ts must get an area by hand. Patterns use the path syntax of config/test-lanes.json: * stays inside one folder and ** crosses folders.",
+  "description": "Area map for the D1 token count (npm run benchmark:dx-tokens; see docs/dx-benchmark.md). Each pair compares one Haxe app with its TypeScript twin. A pair's role is measured (a pair that docs/vision.md names, so D1 reads it) or supplementary (counted for context, not a D1 measure). Each side of a pair lists its files with git under its roots; the first Haxe root is the app, and the twin has one root. Exclusions are checked first, then the rules in order, and the first matching pattern decides. In each pair, a file that nothing covers fails the run, and so does a pattern that covers no file. A shared Haxe file counts once in each pair that counts it, and it must have the same area in each of them. Config files are named one by one, so a new top-level file such as proxy.ts must get an area by hand. Patterns use the path syntax of config/test-lanes.json: * stays inside one folder and ** crosses folders.",
   "areas": [
     { "id": "routes", "title": "1 Routes, pages, cached reads", "kind": "feature" },
     { "id": "actions", "title": "2 Server Actions and result states", "kind": "feature", "boundary": true },
@@ -16,6 +16,7 @@
     {
       "id": "field-ledger",
       "title": "Field Ledger",
+      "role": "measured",
       "haxe": {
         "roots": ["examples/todoapp-next", "examples/showcase-ui"],
         "exclude": [
@@ -167,6 +168,7 @@
     {
       "id": "commerce",
       "title": "Common Ground commerce",
+      "role": "supplementary",
       "haxe": {
         "roots": ["examples/showcase-commerce", "examples/showcase-ui"],
         "exclude": [

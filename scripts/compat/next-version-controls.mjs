@@ -84,17 +84,20 @@ export function runNextVersionControls(root, version) {
     edit("tools/cli/src/toolchain-identities.ts", identity, `${identity}\n${identity}`);
     expectRefusal("tools/cli/src/toolchain-identities.ts", "an over-matched copy");
 
-    // 5. A benchmark twin whose React pin or locked Next leaves its Haxe app's pin is reported.
+    // 5. A benchmark twin whose React pin or locked Next leaves its Haxe app's pin is reported,
+    // and so is a twin list that misses a pair of the benchmark's area map.
     assert.deepEqual(findTwinPinDrift(root), [], "the checked-in twins must pin their Haxe apps' Next and React");
     fresh();
-    for (const { twin, app } of BENCHMARK_TWINS) {
-      for (const file of [`${twin}/package.json`, `${twin}/package-lock.json`, `${app}/package.json`]) {
-        fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
-        fs.copyFileSync(path.join(root, file), path.join(temp, file));
-      }
+    const twinFiles = BENCHMARK_TWINS.flatMap(({ twin, app }) => [`${twin}/package.json`, `${twin}/package-lock.json`, `${app}/package.json`]);
+    for (const file of ["benchmarks/dx-areas.json", ...twinFiles]) {
+      fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
+      fs.copyFileSync(path.join(root, file), path.join(temp, file));
     }
     assert.deepEqual(findTwinPinDrift(temp), [], "copied twins must match before the edit");
     const [first, second] = BENCHMARK_TWINS;
+    const missing = findTwinPinDrift(temp, [first]);
+    assert.equal(missing.length, 1, `a twin list without ${second.twin} must be reported; got ${JSON.stringify(missing)}`);
+    assert.match(missing[0], /^benchmarks\/dx-areas\.json pairs .* and BENCHMARK_TWINS .* disagree/);
     const react = JSON.parse(read(`${first.app}/package.json`)).dependencies.react;
     edit(`${first.twin}/package.json`, `"react": "${react}"`, `"react": "${react}-drift"`);
     const lockedNext = new RegExp(`("node_modules/next": \\{\\s*"version": ")${version.replaceAll(".", "\\.")}"`);

@@ -3,13 +3,15 @@
  * Counts authored code tokens for the D1 density target in docs/vision.md.
  *
  * Why: D1 compares how much code a Haxe app needs with how much its
- * TypeScript twin needs. There are two pairs: Field Ledger and the Common
- * Ground commerce showcase. The numbers must come from the repository, not
- * from a reviewer's notes.
+ * TypeScript twin needs. D1 reads the measured pairs that docs/vision.md
+ * names; today that is Field Ledger. The Common Ground commerce showcase is a
+ * supplementary pair, counted for context. The numbers must come from the
+ * repository, not from a reviewer's notes.
  * What: for each pair of benchmarks/dx-areas.json, lists the authored files of
  * both apps with Git, puts each file in one area, and counts tokens,
  * non-comment lines, and import statements. A file that no rule covers fails
- * the run. It reports each pair and the sum of the pairs.
+ * the run. It reports each pair and, for information only, the sum of all
+ * pairs.
  * How: `npm run benchmark:dx-tokens [-- --json] [-- --files]`.
  * docs/dx-benchmark.md explains the rules for beginners.
  *
@@ -380,6 +382,9 @@ export function authoredLines(src, tokens) {
 // ---------------------------------------------------------- area map
 
 const AREA_KINDS = new Set(["feature", "support", "styles", "config"]);
+// D1 reads only the measured pairs, the ones that docs/vision.md names. A
+// supplementary pair is counted for context.
+const PAIR_ROLES = new Set(["measured", "supplementary"]);
 const SIDES = ["haxe", "twin"];
 const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
@@ -403,8 +408,8 @@ function checkAreaMap(map) {
   if (!Array.isArray(map.pairs) || map.pairs.length === 0) throw new DxTokensFailure(`${AREA_MAP}: pairs must list at least one pair`);
   const pairIds = new Set();
   for (const pair of map.pairs) {
-    if (typeof pair.id !== "string" || pair.id === "" || pairIds.has(pair.id) || typeof pair.title !== "string") {
-      throw new DxTokensFailure(`${AREA_MAP}: pair ${JSON.stringify(pair.id)} needs a unique id and a title`);
+    if (typeof pair.id !== "string" || pair.id === "" || pairIds.has(pair.id) || typeof pair.title !== "string" || !PAIR_ROLES.has(pair.role)) {
+      throw new DxTokensFailure(`${AREA_MAP}: pair ${JSON.stringify(pair.id)} needs a unique id, a title, and a role (measured or supplementary)`);
     }
     pairIds.add(pair.id);
     for (const id of SIDES) {
@@ -587,6 +592,7 @@ export function measure({ root = ROOT, map = JSON.parse(fs.readFileSync(path.joi
       return {
         id: pair.id,
         title: pair.title,
+        role: pair.role,
         ...tables(subset),
         mostImports: { haxe: mostImports(subset, "haxe"), twin: mostImports(subset, "twin") },
       };
@@ -631,13 +637,14 @@ export function formatReport(report, { files = false } = {}) {
     lines.push("");
     for (const group of item.groups) lines.push(row(group.title, group));
   };
-  lines.push("D1 authored code tokens. Each pair compares a Haxe app with its TypeScript twin.");
+  lines.push("Authored code tokens. Each pair compares a Haxe app with its TypeScript twin. D1 reads only the measured pairs.");
+  const roleLabel = { measured: "measured pair, read by D1", supplementary: "supplementary pair, not a D1 measure" };
   for (const pair of report.pairs) {
-    table(`${pair.title}: Haxe app and TypeScript twin`, pair);
+    table(`${pair.title} (${roleLabel[pair.role]}): Haxe app and TypeScript twin`, pair);
     const most = (side) => `${pair.mostImports[side].imports} in ${pair.mostImports[side].path ?? "no file"}`;
     lines.push(`Most imports in one code file: Haxe ${most("haxe")}; twin ${most("twin")}`);
   }
-  table(`Combined: the sum of the ${report.pairs.length} pairs`, report.combined);
+  table(`Combined: the sum of all ${report.pairs.length} pairs (informational, not a D1 measure)`, report.combined);
   lines.push("");
   for (const side of SIDES) {
     const shared = report.shared.filter((file) => file.side === side);

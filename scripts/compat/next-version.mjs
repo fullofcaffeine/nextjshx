@@ -260,21 +260,34 @@ export function findUnmanagedVersionCopies(root, version, managedCounts) {
 /**
  * The TypeScript benchmark twins and the Haxe apps they copy. The DX benchmark
  * compares each pair, so a twin must run the same Next and React as its app.
+ * findTwinPinDrift checks that this list names the pairs of the benchmark's
+ * area map, so a new pair cannot skip the pin check.
  */
 export const BENCHMARK_TWINS = Object.freeze([
   Object.freeze({ twin: "benchmarks/field-ledger-ts", app: "examples/todoapp-next" }),
   Object.freeze({ twin: "benchmarks/commerce-ts", app: "examples/showcase-commerce" }),
 ]);
 const TWIN_PINNED_PACKAGES = Object.freeze(["next", "react", "react-dom"]);
+const AREA_MAP = "benchmarks/dx-areas.json";
 
 /**
- * Checks that each twin's package.json pins, and its own lockfile installs,
- * the next, react, and react-dom versions that its Haxe app's package.json
- * pins. A twin is bumped by hand, so a Next bump lists it here as a step.
+ * Checks that `twins` names the same pairs as the area map, and that each
+ * twin's package.json pins, and its own lockfile installs, the next, react,
+ * and react-dom versions that its Haxe app's package.json pins. A twin is
+ * bumped by hand, so a Next bump lists it here as a step.
  */
 export function findTwinPinDrift(root, twins = BENCHMARK_TWINS) {
   const read = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
   const problems = [];
+  // In the area map, the first Haxe root of a pair is the app and the twin has one root.
+  const label = ({ twin, app }) => `${twin} for ${app}`;
+  const mapped = read(AREA_MAP).pairs.map((pair) => label({ twin: pair.twin.roots.join(" "), app: pair.haxe.roots[0] }));
+  const listed = twins.map(label);
+  if (JSON.stringify([...mapped].sort()) !== JSON.stringify([...listed].sort())) {
+    problems.push(
+      `${AREA_MAP} pairs (${mapped.join("; ")}) and BENCHMARK_TWINS in scripts/compat/next-version.mjs (${listed.join("; ")}) disagree; list every pair in both`,
+    );
+  }
   for (const { twin, app } of twins) {
     const appPins = read(`${app}/package.json`).dependencies ?? {};
     const twinPins = read(`${twin}/package.json`).dependencies ?? {};

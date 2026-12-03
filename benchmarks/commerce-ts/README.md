@@ -14,17 +14,33 @@ route slug in the catalogue.
 
 This is a standalone app with its own lockfile, not an npm workspace.
 
-The markup claim comes from a diff of the server-rendered HTML of both production apps: the home
-page, two product pages, and the 404 page. The diff compared the `<body>` only, because the
-`<head>` differs by design (see the deviations). Before the diff, both HTML files were normalized
-in two ways that do not change the page:
+## How the markup was compared
 
-- React's empty text-separator comments were removed. The twin's `Bag{" "}` is two text nodes,
-  so it renders `Bag<!-- --> <span`. The Haxe app writes one text run and renders `Bag <span`.
-- The attributes of each element were sorted. The two apps pass some props in a different
-  order, so the same attributes come out in a different order.
+The markup claim comes from one comparison, made when this twin was written. Both production
+builds ran with `next start`, and `curl` saved four pages from each: `/`,
+`/products/frame-window-farm`, `/products/soil-block-press`, and `/products/not-in-this-season`
+(the 404 page). A short Python script, not kept in this repository, parsed each page into a tree
+of elements and text, and then diffed the two trees line by line. The whole document was
+compared. Before the diff, the script:
 
-After that, the only body difference is the footer note.
+- Dropped every `<script>` element with its content. These hold the JavaScript chunk list and
+  the React Server Components payload, which differ between the apps (see the deviations). On the
+  home page, the twin's `<body>` ends in four of them: 10.8 of its 23.6 KB. So the claim covers
+  the rendered elements and text, not the scripts.
+- Dropped HTML comments: React's `<!--$-->` and `<!--/$-->` markers, and its empty text
+  separator. The twin's `Bag{" "}` is two text nodes, so it renders `Bag<!-- --> <span`. The Haxe
+  app writes one text run and renders `Bag <span`.
+- Joined neighbouring text, turned each run of whitespace into one space, and dropped text that
+  was only whitespace.
+- Sorted the attributes of each element. Without this step, four buttons on the home page differ
+  in attribute order: the three filter buttons and the bag button. The Haxe app's shared
+  `examples/showcase-ui/src/components/ui/button.tsx` writes `aria-label`, `aria-haspopup`, and
+  `aria-pressed` before `className`, so they come out before `class`. This twin's shadcn `Button`
+  passes them on in `...props`, after `class`.
+
+Result: the `<head>` differs by design (see the deviations). In the `<body>`, the only difference
+is the footer note. The saved home and product pages of the twin give the same trees as its final
+build, apart from the name of its CSS file.
 
 ## Run it
 

@@ -1251,12 +1251,14 @@ framework names or paths.
 interpolated strings, regex literals, HXX markup that must count exactly like
 the same JSX, TypeScript comments and template literals, and CSS held in a
 Haxe string table. It also proves that a file with no area fails the run in
-each pair, and that every authored file of both pairs (Field Ledger and the
-commerce showcase, each with its TypeScript twin) has an area or an exclusion
-with a reason in `benchmarks/dx-areas.json`. It checks that no counted file
-uses a UI primitive that its own pair excludes, that a shared Haxe file counts
-once in each pair, and that the combined total is the sum of the pairs. CI
-runs it in the harness job.
+each pair, and that every authored file of both pairs (Field Ledger, the
+measured pair, and the supplementary commerce showcase, each with its
+TypeScript twin) has an area or an exclusion with a reason in
+`benchmarks/dx-areas.json`. It checks that no counted file uses a UI
+primitive that its own pair excludes, also by a bare type name from the same
+Haxe package. It checks that a shared Haxe file counts once in each pair, that
+the combined total is the sum of the pairs, and that the report calls only the
+measured pair D1. CI runs it in the harness job.
 
 ### DX benchmark earlier-errors evidence
 
