@@ -193,7 +193,8 @@ const notFoundRun = (attempts, status) => specOutcome(specReport([[343, NOT_FOUN
 test("a spec attempt that fails only because the browser did not start is a start fault, not a failure", () => {
   assert.equal(attemptKind(fault), "fault", "timeout while Playwright sets up the context, then browser.newContext");
   assert.equal(attemptKind(attempt("failed", LAUNCH_FAULT)), "fault", "the browser launch timed out");
-  assert.equal(attemptKind(attempt("timedOut", ['Test timeout of 90000ms exceeded while setting up "todoApp".'])), "fault", "the test body never started");
+  assert.equal(attemptKind(attempt("timedOut", ['Test timeout of 90000ms exceeded while setting up "page".'])), "fault", "Playwright's page fixture timed out");
+  assert.equal(attemptKind(attempt("timedOut", ['Test timeout of 90000ms exceeded while setting up "todoApp".'])), "failure", "an app-server fixture timeout can come from the mistake, so it counts");
   assert.equal(attemptKind(failure), "failure", "an assertion failure counts");
   assert.equal(attemptKind(attempt("failed", STRICT)), "failure", "a locator failure counts");
   assert.equal(attemptKind(attempt("timedOut", ["Test timeout of 90000ms exceeded.", "Error: locator.click: Test timeout of 90000ms exceeded."])), "failure", "a timeout inside the test body counts");
@@ -276,7 +277,7 @@ test("the report names each cell's retried tests, start faults, and repeated wit
   assert.deepEqual(notes, [
     "decided after 2 witness runs",
     "passed only on a retry: t:914 › drag",
-    "failed all three attempts: t:343 › not found",
+    "failed three counted attempts: t:343 › not found",
     "browser start faults, not counted as attempts: t:343 › not found (attempt 2)",
   ]);
   assert.deepEqual(cellNotes({ stage: 1 }), []);

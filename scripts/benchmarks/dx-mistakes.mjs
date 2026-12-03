@@ -921,13 +921,15 @@ export const SPEC_RETRIES = SPEC_FAILURES - 1 + SPEC_START_FAULT_ATTEMPTS;
 /**
  * The first lines of the errors of an attempt in which the browser did not
  * start. The harness logs show three of them: Playwright's timeout while it
- * sets up a fixture, so before the test's first step (`Test timeout of
- * 90000ms exceeded while setting up "context".`), the interrupted
- * `browser.newContext`, and `TimeoutError: browserType.launch: Timeout
- * 180000ms exceeded.`. A failed new page is the same fault one step later.
+ * sets up its own browser, context, or page fixture, so before the test's
+ * first step (`Test timeout of 90000ms exceeded while setting up "context".`),
+ * the interrupted `browser.newContext`, and `TimeoutError: browserType.launch:
+ * Timeout 180000ms exceeded.`. A failed new page is the same fault one step
+ * later. A setup timeout of any other fixture, such as the spec's app server,
+ * can come from the mistake, so it counts as a failure.
  */
 const START_FAULT_PATTERNS = [
-  /^Test timeout of \d+ms exceeded while setting up "[^"]+"\.$/,
+  /^Test timeout of \d+ms exceeded while setting up "(?:browser|context|page)"\.$/,
   /^(?:\w+: )?browser\.newContext: /,
   /^(?:\w+: )?browserType\.launch: /,
   /^(?:\w+: )?(?:browser|browserContext)\.newPage: /,
@@ -1199,7 +1201,7 @@ export function cellNotes(result) {
   const retried = result.retriedTests;
   if (retried !== undefined && retried !== null) {
     if (retried.passedOnRetry.length > 0) notes.push(`passed only on a retry: ${retried.passedOnRetry.join("; ")}`);
-    if (retried.failedAllAttempts.length > 0) notes.push(`failed all three attempts: ${retried.failedAllAttempts.join("; ")}`);
+    if (retried.failedAllAttempts.length > 0) notes.push(`failed three counted attempts: ${retried.failedAllAttempts.join("; ")}`);
     if (retried.startFaults.length > 0) notes.push(`browser start faults, not counted as attempts: ${retried.startFaults.join("; ")}`);
   }
   return notes;

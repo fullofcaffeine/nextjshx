@@ -254,8 +254,8 @@ rejects the mistake.
 
 Notes on the stages:
 
-- The catalogue says that Field Ledger has no lint stage. The repository's own
-  example build already lints the generated Hooks, so stage 2 uses that lint.
+- Catalogue ruling 5 makes Field Ledger's stage 2 the repository's own lint of
+  the generated Hooks (6 of 10 client modules; nxhx-s8y.6.8 tracks the gap).
 - Warnings count, on both sides (catalogue ruling 3).
 - Stage 3 does not run the CLI's own strict `tsc`. `nextjshx build` runs its
   strict `tsc` check and its route parity probe only when it publishes changed
@@ -282,8 +282,9 @@ Notes on the stages:
   [The result](#result) names every cell that needed a retry or a second
   witness run.
 - An attempt that fails only because the browser did not start does not
-  count. These are Playwright's timeout while it sets up the browser context,
-  and `browser.newContext` or `browserType.launch` errors. A failed assertion
+  count. These are Playwright's timeout while it sets up its own browser,
+  context, or page fixture, and `browser.newContext`, `browserType.launch`, or
+  `newPage` errors. A setup timeout of the spec's app-server fixture counts. A failed assertion
   or locator, or a timeout inside the test, counts. The harness gives a test
   up to three extra attempts for these faults, so six in all. If a test
   neither passes nor fails three times in those attempts, the row is invalid,
