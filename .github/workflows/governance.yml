@@ -298,7 +298,15 @@ jobs:
       - name: Test the test-lane selector and runner
         run: npm run test:loop:self
 
-      - name: Validate pins, hooks, ignores, and workflow policy
+      # The Beads scanner tests run the real Gitleaks over made-up records.
+      - name: Install checksum-verified Gitleaks
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/gitleaks-bin"
+          bash scripts/ci/install-gitleaks.sh --install-dir "$install_dir"
+          echo "$install_dir" >> "$GITHUB_PATH"
+
+      - name: Validate pins, hooks, ignores, workflow policy, and the Beads scan cache
         run: npm run test:security-tooling
 
       - name: Validate the implementation plan and tracked whitespace

@@ -115,7 +115,9 @@ PINNED_SCRIPTS = (
     ("security:audit:full", "npm audit --audit-level=moderate"),
     ("security:gitleaks", "bash scripts/security/run-gitleaks.sh"),
     ("security:gitleaks:staged", "bash scripts/security/run-gitleaks.sh --staged"),
-    ("security:beads-history", "bash scripts/security/run-beads-gitleaks.sh"),
+    # The release gate scans every decoded Beads record and ignores the
+    # clean-result cache that pre-push and beads:push use.
+    ("security:beads-history", "bash scripts/security/run-beads-gitleaks.sh --full"),
     ("beads:push", "bash scripts/beads/push-safe.sh"),
     ("beads:install-pinned", "bash scripts/ci/install-beads.sh --install-dir .cache/beads-bin"),
     ("hooks:install", "bash scripts/hooks/install.sh"),
@@ -127,7 +129,11 @@ PINNED_SCRIPTS = (
         "node --test scripts/testing/test-lanes.test.mjs",
     ),
     ("test:example:mixed-adoption", "node scripts/examples/mixed-adoption.mjs verify"),
-    ("test:security-tooling", "python3 scripts/ci/check_security_tooling.py"),
+    (
+        "test:security-tooling",
+        "python3 scripts/ci/check_security_tooling.py && "
+        "node --test scripts/security/run-beads-gitleaks.test.mjs",
+    ),
     ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
     ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
     ("test:architecture", "python3 scripts/ci/check_architecture_docs.py"),
@@ -640,10 +646,55 @@ def validate_secret_scan_wiring() -> None:
         "mktemp",
         "refusing a partial security scan",
         "gitleaks stdin",
+        # The recorded clean state: --full ignores it, the Dolt commit, the
+        # export, and the scanner identity key it, and a malformed record is
+        # not trusted. Gitleaks sees every distinct line byte for byte, as
+        # units of at most 20,000 bytes that each end with a blank line, so
+        # its 100,000-byte chunks (plus 25,000 bytes of look-ahead for a blank
+        # line) never cut a unit; longer lines become overlapping windows.
+        # scripts/security/run-beads-gitleaks.test.mjs proves the behavior;
+        # these lines keep the test's subject from being removed.
+        '--full) mode="full" ;;',
+        "vc status --json",
+        'readonly CACHE_DIR="$ROOT_DIR/.cache/beads-gitleaks"',
+        '"$scanner_hash" "$reported_version" "$gitleaks_hash" "$config_hash"',
+        '"$reported_bd_version" "$bd_hash" "$head" "$export_hash"',
+        "NR == 1 && length($0) == 64 && $0 !~ /[^0-9a-f]/ { key = $0 } "
+        'END { if (NR != 1 || key == "") exit 1; print key }',
+        "seen[$0]++ { next }",
+        'length($0) <= 20000 { print; print ""; next }',
+        "for (start = 1; ; start += 10000) {",
+        "print substr($0, start, 20000)",
+        "if (start + 19999 >= length($0)) break",
+        "' \"${scan_inputs[@]}\" >\"$decoded_history\"",
     ):
         if fragment not in beads_scan:
             raise SecurityToolingFailure(
                 f"decoded Beads history scan lost required behavior: {fragment}"
+            )
+
+    # node --test passes a file with no tests, so an emptied test file would
+    # still pass test:security-tooling. Require the cases that prove the cache
+    # fails closed.
+    beads_scan_tests = read_text(ROOT / "scripts/security/run-beads-gitleaks.test.mjs")
+    for fragment in (
+        'test("an unchanged clean set skips decoding and Gitleaks"',
+        'test("a fake secret in a new record is found on the incremental path and never recorded"',
+        'test("a fake secret only in the history of a changed record is found"',
+        'test("only repeated identical lines are dropped: a line that differs is still scanned"',
+        'test("a changed Gitleaks config forces a full rescan"',
+        "test(`a corrupt record (${label}) forces a full rescan`",
+        'test("--full ignores the recorded state, even a stale one"',
+        'test("Beads changing during the scan records nothing"',
+        "test(`a secret at a Gitleaks chunk boundary is found (${label})`",
+        'test("a secret in a line longer than one Gitleaks chunk is found"',
+        'test("a JSON-escaped fake key block is found after an earlier BEGIN mention, current or history-only"',
+        'test("the test\'s git setup and scanner runs ignore an inherited GIT_DIR"',
+        '.filter(([name]) => !name.startsWith("GIT_"))',
+    ):
+        if fragment not in beads_scan_tests:
+            raise SecurityToolingFailure(
+                f"Beads scan cache tests lost a required case: {fragment}"
             )
 
     safe_push = read_text(ROOT / "scripts/beads/push-safe.sh")
