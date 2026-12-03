@@ -70,10 +70,10 @@
     },
     {
       "id": "benchmark.dx-tokens",
-      "description": "Prove the D1 token counter's Haxe, HXX, TS, JSX, CSS-table, and JSON counting rules, and require every authored file of Field Ledger and its TypeScript twin to have an area or an exclusion with a reason.",
+      "description": "Prove the D1 token counter's Haxe, HXX, TS, JSX, CSS-table, and JSON counting rules and its per-pair and combined totals, and require every authored file of both pairs (Field Ledger and the commerce showcase, each with its TypeScript twin) to have an area or an exclusion with a reason.",
       "npmScript": "test:dx-tokens",
       "owners": ["DX density benchmark"],
-      "paths": ["scripts/benchmarks/**", "benchmarks/dx-areas.json", "benchmarks/field-ledger-ts/**", "examples/todoapp-next/**", "examples/showcase-ui/**"],
+      "paths": ["scripts/benchmarks/**", "benchmarks/dx-areas.json", "benchmarks/field-ledger-ts/**", "benchmarks/commerce-ts/**", "examples/todoapp-next/**", "examples/showcase-commerce/**", "examples/showcase-ui/**"],
       "reverseDependencies": [],
       "ring": "R1",
       "costClass": "tiny",

@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { planNextVersionSync, writeNextVersionSync } from "./next-version.mjs";
+import { BENCHMARK_TWINS, findTwinPinDrift, planNextVersionSync, writeNextVersionSync } from "./next-version.mjs";
 
 const HISTORY_FILES = ["config/next-binding-overrides.json", "docs/next-history-control.md"];
 const FAKE_VERSION = "99.88.77";
@@ -83,8 +83,29 @@ export function runNextVersionControls(root, version) {
     const identity = `export const NEXT_VERSION = "${version}";`;
     edit("tools/cli/src/toolchain-identities.ts", identity, `${identity}\n${identity}`);
     expectRefusal("tools/cli/src/toolchain-identities.ts", "an over-matched copy");
+
+    // 5. A benchmark twin whose React pin or locked Next leaves its Haxe app's pin is reported.
+    assert.deepEqual(findTwinPinDrift(root), [], "the checked-in twins must pin their Haxe apps' Next and React");
+    fresh();
+    for (const { twin, app } of BENCHMARK_TWINS) {
+      for (const file of [`${twin}/package.json`, `${twin}/package-lock.json`, `${app}/package.json`]) {
+        fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
+        fs.copyFileSync(path.join(root, file), path.join(temp, file));
+      }
+    }
+    assert.deepEqual(findTwinPinDrift(temp), [], "copied twins must match before the edit");
+    const [first, second] = BENCHMARK_TWINS;
+    const react = JSON.parse(read(`${first.app}/package.json`)).dependencies.react;
+    edit(`${first.twin}/package.json`, `"react": "${react}"`, `"react": "${react}-drift"`);
+    const lockedNext = new RegExp(`("node_modules/next": \\{\\s*"version": ")${version.replaceAll(".", "\\.")}"`);
+    const lockFile = `${second.twin}/package-lock.json`;
+    fs.writeFileSync(path.join(temp, lockFile), read(lockFile).replace(lockedNext, `$1${FAKE_VERSION}"`), "utf8");
+    const drift = findTwinPinDrift(temp);
+    assert.equal(drift.length, 2, `one problem per drifted twin; got ${JSON.stringify(drift)}`);
+    assert.match(drift[0], new RegExp(`^${first.twin}/package\\.json pins react ${react}-drift, but its Haxe app ${first.app} pins ${react}`));
+    assert.match(drift[1], new RegExp(`^${second.twin}/package-lock\\.json installs next@${FAKE_VERSION}`));
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
-  return { controls: 4, managed: managed.length };
+  return { controls: 5, managed: managed.length };
 }

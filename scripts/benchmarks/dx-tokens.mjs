@@ -2,14 +2,22 @@
 /**
  * Counts authored code tokens for the D1 density target in docs/vision.md.
  *
- * Why: D1 compares how much code Field Ledger needs in Haxe with how much its
- * TypeScript twin needs. The number must come from the repository, not from a
- * reviewer's notes.
- * What: lists the authored files of both apps with Git, puts each file in one
- * area of benchmarks/dx-areas.json, and counts tokens, non-comment lines, and
- * import statements. A file that no rule covers fails the run.
+ * Why: D1 compares how much code a Haxe app needs with how much its
+ * TypeScript twin needs. There are two pairs: Field Ledger and the Common
+ * Ground commerce showcase. The numbers must come from the repository, not
+ * from a reviewer's notes.
+ * What: for each pair of benchmarks/dx-areas.json, lists the authored files of
+ * both apps with Git, puts each file in one area, and counts tokens,
+ * non-comment lines, and import statements. A file that no rule covers fails
+ * the run. It reports each pair and the sum of the pairs.
  * How: `npm run benchmark:dx-tokens [-- --json] [-- --files]`.
  * docs/dx-benchmark.md explains the rules for beginners.
+ *
+ * Shared files: the Haxe apps share examples/showcase-ui, but each twin has
+ * its own copy of the primitives it uses. So each pair counts a shared Haxe
+ * file once, and the combined total is the sum of the pairs: a shared file
+ * counts once in each pair that uses it, like each twin's own copy. A shared
+ * file must have the same area in every pair.
  *
  * Counting rules (the same on both sides):
  * - Comments and whitespace are not tokens.
@@ -392,17 +400,26 @@ function checkAreaMap(map) {
     }
     ids.add(area.id);
   }
-  for (const id of SIDES) {
-    const side = map.sides[id];
-    if (side === undefined) throw new DxTokensFailure(`${AREA_MAP}: side ${id} is missing`);
-    for (const root of side.roots) compileMapPattern(root);
-    for (const entry of side.exclude) {
-      if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
-        throw new DxTokensFailure(`${AREA_MAP}: ${id} exclusion ${entry.paths.join(", ")} needs a reason`);
-      }
+  if (!Array.isArray(map.pairs) || map.pairs.length === 0) throw new DxTokensFailure(`${AREA_MAP}: pairs must list at least one pair`);
+  const pairIds = new Set();
+  for (const pair of map.pairs) {
+    if (typeof pair.id !== "string" || pair.id === "" || pairIds.has(pair.id) || typeof pair.title !== "string") {
+      throw new DxTokensFailure(`${AREA_MAP}: pair ${JSON.stringify(pair.id)} needs a unique id and a title`);
     }
-    for (const rule of side.rules) {
-      if (!ids.has(rule.area)) throw new DxTokensFailure(`${AREA_MAP}: ${id} rule names unknown area ${rule.area}`);
+    pairIds.add(pair.id);
+    for (const id of SIDES) {
+      const side = pair[id];
+      const label = `${pair.id} ${id}`;
+      if (side === undefined) throw new DxTokensFailure(`${AREA_MAP}: side ${label} is missing`);
+      for (const root of side.roots) compileMapPattern(root);
+      for (const entry of side.exclude) {
+        if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
+          throw new DxTokensFailure(`${AREA_MAP}: ${label} exclusion ${entry.paths.join(", ")} needs a reason`);
+        }
+      }
+      for (const rule of side.rules) {
+        if (!ids.has(rule.area)) throw new DxTokensFailure(`${AREA_MAP}: ${label} rule names unknown area ${rule.area}`);
+      }
     }
   }
 }
@@ -455,11 +472,17 @@ export function classifyFiles(files, side, label) {
   return { counted, excluded };
 }
 
-/** Lists the tracked and untracked, not ignored, files under the roots. */
+/**
+ * Lists the tracked and untracked, not ignored, files under the roots. Git
+ * finds the repository from `root`: a Git hook's GIT_DIR or GIT_INDEX_FILE
+ * must not point it at another repository or index.
+ */
 export function gitFiles(roots, root = ROOT) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   const result = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...roots], {
     cwd: root,
     encoding: "utf8",
+    env,
     maxBuffer: 1 << 26,
   });
   if (result.error !== undefined || result.status !== 0) {
@@ -482,31 +505,62 @@ function addTotals(totals, file) {
 
 const ratio = (haxe, twin) => (twin === 0 ? null : Number((haxe / twin).toFixed(4)));
 
-/** Measures both apps of the area map and returns a deterministic report. */
+/**
+ * Lists the files that more than one pair counts on the same side. Each such
+ * file must have one area in every pair, so the per-area sums stay meaningful.
+ */
+function sharedFiles(files) {
+  const byFile = new Map();
+  for (const file of files) {
+    const key = `${file.side}\0${file.path}`;
+    byFile.set(key, [...(byFile.get(key) ?? []), file]);
+  }
+  const shared = [];
+  for (const copies of byFile.values()) {
+    if (copies.length < 2) continue;
+    const areas = [...new Set(copies.map((copy) => copy.area))];
+    if (areas.length > 1) {
+      const where = copies.map((copy) => `${copy.area} in ${copy.pair}`).join(", ");
+      throw new DxTokensFailure(`${AREA_MAP}: ${copies[0].path} has more than one area (${where}). Give a shared file one area in every pair.`);
+    }
+    const [first] = copies;
+    shared.push({ side: first.side, path: first.path, area: first.area, tokens: first.tokens, pairs: copies.map((copy) => copy.pair) });
+  }
+  return shared;
+}
+
+/**
+ * Measures every pair of the area map and returns a deterministic report:
+ * one table per pair and the combined table, which is the sum of the pairs.
+ */
 export function measure({ root = ROOT, map = JSON.parse(fs.readFileSync(path.join(root, AREA_MAP), "utf8")), listFiles = gitFiles } = {}) {
   checkAreaMap(map);
   const kindOf = new Map(map.areas.map((area) => [area.id, area.kind]));
   const files = [];
   const excluded = [];
-  for (const side of SIDES) {
-    const classified = classifyFiles(listFiles(map.sides[side].roots, root), map.sides[side], side);
-    for (const { path: file, area } of classified.counted) {
-      const src = fs.readFileSync(path.join(root, file), "utf8");
-      const tokens = lexFile(file, src, kindOf.get(area));
-      files.push({
-        side,
-        path: file,
-        area,
-        tokens: tokens.length,
-        lines: authoredLines(src, tokens),
-        imports: tokens.filter((token) => token.import === true).length,
-      });
+  for (const pair of map.pairs) {
+    for (const side of SIDES) {
+      const classified = classifyFiles(listFiles(pair[side].roots, root), pair[side], `${pair.id} ${side}`);
+      for (const { path: file, area } of classified.counted) {
+        const src = fs.readFileSync(path.join(root, file), "utf8");
+        const tokens = lexFile(file, src, kindOf.get(area));
+        files.push({
+          pair: pair.id,
+          side,
+          path: file,
+          area,
+          tokens: tokens.length,
+          lines: authoredLines(src, tokens),
+          imports: tokens.filter((token) => token.import === true).length,
+        });
+      }
+      excluded.push(...classified.excluded.map((entry) => ({ pair: pair.id, side, ...entry })));
     }
-    excluded.push(...classified.excluded.map((entry) => ({ side, ...entry })));
   }
-  const total = (areaIds) => {
+  const shared = sharedFiles(files);
+  const total = (subset, areaIds) => {
     const result = { haxe: emptyTotals(), twin: emptyTotals() };
-    for (const file of files) if (areaIds.includes(file.area)) addTotals(result[file.side], file);
+    for (const file of subset) if (areaIds.includes(file.area)) addTotals(result[file.side], file);
     return { ...result, ratio: ratio(result.haxe.tokens, result.twin.tokens) };
   };
   const label = (areas) => areas.map((area) => area.title.split(" ")[0]).join(", ");
@@ -518,15 +572,27 @@ export function measure({ root = ROOT, map = JSON.parse(fs.readFileSync(path.joi
     ["all", `All: areas ${label(map.areas)}`, map.areas],
   ];
   const codeIds = code.map((area) => area.id);
-  const mostImports = (side) => {
-    const candidates = files.filter((file) => file.side === side && codeIds.includes(file.area));
+  const tables = (subset) => ({
+    areas: map.areas.map((area) => ({ ...area, ...total(subset, [area.id]) })),
+    groups: groups.map(([id, title, areas]) => ({ id, title, ...total(subset, areas.map((area) => area.id)) })),
+  });
+  const mostImports = (subset, side) => {
+    const candidates = subset.filter((file) => file.side === side && codeIds.includes(file.area));
     const best = candidates.reduce((top, file) => (file.imports > top.imports ? file : top), { path: null, imports: 0 });
     return { path: best.path, imports: best.imports };
   };
   return {
-    areas: map.areas.map((area) => ({ ...area, ...total([area.id]) })),
-    groups: groups.map(([id, title, areas]) => ({ id, title, ...total(areas.map((area) => area.id)) })),
-    mostImports: { haxe: mostImports("haxe"), twin: mostImports("twin") },
+    pairs: map.pairs.map((pair) => {
+      const subset = files.filter((file) => file.pair === pair.id);
+      return {
+        id: pair.id,
+        title: pair.title,
+        ...tables(subset),
+        mostImports: { haxe: mostImports(subset, "haxe"), twin: mostImports(subset, "twin") },
+      };
+    }),
+    combined: tables(files),
+    shared,
     files,
     excluded,
   };
@@ -536,7 +602,8 @@ export function measure({ root = ROOT, map = JSON.parse(fs.readFileSync(path.joi
 
 export function formatReport(report, { files = false } = {}) {
   const lines = [];
-  const width = Math.max(...[...report.areas, ...report.groups].map((row) => row.title.length)) + 2;
+  const tables = [...report.pairs, report.combined];
+  const width = Math.max(...tables.flatMap((table) => [...table.areas, ...table.groups]).map((row) => row.title.length)) + 2;
   const cell = (value, size) => String(value).padStart(size);
   const row = (title, item) =>
     title.padEnd(width) +
@@ -547,33 +614,50 @@ export function formatReport(report, { files = false } = {}) {
     cell(item.twin.lines, 12) +
     cell(item.haxe.imports, 14) +
     cell(item.twin.imports, 14);
-  lines.push("D1 authored code tokens. Haxe: Field Ledger in Haxe. Twin: its TypeScript twin.");
+  const table = (heading, item) => {
+    lines.push("");
+    lines.push(heading);
+    lines.push(
+      "Area".padEnd(width) +
+        cell("Haxe", 7) +
+        cell("Twin", 7) +
+        cell("Ratio", 7) +
+        cell("Haxe lines", 12) +
+        cell("Twin lines", 12) +
+        cell("Haxe imports", 14) +
+        cell("Twin imports", 14),
+    );
+    for (const area of item.areas) lines.push(row(area.title, area));
+    lines.push("");
+    for (const group of item.groups) lines.push(row(group.title, group));
+  };
+  lines.push("D1 authored code tokens. Each pair compares a Haxe app with its TypeScript twin.");
+  for (const pair of report.pairs) {
+    table(`${pair.title}: Haxe app and TypeScript twin`, pair);
+    const most = (side) => `${pair.mostImports[side].imports} in ${pair.mostImports[side].path ?? "no file"}`;
+    lines.push(`Most imports in one code file: Haxe ${most("haxe")}; twin ${most("twin")}`);
+  }
+  table(`Combined: the sum of the ${report.pairs.length} pairs`, report.combined);
   lines.push("");
-  lines.push(
-    "Area".padEnd(width) +
-      cell("Haxe", 7) +
-      cell("Twin", 7) +
-      cell("Ratio", 7) +
-      cell("Haxe lines", 12) +
-      cell("Twin lines", 12) +
-      cell("Haxe imports", 14) +
-      cell("Twin imports", 14),
-  );
-  for (const area of report.areas) lines.push(row(area.title, area));
-  lines.push("");
-  for (const group of report.groups) lines.push(row(group.title, group));
-  lines.push("");
-  const most = (side) => `${report.mostImports[side].imports} in ${report.mostImports[side].path ?? "no file"}`;
-  lines.push(`Most imports in one code file: Haxe ${most("haxe")}; twin ${most("twin")}`);
+  for (const side of SIDES) {
+    const shared = report.shared.filter((file) => file.side === side);
+    const tokens = shared.reduce((sum, file) => sum + file.tokens, 0);
+    lines.push(
+      shared.length === 0
+        ? `Shared ${side} files: none.`
+        : `Shared ${side} files: ${shared.length} files, ${tokens} tokens. Each pair that uses one counts it once, like each twin's own copy.`,
+    );
+  }
   lines.push(`Excluded files: ${report.excluded.length}. Add --files to list every file and each exclusion reason.`);
   if (files) {
+    const pairWidth = Math.max(...report.pairs.map((pair) => pair.id.length)) + 1;
     lines.push("");
-    lines.push(`${cell("Tokens", 7)}${cell("Lines", 7)}${cell("Imports", 9)}  ${"Area".padEnd(9)} File`);
+    lines.push(`${cell("Tokens", 7)}${cell("Lines", 7)}${cell("Imports", 9)}  ${"Pair".padEnd(pairWidth)} ${"Area".padEnd(9)} File`);
     for (const file of report.files) {
-      lines.push(`${cell(file.tokens, 7)}${cell(file.lines, 7)}${cell(file.imports, 9)}  ${file.area.padEnd(9)} ${file.path}`);
+      lines.push(`${cell(file.tokens, 7)}${cell(file.lines, 7)}${cell(file.imports, 9)}  ${file.pair.padEnd(pairWidth)} ${file.area.padEnd(9)} ${file.path}`);
     }
     lines.push("");
-    for (const entry of report.excluded) lines.push(`excluded  ${entry.path}: ${entry.reason}`);
+    for (const entry of report.excluded) lines.push(`excluded  ${entry.pair}  ${entry.path}: ${entry.reason}`);
   }
   return `${lines.join("\n")}\n`;
 }

@@ -11,12 +11,18 @@ when someone measures them.
 NextJsHx claims that Haxe needs less code than TypeScript for the same Next.js
 app. D1 tests that claim with numbers.
 
-We compare two apps that do the same thing:
+We compare pairs of apps. The two apps of a pair do the same thing:
 
-- **Field Ledger in Haxe**: `examples/todoapp-next`, plus the shared UI
-  primitives that it uses from `examples/showcase-ui`.
-- **The TypeScript twin**: `benchmarks/field-ledger-ts`. A separate agent wrote
-  it as a strong Next.js team would. Both apps pass the same browser tests.
+- **Field Ledger.** The Haxe app is `examples/todoapp-next`, plus the shared
+  UI primitives that it uses from `examples/showcase-ui`. Its TypeScript twin
+  is `benchmarks/field-ledger-ts`.
+- **Common Ground commerce.** The Haxe app is `examples/showcase-commerce`,
+  plus the shared UI primitives that it uses from `examples/showcase-ui`. Its
+  TypeScript twin is `benchmarks/commerce-ts`.
+
+A separate agent wrote each twin as a strong Next.js team would. Each twin
+passes the same browser tests as its Haxe app. The vision also names a port of
+the Next.js Learn dashboard as a pair. That port does not exist yet.
 
 We count **tokens**, not lines. A token is one word or symbol of code, such as
 `const`, `todo`, `=`, or `"done"`. Line counts depend on formatting. Token
@@ -52,9 +58,10 @@ The script uses the same rules on both sides:
 
 ## The area map
 
-[`benchmarks/dx-areas.json`](../benchmarks/dx-areas.json) puts each file in one
-area. The script lists the files of each app with Git, so ignored and
-generated files never count. Then it applies the map:
+[`benchmarks/dx-areas.json`](../benchmarks/dx-areas.json) lists the pairs. For
+each pair, it puts each file of each app in one area. The script lists the
+files of each app with Git, so ignored and generated files never count. Then
+it applies the pair's map:
 
 1. If a file matches an exclusion, it does not count. Each exclusion has a
    reason.
@@ -63,18 +70,22 @@ generated files never count. Then it applies the map:
 4. If a pattern matches no file, the run also fails. A renamed or deleted file
    cannot silently drop out.
 
+These rules apply to each pair on its own. So both pairs fail closed.
+
 Patterns use the path syntax of `config/test-lanes.json`: `*` stays inside one
 folder, and `**` crosses folders. Code rules name folders, so a new file in an
 existing code folder gets its area by itself. Config and style files are named
 one by one. So a new top-level file, such as `proxy.ts`, fails the run until
 someone gives it an area. It cannot slip into config, outside Code.
 
+The Field Ledger pair:
+
 | Area | What it holds | Field Ledger in Haxe | TypeScript twin |
 | --- | --- | --- | --- |
 | 1 | Routes, pages, cached reads | `app/`, `cache/` | `app/` pages, `lib/todos/queries.ts` |
 | 2 | Server Actions and result states | `actions/`, `mutations/TodoMutationState.hx` | `lib/todos/actions.ts`, `lib/safe-action.ts` |
 | 3 | Domain types, codecs, validation | `input/`, `domain/`, `mutations/TodoMutationId.hx` | `lib/todos/schema.ts` |
-| 4 | Persistence store | `persistence/` | `lib/todos/store.ts` |
+| 4 | Data store: the persistence store | `persistence/` | `lib/todos/store.ts` |
 | 5 | Client components and Hooks | `client/` | `components/`, `lib/mutation-feedback.ts`, `lib/todos/lens.ts` |
 | 6 | API Route Handler | `routes/` | `app/api/` |
 | 7a | App-owned externs and bindings | `persistence/NodeFiles.hx`, `persistence/NodeProcess.hx`, the Haxe UI bindings | none |
@@ -86,6 +97,36 @@ Short Haxe paths are under `examples/todoapp-next/haxe/todoapp/`, and
 `showcase-ui` means `examples/showcase-ui`. Twin paths are under
 `benchmarks/field-ledger-ts/`.
 
+The commerce pair:
+
+| Area | What it holds | Commerce in Haxe | TypeScript twin |
+| --- | --- | --- | --- |
+| 1 | Routes, pages, cached reads | `app/`: the two pages, the layout, and the not-found page | `app/`: the same four files |
+| 2 | Server Actions and result states | none | none |
+| 3 | Domain types, codecs, validation | `domain/Product.hx` | `lib/product.ts` |
+| 4 | Data store: the product catalogue | `domain/ProductCatalog.hx` | `lib/catalog.ts` |
+| 5 | Client components and Hooks | `client/`: the storefront and the cart Hook | `components/shop.tsx`, `hooks/` |
+| 6 | API Route Handler | none | none |
+| 7a | App-owned externs and bindings | the Haxe UI bindings it uses (Aria, Badge, Button, Card, Icons, Sheet), `showcase-ui/src/icons.ts` | none |
+| 7b | shadcn primitives | badge, button, card, and sheet in `showcase-ui/src/components/ui/`, `showcase-ui/src/lib/` | `components/ui/`, `lib/utils.ts` |
+| 8 | Styles | `examples/showcase-commerce/styles/app.css`, `showcase-ui/src/styles/theme.css` | `app/commerce.css`, `app/globals.css` |
+| 9 | Config | in `examples/showcase-commerce/`: `next.config.mjs`, `nextjshx.config.json`, `package.json`, `tsconfig.json`, `app/environment.d.ts`; in `showcase-ui/`: `components.json`, `package.json` | `next.config.ts`, `package.json`, `tsconfig.json`, `eslint.config.mjs`, `postcss.config.mjs`, `components.json` |
+
+Short Haxe paths are under `examples/showcase-commerce/haxe/commerce/`. Twin
+paths are under `benchmarks/commerce-ts/`. Notes on the commerce map:
+
+- Area 4 holds the module that owns the app's data and that the pages read:
+  the file store in Field Ledger, the product catalogue in commerce.
+- `showcase-ui/src/icons.ts` re-exports Lucide icons, so that the Haxe
+  externs in `Icons.hx` can bind them. The twin imports `lucide-react`
+  directly, and that npm package is free on both sides. So `icons.ts` is a
+  binding, in area 7a.
+- The twin's `app/globals.css` holds the shadcn theme setup that
+  `showcase-ui/src/styles/theme.css` holds for the Haxe app: 198 and 195
+  tokens. The twin's `app/commerce.css` is the Haxe app's `styles/app.css`
+  without its first four lines (the Tailwind and theme imports and two
+  `@source` lines): 3,911 and 3,923 tokens.
+
 The groups that D1 uses:
 
 - **Code** is areas 1 to 7b. This is the D1 "overall" value.
@@ -96,30 +137,73 @@ The groups that D1 uses:
 
 These files do not count, on either side:
 
-- READMEs, `.gitignore`, `.gitkeep`, and the npm lockfile.
-- The icon and the seed data. Both apps have the same files.
-- The twin's `playwright.config.mjs`. It only points the shared browser tests
-  at the twin. Tests do not count.
+- READMEs, `.gitignore`, `.gitkeep`, and the npm lockfiles.
+- Images and seed data that both apps of a pair have: the Field Ledger icon
+  and seed data, and the commerce product images.
+- The commerce twin's `app/icon.svg`. The Haxe commerce app has no icon file.
+  It writes the same favicon as a data URI in `app/RootLayout.hx`, and there
+  it counts: 10 tokens for the link tag, with the data URI as one string
+  token. So the favicon costs Haxe 10 tokens and the twin none.
+- The Field Ledger twin's `playwright.config.mjs`. It only points the shared
+  browser tests at the twin. Tests do not count.
 - `showcase-ui/tsconfig.json`. It type-checks the shared UI workspace on its
-  own. The twin type-checks its primitives with its one `tsconfig.json`, and
-  the Haxe app's `tsconfig.json` counts.
-- Shared UI primitives that Field Ledger does not use (Icons, Separator, Sheet,
-  Slot). A test fails when a counted code file uses one of them. Then move that
-  file into an area.
+  own. Each twin type-checks its primitives with its one `tsconfig.json`, and
+  each Haxe app's `tsconfig.json` counts.
+- Shared UI primitives that a pair does not use. Each pair has its own list.
+  Field Ledger leaves out Icons, Separator, Sheet, and Slot. Commerce leaves
+  out Command, Input, Separator, Slot, and Textarea. Commerce does not use
+  Slot: its `asChild` controls come from `Button.hx` and `Sheet.hx`. A test
+  fails when a code file that a pair counts uses a primitive that the same
+  pair leaves out. Then move that primitive into an area.
 
-`showcase-ui/package.json` counts in area 9. It holds the cmdk, Radix, and cva
-dependencies that the twin's counted `package.json` also holds.
+`showcase-ui/package.json` counts in area 9 of both pairs. It holds the cmdk,
+Radix, and cva dependencies that each twin's counted `package.json` also
+holds.
 
-**The cmd-K shortcut and focus restore count on both sides.** In Haxe, this
-code is in the shared `showcase-ui/src/components/ui/command.tsx`, so it counts
-in area 7b. In the twin, it is in `components/command-desk.tsx`, so it counts in
-area 5. The code total is fair, but the split favours Haxe on the area 5
+**In Field Ledger, the cmd-K shortcut and focus restore count on both
+sides.** In Haxe, this code is in the shared
+`showcase-ui/src/components/ui/command.tsx`, so it counts in area 7b. In the
+twin, it is in `components/command-desk.tsx`, so it counts in area 5. The
+code total is fair, but the split favours Haxe on the area 5
 target. The twin's area 5 holds 134 to 153 tokens of this code: the shortcut
 listener (90), the focus-return ref and restore (44), and the focus-target
 branch and Hook imports (19). That is about 2 percent of the twin's area 5.
 Without that code, the area 5 ratio would be 1.50, not 1.47. Area 7b is harder
 for Haxe by the same code: most of the 315-token gap between the two
 `command.tsx` files is this code.
+
+## Shared files and the combined total
+
+The two Haxe apps share `examples/showcase-ui`. The twins share nothing. Each
+twin is a standalone app with its own copy of the primitives that it uses.
+Both twins have the same `badge.tsx`, `button.tsx`, `card.tsx`, and
+`utils.ts`, byte for byte.
+
+The rule: **a shared Haxe file counts once in each pair that uses it.** The
+combined total is the sum of the pairs. So in the combined total, the Haxe
+`button.tsx` counts twice, and the twin `button.tsx` also counts twice, once
+for each twin's copy. A shared file must have the same area in each pair that
+counts it, or the run fails.
+
+Why this rule:
+
+- Each pair stays a full comparison of two whole apps. A pair's table does not
+  change when another pair is added.
+- Both sides get the same treatment. If the combined total counted
+  `showcase-ui` once but both twin copies, it would count the twin primitives
+  twice and the Haxe primitives once. That gives Haxe a discount that comes
+  from the repository layout, not from the language: combined code would be
+  1.64, not 1.73.
+- Another fair rule counts shared code once on both sides: `showcase-ui` once,
+  and the four identical twin files once. It gives 27,629 against 16,067 code
+  tokens, or 1.72. The sum rule gives almost the same ratio. It is simpler, it
+  keeps each pair's table complete, and it needs no test for when two twin
+  files are "the same".
+
+The report lists the shared files. Today there are 11 Haxe files with 1,986
+tokens: the Aria, Badge, Button, and Card bindings, `badge.tsx`, `button.tsx`,
+`card.tsx`, `utils.ts` (1,571 code tokens), `theme.css`, and the shared UI
+`components.json` and `package.json`.
 
 ## Reproduce the numbers
 
@@ -128,8 +212,8 @@ Next build.
 
 ```sh
 npm ci
-npm run benchmark:dx-tokens                # the area table
-npm run benchmark:dx-tokens -- --files     # also each file and each exclusion
+npm run benchmark:dx-tokens                # one area table per pair, and the combined table
+npm run benchmark:dx-tokens -- --files     # also each file and each exclusion, with its pair
 npm run benchmark:dx-tokens -- --json      # everything as JSON
 ```
 
@@ -141,16 +225,22 @@ in the harness job.
 
 ## Baseline
 
-Measured with the pinned Next release on the app files of commit `4b92a69`.
-Later commits up to this page do not change the apps. "Ratio" is Haxe tokens
-divided by twin tokens. Lower is better for Haxe.
+Each table is measured with the pinned Next release. "Ratio" is Haxe tokens
+divided by twin tokens. Lower is better for Haxe. Area 4 was called
+"Persistence store" before the commerce pair; only its name changed.
+
+### Field Ledger
+
+Measured on the app files of commit `4b92a69`. Later commits up to this page
+do not change the counts. The twin's `lint` script gained `--max-warnings 0`,
+but a script is one JSON string either way.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
 | 1 Routes, pages, cached reads | 1,903 | 1,199 | 1.59 | at most 1.00 | 244 | 201 | 61 | 25 |
 | 2 Server Actions and result states | 1,127 | 436 | 2.58 | at most 1.00 | 183 | 64 | 20 | 8 |
 | 3 Domain types, codecs, validation | 1,258 | 355 | 3.54 | at most 1.00 | 153 | 49 | 15 | 1 |
-| 4 Persistence store | 2,189 | 1,299 | 1.69 | at most 1.00 | 281 | 127 | 10 | 5 |
+| 4 Data store | 2,189 | 1,299 | 1.69 | at most 1.00 | 281 | 127 | 10 | 5 |
 | 5 Client components and Hooks | 10,658 | 7,239 | 1.47 | at most 1.00 | 1,230 | 1,156 | 134 | 58 |
 | 6 API Route Handler | 739 | 483 | 1.53 | at most 1.00 | 108 | 56 | 18 | 6 |
 | 7a App-owned externs and bindings | 1,683 | 0 | - | counts in Code | 303 | 0 | 16 | 0 |
@@ -164,11 +254,11 @@ divided by twin tokens. Lower is better for Haxe.
 The file with the most imports is `client/SortableTodoList.hx` in Haxe (38)
 and `components/todo-workbench.tsx` in the twin (15).
 
-**No D1 target is met today.** Field Ledger in Haxe needs 1.72 times the
-twin's code tokens. This is the starting point before the M2 work. D2 (fewer
-imports) has its own review. The import columns are only its raw data.
+**No D1 target is met in this pair.** Field Ledger in Haxe needs 1.72 times
+the twin's code tokens. This is the starting point before the M2 work. D2
+(fewer imports) has its own review. The import columns are only its raw data.
 
-### How this differs from the first measurement
+#### How this differs from the first measurement
 
 The design review measured Field Ledger on 2026-12-02 with a scratch script:
 code 21,396 against 12,451 (1.72), all areas 1.43. This script keeps that
@@ -205,6 +295,101 @@ The same review also sketched Field Ledger rewritten in proposed idioms and
 projected 0.89. That is a design projection from 2026-12-02, not a
 measurement. This script does not count the sketch.
 
+### Common Ground commerce
+
+Measured on the app files of commit `492b9ac`. Later commits up to this page
+change only the twin's `lint` script, which is one JSON string either way, and
+its README, which does not count.
+
+| Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 1 Routes, pages, cached reads | 1,861 | 1,213 | 1.53 | at most 1.00 | 162 | 199 | 47 | 18 |
+| 2 Server Actions and result states | 0 | 0 | - | no code on either side | 0 | 0 | 0 | 0 |
+| 3 Domain types, codecs, validation | 181 | 94 | 1.93 | at most 1.00 | 31 | 19 | 0 | 0 |
+| 4 Data store | 269 | 238 | 1.13 | at most 1.00 | 60 | 55 | 2 | 2 |
+| 5 Client components and Hooks | 2,476 | 1,525 | 1.62 | at most 1.00 | 266 | 219 | 42 | 13 |
+| 6 API Route Handler | 0 | 0 | - | no code on either side | 0 | 0 | 0 | 0 |
+| 7a App-owned externs and bindings | 1,611 | 0 | - | counts in Code | 304 | 0 | 9 | 0 |
+| 7b shadcn primitives | 1,407 | 1,345 | 1.05 | counts in Code | 315 | 295 | 16 | 16 |
+| 8 Styles (CSS) | 4,118 | 4,109 | 1.00 | none | 152 | 149 | 0 | 0 |
+| 9 Config | 551 | 390 | 1.41 | none | 174 | 97 | 1 | 4 |
+| **Code: areas 1 to 7b** | **7,805** | **4,415** | **1.77** | **at most 0.90** | 1,138 | 787 | 116 | 49 |
+| **Boundary: areas 2, 3, 6** | **181** | **94** | **1.93** | **at most 0.75** | 31 | 19 | 0 | 0 |
+| All: areas 1 to 9 | 12,474 | 8,914 | 1.40 | none | 1,464 | 1,033 | 117 | 53 |
+
+The file with the most imports is `client/ShopClient.hx` in Haxe (38) and
+`components/shop.tsx` in the twin (11). The commerce app has no Server Actions
+and no Route Handler, so its boundary value is area 3 alone. In area 1 the Haxe
+side has fewer lines but more tokens: its HXX puts many elements on one line.
+
+**No D1 target is met in this pair.** Commerce in Haxe needs 1.77 times the
+twin's code tokens.
+
+#### What the commerce numbers include
+
+The twin's README lists how the twin differs from the Haxe app. These
+differences change the counts:
+
+- **Whole product records.** The twin passes whole product records to its
+  storefront. The Haxe app first maps them to a smaller cart model, and that
+  needs code that the twin does not have:
+  - `toCartProduct` in `app/StorePage.hx:58-70`: 89 tokens.
+  - the `CartProductCategory` and `CartProduct` types in
+    `client/CartHook.hx:14-29`: 70 tokens.
+  - a second money formatter in `client/ShopClient.hx:173-177`: 50 tokens. It
+    repeats `Money.label()` from `domain/Product.hx`.
+
+  That is 209 tokens, or 243 with the four `StorePage.hx` imports that only
+  this code needs. Without it, area 1 would be about 1.43 to 1.46, not 1.53.
+  Area 5 would be about 1.54, not 1.62. Commerce code would be about 1.71 to
+  1.72, not 1.77, and the combined code ratio 1.72, not 1.73. These are upper
+  bounds: Haxe code that passes whole records would call `price.label()` where
+  it now reads a ready string.
+- **React Compiler, only in the twin.** `reactCompiler: true` in
+  `next.config.ts` and the `babel-plugin-react-compiler` dependency cost the
+  twin 8 tokens, all in area 9. The Haxe app does not turn the compiler on. Code
+  does not change.
+- **`server-only`, only in the twin.** `lib/catalog.ts` starts with
+  `import "server-only";` (3 tokens and 1 import, in area 4), and the twin's
+  `package.json` lists the package (4 tokens, in area 9). The Haxe
+  `ProductCatalog` module has no such guard. Without the guard, the area 4
+  ratio would be 1.14, not 1.13.
+- **The favicon.** It costs Haxe 10 tokens in area 1 and the twin none (see
+  [the area map](#the-area-map)).
+
+One more difference comes from the file-level rule, not from the twin:
+
+- **Unused icon bindings.** `Icons.hx` and `icons.ts` bind the 15 Lucide icons
+  of all the showcases. Commerce uses 6 of them. The other 9 cost 189 tokens
+  in area 7a: 171 in `Icons.hx` and 18 in `icons.ts`. Every file counts whole,
+  shared files too, so they stay. Without them, commerce code would be 1.73,
+  not 1.77.
+
+### Combined: both pairs
+
+The sum of the two tables above. A shared Haxe file counts once in each pair
+that uses it (see [shared files](#shared-files-and-the-combined-total)).
+
+| Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 1 Routes, pages, cached reads | 3,764 | 2,412 | 1.56 | at most 1.00 | 406 | 400 | 108 | 43 |
+| 2 Server Actions and result states | 1,127 | 436 | 2.58 | at most 1.00 | 183 | 64 | 20 | 8 |
+| 3 Domain types, codecs, validation | 1,439 | 449 | 3.20 | at most 1.00 | 184 | 68 | 15 | 1 |
+| 4 Data store | 2,458 | 1,537 | 1.60 | at most 1.00 | 341 | 182 | 12 | 7 |
+| 5 Client components and Hooks | 13,134 | 8,764 | 1.50 | at most 1.00 | 1,496 | 1,375 | 176 | 71 |
+| 6 API Route Handler | 739 | 483 | 1.53 | at most 1.00 | 108 | 56 | 18 | 6 |
+| 7a App-owned externs and bindings | 3,294 | 0 | - | counts in Code | 607 | 0 | 25 | 0 |
+| 7b shadcn primitives | 3,245 | 2,756 | 1.18 | counts in Code | 720 | 606 | 36 | 36 |
+| 8 Styles (CSS) | 12,261 | 12,005 | 1.02 | none | 410 | 399 | 0 | 0 |
+| 9 Config | 1,128 | 824 | 1.37 | none | 356 | 205 | 2 | 8 |
+| **Code: areas 1 to 7b** | **29,200** | **16,837** | **1.73** | **at most 0.90** | 4,045 | 2,751 | 410 | 172 |
+| **Boundary: areas 2, 3, 6** | **3,305** | **1,368** | **2.42** | **at most 0.75** | 475 | 188 | 53 | 15 |
+| All: areas 1 to 9 | 42,589 | 29,666 | 1.44 | none | 4,811 | 3,355 | 412 | 180 |
+
+**No D1 target is met, in either pair or combined.** Combined, Haxe needs 1.73
+times the twin's code tokens, against a target of at most 0.90. The boundary
+areas are at 2.42, against at most 0.75. Every feature area is above 1.00.
+
 ## The D1 targets
 
 [The vision](vision.md#what-better-than-typescript-means) states D1 like this:
@@ -223,8 +408,8 @@ The bet gate in the vision uses softer limits: at most 1.2 times overall, and
 at most 0.80 times in the boundary areas.
 
 Before any NextJsHx feature is measured, the freeze task records hashes of the
-twin, this script, and the area map. After that, a change needs design-reviewer
-sign-off.
+twins, this script, and the area map. After that, a change needs
+design-reviewer sign-off.
 
 ## D4 earlier errors
 

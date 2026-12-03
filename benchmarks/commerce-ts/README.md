@@ -14,6 +14,18 @@ route slug in the catalogue.
 
 This is a standalone app with its own lockfile, not an npm workspace.
 
+The markup claim comes from a diff of the server-rendered HTML of both production apps: the home
+page, two product pages, and the 404 page. The diff compared the `<body>` only, because the
+`<head>` differs by design (see the deviations). Before the diff, both HTML files were normalized
+in two ways that do not change the page:
+
+- React's empty text-separator comments were removed. The twin's `Bag{" "}` is two text nodes,
+  so it renders `Bag<!-- --> <span`. The Haxe app writes one text run and renders `Bag <span`.
+- The attributes of each element were sorted. The two apps pass some props in a different
+  order, so the same attributes come out in a different order.
+
+After that, the only body difference is the footer note.
+
 ## Run it
 
 ```sh
@@ -46,6 +58,10 @@ smoke. Without it, the script checks and builds the Haxe example.
   plain anchor, so the browser loads a new document.
 - The storefront receives whole product records, so the home page's RSC payload also carries
   descriptions and specs. The Haxe app first maps them to a smaller cart model.
+- Only the twin turns on the React Compiler (`reactCompiler: true`, with
+  `babel-plugin-react-compiler`). The Haxe app does not use it.
+- Only the twin guards the catalogue: `lib/catalog.ts` imports `server-only`. The Haxe app's
+  `ProductCatalog` module has no such guard.
 
 ## Keep it honest
 
