@@ -339,6 +339,9 @@ def validate_workflows() -> int:
     # wording may change freely.
     required_fragments = (
         "permissions:\n  contents: read",
+        # Each trigger keeps its own concurrency group, so a push cannot
+        # replace a pending nightly run.
+        "group: governance-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}\n",
         "fetch-depth: 0",
         "bash scripts/ci/install-gitleaks.sh --install-dir",
         "bash scripts/security/run-gitleaks.sh",
@@ -348,6 +351,10 @@ def validate_workflows() -> int:
         "npm run test:support-matrix",
         "npm run test:harness",
         "npm run test:loop:validate",
+        # The newline makes these whole commands, not prefixes of longer
+        # script names such as test:example:mixed-adoption:source.
+        "npm run test:loop:self\n",
+        "npm run test:example:mixed-adoption\n",
         "test:fixture:next-stable:turbopack",
         "test:fixture:next-stable:webpack",
         "npm run test:fixture:next-stable:smoke",

@@ -14,8 +14,11 @@ on:
 permissions:
   contents: read
 
+# The event name keeps each trigger in its own group, so a push never replaces
+# a pending nightly run and the nightly never replaces a pending push run.
+# Only pull request runs cancel an older run for the same pull request.
 concurrency:
-  group: governance-${{ github.workflow }}-${{ github.ref }}
+  group: governance-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -325,6 +328,9 @@ jobs:
       - name: Build and test the production todo app with zero retries
         run: npm run test:example:todoapp
 
+      - name: Build and browser-test the mixed TypeScript and Haxe adoption example
+        run: npm run test:example:mixed-adoption
+
   security-tooling:
     name: Security tooling and bootstrap policy
     runs-on: ubuntu-latest
@@ -344,6 +350,12 @@ jobs:
 
       - name: Reject moderate-or-higher dependency vulnerabilities
         run: npm run security:audit
+
+      - name: Validate the test-lane manifest and its CI coverage
+        run: npm run test:loop:validate
+
+      - name: Test the test-lane selector and runner
+        run: npm run test:loop:self
 
       - name: Validate pins, hooks, ignores, and workflow policy
         run: npm run test:security-tooling
