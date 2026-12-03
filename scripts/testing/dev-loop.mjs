@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
 
+import { launchBoundedBrowser } from "./bounded-browser.mjs";
+
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
@@ -371,10 +373,18 @@ try {
     180_000,
   );
 
-  browser = await chromium.launch({
-    executablePath: await browserExecutable(),
-    headless: true,
-    args: ["--disable-dev-shm-usage", "--no-sandbox"],
+  const executablePath = await browserExecutable();
+  // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+  // a named step instead of hanging the dev loop (see bounded-browser.mjs).
+  browser = await launchBoundedBrowser({
+    label: "dev-loop",
+    executablePath,
+    launch: () =>
+      chromium.launch({
+        executablePath,
+        headless: true,
+        args: ["--disable-dev-shm-usage", "--no-sandbox"],
+      }),
   });
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${port}/haxe`, {
@@ -591,7 +601,12 @@ try {
     await fs.writeFile(GLOBAL_CSS, originalCss, "utf8");
   }
   if (browser !== null) {
-    await browser.close();
+    // The catch above already reported any earlier failure. A failed close is
+    // reported too, and the remaining cleanup still runs.
+    await browser.close().catch((error) => {
+      console.error(`[dev-loop] ERROR: ${error.message}`);
+      process.exitCode = 1;
+    });
   }
   if (dev !== null && devExit !== null) {
     await stopDev(dev, devExit).catch(() => undefined);

@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import ts from "typescript";
 
+import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLI_BIN = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
@@ -1093,12 +1095,21 @@ async function browserSmoke(showcase) {
   });
   const exitPromise = new Promise((resolve) => child.once("exit", resolve));
   let browser = null;
+  let failure;
   try {
     await waitForPage(port);
-    browser = await chromium.launch({
-      executablePath: await browserExecutable(),
-      headless: true,
-      args: ["--disable-dev-shm-usage", "--no-sandbox"],
+    const executablePath = await browserExecutable();
+    // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+    // a named step instead of hanging the smoke (see bounded-browser.mjs).
+    browser = await launchBoundedBrowser({
+      label: `showcases ${showcase.name}`,
+      executablePath,
+      launch: () =>
+        chromium.launch({
+          executablePath,
+          headless: true,
+          args: ["--disable-dev-shm-usage", "--no-sandbox"],
+        }),
     });
     for (const viewport of VIEWPORTS) {
       const context = await browser.newContext({
@@ -1106,7 +1117,7 @@ async function browserSmoke(showcase) {
         reducedMotion: "reduce",
       });
       try {
-        const page = await context.newPage();
+        const page = await browser.newContextPage(context);
         if (showcase.name === "landing") {
           await smokeLanding(page, port, viewport);
         } else if (showcase.name === "blog") {
@@ -1116,21 +1127,28 @@ async function browserSmoke(showcase) {
         } else {
           await smokeFieldAtlas(page, port, viewport);
         }
-      } finally {
-        await context.close();
+      } catch (error) {
+        await browser.closeContext(context, { cause: error });
+        throw error;
       }
+      await browser.closeContext(context);
     }
     console.log(`[showcases] ${showcase.name}: desktop and mobile production-browser smoke passed`);
   } catch (error) {
+    failure = error;
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new ShowcaseFailure(`${showcase.name} server exited unexpectedly:\n${output}`);
     }
     throw error;
   } finally {
-    if (browser !== null) {
-      await browser.close();
+    try {
+      // A failed close keeps `failure` as its cause; the server still stops.
+      if (browser !== null) {
+        await browser.close({ cause: failure });
+      }
+    } finally {
+      await stopServer(child, exitPromise);
     }
-    await stopServer(child, exitPromise);
   }
 }
 

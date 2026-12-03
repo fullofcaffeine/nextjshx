@@ -1,0 +1,236 @@
+// Unit tests for scripts/testing/bounded-browser.mjs. A fake browser stands in
+// for Playwright so a stuck step can be simulated without Chrome. Each test
+// has its own timeout, so a regression fails here instead of hanging.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import process from "node:process";
+import test from "node:test";
+
+import {
+  BrowserStepTimeout,
+  findOwnedBrowserProcesses,
+  launchBoundedBrowser,
+  terminateOwnedBrowserProcesses,
+} from "./bounded-browser.mjs";
+
+const CHROME = "/opt/browsers/Google Chrome";
+const SELF = 4_000;
+const never = () => new Promise(() => {});
+
+// A process table with one owned Chrome and several look-alikes that must
+// never be signalled.
+const PROCESS_TABLE = [
+  { pid: 4_100, ppid: SELF, pgid: 4_100, args: `${CHROME} --headless --remote-debugging-pipe` },
+  { pid: 4_200, ppid: 1, pgid: 4_200, args: `${CHROME} --profile-directory=Default` },
+  { pid: 4_300, ppid: SELF, pgid: 4_300, args: "/usr/bin/node next start --port 3000" },
+  { pid: 4_400, ppid: SELF, pgid: 4_400, args: `/bin/sh -c "${CHROME}" --version` },
+  { pid: 4_500, ppid: 4_100, pgid: 4_100, args: `${CHROME} --type=gpu-process` },
+];
+
+function fakeProcessControl(table = PROCESS_TABLE) {
+  const signals = [];
+  return {
+    signals,
+    processControl: {
+      parentPid: SELF,
+      processList: async () => table,
+      realpath: async (value) => value,
+      kill: (pid, signal) => signals.push([pid, signal]),
+    },
+  };
+}
+
+function fakeBrowser({ newPage = async () => ({}), close = async () => {} } = {}) {
+  return { newPage, close, newContext: async () => ({}) };
+}
+
+// The pattern each harness uses: on failure, close with the failure as cause
+// and rethrow; on success, close normally.
+async function runProof(browser, body) {
+  try {
+    await body(browser);
+  } catch (error) {
+    await browser.close({ cause: error });
+    throw error;
+  }
+  await browser.close();
+}
+
+function launchFake(browser, { timeouts = {}, processControl, logs = [] }) {
+  return launchBoundedBrowser({
+    label: "fake-harness",
+    executablePath: CHROME,
+    launch: async () => browser,
+    timeouts,
+    processControl,
+    log: (message) => logs.push(message),
+  });
+}
+
+test("a stuck newPage fails fast with the named step", { timeout: 5_000 }, async () => {
+  const { signals, processControl } = fakeProcessControl();
+  const logs = [];
+  let closeCalls = 0;
+  const started = Date.now();
+  const browser = await launchFake(
+    fakeBrowser({
+      newPage: never,
+      close: async () => {
+        closeCalls += 1;
+      },
+    }),
+    { timeouts: { newPage: 50 }, processControl, logs },
+  );
+  const failure = await runProof(browser, async () => {
+    await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    assert.fail("newPage should not resolve");
+  }).catch((error) => error);
+
+  assert(failure instanceof BrowserStepTimeout, String(failure));
+  assert.equal(failure.step, "browser.newPage");
+  assert.equal(failure.label, "fake-harness");
+  assert.match(failure.message, /^fake-harness: browser\.newPage did not finish within 50 ms/);
+  assert(Date.now() - started < 2_000, "the stuck step was not bounded");
+  assert.deepEqual(signals, [[-4_100, "SIGKILL"]], "only the owned browser group is terminated");
+  assert.equal(closeCalls, 0, "a stuck browser is terminated instead of waiting on close");
+  assert.match(logs.join("\n"), /browser\.newPage timed out; terminated owned browser process 4100/);
+});
+
+test("a stuck launch fails with the named step", { timeout: 5_000 }, async () => {
+  const { signals, processControl } = fakeProcessControl();
+  const failure = await launchBoundedBrowser({
+    label: "fake-harness",
+    executablePath: CHROME,
+    launch: never,
+    timeouts: { launch: 50 },
+    processControl,
+    log: () => {},
+  }).catch((error) => error);
+  assert(failure instanceof BrowserStepTimeout, String(failure));
+  assert.equal(failure.step, "chromium.launch");
+  assert.deepEqual(signals, [[-4_100, "SIGKILL"]]);
+});
+
+test("a stuck close after a failure still surfaces the original error", { timeout: 5_000 }, async () => {
+  const { signals, processControl } = fakeProcessControl();
+  const original = new Error("expected heading was not visible");
+  const browser = await launchFake(fakeBrowser({ close: never }), {
+    timeouts: { close: 50 },
+    processControl,
+  });
+  const failure = await runProof(browser, async () => {
+    await browser.newPage();
+    throw original;
+  }).catch((error) => error);
+
+  assert.equal(failure.cause, original, "the original failure must stay as cause");
+  assert.match(failure.message, /fake-harness: browser\.close did not finish within 50 ms/);
+  assert.match(failure.message, /earlier failure: expected heading was not visible/);
+  assert.deepEqual(signals, [[-4_100, "SIGKILL"]]);
+});
+
+test("a stuck context close after a failure keeps the original error", { timeout: 5_000 }, async () => {
+  const { signals, processControl } = fakeProcessControl();
+  let browserCloseCalls = 0;
+  const browser = await launchFake(
+    fakeBrowser({
+      close: async () => {
+        browserCloseCalls += 1;
+      },
+    }),
+    { timeouts: { close: 50 }, processControl },
+  );
+  const original = new Error("mobile layout overflowed");
+  const failure = await browser
+    .closeContext({ close: never }, { cause: original })
+    .catch((error) => error);
+  assert.equal(failure.cause, original);
+  assert.match(failure.message, /fake-harness: context\.close did not finish within 50 ms/);
+  assert.deepEqual(signals, [[-4_100, "SIGKILL"]]);
+  await browser.close();
+  assert.equal(browserCloseCalls, 0, "a terminated browser is not closed again");
+});
+
+test("a stuck close without an earlier failure is a named timeout", { timeout: 5_000 }, async () => {
+  const { signals, processControl } = fakeProcessControl();
+  const browser = await launchFake(fakeBrowser({ close: never }), {
+    timeouts: { close: 50 },
+    processControl,
+  });
+  const failure = await runProof(browser, async () => {}).catch((error) => error);
+  assert(failure instanceof BrowserStepTimeout, String(failure));
+  assert.equal(failure.step, "browser.close");
+  assert.deepEqual(signals, [[-4_100, "SIGKILL"]]);
+});
+
+test("a healthy browser closes once and terminates nothing", { timeout: 5_000 }, async () => {
+  const { signals, processControl } = fakeProcessControl();
+  let closeCalls = 0;
+  const browser = await launchFake(
+    fakeBrowser({
+      close: async () => {
+        closeCalls += 1;
+      },
+    }),
+    { processControl },
+  );
+  await runProof(browser, async () => {
+    await browser.newPage();
+  });
+  await browser.close();
+  assert.equal(closeCalls, 1);
+  assert.deepEqual(signals, []);
+});
+
+test("the process-kill path only targets owned children", { timeout: 5_000 }, async () => {
+  const { processControl } = fakeProcessControl();
+  const owned = await findOwnedBrowserProcesses({ executablePath: CHROME, ...processControl });
+  assert.deepEqual(
+    owned.map(({ pid }) => pid),
+    [4_100],
+    "a desktop Chrome, a non-browser child, a shell naming Chrome, and a grandchild are not owned",
+  );
+
+  // A child that does not lead its own process group gets a process signal,
+  // never a group signal that could reach a group it does not own.
+  const ungrouped = fakeProcessControl([{ pid: 4_600, ppid: SELF, pgid: 3_999, args: CHROME }]);
+  await terminateOwnedBrowserProcesses({ executablePath: CHROME, ...ungrouped.processControl });
+  assert.deepEqual(ungrouped.signals, [[4_600, "SIGKILL"]]);
+
+  // The resolved real path also identifies the configured executable.
+  const viaLink = fakeProcessControl();
+  viaLink.processControl.realpath = async () => CHROME;
+  const linked = await findOwnedBrowserProcesses({
+    executablePath: "/usr/bin/google-chrome",
+    ...viaLink.processControl,
+  });
+  assert.deepEqual(
+    linked.map(({ pid }) => pid),
+    [4_100],
+  );
+});
+
+test("the real process table identifies and stops an owned child group", { timeout: 15_000 }, async () => {
+  // Node itself plays the browser so the real `ps` columns are exercised on
+  // macOS and Linux. The child is detached, like Playwright's Chrome.
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    detached: true,
+    stdio: "ignore",
+  });
+  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve(signal)));
+  try {
+    const owned = await findOwnedBrowserProcesses({ executablePath: process.execPath });
+    assert.deepEqual(
+      owned.map(({ pid, pgid }) => [pid, pgid]),
+      [[child.pid, child.pid]],
+    );
+    const terminated = await terminateOwnedBrowserProcesses({ executablePath: process.execPath });
+    assert.deepEqual(terminated, [child.pid]);
+    assert.equal(await exited, "SIGKILL");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+    }
+  }
+});

@@ -46,6 +46,7 @@
     "test:loop:validate": "node scripts/testing/test-lanes.mjs validate",
     "test:loop:self": "node scripts/testing/test-lanes.mjs self-test && node --test scripts/testing/test-lanes.test.mjs",
     "test:cli-preparation": "node --test scripts/testing/cli-build-preparation.test.mjs",
+    "test:bounded-browser": "node --test scripts/testing/bounded-browser.test.mjs",
     "test:loop:explain": "node scripts/testing/test-lanes.mjs explain",
     "test:focused": "node scripts/testing/test-lanes.mjs focused",
     "test:changed": "node scripts/testing/test-lanes.mjs changed",

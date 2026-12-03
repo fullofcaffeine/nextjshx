@@ -14,6 +14,8 @@ import { ESLint } from "eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 
+import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const APP = path.join(ROOT, "examples/mixed-adoption");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
@@ -386,11 +388,16 @@ async function verifyBrowser() {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let browser;
+  let failure;
   try {
     await waitForPort(PORT);
-    browser = await chromium.launch({
-      executablePath: await browserExecutable(),
-      headless: true,
+    const executablePath = await browserExecutable();
+    // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+    // a named step instead of hanging the proof (see bounded-browser.mjs).
+    browser = await launchBoundedBrowser({
+      label: "mixed-adoption",
+      executablePath,
+      launch: () => chromium.launch({ executablePath, headless: true }),
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     await page.goto(`http://127.0.0.1:${PORT}`, { waitUntil: "networkidle" });
@@ -413,10 +420,17 @@ async function verifyBrowser() {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     assert(overflow <= 1, `mobile layout has ${overflow}px horizontal overflow`);
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await browser?.close();
-    server.kill("SIGTERM");
-    await new Promise((resolve) => server.once("exit", resolve));
+    try {
+      // A failed close keeps `failure` as its cause; the server still stops.
+      await browser?.close({ cause: failure });
+    } finally {
+      server.kill("SIGTERM");
+      await new Promise((resolve) => server.once("exit", resolve));
+    }
   }
 }
 
