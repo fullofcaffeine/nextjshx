@@ -143,7 +143,7 @@ edit-to-diagnostic and edit-to-ready measurements against an equally idiomatic
 Next.js/TypeScript app; until those results exist, the proven claims are early
 diagnostic placement, skipped publication on failure, and last-good continuity.
 See the [CLI dev-loop contract](docs/cli.md#dev) and
-[testing evidence](docs/testing-strategy.md).
+[testing evidence](docs/testing.md).
 
 ## Explore the examples
 
@@ -178,23 +178,32 @@ npm run hooks:install
 npm test
 ```
 
-Useful focused commands:
+While you work, run the lanes that own your change, then the smoke lanes:
+
+```sh
+npm run test:loop:explain -- --staged
+npm run test:focused -- --id <lane-id>
+npm run test:smoke
+```
+
+Useful example commands:
 
 ```sh
 npm run test:showcases
 npm run test:example:mixed-adoption
 npm run test:example:todoapp
-npm run public:preflight
 ```
+
+`npm run public:preflight` is the full release gate. See
+[testing](docs/testing.md).
 
 The public application bootstrap is still being productized; today these
 commands exercise repository fixtures rather than promise a released
 `create-nextjshx` package.
 
 The reusable `@genes-ts/tooling` package is also not published to the npm
-registry today. NextJsHx plans to use an exact, checksum-verified GitHub package
-archive for the first integration. That archive does not exist yet, so no user
-setup command depends on it. See the
+registry today. NextJsHx installs the exact, checksum-verified GitHub Release
+archive recorded in [`support_matrix.json`](support_matrix.json). See the
 [Genes tooling distribution status](docs/genes-tooling-distribution.md) before
 changing this dependency or its release process.
 
@@ -217,7 +226,7 @@ The main authoring references are:
 - [package and mixed-language interop](docs/package-integrations.md)
 - [generated ownership and publication](docs/generated-output-ownership.md)
 - [CLI workflow](docs/cli.md)
-- [testing strategy](docs/testing-strategy.md)
+- [testing](docs/testing.md)
 - [Genes tooling distribution status](docs/genes-tooling-distribution.md)
 
 The [documentation map](docs/README.md) links the complete reference and ADR
@@ -235,8 +244,8 @@ set.
 - Generated files are manifest-owned and never overwrite native source.
 - Unsupported behavior fails clearly instead of weakening types.
 
-Detailed design constraints live in [AGENTS.md](AGENTS.md), the
-[architecture guide](docs/architecture.md), and the
+Design constraints live in the [architecture guide](docs/architecture.md),
+[AGENTS.md](AGENTS.md), and the
 [ADRs](docs/adr/README.md). The
 [boundary-classification ADR](docs/adr/0003-boundary-classification-and-import-graph-enforcement.md)
 defines how Haxe graph checks and native Next directives reinforce one another.
@@ -245,8 +254,9 @@ defines how Haxe graph checks and native Next directives reinforce one another.
 
 This repository uses [Beads](https://github.com/gastownhall/beads) for durable
 work tracking. Run `bd prime` before project work. Install tracked hooks with
-`npm run hooks:install`, and run `npm run public:preflight` before exposing a
-Git ref or changing repository visibility.
+`npm run hooks:install` and never skip them. CI is the push gate: it runs
+every test lane on each pushed commit. `npm run public:preflight` is the full
+gate that runs at release.
 
 Never commit credentials, private data, machine-local paths, generated
 dependency trees, or unreviewed broad type escapes.

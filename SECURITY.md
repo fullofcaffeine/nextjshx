@@ -55,7 +55,10 @@ Beads records. CI installs a checksum-pinned Gitleaks binary, pins external
 Actions to full commit SHAs, verifies exact Haxe formatting, and audits locked
 npm dependencies.
 
-Before changing repository visibility or publishing a reachable ref, run:
+The pre-push hook scans every reachable Git revision and decoded Beads
+history before a push leaves the machine. CI then runs every check on the
+pushed commit. Before a release or a repository visibility change, run the full
+gate:
 
 ```sh
 npm run public:preflight

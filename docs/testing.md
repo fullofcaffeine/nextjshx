@@ -1,15 +1,39 @@
-# Testing strategy
+# Testing
 
-NextJsHx uses small evidence layers so a generated snapshot cannot substitute
-for a real type check or runtime result. The baseline harness is intentionally
-framework-light: later Beads add feature fixtures to these contracts rather
-than inventing one-off runners.
+This page explains how NextJsHx is tested. Part 1 is the daily workflow: which
+tests to run, what the Git hooks and CI do, and how to write a good test.
+Part 2 lists what each test lane proves, feature by feature.
 
-## Start with the smallest meaningful check
+The rule behind everything here: a check proves only what it actually ran. A
+generated snapshot cannot stand in for a real type check, and a type check
+cannot stand in for a real Next build or a browser.
 
-Do not begin every change with the complete suite. Ask the validated lane
-manifest which semantic owners cover the changed files, then run one owner or
-the local semantic smoke:
+## Part 1: How to test a change
+
+### Lanes
+
+A **lane** is one named test owner. It has one npm command, the paths it owns,
+a timeout, an environment, and a command that reproduces it locally.
+[`config/test-lanes.json`](../config/test-lanes.json) lists every lane and is
+the only authority for test topology and path ownership.
+[`schemas/test-lanes.schema.json`](../schemas/test-lanes.schema.json) checks its
+shape.
+
+Each lane also names its groups:
+
+- `harness`: the lanes that `npm run test:harness` runs. CI runs this group.
+- `smoke`: the quick lanes that `npm run test:smoke` runs.
+- `main`, `nightly`, `release`: labels for evidence that the full runs on
+  `main`, the daily run, and a release need.
+- `pr-primary`: a label for the stable fixture build that every pull request
+  needs.
+
+A lane with `"hook": true` is fast enough for the pre-commit hook.
+
+### Pick and run lanes
+
+Do not start every change with the complete suite. Ask which lanes own your
+changed files, run the smallest owner, then run the smoke lanes:
 
 ```sh
 npm run test:loop:explain -- --staged
@@ -17,94 +41,189 @@ npm run test:focused -- --id <lane-id>
 npm run test:smoke
 ```
 
-`config/test-lanes.json` is the single test-topology and path-ownership
-authority. Each lane names its cost, timeout, environment, mutating roots,
-preparation, artifacts, groups, and local reproduction command. Unknown or
-cross-cutting paths expand to full validation. The selector chooses local
-work only: CI runs every lane, and CI's plan job only explains the plan.
+`test:loop:explain` lists, for each changed path, the selected lanes and the
+rule that selected them, the omitted lanes and why, the declared Node,
+bundler, and output-profile cells, and a local reproduction command. To
+compare two commits, use `--base <merge-base> --head HEAD`.
 
-The [testing feedback-loop report](testing-feedback-loop.md) documents the
-current command graph, measured repeated work, exact selection rules, and
-promotion criteria.
-
-## Baseline commands
+Other useful commands:
 
 ```sh
-npm run test:architecture
-npm run test:haxe:positive
-npm run test:haxe:negative
-npm run test:adapter-plan
-npm run test:routes
-npm run test:page-layouts
-npm run test:metadata-segment
-npm run test:route-handlers
-npm run test:special-files
-npm run test:proxy
-npm run test:route-hrefs
-npm run test:environment-boundaries
-npm run test:clientification-boundaries
-npm run test:client-components
-npm run test:server-functions
-npm run test:cache-boundaries
-npm run test:config-discovery
-npm run test:ownership-preflight
-npm run test:publication
-npm run test:cli
-npm run test:dev
-npm run test:snapshots
-npm run test:package-shape
-npm run test:compiler-gaps
-npm run test:next-surface
-npm run test:next-bindings
-npm run test:next-drift
-npm run test:next-core-navigation
-npm run test:next-components
-npm run test:showcase-ui
-npm run integrations:check
-npm run test:integrations
-npm run test:next-server
-npm run test:codecs
-npm run test:harness
-npm run test:example:todoapp
+npm run test:changed -- --staged   # run every lane that owns a staged path
+npm run test:loop:validate         # check the lane manifest and CI coverage
+npm run test:loop:self             # check the runner itself
+npm run test:harness               # run the harness group
+npm test                           # run the complete local suite
 ```
 
-`test:harness` runs the reusable compiler, binding, CLI, deterministic-output,
-and focused runtime lanes declared in the manifest. The full showcase command
-owns `showcase-ui`, so the harness no longer repeats that exact owner before
-root `npm test` runs every showcase. Root `npm test` also runs the strict Next
-fixture plus the production todo-app build, HTTP smoke, and browser flow, so it
-remains the complete local gate.
+The smoke lanes validate the manifest, run the runner self-test, check
+tsconfig strictness and the diagnostic inventory, compile a positive Haxe
+fixture, require an exact negative diagnostic, check a deterministic adapter
+plan, run strict generated TypeScript, and run cheap codec and runtime
+assertions. They do not start a production Next server or a
+browser. CI supplies that evidence.
 
-## Feedback rings and semantic smoke
+The selector only chooses local work. Changes to the selector, the manifest,
+its schema, package or lock files, toolchain files, the support matrix,
+workflows, hooks, security policy, core publication code, or any unknown path
+expand to every lane. Ordinary prose under `docs/` stays on a fast path.
+Agent and contributor instructions, security policy, compatibility claims,
+architecture decisions, schemas, and generated docs keep their own owners.
 
-The feedback rings answer when a check should run:
+### What CI runs
 
-- **R0 focused/editor:** one named semantic owner during implementation;
-- **R1 local smoke:** cheap cross-layer canaries before remote CI;
-- **R2 required PR primary:** one clean Haxe → generated TSX → ownership →
-  strict TypeScript/Next typegen → Turbopack build → production runtime path;
-- **R3 affected extended:** expensive owners selected by known risk;
-- **R4 main/nightly full:** all current-primary lanes plus selector-miss audit;
-- **R5 release/claim:** every claimed Node, bundler, version, and profile cell
-  from clean inputs.
+CI runs every lane on every push. `npm run test:loop:validate` fails when a
+lane runs nowhere in CI. A lane counts as covered when one of these is true:
 
-`npm run test:smoke` is deliberately semantic rather than a random percentage.
-It validates the manifest and runner self-test, one positive Haxe compile, the
-exact negative diagnostic, deterministic adapter-plan evidence, strict
-generated TypeScript, and cheap runtime assertions. It does not make a snapshot
-impersonate a Next build: the stable Turbopack fixture remains the clean
-required remote vertical canary for every executable pull request.
+- it is in the `harness` group;
+- `.github/workflows/governance.yml` runs its npm script, directly or through
+  `package.json` scripts whose whole body is `npm run a && npm run b`;
+- it sets `coveredBy` to an aggregate lane that CI runs and that runs the same
+  checks. For example, one showcase sets `coveredBy` to `showcases.all`. Keep
+  that claim true when you change either lane.
 
-Selection never replaces CI: CI runs every lane on every push, and main,
-nightly, and release remain full backstops.
+The workflow reader counts only exact whole-line commands. A `run:` value
+counts only when every non-empty line is exactly `npm run <name>`. Anything
+else does not count, including comments, options, extra arguments, `cd`, `||`,
+and quoted values with escapes. A step or job also does not count when it has:
 
-## Why the suite uses a compiler-aware testing trophy
+- an `if:` other than `always()`;
+- a `continue-on-error` other than `false`;
+- a `working-directory`, `shell`, or `defaults`;
+- a `runs-on` that is not an ubuntu runner.
 
-NextJsHx uses a testing trophy adapted to a compiler and framework integration,
-not a fixed unit/integration/E2E count ratio.
+The reader does not model `npm_config_*` variables in `env:`, trigger filters,
+or what earlier steps change. Reviewers own those.
 
-The reason is the product's real failure boundary. NextJsHx does not stop after
-evaluating one library function:
+### Hooks, CI, and the release gate
+
+Install the tracked hooks once with `npm run hooks:install`. Never skip them.
+
+**Pre-commit** exports Beads issues, checks that manifest-owned staged files
+are complete, formats fully staged Haxe files, rejects machine-local paths and
+bad whitespace, validates staged JSON, scans staged bytes for secrets, and runs
+only the `hook` lanes that own the staged paths. An unknown or cross-cutting
+path runs every `hook` lane. It does not start Next servers or browsers.
+
+**Pre-push** scans every reachable Git revision and the decoded Beads history
+for secrets, runs `npm run test:security-tooling` (pins, hook wiring, and
+machine-local paths in tracked files), and runs `npm run test:smoke`.
+
+**CI is the push gate** (owner decision of 2026-12-02). Work is pushed to
+`main` after the pre-push hook passes, and CI then runs every lane on that
+commit. CI finds a problem after the push; it does not prevent the push. A red
+CI run on `main` stops new work until it is fixed.
+
+CI runs separate jobs for full-history secrets, Haxe formatting, the
+compatibility contract, stable Next declarations, the Turbopack and webpack
+production builds, the harness, the showcases, the flagship Playwright suite
+with the mixed-adoption example, and security tooling (the production
+dependency audit, lane validation, and pins). Canary declaration drift is
+reported but does not block. A daily scheduled run is a cold full backstop.
+The final job fails unless every declared job succeeded.
+
+**The full preflight runs at release.** `npm run public:preflight` combines
+Haxe formatting, whitespace, both history scans, the full dependency audit,
+and `npm test`.
+
+### Feedback rings
+
+Each lane has a ring. The ring says when the evidence is useful, not how true
+it is.
+
+| Ring | Use |
+| --- | --- |
+| R0 focused | Prove one owner while coding: `npm run test:focused -- --id <lane-id>`. |
+| R1 local smoke | Catch cheap cross-layer failures: `npm run test:smoke`. |
+| R2 pull-request primary | One clean Haxe-to-Next path: the stable Turbopack fixture on Node 20.19.3. |
+| R3 extended | Expensive lanes, such as builds with a browser. |
+| R4 full | Every current lane on `main` and in the daily run. |
+| R5 release | Every claimed Node and bundler cell from clean inputs. |
+
+### Write a test for a behavior change
+
+Before you change meaningful behavior, write down what a user, the framework,
+or a consumer should observe. Put this record in the Bead or pull request:
+
+```text
+Claim:
+Given / preconditions:
+When / action or compilation path:
+Then / observable result:
+Error or edge behavior:
+Lowest faithful owner and command:
+Expected red reason:
+Independent oracle and where it comes from:
+Next broader owner:
+Tracer bullet, when this is a new capability:
+```
+
+Gherkin is optional. What matters is that the behavior and its owner are clear
+before a snapshot or a browser run exists.
+
+**Choose the first test.** Use the cheapest layer that still contains the
+failure:
+
+- parsing, normalization, selection, codecs, or state changes: a focused
+  deterministic test;
+- invalid Haxe authoring: an exact negative compile fixture;
+- generated signatures: focused generation plus strict TypeScript;
+- Next conventions: a real production Next build or runtime owner;
+- hydration, navigation, visible mutations, history, focus, and recovery:
+  Playwright or another real browser.
+
+A mock is useful only when the mocked boundary is not what you are testing.
+
+**Show it fails first.** Run the test against the missing behavior. Record the
+command and the short expected failure. A separate red commit is optional. A
+setup failure is not useful red evidence.
+
+**Use an independent expectation.** The expected result must come from outside
+the code under test: a public specification, a hand-written minimal result, a
+pinned upstream implementation, an invariant, a reviewed golden file with its
+source, or a real consumer. Never compute the expected value with the
+production code. Never accept a regenerated snapshot only because the
+generator produced it.
+
+**Start new capabilities with one tracer bullet.** Before adding many
+fixtures, prove one narrow path end to end:
+
+```text
+Haxe/HXX source
+  -> pinned Genes output
+  -> strict TypeScript
+  -> Next production build and next start
+  -> HTTP or browser observation, when the behavior needs it
+```
+
+Stop at the lowest observer that proves the behavior. A generated signature can
+stop at strict TypeScript and a production build. Hydration, navigation,
+Server Function transport, cache invalidation, and recovery need a running app
+or a browser.
+
+**Keep a double lock.** When a build or browser test finds a stable compiler,
+generator, codec, or selector bug, add a focused regression at the owner and
+keep the real-boundary test. They answer different questions.
+
+**Review high-risk changes separately.** Compiler representation, runtime,
+package publication, security, migration, ownership, and compatibility-claim
+changes need a review pass that is separate from the implementation. It asks:
+was the test really red, is the oracle independent, are negative cases or real
+consumers missing, did a mock remove the boundary, did the selector miss a
+consumer, and is the claim broader than the evidence? Record the findings and
+what you did about them in the Bead or pull request. The reviewer can be
+another agent, a person, or a clearly separate self-review.
+
+**Keep claims to what ran.** A green Todo app does not prove the showcases or
+the packed CLI. A Turbopack build does not prove webpack or another Node
+version. NextJsHx Haxe fixtures do not prove general Genes conformance; the
+official Haxe target suite is a Genes claim.
+
+### Why a compiler-aware testing trophy
+
+NextJsHx uses a testing trophy adapted to a compiler, not a fixed ratio of
+unit, integration, and end-to-end tests. Most serious bugs happen where two
+stages disagree:
 
 ```text
 Haxe source
@@ -115,200 +234,85 @@ Haxe source
   -> Next build and runtime/browser behavior
 ```
 
-Most high-impact regressions occur where two stages disagree. A route macro can
-pass its unit test while emitting a shape Next rejects; a generated snapshot
-can look correct while TypeScript rejects it; a production build can pass while
-hydration, action transport, or cache invalidation fails in the browser.
-Therefore a classic testing pyramid dominated by isolated unit tests would give
-fast but incomplete confidence. The opposite extreme—putting most behavior
-through browsers—would find failures late, run slowly, and make diagnosis and
-flake control worse.
+A route macro can pass its unit test and still emit a shape Next rejects. A
+snapshot can look right while TypeScript rejects it. A build can pass while
+hydration or cache invalidation fails in the browser. So:
 
-The trophy balances those costs:
-
-1. **Broad static and compiler checks** reject invalid states early through
-   Haxe typing, exact negative diagnostics, deterministic Genes output, strict
+1. **Broad static and compiler checks** reject invalid states early: Haxe
+   typing, exact negative diagnostics, deterministic Genes output, strict
    TypeScript, React lint, Next type generation, schemas, and policy checks.
-2. **Integration tests form the largest executable layer** because they prove
-   agreement between Haxe, Genes, generated TSX, ownership publication,
-   TypeScript, and Next. Unit mocks cannot prove those boundaries.
-3. **Focused unit tests own isolated logic** such as route parsing,
-   normalization, plan validation, selectors, fingerprints, codecs, and
-   transaction state machines. These keep test-driven implementation fast and
-   failures local.
-4. **Fewer production-real E2E journeys** prove behavior that only a running
-   application can establish: hydration, navigation, streaming, Server
-   Functions, caching, errors, security boundaries, and HMR.
+2. **Integration tests are the largest executable layer.** They prove that
+   Haxe, Genes, generated TSX, publication, TypeScript, and Next agree.
+3. **Focused unit tests** own isolated logic: route parsing, normalization,
+   plan validation, selectors, fingerprints, codecs, and state machines.
+4. **Fewer production end-to-end journeys** prove what only a running app can
+   show: hydration, navigation, streaming, Server Functions, caching, errors,
+   security boundaries, and fast refresh.
 
-The practical capability rule is stronger than a ratio: every public behavior
-gets the cheapest focused check that detects its local invalid states, one real
-cross-tool integration path, and an E2E journey whenever runtime or browser
-behavior is part of the claim. Lane counts and durations are measured for
-cost, balance, and failure yield, but are not treated as a quality score.
+Every public behavior gets the cheapest focused check for its local invalid
+states, one real cross-tool path, and an end-to-end journey when runtime or
+browser behavior is part of the claim.
 
-TDD and BDD describe how contributors use this evidence rather than competing
-suite shapes. BDD means formulating the externally meaningful behavior before
-automation; it does not require Gherkin and it does not make every scenario a
-browser test. TDD then starts at the cheapest layer that can still observe the
-failure, records that the new owner is red for the intended reason, implements
-the change, and climbs through smoke and the affected integrations.
+Maintained examples are QA products too. Each one compiles from Haxe, strictly
+checks its generated TS/TSX, completes a Next production build, and runs the
+behavior it teaches. Browser checks use Playwright with zero retries. Page
+errors, console errors, hydration warnings, failed requests, and unexpected
+responses fail the test.
 
-Maintained examples are QA products. Every example must compile from Haxe,
-strictly check its generated TS/TSX, complete the appropriate Next production
-build, and execute the behavior it teaches. Browser-facing claims use
-zero-retry Playwright with page, console, hydration, request, and unexpected
-response failures treated as fatal. A changed showcase may use its focused PR
-owner, while all maintained examples remain full main/nightly/release
-evidence.
+### Results, caches, and retries
 
-## Behavior-first change workflow
+Focused, changed, smoke, and harness runs write ignored records under
+`.nextjshx/testing/`. Each record holds the commit and dirty-patch identity,
+the selection reason, the environment, the time taken, the outcome, timeout
+and retry state, prepared-build state, artifacts, and the reproduction command.
 
-For meaningful new or changed behavior, record one concrete scenario in the
-Bead or pull request before broad automation:
+Failing tests are never retried into green. Playwright has zero automatic
+retries. Every lane has a timeout and its own process group with TERM/KILL
+cleanup. The runner self-test checks that a failing child and a timeout are
+reported as failures.
 
-- the preconditions and input;
-- the action, compilation path, or request;
-- the observable result and important error or edge behavior;
-- the product surface that owns the promise;
-- the exact claim protected by the test.
+A cache or prepared build only saves time. A miss must still produce a correct
+run. Generated adapters, `.next`, plans, CLI output, and snapshots are never the
+only proof of a claim.
 
-Then use the inner red/green/refactor loop:
+#### Prepared CLI build
 
-1. Choose the lowest faithful owner—the cheapest test that still contains the
-   defect class.
-2. Run the new or existing regression against the missing behavior and record
-   the command plus the concise expected failure. A separate red commit is not
-   required, but an unrelated setup failure is not useful red evidence.
-3. Name the independent oracle: a public specification, manually authored
-   expectation, pinned differential implementation, invariant, reviewed golden
-   with provenance, or real consumer behavior. The implementation under test
-   must not manufacture its own expected result.
-4. Make the focused owner green and refactor.
-5. Run the next broader owner that crosses the real boundary.
+`tools/cli/scripts/ensure-build.mjs` has two modes:
 
-For a new framework capability, establish one narrow tracer bullet before
-multiplying fixtures:
+- `runtime` compiles only `src/**/*.ts`, which is enough for fixtures that call
+  `.tmp/src/cli.js`;
+- `test` compiles `src/**/*.ts` and `test/**/*.ts` once for the CLI test lanes.
 
-```text
-Haxe/HXX source
-  -> pinned Genes output
-  -> strict TypeScript
-  -> Next production build and next start
-  -> HTTP or browser observation when that behavior requires it
-```
+The helper hashes the CLI sources (and tests in `test` mode), the root and CLI
+package metadata, the lockfile, the TypeScript package, the tsconfigs, the
+mode, the platform, the architecture, and the exact Node version. It reuses
+output only when that fingerprint, the required files, and the digest of the
+emitted tree all match. Any change forces a rebuild, and no environment
+variable can declare stale output valid. Both modes use the same strict
+TypeScript settings.
 
-The last observer is chosen by behavior, not ceremony. A generated signature
-may stop at strict TypeScript and a production Next build; hydration,
-navigation, Server Function transport, visible cache invalidation, and recovery
-need a running application or browser.
+#### Browser step deadlines
 
-When a production build or browser journey discovers a stable compiler,
-generator, codec, or selector defect, keep a double lock: add a focused
-deterministic regression at the semantic owner and retain the representative
-real-boundary proof. They answer different questions—whether the local rule is
-diagnosable and whether the complete product still crosses the boundary.
+On a heavily loaded host, Chrome can stop answering after it starts.
+`browser.newPage()` and `browser.close()` have no timeout of their own, so a
+test could wait forever. `scripts/testing/bounded-browser.mjs` gives each
+browser lifecycle step its own deadline: launch 120 s, new context 60 s, new
+page 60 s, and close 30 s. A step that misses its deadline fails with an error
+that names the step, and the test is not retried. The module then stops only
+the Chrome process that this Node process launched. It does not change
+navigation or assertion timeouts; each test keeps those.
+`npm run test:bounded-browser` tests the module.
 
-[The behavior-first workflow](testing-behavior-workflow.md) gives a completed
-red/green/oracle example and the record expected in future Beads and pull
-requests.
+### Dependency audits
 
-## Independent product-surface scorecards
+CI runs `npm run security:audit`. It rejects high or critical findings in
+production dependencies. The release gate, `npm run public:preflight`, runs
+`npm run security:audit:full`, which rejects moderate or higher findings in the
+whole tree, development tools included. Dependabot proposes dependency
+updates. The pinned production fixture proves that the locked versions still
+build and run together.
 
-Reviewers keep separate scorecards for Haxe/Genes generation, the package and
-CLI, Next production runtime, React/Next server-client semantics, browser
-applications, maintained examples, compatibility matrices, and internal
-testing governance.
-
-A scorecard is an evidence boundary, not another green badge. For example:
-
-- the Todo browser suite cannot establish showcase-specific package behavior;
-- all showcases passing cannot establish the packed CLI consumer contract;
-- the stable Node/Turbopack fixture cannot establish the webpack or current-Node
-  matrix cell;
-- focused NextJsHx Haxe fixtures do not make this repository an owner of the
-  official Haxe target-suite claim, which remains a Genes responsibility.
-
-The scorecards and example tiers are described in
-[testing surfaces and example tiers](testing-surfaces.md); since manifest
-schema v3 they are a review practice, not manifest data. The actual command
-result remains the proof: metadata never substitutes for running Haxe, strict
-TypeScript, Next, the runtime, or Playwright.
-
-Portfolio ranges remain diagnostic guardrails, not quotas. For each
-browser-capable product surface, review roughly 50–60% focused deterministic
-owners, 30–40% real vertical integration/runtime owners, and 5–10% browser E2E
-scenarios. Static typing, formatting, schemas, freshness, workflow policy, and
-security checks stay outside the denominator. Count stable behavior owners or
-scenarios—not assertions, parameter rows, files, or CI minutes. Current lanes
-often combine several evidence layers, so lane count alone is not a valid
-portfolio measurement.
-
-## Distinct verification for high-risk changes
-
-Compiler representation, runtime, package publication, security, migration,
-compatibility-claim, and generated-ownership changes require a review pass
-separate from implementation. That pass challenges whether the regression was
-actually red, the oracle is independent, negative cases are missing, a mock
-removed the claimed boundary, the selector omitted a consumer, one scorecard
-borrowed another's result, or the resulting claim is broader than the executed
-evidence. Record findings and their dispositions in the Bead or pull request.
-The reviewer may be another agent or person, or a clearly separated structured
-self-review when independent review is unavailable.
-
-## Local and hosted gates
-
-The gates are deliberately cumulative:
-
-- **Pre-commit** formats fully staged repository-owned Haxe, rejects whitespace
-  and machine-local paths, validates staged JSON, scans staged bytes with
-  Gitleaks, and runs only the fast `hook` lanes that own the staged paths
-  (an unknown or cross-cutting path runs every `hook` lane).
-- **Pre-push** scans every reachable Git revision and decoded Beads history,
-  validates the security bootstrap and tracked paths, and runs
-  `npm run test:smoke`. It does not start Next servers or browsers.
-- **GitHub Actions** runs independent parallel jobs for full-history secrets,
-  exact Haxe formatting, dependency security, compatibility on the minimum and
-  current Node versions, stable Next declarations, Turbopack and webpack
-  production builds, the reusable typed-boundary harness, maintained
-  showcases, and the flagship production Playwright suite. Canary declaration
-  drift is visible but non-blocking. An early plan job explains the
-  affected selection, a daily schedule supplies a cold full
-  backstop, and the final job fails unless every declared governance job
-  succeeded.
-- **Publication preflight** (`npm run public:preflight`) is the complete local
-  release gate. It combines formatting, whitespace, both history scans,
-  dependency auditing, every compiler/integration fixture, production builds,
-  and browser evidence.
-
-This split keeps ordinary commits responsive without allowing a fast local
-check to stand in for the complete hosted or publication evidence.
-
-## Results, caches, retries, and reproduction
-
-Focused, changed, smoke, and harness executions write ignored structured
-records under `.nextjshx/testing/`. A result includes source identity, reason,
-environment, execution time, outcome, timeout/retry state,
-prepared-CLI state, artifacts, and the exact local reproduction command.
-
-CLI fixtures share a fingerprinted runtime build, while CLI tests share a
-fingerprinted test build. A prepared result is accepted only when its source,
-package, lockfile, TypeScript, tsconfig, Node, platform, architecture, and mode
-identity still matches and the required outputs exist. Cache or prepared-output
-misses always rebuild; neither is evidence by itself.
-
-Deterministic failures are not retried into green. Playwright remains at zero
-automatic retries. Every lane has a timeout and process-group cleanup, and the
-runner self-test deliberately verifies nonzero and timeout propagation.
-Quarantined evidence cannot support a public compatibility claim.
-
-The dependency gate also protects the reviewed host toolchain, not only Haxe
-source. The current lock keeps React and React DOM at 19.2.8, the TypeScript
-compatibility wrapper on compiler core 6.0.2, and the audited override of
-PostCSS to 8.5.23. In CI, `npm run security:audit` rejects high or critical
-findings in production dependencies. `npm run public:preflight`, the release
-gate, runs `npm run security:audit:full`, which rejects moderate-or-higher
-findings in the whole tree, development tools included. The pinned production
-fixture proves those resolutions still build and run together.
+### Next.js `agentUpgrade`
 
 Next 16.4 has an upgrade reminder that is on by default
 (`experimental.agentUpgrade: "security"`). When Next finds that an AI coding
@@ -325,7 +329,12 @@ real applications still get the reminder. The TypeScript benchmark twin in
 `benchmarks/field-ledger-ts` also keeps the create-next-app default, because no
 harness lane builds it.
 
-## Boundary-decision evidence
+## Part 2: What each lane proves
+
+Each section below names a command and the evidence it produces. The linked
+feature documents hold the full contracts.
+
+### Boundary-decision evidence
 
 `npm run test:architecture` validates every ADR's required metadata and
 sections, accepted-index links, and architecture index. ADR 0003 additionally
@@ -348,7 +357,7 @@ strict generated TypeScript, `next build`, and runtime/browser or HTTP proof
 under that decision. The architecture test prevents those implementations from
 silently redefining the graph.
 
-## Environment-boundary and containment evidence
+### Environment-boundary and containment evidence
 
 `npm run test:environment-boundaries` compiles explicit `@:next.serverOnly`
 and `@:next.clientOnly` modules twice in both genes-ts output profiles and
@@ -382,7 +391,7 @@ client-reference chunks, show the catalogue only in the high Haxe dependency
 subtree, and measure the leaf closure as smaller. See
 [clientification-reports.md](clientification-reports.md).
 
-## Client Component and serializable-prop evidence
+### Client Component and serializable-prop evidence
 
 `npm run test:client-components` compiles one Haxe-owned hydrated component and
 one server page twice, requires identical generated tree digests, validates the
@@ -415,7 +424,7 @@ errors, and failed responses are all fatal. The normative contract is in
 [client-components.md](client-components.md) and
 [react-hooks.md](react-hooks.md).
 
-## Server Function and action-ref evidence
+### Server Function and action-ref evidence
 
 `npm run test:server-functions` compiles a Haxe-owned native action module, a
 Client Component action consumer, and a Server Component observer twice. It
@@ -439,7 +448,7 @@ an arbitrary extra form field. Page errors, console errors, and failed
 responses are fatal. The normative declaration, value, transport, and security
 contract is in [server-functions.md](server-functions.md).
 
-## Cache Component and invalidation evidence
+### Cache Component and invalidation evidence
 
 `npm run test:cache-boundaries` compiles shared, private, and remote standalone
 cached functions plus a module-cached page twice. It requires identical plans,
@@ -469,7 +478,7 @@ are deliberately the stable shared-cache path. The normative capability,
 authoring, and security contract is in
 [cache-components.md](cache-components.md).
 
-## Public-surface inventory evidence
+### Public-surface inventory evidence
 
 `npm run test:next-surface` renders the reviewed Next 16.4.6 allowlist twice
 through the pinned TypeScript 6.0.2 checker and requires both results to match
@@ -487,7 +496,7 @@ Next version, a changed signature hash, and an unknown fixture reference. The
 normative selection and update policy is documented in
 [binding-policy.md](binding-policy.md).
 
-## Declaration-ingestion and drift evidence
+### Declaration-ingestion and drift evidence
 
 `npm run test:next-bindings` renders the binding IR, generated
 `ServerRuntime.hx`, curated implementation records, and clean JSON/Markdown
@@ -517,7 +526,7 @@ mode and that a changed generated extern is refused without an exact
 `acceptedTransitions` record. The normative parser, override, and review rules
 are documented in [binding-policy.md](binding-policy.md).
 
-## Installed and upstream declaration-drift evidence
+### Installed and upstream declaration-drift evidence
 
 `npm run test:next-drift` exercises the real package-root projection rather
 than stopping at synthetic IR. It renders the installed Next 16.4.6 surface
@@ -547,7 +556,7 @@ section maps the current `NextConfig`, `next/image`, and `revalidateTag`
 findings to `nxhx-r5o`, `nxhx-q90`, and `nxhx-u5n`; the package-version row is
 lane identity, not a separate product-surface task.
 
-## Blocking Node and bundler matrix
+### Blocking Node and bundler matrix
 
 The stable production fixture runs as a four-cell blocking matrix:
 
@@ -563,7 +572,7 @@ distinguishes the actual minimum supported Node release from the 20.19.3
 development baseline, and makes webpack compatibility a tested statement
 rather than a planned one.
 
-## Core and navigation parity evidence
+### Core and navigation parity evidence
 
 `npm run test:next-core-navigation` compiles one positive Haxe consumer through
 genes-ts, then validates the emitted output against the pinned public Next
@@ -586,7 +595,7 @@ Metadata representation does not bypass Next's nested validation and that a
 fixed `useParams` target must satisfy Next's public generic constraint. The
 runner deletes all temporary output on success or failure.
 
-## Component and font TSX parity evidence
+### Component and font TSX parity evidence
 
 `npm run test:next-components` compiles one HXX consumer that uses all 18 B04
 exports, then runs strict TypeScript 6.0.2 with `skipLibCheck: false` against
@@ -620,7 +629,7 @@ Script strategy, and a font variable without the `--` prefix. This split is
 intentional: Haxe provides earlier ergonomic errors where it can, while the
 canonical Next declarations independently protect the final output.
 
-## Reviewed package-integration evidence
+### Reviewed package-integration evidence
 
 `npm run integrations:check` validates the schema-closed package inventory
 against the installed npm tree and lockfile. It requires exact direct version
@@ -638,7 +647,7 @@ than reimplementing provenance checks. The normative ownership and upgrade
 workflow is in [ADR 0007](adr/0007-reviewed-npm-package-integrations.md) and
 [package-integrations.md](package-integrations.md).
 
-## Maintained showcase matrix
+### Maintained showcase matrix
 
 `npm run test:showcases` turns the shared shadcn package and three example sites
 into one release-facing lane. It validates authored source and exact pins,
@@ -656,7 +665,7 @@ removes only dedicated build roots and adapters listed in the validated
 ownership manifest. The detailed site/surface map and TSX ownership rationale
 are in [showcases.md](showcases.md).
 
-## Request, cache, and Route Handler parity evidence
+### Request, cache, and Route Handler parity evidence
 
 `npm run test:next-server` compiles a Route Handler-style Haxe consumer that
 uses all 27 B05 P0 exports: the Web Request/Response contracts, every reviewed
@@ -685,7 +694,7 @@ the DOM declaration still returns `Promise<any>`. The paired safe projection
 fails on `unknown`, demonstrating why B05 needed the Haxe-side correction
 without changing the Next runtime.
 
-## Semantic codec evidence
+### Semantic codec evidence
 
 `npm run test:codecs` compiles the same exact JSON, native form, and URL query
 decoders through the TypeScript and classic JavaScript genes-ts profiles. The
@@ -709,7 +718,7 @@ imports, and machine-local paths, then deletes temporary output on success or
 failure. The normative API and the reason it was introduced are documented in
 [codecs.md](codecs.md).
 
-## Positive and negative Haxe fixtures
+### Positive and negative Haxe fixtures
 
 [tests/haxe/fixtures.json](../tests/haxe/fixtures.json) is validated against a
 closed JSON Schema. A positive entry names a repository-relative `.hxml` build
@@ -726,7 +735,7 @@ Keep negative fixtures focused on one contract. When adding one:
 4. Run `npm run test:haxe:negative` and review the failure before accepting any
    expectation change.
 
-## Adapter-plan evidence
+### Adapter-plan evidence
 
 `npm run test:adapter-plan` produces the schema-v2 plan from real typed Haxe
 declarations without generating or executing application JavaScript. Forward
@@ -742,7 +751,7 @@ conflicting source range while leaving that sentinel unchanged. This proves
 complete plan validation precedes plan publication; it does not grant
 permission to write an App Router target.
 
-## Route-pattern evidence
+### Route-pattern evidence
 
 `npm run test:routes` parses root, static, dynamic, catch-all, optional
 catch-all, String-backed abstract, codec-backed domain, grouped, parallel, and
@@ -764,7 +773,7 @@ directly so optional catch-all evidence checks the actual
 generation. The normative contract is documented in
 [route-patterns.md](route-patterns.md).
 
-## Page and layout declaration evidence
+### Page and layout declaration evidence
 
 `npm run test:page-layouts` installs the global declaration macro before
 typing application classes. Its positive matrix covers root, dynamic, grouped,
@@ -787,7 +796,7 @@ Failed typing must leave no plan bytes, including for
 ordinary Haxe errors after plan preparation. The normative contract and
 positive/negative examples are in [pages-and-layouts.md](pages-and-layouts.md).
 
-## Metadata, static-param, and segment-config evidence
+### Metadata, static-param, and segment-config evidence
 
 `npm run test:metadata-segment` extends the page/layout contract with three
 positive declarations: static page metadata, Promise-returning generated page
@@ -812,7 +821,7 @@ static and generated titles, and return 404 for a slug excluded by
 `dynamicParams: false`. The normative authoring contract is in
 [metadata-and-segment-config.md](metadata-and-segment-config.md).
 
-## Route Handler declaration evidence
+### Route Handler declaration evidence
 
 `npm run test:route-handlers` installs the global declaration macro before
 typing application classes and produces a schema-v1 adapter plan with no
@@ -834,7 +843,7 @@ it, and a production server executes GET, POST, and DELETE. The normative
 authoring contract and positive/negative examples are in
 [route-handlers.md](route-handlers.md).
 
-## Loading, error, not-found, and slot-default declaration evidence
+### Loading, error, not-found, and slot-default declaration evidence
 
 `npm run test:special-files` installs the special-file declaration macro and
 types Haxe-owned loading, error, not-found, and parallel-slot default
@@ -868,7 +877,7 @@ page with the Haxe slot default, visibly hydrates the Haxe 404, and sends a
 client render failure through the Haxe error/reset contract. The normative
 special-file contract and examples are in [special-files.md](special-files.md).
 
-## Request proxy declaration evidence
+### Request proxy declaration evidence
 
 `npm run test:proxy` installs the root proxy declaration macro, snapshots one
 canonical `proxy.ts` intent with bytewise-sorted matcher literals, and compiles
@@ -885,7 +894,7 @@ type-check and build the adapter and verifies a Haxe-authored response header on
 a matcher-selected production request. The normative contract and positive and
 negative examples are in [proxy.md](proxy.md).
 
-## Production todo-app evidence
+### Production todo-app evidence
 
 `npm run test:example:todoapp` builds and starts the maintained
 `examples/todoapp-next` vertical slice. The source gate verifies exact Next,
@@ -972,7 +981,7 @@ marker, method, error, query kind, and pathname; no general error regex is
 ignored. The dedicated `todoapp-production-e2e` CI job builds and runs this
 against the pinned production server on every push and pull request.
 
-## Typed route-href evidence
+### Typed route-href evidence
 
 `npm run test:route-hrefs` exercises generated-style Haxe companions rather
 than exposing the internal path-string macro as an application API. Named
@@ -1012,7 +1021,7 @@ investigation. The normative downstream contract is documented in
 [route-hrefs.md](route-hrefs.md), and the closed outbound query contract is in
 [route-queries.md](route-queries.md).
 
-## Configuration and discovery evidence
+### Configuration and discovery evidence
 
 `npm run test:config-discovery` strictly compiles the host-native TypeScript
 tooling before exercising it. The positive matrix covers the closed schema-v1
@@ -1029,7 +1038,7 @@ Every failure asserts its stable `NXHX-CONFIG-*` code and actionable diagnostic
 fields. The normative contract is documented in
 [configuration.md](configuration.md).
 
-## Generated-output ownership evidence
+### Generated-output ownership evidence
 
 `npm run test:ownership-preflight` strictly compiles and runs the pure
 filesystem preflight. It proves canonical manifest bytes and generation hashes,
@@ -1046,7 +1055,7 @@ source context for collisions, and safe resolutions. The normative contract is
 documented in
 [generated-output-ownership.md](generated-output-ownership.md).
 
-## Transactional publication and recovery evidence
+### Transactional publication and recovery evidence
 
 `npm run test:publication` exercises the formatter, journal schema, exclusive
 lock, atomic publisher, validation rollback, and recovery as one filesystem
@@ -1066,7 +1075,7 @@ same-host lock can be cleared. The normative protocol and diagnostic families
 are documented in
 [generated-output-publication.md](generated-output-publication.md).
 
-## CLI workflow evidence
+### CLI workflow evidence
 
 `npm run test:cli` strictly builds the command package and covers both the
 closed adapter-plan parser/renderer and all six user-facing commands. The
@@ -1098,7 +1107,7 @@ then prove the Haxe layout renders native and generated children, soft
 navigation selects the intercepted modal, and reload selects the canonical
 page plus slot default.
 
-## Closed CSS Module evidence
+### Closed CSS Module evidence
 
 The stable fixture contains the first Next-specific proof of Genes' closed CSS
 Module support. The expected class names come from a reviewed JSON file, not
@@ -1122,7 +1131,7 @@ not claim that normal setup, `nextjshx build`, or watch mode owns this flow yet.
 Those commands need a later host integration that prepares CSS after safe
 generated-root cleanup.
 
-## Development-loop evidence
+### Development-loop evidence
 
 Genes owns the reusable HXML, watch, compiler-server, build-order, and safe-file
 update tests. Its released package checks quick edit bursts, missed filesystem
@@ -1152,7 +1161,7 @@ exact accepted generation, serves the page, and does not rewrite any generated
 byte. Bounded signal cleanup then stops only the compiler and Next.js processes
 that the command created.
 
-## Generated snapshots
+### Generated snapshots
 
 `npm run test:snapshots` compiles the pinned stable fixture from scratch and
 compares the complete split genes-ts output tree with
@@ -1171,7 +1180,7 @@ Snapshot updates are disabled in CI. Review the generated imports, exports,
 directives, types, and manifest; never update snapshots merely to silence a
 failure.
 
-## Strict TypeScript and packed consumers
+### Strict TypeScript and packed consumers
 
 Fixture TypeScript configurations retain `strict: true`, `skipLibCheck: false`,
 and `noEmitOnError: true` where emitting a consumer. Next build type errors are
@@ -1184,7 +1193,7 @@ The current artifact is a deliberately tiny harness self-test. The release
 packaging Bead will point the same clean-consumer flow at the real npm CLI and
 Haxelib artifacts once those packages exist.
 
-## Generic compiler-gap evidence
+### Generic compiler-gap evidence
 
 `npm run test:compiler-gaps` compiles the same framework-neutral Haxe source
 through genes-ts TypeScript and classic JavaScript/declaration profiles. Strict
@@ -1197,7 +1206,7 @@ input, desired TypeScript and JavaScript output, current output, workaround,
 risk, priority, and owning Bead. Repro source must not contain downstream
 framework names or paths.
 
-## Compiler-upstream changes
+### Compiler-upstream changes
 
 If a fixture exposes a genes-ts compiler gap, first reduce it to a generic,
 framework-neutral reproduction. Any compiler fix belongs in an isolated

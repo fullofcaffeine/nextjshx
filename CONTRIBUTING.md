@@ -161,9 +161,7 @@ sentinel. It does not replace the clean production Next build and runtime path
 that CI runs for executable changes.
 
 Affected selection chooses local work only. CI runs every lane on every
-push. See the
-[testing strategy](docs/testing-strategy.md) and
-[feedback-loop measurements](docs/testing-feedback-loop.md).
+push. See [testing](docs/testing.md).
 
 Follow the repository's compiler-aware testing trophy rather than targeting a
 unit/integration/E2E count ratio. Static/compiler checks are broad, cross-tool
@@ -176,7 +174,7 @@ build, and run the behavior they teach.
 
 For meaningful behavior changes, write the scenario before broad automation:
 preconditions, action or compile path, observable result, important error or
-edge behavior, owning product surface, and protected claim. Then record the
+edge behavior, and the claim the test protects. Then record the
 smallest faithful test command failing for the intended reason before the fix.
 A separate red commit is optional; a setup failure is not red evidence.
 
@@ -193,39 +191,36 @@ owners that protect distinct behavior. If a high-level build or browser test
 finds a stable lower-level defect, keep both the focused regression and the
 representative real-boundary proof.
 
-Use the product surfaces and example tiers in `docs/testing-surfaces.md` when
-describing evidence. A green Todo journey cannot advance showcase, package,
-canary, profile, or compatibility-matrix claims. Review portfolio shape per
-surface using the diagnostic ranges in `docs/testing-surfaces.md`; never turn
-those ranges into quotas or count assertions, parameter rows, or CI minutes.
+A check proves only what it ran. A green Todo journey does not prove
+showcase, package, canary, profile, or compatibility-matrix claims.
 
 Compiler representation, runtime, publication, security, migration,
 ownership, or compatibility-claim changes require a verification pass distinct
 from implementation. Record whether the test was genuinely sensitive, its
 oracle was independent, negative cases or real consumers are missing, a mock
-removed the claimed boundary, the selector omitted a surface, or the wording
+removed the claimed boundary, the selector omitted a consumer, or the wording
 exceeds the evidence.
 
-See [the behavior-first workflow](docs/testing-behavior-workflow.md) for the
-compact record and a completed red/green example.
+See [testing](docs/testing.md#write-a-test-for-a-behavior-change) for the
+compact record.
 
 ## Before closing work
 
-Run the issue-owned lanes first. Before exposing a branch or closing completed
-work, run the complete repository gates required by the active issue:
-
-```sh
-npm test
-npm run format:haxe:check
-npm run public:preflight
-```
+Run the issue-owned lanes first, then `npm run test:smoke`. Run any wider
+gate that the active issue requires, such as `npm test`.
 
 Pre-commit formats and re-stages only fully staged repository-owned Haxe files,
 rejects whitespace and machine-local absolute paths, scans staged content, and
 runs only the fast `hook` lanes that own the staged paths. Pre-push scans
 every reachable Git revision and decoded Beads history, checks security
-tooling and tracked paths, then runs `npm run test:smoke`. Full Next builds, browser tests, framework matrices, and
-the complete integration harness belong to CI and `npm run public:preflight`.
+tooling and tracked paths, then runs `npm run test:smoke`. Never skip the
+hooks.
+
+CI is the push gate (owner decision of 2026-12-02). It runs every lane,
+including full Next builds, browser tests, framework matrices, and the complete
+integration harness, on each pushed commit. A red CI run on `main` stops new
+work until it is fixed. The full `npm run public:preflight` gate runs at
+release.
 
 Before publishing Beads data, use:
 

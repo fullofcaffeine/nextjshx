@@ -13,16 +13,8 @@ layer. Choose the shortest path below for the work you are doing.
   toolchain contract.
 - [Compatibility](compatibility.md): exact supported Haxe, genes-ts, Node,
   Next.js, React, and TypeScript versions.
-- [Testing strategy](testing-strategy.md): which guarantees come from Haxe,
-  generated TypeScript, Next builds, runtime tests, and browser evidence.
-- [Testing feedback loop](testing-feedback-loop.md): focused commands,
-  affected-owner explanations, timing records, and the selector.
-- [Testing surfaces and example tiers](testing-surfaces.md): the review
-  practice for independent claims and example evidence.
-- [Behavior-first testing workflow](testing-behavior-workflow.md): scenario,
-  red-state, independent-oracle, tracer-bullet, and high-risk review records.
-- [Consolidated testing v3 audit](testing-v3-convergence-audit.md): what the
-  prior refactor already satisfied, the incremental gaps, and claim impact.
+- [Testing](testing.md): test lanes and how to run them, what the hooks and
+  CI check, how to write a behavior test, and what each lane proves.
 
 ## Build an application
 
