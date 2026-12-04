@@ -1215,7 +1215,7 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
 
       // Oracle: the ordinary commands now see one current, owned tree.
       const typecheck = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(typecheck.firstGeneration, "not-needed");
+      assert.equal(typecheck.publication, "unchanged");
       assert.deepEqual(typecheck.planned.unchanged, [
         ...committed,
         "src/app/gamma/page.tsx",
@@ -1508,7 +1508,7 @@ async function assertCurrentTree(
   files: readonly string[],
 ): Promise<void> {
   const typecheck = await runTypecheckCommand({ start: root, runtime });
-  assert.equal(typecheck.firstGeneration, "not-needed");
+  assert.equal(typecheck.publication, "unchanged");
   assert.deepEqual(typecheck.planned.unchanged, files);
   const generated = await runGenerateCommand({
     start: root,
@@ -1982,7 +1982,7 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       );
 
       const result = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(result.firstGeneration, "created");
+      assert.equal(result.publication, "published");
       assert.deepEqual(result.planned.create, ["src/app/fresh/page.tsx"]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
@@ -2012,7 +2012,7 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       // Once the manifest exists, typecheck is the ordinary current-tree check.
       state.requests.length = 0;
       const again = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(again.firstGeneration, "not-needed");
+      assert.equal(again.publication, "unchanged");
       assert.deepEqual(again.planned.create, []);
       assert.deepEqual(again.planned.unchanged, ["src/app/fresh/page.tsx"]);
       assert.deepEqual(
@@ -2051,7 +2051,7 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       state.typescriptExit = 0;
       state.requests.length = 0;
       const fixed = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(fixed.firstGeneration, "not-needed");
+      assert.equal(fixed.publication, "unchanged");
       assert.deepEqual(fixed.planned.unchanged, ["src/app/broken/page.tsx"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -2079,6 +2079,149 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
         existsSync(path.join(root, ".nextjshx/manifest.json")),
         false,
       );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+test("typecheck publishes a Haxe edit to an already generated project, then checks it", async (t) => {
+  const ALPHA_PAGE = "src/app/alpha/page.tsx";
+  const BETA_PAGE = "src/app/beta/page.tsx";
+  const MANIFEST_PATH = ".nextjshx/manifest.json";
+  // A project that `generate` published before: it has an ownership manifest.
+  const generated = async (
+    root: string,
+  ): Promise<{ state: FakeToolchain; runtime: CommandRuntime }> => {
+    const state = stateFor(plan(pageIntent("Alpha")));
+    const runtime = runtimeFor(state);
+    await runGenerateCommand({ start: root, runtime, validate: false });
+    state.requests.length = 0;
+    return { state, runtime };
+  };
+
+  await t.test("a new Haxe route is published as generate would, then checked", async () => {
+    const root = fixtureRoot();
+    try {
+      const { state, runtime } = await generated(root);
+      const alphaBytes = read(root, ALPHA_PAGE);
+      const alphaInode = statSync(path.join(root, ALPHA_PAGE)).ino;
+      state.plan = plan(pageIntent("Alpha"), pageIntent("Beta"));
+
+      const result = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(result.publication, "published");
+      assert.deepEqual(result.planned.create, [BETA_PAGE]);
+      assert.deepEqual(result.planned.unchanged, [ALPHA_PAGE]);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+      assert.equal(read(root, ALPHA_PAGE), alphaBytes);
+      assert.equal(statSync(path.join(root, ALPHA_PAGE)).ino, alphaInode);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/publish.lock")),
+        false,
+      );
+
+      // Oracle: generate sees the tree that typecheck checked as current.
+      const betaBytes = read(root, BETA_PAGE);
+      const manifest = read(root, MANIFEST_PATH);
+      const again = await runGenerateCommand({
+        start: root,
+        runtime,
+        validate: false,
+      });
+      assert.equal(again.publication.action, "unchanged");
+      assert.equal(read(root, BETA_PAGE), betaBytes);
+      assert.equal(read(root, MANIFEST_PATH), manifest);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a type error keeps the published tree and is reported as a typecheck failure", async () => {
+    const root = fixtureRoot();
+    try {
+      const { state, runtime } = await generated(root);
+      state.plan = plan(pageIntent("Alpha"), pageIntent("Beta"));
+      state.typescriptExit = 1;
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
+          assert.match(error.diagnostic.message, /strict TypeScript/);
+          return true;
+        },
+      );
+      // The compiler error names adapter lines, so the adapters stay to read.
+      assert(existsSync(path.join(root, BETA_PAGE)));
+      state.typescriptExit = 0;
+      const fixed = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(fixed.publication, "unchanged");
+      assert.deepEqual(fixed.planned.unchanged, [ALPHA_PAGE, BETA_PAGE]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a native file at the new route's path still blocks with NXHX-OWNERSHIP-UNOWNED-0008", async () => {
+    const root = fixtureRoot();
+    try {
+      const { state, runtime } = await generated(root);
+      const manifest = read(root, MANIFEST_PATH);
+      const native = "export default function Native() { return null; }\n";
+      mkdirSync(path.join(root, "src/app/beta"), { recursive: true });
+      writeFileSync(path.join(root, BETA_PAGE), native, "utf8");
+      state.plan = plan(pageIntent("Alpha"), pageIntent("Beta"));
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime }),
+        (error) => {
+          assert(error instanceof OwnershipDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-UNOWNED-0008");
+          assert.equal(error.diagnostic.target, BETA_PAGE);
+          return true;
+        },
+      );
+      assert.equal(read(root, BETA_PAGE), native);
+      assert.equal(read(root, MANIFEST_PATH), manifest);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a hand-edited owned adapter still blocks with NXHX-OWNERSHIP-MODIFIED-0009", async () => {
+    const root = fixtureRoot();
+    try {
+      const { state, runtime } = await generated(root);
+      const manifest = read(root, MANIFEST_PATH);
+      const edited = `${read(root, ALPHA_PAGE)}// a hand edit\n`;
+      writeFileSync(path.join(root, ALPHA_PAGE), edited, "utf8");
+      state.plan = plan(pageIntent("Alpha"), pageIntent("Beta"));
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime }),
+        (error) => {
+          assert(error instanceof OwnershipDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-MODIFIED-0009");
+          assert.equal(error.diagnostic.target, ALPHA_PAGE);
+          return true;
+        },
+      );
+      assert.equal(read(root, ALPHA_PAGE), edited);
+      assert.equal(existsSync(path.join(root, BETA_PAGE)), false);
+      assert.equal(read(root, MANIFEST_PATH), manifest);
       assert.deepEqual(
         state.requests.map((request) => request.source),
         ["haxe"],
@@ -2366,38 +2509,29 @@ test("build refuses a generated root that overlaps authored application source",
   }
 });
 
-test("typecheck and checked routes refuse to validate an unpublished adapter tree", async () => {
+test("checked routes refuse an unpublished adapter tree, and typecheck publishes it as generate would", async () => {
   const root = fixtureRoot();
   try {
     const state = stateFor(simplePlan("Stale"));
     const runtime = runtimeFor(state);
-    // With a published tree, a check never publishes an unpublished Haxe
-    // change: both commands refuse it and leave the tree as it was.
     await runGenerateCommand({ start: root, runtime, validate: false });
     const beforeManifest = read(root, ".nextjshx/manifest.json");
     state.plan = simplePlan("Newer");
-    state.requests.length = 0;
+    // A checked generate that fails restores the published adapters, but the
+    // Haxe output that they import is already the new one.
+    state.nextExit = 1;
     await assert.rejects(
-      runTypecheckCommand({ start: root, runtime }),
+      runGenerateCommand({ start: root, runtime }),
       (error) => {
-        assert(error instanceof CliDiagnosticError);
-        assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
-        assert.match(
-          error.diagnostic.actual,
-          /create:src\/app\/newer\/page\.tsx/,
-        );
-        assert.match(
-          error.diagnostic.actual,
-          /remove:src\/app\/stale\/page\.tsx/,
-        );
+        assert(error instanceof PublicationDiagnosticError);
+        assert.equal(error.diagnostic.code, "NXHX-TRANSACTION-VALIDATION-0008");
         return true;
       },
     );
-    assert.deepEqual(
-      state.requests.map((request) => request.source),
-      ["haxe"],
-    );
+    state.nextExit = 0;
     state.requests.length = 0;
+    // `routes --check` compiles with --no-output and never publishes, so it
+    // refuses the unpublished Haxe change and leaves the tree as it was.
     await assert.rejects(
       runRoutesCommand({ start: root, runtime, check: true }),
       (error) => {
@@ -2412,12 +2546,26 @@ test("typecheck and checked routes refuse to validate an unpublished adapter tre
     );
     assert.equal(read(root, ".nextjshx/manifest.json"), beforeManifest);
     assert.equal(existsSync(path.join(root, "src/app/newer/page.tsx")), false);
+
+    // typecheck publishes the same change, then checks the published tree.
+    state.requests.length = 0;
+    const result = await runTypecheckCommand({ start: root, runtime });
+    assert.equal(result.publication, "published");
+    assert.deepEqual(result.planned.create, ["src/app/newer/page.tsx"]);
+    assert.deepEqual(result.planned.remove, ["src/app/stale/page.tsx"]);
+    assert.deepEqual(
+      state.requests.map((request) => request.source),
+      ["haxe", "next", "tsc"],
+    );
+    assert(existsSync(path.join(root, "src/app/newer/page.tsx")));
+    assert.equal(existsSync(path.join(root, "src/app/stale/page.tsx")), false);
+    await runRoutesCommand({ start: root, runtime, check: true });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("typecheck refuses a profile change until its manifest is published", async () => {
+test("typecheck publishes a profile change, then checks it", async () => {
   const root = fixtureRoot();
   try {
     const state = stateFor(simplePlan("Profiled"));
@@ -2450,24 +2598,28 @@ test("typecheck refuses a profile change until its manifest is published", async
     };
     writeJson(configPath, config);
     mkdirSync(path.join(root, "haxe"));
+    const profileFingerprint = (): string =>
+      parseGeneratedOutputManifest(
+        JSON.parse(read(root, ".nextjshx/manifest.json")),
+      ).outputProfileFingerprint;
+    const before = profileFingerprint();
     state.requests.length = 0;
 
-    await assert.rejects(
-      runTypecheckCommand({ start: root, runtime }),
-      (error) => {
-        assert(error instanceof CliDiagnosticError);
-        assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
-        assert.match(
-          error.diagnostic.actual,
-          /profile:[0-9a-f]{12}->[0-9a-f]{12}/,
-        );
-        return true;
-      },
-    );
+    const result = await runTypecheckCommand({ start: root, runtime });
+    assert.equal(result.publication, "published");
+    assert.deepEqual(result.planned.unchanged, ["src/app/profiled/page.tsx"]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe"],
+      ["haxe", "next", "tsc"],
     );
+    assert.notEqual(profileFingerprint(), before);
+    // Oracle: generate sees the manifest that typecheck published as current.
+    const generated = await runGenerateCommand({
+      start: root,
+      runtime,
+      validate: false,
+    });
+    assert.equal(generated.publication.action, "unchanged");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

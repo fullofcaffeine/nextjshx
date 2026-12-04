@@ -1357,13 +1357,12 @@ measurement" when one fails:
 6. **The checks.** `npm run build`, `npm run typecheck`, and `npm run lint`
    (the twin only; Field Ledger has no lint) run first, with the build first
    of all. Since nxhx-s8y.1.28, `nextjshx typecheck` generates the adapters
-   on a fresh fixture by itself, so a fresh fixture no longer needs the
-   build first. One reason remains. When the agent's session left an
-   ownership manifest (any build, generate, or type check writes one) and a
-   later Haxe edit adds or removes a route, `nextjshx typecheck` still
-   refuses the tree with `NXHX-CLI-TYPECHECK-0006` until a build or a
-   generate publishes it. With the build first, the type check, the lint,
-   and both specs grade the one tree that the build publishes. Then the
+   on a fresh fixture by itself. Since nxhx-s8y.1.37, it also publishes the
+   current Haxe plan, as `generate --no-check` does, after a Haxe edit that
+   adds, changes, or removes a route. So the type check no longer needs the
+   build first. The build still runs first for one reason: then the type
+   check, the lint, and both specs grade the one tree that the build
+   publishes, and the type check finds that tree current. Then the
    shared spec (the existing tests) and the task's hidden scenarios run from
    outside the fixture. Each phase has its own sandbox profile, and each
    uses the allowlisted environment:
@@ -1759,8 +1758,9 @@ one VM or container per run.
 An earlier try graded the type check before the build. On a fresh Field
 Ledger fixture, `nextjshx typecheck` stopped with `NXHX-CLI-TYPECHECK-0006`,
 because nothing was generated yet. So the build now runs first. (Since
-nxhx-s8y.1.28 the type check generates on a fresh fixture; step 6 of
-[One run](#one-run) gives the reason that the build still runs first.)
+nxhx-s8y.1.28 the type check generates on a fresh fixture, and since
+nxhx-s8y.1.37 after any Haxe edit; step 6 of [One run](#one-run) gives the
+reason that the build still runs first.)
 
 ### Dry run after the first review
 

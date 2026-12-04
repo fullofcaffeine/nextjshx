@@ -1126,8 +1126,11 @@ reporting, direct Haxe/Next/TypeScript process order, and no residual lock or
 journal. Negative cases prove a blocked native target remains unowned, a Haxe failure leaves live bytes untouched, and a
 post-publication validation failure restores exact prior adapters and manifest.
 
-Typecheck and checked-route cases require the fresh rendered plan to match the
-verified live tree before Next parity can be reported. The route matrix covers
+Checked-route cases require the fresh rendered plan to match the verified live
+tree before Next parity can be reported. Typecheck cases prove that typecheck
+publishes the fresh plan through the `generate --no-check` transaction before
+it checks, on a fresh checkout and after a Haxe edit, and that an unowned or
+hand-edited target still stops it before any write. The route matrix covers
 root, dynamic, catch-all, and optional-catch-all cardinality. Doctor evidence
 checks healthy and interrupted transactions plus an optional Next source oracle
 at its exact version and commit. Separate tests reject unknown plan keys,

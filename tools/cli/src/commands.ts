@@ -264,11 +264,12 @@ export interface TypecheckCommandResult {
     Record<"create" | "update" | "unchanged" | "remove", readonly string[]>
   >;
   /**
-   * `created` when the project had no ownership manifest yet (a fresh
-   * checkout), so typecheck first published the complete generated tree, as
-   * `generate --no-check` does, and then checked it.
+   * `published` when the adapter tree or the ownership manifest differed from
+   * the current plan, for example on a fresh checkout or after a Haxe edit,
+   * so typecheck first published the plan, as `generate --no-check` does, and
+   * then checked it. `unchanged` when nothing was written.
    */
-  readonly firstGeneration: "created" | "not-needed";
+  readonly publication: PublicationResult["action"];
   readonly nextTypegen: "passed";
   readonly typescript: "passed";
 }
@@ -1598,9 +1599,8 @@ function requireStrictTsconfig(
 
 function requireCurrentGeneratedTree(
   preflight: ReturnType<typeof preflightGeneratedOutputs>,
-  code:
-    "NXHX-CLI-TYPECHECK-0006" | "NXHX-CLI-ROUTE-0007" | "NXHX-CLI-BUILD-0009",
-  command: "typecheck" | "routes --check" | "build verification",
+  code: "NXHX-CLI-ROUTE-0007" | "NXHX-CLI-BUILD-0009",
+  command: "routes --check" | "build verification",
 ): void {
   const changed = preflight.changes.filter(
     (change) => change.disposition !== "unchanged",
@@ -1945,38 +1945,6 @@ function sameCompilerOutputs(
   );
 }
 
-function classifiedChanges(
-  changes: readonly {
-    readonly disposition: "create" | "update" | "unchanged" | "remove";
-    readonly path: string;
-  }[],
-): Readonly<
-  Record<"create" | "update" | "unchanged" | "remove", readonly string[]>
-> {
-  return Object.freeze({
-    create: Object.freeze(
-      changes
-        .filter((change) => change.disposition === "create")
-        .map((change) => change.path),
-    ),
-    update: Object.freeze(
-      changes
-        .filter((change) => change.disposition === "update")
-        .map((change) => change.path),
-    ),
-    unchanged: Object.freeze(
-      changes
-        .filter((change) => change.disposition === "unchanged")
-        .map((change) => change.path),
-    ),
-    remove: Object.freeze(
-      changes
-        .filter((change) => change.disposition === "remove")
-        .map((change) => change.path),
-    ),
-  });
-}
-
 export async function runGenerateCommand(
   options: GenerateCommandOptions,
 ): Promise<GenerateCommandResult> {
@@ -2206,7 +2174,14 @@ export async function runTypecheckCommand(
   });
   const plan = collectAdapterPlan(context, options.runtime, false);
   const outputs = await formattedPlanOutputs(context, plan);
-  const ownership = {
+  // The Haxe build above has already replaced the genes-ts output that the
+  // adapters import. Checking the adapters as they were would test a mix of
+  // the two, so first publish the current plan as `generate --no-check`
+  // would, then check exactly those bytes. The publisher writes nothing when
+  // the tree is current. Under its lock it keeps every ownership guard: an
+  // unowned file at a planned path, a hand-edited or missing owned adapter,
+  // and an interrupted transaction all stop before any write.
+  const publication = await publishGeneratedOutputs({
     projectRoot: context.discovery.packageRoot,
     manifestPath: relativeManifestPath(context),
     allowedOutputRoots: [context.discovery.appRootRelative],
@@ -2216,31 +2191,19 @@ export async function runTypecheckCommand(
     outputProfile: effectiveOutputProfile(context.config),
     compilerOutputs: currentCompilerOutputRecords(context),
     outputs,
-  };
-  const preflight = preflightGeneratedOutputs(ownership);
-  // A fresh checkout has no ownership manifest, so NextJsHx owns nothing yet.
-  // Every planned path is then a create, and the preflight has already
-  // refused any existing file at one, so nothing can be overwritten and there
-  // is no change to an earlier tree to review. Publish the complete tree as
-  // `generate --no-check` would, then check it below. With a manifest, a
-  // change stays an explicit, reviewed `generate`.
-  const firstGeneration = preflight.previousManifest === null;
-  if (firstGeneration) {
-    await publishGeneratedOutputs(ownership);
-  } else {
-    requireCurrentGeneratedTree(
-      preflight,
-      "NXHX-CLI-TYPECHECK-0006",
-      "typecheck",
-    );
-  }
+  });
   validationCommands(context, options.runtime);
   return Object.freeze({
     command: "typecheck",
     projectRoot: context.discovery.packageRoot,
     recovery,
-    planned: classifiedChanges(preflight.changes),
-    firstGeneration: firstGeneration ? "created" : "not-needed",
+    planned: Object.freeze({
+      create: publication.created,
+      update: publication.updated,
+      unchanged: publication.unchanged,
+      remove: publication.removed,
+    }),
+    publication: publication.action,
     nextTypegen: "passed",
     typescript: "passed",
   });
