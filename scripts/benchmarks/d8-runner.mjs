@@ -9,7 +9,7 @@
 //       --model <price-table id> --budget-usd <n> --context-tokens <n> [--runs <n>] [--sides <a,b>]
 //       [--trial] [--keep] [--stub-patches <file>] [--spec-retries <n>] [--timeout-minutes <n>]
 //       [--resamples <n>] [--seed <n>]
-//   node scripts/benchmarks/d8-runner.mjs report --out <folder of a pass> [--resamples <n>] [--seed <n>]
+//   node scripts/benchmarks/d8-runner.mjs report --out <folder of a pass> [--provider-usage <file>] [--resamples <n>] [--seed <n>]
 //
 // Each run gets its own fixtures from `npm run benchmark:d8:fixtures`, in its
 // own folder. The agent's shell runs in a macOS sandbox with the network off
@@ -22,6 +22,7 @@ import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -211,40 +212,210 @@ export function costOfRun(calls, prices) {
   return { tokens, cost: { ...cost, total: sum(Object.values(cost)) } };
 }
 
+const CALL_FIELDS = Object.freeze(["model", "uncachedInput", "cacheWrite", "cacheWrite1h", "cacheRead", "output"]);
+
+// Why the meter cannot price a call, or null when it can.
+function callProblem(call, model) {
+  if (call?.model !== model) return `the agent reported a call to ${call?.model}; this run uses ${model}`;
+  const bad = CALL_FIELDS.slice(1).find((name) => !Number.isInteger(call[name]) || call[name] < 0);
+  if (bad !== undefined) return `a model call must give ${bad} as a whole number of tokens, not ${JSON.stringify(call[bad])}`;
+  if (call.cacheWrite1h > call.cacheWrite) return "a model call reported more 1-hour cache writes than cache writes";
+  return null;
+}
+
 /**
- * Counts the cost of each model call as the agent works. `record` says when to
- * stop: at the budget cap, or when one call's input passes the context limit.
- * After `close` (the session ended, for example at the time limit), `record`
- * says stop at once. A call that still arrives was paid for, so it counts, as
- * a late call.
+ * Counts the cost of each model call as the agent works. Every request that
+ * the provider can bill is counted: priced when its usage arrives, or kept in
+ * `unpriced` (billed, cost unknown) when it cannot be priced.
+ *
+ * An adapter calls `begin()` before it sends each request, and then the
+ * request's `record(call)` with its usage, or `abandon(reason)` when the
+ * request ended without usage (for example aborted at the time limit; the
+ * provider may still bill it). `record(call)` on the meter itself is a request
+ * that begins and ends at once.
+ *
+ * `record` says when to stop: at the budget cap, when one call's input passes
+ * the context limit, or when it could not price the call. After `close` (the
+ * session ended, for example at the time limit), it says stop at once; a call
+ * that still arrives was paid for, so it counts, as a late call. The runner
+ * waits with `settle` for the open requests before it prices the run, and then
+ * calls `seal`: a request still open is unpriced, and the meter ignores
+ * everything after that.
  */
 export function createMeter({ prices, model, budgetUsd, contextTokens }) {
   const calls = [];
+  const unpriced = [];
+  const open = new Set();
+  const waiting = [];
   let spent = 0;
   let stopped = null;
   let closed = false;
+  let sealed = false;
   let late = 0;
+  const wakeIfSettled = () => {
+    if (open.size === 0) for (const resolve of waiting.splice(0)) resolve(true);
+  };
+  const price = (call) => {
+    if (closed) late += 1;
+    const problem = callProblem(call, model);
+    if (problem !== null) {
+      unpriced.push(problem);
+      return { stop: true, reason: "unpriced" };
+    }
+    calls.push(Object.fromEntries(CALL_FIELDS.map((name) => [name, call[name]])));
+    spent += sum(Object.values(costOfCall(call, prices)));
+    if (call.uncachedInput + call.cacheWrite + call.cacheRead > contextTokens) stopped ??= "context-limit";
+    if (spent >= budgetUsd) stopped ??= "budget-cap";
+    if (closed) return { stop: true, reason: "closed" };
+    return stopped === null ? { stop: false } : { stop: true, reason: stopped };
+  };
+  const begin = () => {
+    const request = Symbol("request");
+    if (!sealed) open.add(request);
+    let ended = false;
+    // A request that the seal already counted as unpriced, or that began after it, changes nothing.
+    const end = () => {
+      if (ended) fail("this model request already ended: record or abandon it once");
+      ended = true;
+      if (!open.delete(request)) return false;
+      wakeIfSettled();
+      return true;
+    };
+    return {
+      record(call) {
+        return end() ? price(call) : { stop: true, reason: "sealed" };
+      },
+      abandon(reason = "no reason given") {
+        if (end()) unpriced.push(`a request ended without usage (${reason}); the provider may still bill it`);
+      },
+    };
+  };
   return {
     calls,
+    unpriced,
     stopped: () => stopped,
     lateCalls: () => late,
+    inFlight: () => open.size,
     close() {
       closed = true;
     },
-    record(call) {
-      if (closed) late += 1;
-      const known = ["model", "uncachedInput", "cacheWrite", "cacheWrite1h", "cacheRead", "output"];
-      if (call?.model !== model) fail(`the agent reported a call to ${call?.model}; this run uses ${model}`);
-      for (const name of known.slice(1)) {
-        if (!Number.isInteger(call[name]) || call[name] < 0) fail(`a model call must give ${name} as a whole number of tokens`);
-      }
-      calls.push(Object.fromEntries(known.map((name) => [name, call[name]])));
-      spent += sum(Object.values(costOfCall(call, prices)));
-      if (call.uncachedInput + call.cacheWrite + call.cacheRead > contextTokens) stopped ??= "context-limit";
-      if (spent >= budgetUsd) stopped ??= "budget-cap";
-      if (closed) return { stop: true, reason: "closed" };
-      return stopped === null ? { stop: false } : { stop: true, reason: stopped };
+    begin,
+    record: (call) => begin().record(call),
+    /** Resolves true when no request is open, or false after `timeoutMs`. */
+    settle(timeoutMs) {
+      if (open.size === 0) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(false), timeoutMs);
+        waiting.push((value) => {
+          clearTimeout(timer);
+          resolve(value);
+        });
+      });
     },
+    /** Ends the metering: each request still open is billed with an unknown cost. Returns how many were open. */
+    seal() {
+      sealed = true;
+      const count = open.size;
+      for (let index = 0; index < count; index += 1) unpriced.push("a request was still open when the run was priced; the provider may bill it");
+      open.clear();
+      wakeIfSettled();
+      return count;
+    },
+  };
+}
+
+/**
+ * Runs one agent session: the agent's run, raced with the time limit
+ * (`session.signal`). When the session ends, it closes the tools and the
+ * meter. `finished` settles when the agent's own run returns, which can be
+ * after the time limit.
+ */
+export async function runSession(agent, session) {
+  const finished = Promise.resolve().then(() => agent.run(session));
+  const timedOut = new Promise((resolve) => {
+    const end = () => resolve({ endReason: "timeout" });
+    if (session.signal.aborted) end();
+    else session.signal.addEventListener("abort", end, { once: true });
+  });
+  // The timer of AbortSignal.timeout does not keep Node running, so an agent
+  // that waits on nothing would end the runner. This one does, until the end.
+  const keepAlive = setInterval(() => {}, 60_000);
+  let result;
+  try {
+    result = await Promise.race([finished, timedOut]);
+  } catch (error) {
+    result = { endReason: "error", error: error.message };
+  } finally {
+    clearInterval(keepAlive);
+    session.tools.close();
+    session.meter.close();
+  }
+  return { result, finished };
+}
+
+/**
+ * Waits, up to `graceMs` in all, for the agent's run to return and for its open
+ * requests to end, then seals the meter. So a request that was in flight at
+ * the end of the session is priced when it ends in time, and is unpriced
+ * (billed, cost unknown) when it does not. `agentStopped` is false when the
+ * agent's run had not returned: it could still send requests.
+ */
+export async function settleSession({ meter, finished, graceMs }) {
+  const started = Date.now();
+  let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve("late"), graceMs);
+  });
+  const agentStopped = (await Promise.race([finished.then(() => "stopped", () => "stopped"), deadline])) === "stopped";
+  clearTimeout(timer);
+  if (agentStopped) await meter.settle(Math.max(0, graceMs - (Date.now() - started)));
+  return { agentStopped, unsettled: meter.seal() };
+}
+
+// How long the runner waits, after the grading, for the agent and its open requests.
+const SETTLE_GRACE_MS = 60_000;
+
+/**
+ * Checks a provider usage total: what the provider billed the pass's dedicated
+ * API key, in the harness's token classes, for the pass's model. It comes from
+ * the agent adapter (`providerUsage()`) or from `report --provider-usage`.
+ */
+export function checkProviderUsage(value, model) {
+  const problems = [];
+  if (value?.schemaVersion !== 1) problems.push("schemaVersion must be 1");
+  if (typeof value?.source !== "string" || value.source.trim() === "") problems.push("source must say where the total comes from");
+  if (value?.model !== model) problems.push(`model must be the pass's model, ${model}`);
+  const tokens = value?.tokens ?? {};
+  for (const name of TOKEN_CLASSES) {
+    if (!Number.isInteger(tokens[name]) || tokens[name] < 0) problems.push(`tokens.${name} must be a whole number of tokens`);
+  }
+  const cacheWrite1h = tokens.cacheWrite1h ?? 0;
+  if (!Number.isInteger(cacheWrite1h) || cacheWrite1h < 0 || cacheWrite1h > tokens.cacheWrite) problems.push("tokens.cacheWrite1h must be a part of tokens.cacheWrite");
+  if (problems.length > 0) fail(`the provider usage total is not valid: ${problems.join("; ")}`);
+  return { schemaVersion: 1, source: value.source, model, tokens: { ...Object.fromEntries(TOKEN_CLASSES.map((name) => [name, tokens[name]])), cacheWrite1h } };
+}
+
+const TOKEN_CLASS_NAMES = Object.freeze({ uncachedInput: "uncached input", cacheWrite: "cache write", cacheRead: "cache read", output: "output" });
+const signed = (value) => (value > 0 ? `+${value}` : String(value));
+
+/**
+ * Compares the metered tokens of a pass with the provider's total for its
+ * dedicated key, in each token class. They match when no class differs. A
+ * difference means that the meter missed billed calls (or the key served
+ * other requests). Returns null without a provider total.
+ */
+export function reconcileUsage(runs, provider, { model, rates }) {
+  if (provider === null || provider === undefined) return null;
+  const metered = Object.fromEntries(TOKEN_CLASSES.map((name) => [name, sum(runs.map((run) => run.tokens[name]))]));
+  const meteredUsd = sum(runs.map((run) => run.cost.total));
+  const providerUsd = sum(Object.values(costOfCall({ model, ...provider.tokens }, { models: { [model]: rates } })));
+  const difference = Object.fromEntries(TOKEN_CLASSES.map((name) => [name, provider.tokens[name] - metered[name]]));
+  return {
+    source: provider.source,
+    metered: { tokens: metered, costUsd: round(meteredUsd), unpricedCalls: sum(runs.map((run) => run.unpricedCalls ?? 0)) },
+    provider: { tokens: Object.fromEntries(TOKEN_CLASSES.map((name) => [name, provider.tokens[name]])), costUsd: round(providerUsd) },
+    difference: { tokens: difference, costUsd: round(providerUsd - meteredUsd) },
+    matches: TOKEN_CLASSES.every((name) => difference[name] === 0),
   };
 }
 
@@ -713,19 +884,39 @@ export function parseScenarioLines(output) {
     });
 }
 
-/** The results of a Playwright JSON report, one for each test, named by the test's title. */
+/**
+ * The results of a Playwright JSON report, one for each spec (each test in
+ * the test file), named by its title. Playwright gives a spec one test for
+ * each project, so a spec passes only when each of its tests passed: a
+ * scenario must pass in every project.
+ */
 export function playwrightScenarios(report) {
   const results = [];
+  const passed = (test) => test.status === "expected" || test.status === "flaky";
   const visit = (suite) => {
     for (const spec of suite.specs ?? []) {
-      for (const test of spec.tests ?? []) {
-        results.push({ name: spec.title, outcome: test.status === "expected" || test.status === "flaky" ? "pass" : "fail" });
-      }
+      const tests = spec.tests ?? [];
+      results.push({ name: spec.title, outcome: tests.length > 0 && tests.every(passed) ? "pass" : "fail" });
     }
     for (const child of suite.suites ?? []) visit(child);
   };
   for (const suite of report.suites ?? []) visit(suite);
   return results;
+}
+
+/**
+ * The Playwright JSON report that the runner reads from Playwright's stdout
+ * (`--reporter json` with no output file). The app under test cannot write
+ * there: its output goes to the test that started it, and no app that the
+ * runner starts shares the pipe. Anything but one JSON object is no report.
+ */
+export function parsePlaywrightReport(stdout) {
+  try {
+    const report = JSON.parse(stdout);
+    return report !== null && typeof report === "object" && !Array.isArray(report) ? report : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Decides whether a run is clean and lists its defect classes. */
@@ -943,6 +1134,32 @@ export function sealedHashes(file = SEALED_HASHES_PATH) {
   return record.sets.map((set) => set?.sha256).filter((digest) => /^[0-9a-f]{64}$/.test(digest ?? ""));
 }
 
+// The variables of the run environment (agentEnv); a task's app cannot change them.
+const RUN_ENV_NAMES = Object.freeze(["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "TERM", "SHELL", "CI", "NEXT_TELEMETRY_DISABLED"]);
+
+/**
+ * The apps that the runner starts for a task's hidden tests: by default one,
+ * named `app`. A task can ask for more, each with its own environment
+ * variables, for example one without a setting and one with it, so that a
+ * hidden test can check a missing configuration.
+ */
+function hiddenApps(value, where) {
+  if (value === undefined) return [{ name: "app", env: {} }];
+  if (!Array.isArray(value) || value.length === 0) fail(`${where} must list at least one app, or be left out`);
+  const names = new Set();
+  return value.map((app, index) => {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(app?.name ?? "") || names.has(app.name)) fail(`${where}[${index}].name must be lower-case words joined by hyphens, unique`);
+    names.add(app.name);
+    const env = app.env ?? {};
+    if (env === null || typeof env !== "object" || Array.isArray(env)) fail(`${where}[${index}].env must map variable names to text`);
+    for (const [name, text] of Object.entries(env)) {
+      if (!/^[A-Z][A-Z0-9_]*$/.test(name) || typeof text !== "string") fail(`${where}[${index}].env must map upper-case variable names to text`);
+      if (RUN_ENV_NAMES.includes(name)) fail(`${where}[${index}].env cannot change ${name}, a variable of the run environment`);
+    }
+    return { name: app.name, env: { ...env } };
+  });
+}
+
 /**
  * Reads a task set folder: tasks.json and the files it names (the task text
  * and the hidden tests). A sealed set must live outside the repository, and
@@ -987,6 +1204,7 @@ export function loadTaskSet(dir, { roots = repositoryRoots(), approved = sealedH
     const names = [...scenarios.behavior, ...scenarios.boundary];
     if (names.length === 0) fail(`${where}.hidden.scenarios must declare at least one scenario`);
     if (new Set(names).size !== names.length) fail(`${where}.hidden.scenarios names a test twice`);
+    const apps = hiddenApps(hidden.apps, `${where}.hidden.apps`);
     let runner;
     if (hidden.runner === "node-test") {
       if (!Array.isArray(hidden.files) || hidden.files.length === 0) fail(`${where}.hidden.files must list the node:test files`);
@@ -1004,7 +1222,7 @@ export function loadTaskSet(dir, { roots = repositoryRoots(), approved = sealedH
       origin: task.origin,
       packages,
       text: fs.readFileSync(taskPath(real, task.text, `${where}.text`), "utf8"),
-      hidden: { ...runner, scenarios: { behavior: scenarios.behavior, boundary: scenarios.boundary } },
+      hidden: { ...runner, apps, scenarios: { behavior: scenarios.behavior, boundary: scenarios.boundary } },
     };
   });
   return { dir: real, kind: set.set, sealed: set.set === "sealed", digest, tasks };
@@ -1113,18 +1331,19 @@ export function agentProfile({ appDir, denied }) {
 }
 
 /**
- * The grading profile: the network rules of the agent's sandbox, so the
- * agent's app runs with the network off during the checks and the specs too.
- * No writing in the `denied` folders (the repository, the task set, and the
- * pass folder) except the `writable` ones (the fixture and the run's scratch
- * folder), so the app cannot change the hidden tests or another run's record.
- * The checks read the repository's spec and the task set's hidden tests, so
- * reading stays allowed. Chrome binds a Unix socket for its single-instance
+ * The grading profile of the browser specs: the network rules of the agent's
+ * sandbox, no reading of the `unreadable` folders, and no writing in the
+ * `denied` folders (the repository, the task set, and the pass folder), except
+ * in the `writable` ones (the fixture and the phase's own scratch folder),
+ * which stay readable too. Chrome binds a Unix socket for its single-instance
  * lock in the user's temporary folder (`tempDir`; it ignores TMPDIR), so Unix
  * sockets are allowed in Chrome's and Chromium's own folders there only.
- * Every other socket there, such as an editor's, stays out of reach.
+ * Every other socket there, such as an editor's, stays out of reach. The rule
+ * matches the folders by name, so it also reaches the socket of any other
+ * Chrome that runs on the host: the runner checks for one before the grading
+ * (chromeSocketFolders).
  */
-export function gradingProfile({ denied, writable = [], tempDir }) {
+export function gradingProfile({ denied, writable = [], unreadable = [], tempDir }) {
   sandboxString(tempDir);
   const folder = tempDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const socket = `(regex #"^${folder}/(com\\.google\\.Chrome|org\\.chromium\\.Chromium)\\.[^/]+/")`;
@@ -1133,9 +1352,134 @@ export function gradingProfile({ denied, writable = [], tempDir }) {
     `(allow network-bind (local unix-socket ${socket}))`,
     `(allow network-inbound (local unix-socket ${socket}))`,
     `(allow network-outbound (remote unix-socket ${socket}))`,
+    ...unreadable.map((folder) => `(deny file-read-data (subpath ${sandboxString(folder)}))`),
     ...denied.map((folder) => `(deny file-write* (subpath ${sandboxString(folder)}))`),
-    ...writable.map((folder) => `(allow file-write* (subpath ${sandboxString(folder)}))`),
+    ...writable.flatMap((folder) => [`(allow file-read-data (subpath ${sandboxString(folder)}))`, `(allow file-write* (subpath ${sandboxString(folder)}))`]),
   ].join("");
+}
+
+/**
+ * The sandbox profile of each grading phase of one run:
+ *
+ * - `checks` and `app`: the agent's own profile. The build, the type check,
+ *   and the lint run under it, and so does each app that the runner starts
+ *   for the hidden tests: no reading or writing of the repository, the task
+ *   set, or the pass folder outside the fixture.
+ * - `spec`: the shared spec. It is frozen and starts the app itself, so that
+ *   app runs under this profile: no reading of the task set or of the pass
+ *   folder outside the fixture and `scratch.spec`, the only folder that it
+ *   can write besides the fixture.
+ * - `hidden`: the hidden tests, the only code that reads the task set. They
+ *   write only the fixture and `scratch.hidden`, which holds their results;
+ *   no profile that runs the agent's code can reach that folder.
+ */
+export function gradingProfiles({ app, scratch, denied, taskSetDir, passDir, tempDir }) {
+  const folders = { spec: path.join(scratch, "spec"), hidden: path.join(scratch, "hidden") };
+  const agent = agentProfile({ appDir: app, denied });
+  return {
+    checks: agent,
+    app: agent,
+    spec: gradingProfile({ denied, unreadable: [taskSetDir, passDir], writable: [app, folders.spec], tempDir }),
+    hidden: gradingProfile({ denied, unreadable: [passDir], writable: [app, folders.hidden], tempDir }),
+    scratch: folders,
+  };
+}
+
+const CHROME_FOLDER = /^(?:com\.google\.Chrome|org\.chromium\.Chromium)\.[^/]+$/;
+
+function holdsSocket(folder) {
+  let entries;
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.some((entry) => entry.isSocket() || (entry.isDirectory() && holdsSocket(path.join(folder, entry.name))));
+}
+
+/**
+ * The Chrome and Chromium folders in the user's temporary folder that hold a
+ * socket: a browser that runs (or one that did not exit cleanly). The grading
+ * profile reaches the sockets in these folders, and Chrome takes commands on
+ * its single-instance socket, such as opening a URL, so a pass with one before
+ * the grading is not measured.
+ */
+export function chromeSocketFolders(tempDir) {
+  let entries;
+  try {
+    entries = fs.readdirSync(tempDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && CHROME_FOLDER.test(entry.name) && holdsSocket(path.join(tempDir, entry.name)))
+    .map((entry) => entry.name)
+    .sort(compareText);
+}
+
+async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Starts the apps of a task's hidden tests: `next start` of the fixture's own
+ * Next on a free loopback port, under `profile` (the agent's), with the run
+ * environment and the app's own variables. Waits until each answers any HTTP
+ * request. `env` gives the hidden tests D8_BASE_URL (the first app) and
+ * D8_APPS (a JSON object of name and URL). `started` is false when an app did
+ * not answer in time: the hidden scenarios then fail, as the agent's work.
+ * `stop` kills the process group of each app. `logFile` names a file for the
+ * apps' output, or none for a sealed task.
+ */
+export async function startApps({ app, apps, profile, env, readyMs = 120_000, logFile }) {
+  const output = logFile === undefined ? "ignore" : fs.openSync(logFile, "a");
+  const children = [];
+  const urls = {};
+  try {
+    for (const entry of apps) {
+      const port = await freePort();
+      const [file, argv] = sandboxed(profile, process.execPath, [path.join(app, "node_modules/next/dist/bin/next"), "start", ".", "-H", "127.0.0.1", "-p", String(port)]);
+      const child = spawn(file, argv, { cwd: app, env: { ...env, ...entry.env }, detached: true, stdio: ["ignore", output, output] });
+      child.on("error", () => {});
+      children.push(child);
+      urls[entry.name] = `http://127.0.0.1:${port}`;
+    }
+  } finally {
+    if (typeof output === "number") fs.closeSync(output);
+  }
+  const ready = async (child, url) => {
+    const deadline = Date.now() + readyMs;
+    while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
+      try {
+        // Any answer, even a 404, means that the server is up.
+        await fetch(`${url}/__d8_ready`, { signal: AbortSignal.timeout(2_000) });
+        return true;
+      } catch {
+        await sleep(250);
+      }
+    }
+    return false;
+  };
+  const answers = await Promise.all(children.map((child, at) => ready(child, Object.values(urls)[at])));
+  const exited = children.map((child) => new Promise((resolve) => (child.exitCode !== null || child.signalCode !== null ? resolve() : child.once("exit", resolve))));
+  return {
+    started: answers.every(Boolean),
+    urls,
+    env: { D8_BASE_URL: Object.values(urls)[0], D8_APPS: JSON.stringify(urls) },
+    async stop() {
+      for (const child of children) killGroup(child.pid);
+      await Promise.race([Promise.all(exited), sleep(5_000)]);
+    },
+  };
 }
 
 function sandboxed(profile, command, args) {
@@ -1348,9 +1692,11 @@ function runCommand(command, args, { cwd, env, profile, timeoutMs, log }) {
 
 const MINUTE = 60_000;
 
-// Every check runs under the grading profile with the agent's allowlisted
-// environment, so the agent's app never has the network or the runner's own
-// variables, such as an API key. `grading` is { profile, env }.
+// The build, the type check, and the lint run the agent's own code (its npm
+// scripts, its Haxe macros, its Next config), so they run under the agent's
+// profile, with the agent's allowlisted environment: no network, none of the
+// runner's own variables (such as an API key), and no reading of the task
+// set, the repository, or the pass folder. `grading` is { profile, env }.
 function npmCheck(script, { app, grading, logs, name }) {
   if (script === null) return { applicable: false };
   const result = runCommand("npm", ["run", script], { cwd: app, ...grading, timeoutMs: 30 * MINUTE, log: logs && path.join(logs, `${name}.log`) });
@@ -1362,65 +1708,90 @@ function withChrome(env, extra) {
   return { ...env, ...chrome, ...extra };
 }
 
-function existingTests({ app, grading, logs, scratch, retries }) {
-  const reportFile = path.join(scratch, "spec-report.json");
-  const result = runCommand(
-    process.execPath,
-    [PLAYWRIGHT_CLI, "test", "--config", path.join(ROOT, "playwright.config.mjs"), "--output", path.join(scratch, "playwright"), "--reporter", "line,json", "--retries", String(retries)],
-    {
-      cwd: ROOT,
-      profile: grading.profile,
-      env: withChrome(grading.env, { FIELD_LEDGER_APP_DIR: app, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
-      timeoutMs: 45 * MINUTE,
-      log: logs && path.join(logs, "existing-tests.log"),
-    },
-  );
-  const summary = fs.existsSync(reportFile) ? summarizeSpecReport(readJson(reportFile)) : null;
-  return { passed: result.passed && summary !== null && summary.failed === 0, seconds: result.seconds, summary, ...(result.startFailed ? { startFailed: true } : {}) };
+// Playwright with its JSON report on stdout: no file that the app could replace.
+function runPlaywright({ config, cwd, output, retries, profile, env, log }) {
+  const run = runCommand(process.execPath, [PLAYWRIGHT_CLI, "test", "--config", config, "--output", output, "--reporter", "json", "--retries", String(retries)], {
+    cwd,
+    profile,
+    env: withChrome(env, {}),
+    timeoutMs: 45 * MINUTE,
+    log,
+  });
+  return { run, report: parsePlaywrightReport(run.stdout) };
 }
 
-// The hidden tests run from the task set and write only into the run's scratch
-// folder: the reporter writes to a file there, so the app's own output cannot
-// add a result line, and Playwright puts its output there too.
-function hiddenScenarios({ task, side, app, grading, logs, scratch }) {
-  const vars = { D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app };
-  let results = [];
-  let startFailed = false;
-  const log = logs && path.join(logs, "hidden-scenarios.log");
-  if (task.hidden.runner === "node-test") {
-    const lines = path.join(scratch, "hidden-scenarios.jsonl");
-    const run = runCommand(
-      process.execPath,
-      ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${lines}`, ...task.hidden.files],
-      { cwd: path.dirname(task.hidden.files[0]), profile: grading.profile, env: { ...grading.env, ...vars }, timeoutMs: 30 * MINUTE, log },
-    );
-    startFailed = run.startFailed;
-    results = fs.existsSync(lines) ? parseScenarioLines(fs.readFileSync(lines, "utf8")) : [];
-  } else {
-    const reportFile = path.join(scratch, "hidden-report.json");
-    const output = path.join(scratch, "hidden-playwright");
-    const run = runCommand(process.execPath, [PLAYWRIGHT_CLI, "test", "--config", task.hidden.config, "--output", output, "--reporter", "json", "--retries", "0"], {
-      cwd: path.dirname(task.hidden.config),
-      profile: grading.profile,
-      env: withChrome(grading.env, { ...vars, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
-      timeoutMs: 45 * MINUTE,
-      log,
-    });
-    startFailed = run.startFailed;
-    results = fs.existsSync(reportFile) ? playwrightScenarios(readJson(reportFile)) : [];
+// The shared spec is frozen, and it starts the app itself, so the app runs
+// under the spec's profile (gradingProfiles: no task set, no other run).
+function existingTests({ app, profile, env, logs, output, retries }) {
+  const { run, report } = runPlaywright({
+    config: path.join(ROOT, "playwright.config.mjs"),
+    cwd: ROOT,
+    output,
+    retries,
+    profile,
+    env: { ...env, FIELD_LEDGER_APP_DIR: app },
+    log: logs && path.join(logs, "existing-tests.log"),
+  });
+  const summary = report === null ? null : summarizeSpecReport(report);
+  return { passed: run.passed && summary !== null && summary.failed === 0, seconds: run.seconds, summary, ...(run.startFailed ? { startFailed: true } : {}) };
+}
+
+/**
+ * The hidden scenarios. The runner starts the task's apps under the agent's
+ * profile and gives the hidden tests their URLs (D8_BASE_URL, D8_APPS). The
+ * hidden tests run from the task set under the hidden-test profile and write
+ * only the fixture and `output`, which no profile that runs the agent's code
+ * can reach. The node:test reporter writes its lines to a file there;
+ * Playwright gives its report on stdout.
+ */
+async function hiddenScenarios({ task, side, app, profiles, env, logs, output }) {
+  fs.mkdirSync(output, { recursive: true });
+  const apps = await startApps({ app, apps: task.hidden.apps, profile: profiles.app, env, logFile: logs && path.join(logs, "hidden-apps.log") });
+  try {
+    if (!apps.started) return { ...allFailed(task.hidden.scenarios, "an app did not start"), apps: "not started" };
+    const vars = { ...apps.env, D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app };
+    const log = logs && path.join(logs, "hidden-scenarios.log");
+    let results;
+    let startFailed;
+    if (task.hidden.runner === "node-test") {
+      const lines = path.join(output, "hidden-scenarios.jsonl");
+      const run = runCommand(process.execPath, ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${lines}`, ...task.hidden.files], {
+        cwd: path.dirname(task.hidden.files[0]),
+        profile: profiles.hidden,
+        env: { ...env, ...vars },
+        timeoutMs: 30 * MINUTE,
+        log,
+      });
+      startFailed = run.startFailed;
+      results = fs.existsSync(lines) ? parseScenarioLines(fs.readFileSync(lines, "utf8")) : [];
+    } else {
+      const { run, report } = runPlaywright({
+        config: task.hidden.config,
+        cwd: path.dirname(task.hidden.config),
+        output: path.join(output, "playwright"),
+        retries: 0,
+        profile: profiles.hidden,
+        env: { ...env, ...vars },
+        log,
+      });
+      startFailed = run.startFailed;
+      results = report === null ? [] : playwrightScenarios(report);
+    }
+    const counted = countScenarios(results, task.hidden.scenarios);
+    return { ...counted, fault: counted.fault || startFailed };
+  } finally {
+    await apps.stop();
   }
-  const counted = countScenarios(results, task.hidden.scenarios);
-  return { ...counted, fault: counted.fault || startFailed };
 }
 
-function allFailed(declared) {
+function allFailed(declared, notRun = "the build failed") {
   return {
     behavior: { passed: 0, total: declared.behavior.length },
     boundary: { passed: 0, total: declared.boundary.length },
     unknown: 0,
     duplicate: 0,
     fault: false,
-    notRun: "the build failed",
+    notRun,
   };
 }
 
@@ -1433,11 +1804,9 @@ function createRunFixtures(fixtures, { trial, log }) {
 
 /**
  * What the agent changed, read before any check writes into the fixture, and
- * then the checks. The checks run under the grading profile: the network rules
- * of the agent's sandbox, no writing outside the fixture and the run's scratch
- * folder, and Unix sockets only in Chrome's own temporary folders.
+ * then the checks, each under its phase's profile (gradingProfiles).
  */
-function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, env, denied, scratch, logs, options }) {
+async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, env, denied, taskSetDir, passDir, scratch, logs, options }) {
   const after = listTree(app, GENERATED_DIRS);
   const diff = diffTrees(before, after);
   const asMadePaths = new Set(before.map((entry) => entry.path));
@@ -1458,19 +1827,28 @@ function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockB
   const guarded = protectedChanges(diff, packageBefore, readOptionalJson(path.join(app, "package.json")));
   const nodeModules = nodeModulesProblems(modulesBefore, listNodeModules(app), lockBefore, readOptionalJson(path.join(app, "package-lock.json")));
 
-  // The build runs first: `nextjshx typecheck` checks the generated tree that the build writes,
-  // and it refuses a Field Ledger fixture where nothing was generated yet (NXHX-CLI-TYPECHECK-0006).
-  const grading = {
-    profile: gradingProfile({ denied, writable: [fs.realpathSync(app), fs.realpathSync(scratch)], tempDir: fs.realpathSync(os.tmpdir()) }),
-    env,
-  };
+  const tempDir = fs.realpathSync(os.tmpdir());
+  const profiles = gradingProfiles({ app: fs.realpathSync(app), scratch: fs.realpathSync(scratch), denied, taskSetDir, passDir, tempDir });
+  // Any Chrome that runs on the host is reachable through the grading profile's socket rule.
+  let chromeSockets = chromeSocketFolders(tempDir).length;
+
+  // The build still runs first. Since nxhx-s8y.1.28, `nextjshx typecheck`
+  // generates on a fresh fixture by itself. But when the agent's session left
+  // an ownership manifest (any build, generate, or typecheck writes one) and a
+  // later Haxe edit adds or removes a route, `nextjshx typecheck` refuses the
+  // tree with NXHX-CLI-TYPECHECK-0006 until a build or a generate publishes
+  // it. With the build first, the type check, the lint, and both specs grade
+  // the one tree that the build publishes.
+  const grading = { profile: profiles.checks, env };
   const sideChecks = SIDES[side];
   const checks = { build: npmCheck(sideChecks.build, { app, grading, logs, name: "build" }) };
   checks.typecheck = npmCheck(sideChecks.typecheck, { app, grading, logs, name: "typecheck" });
   checks.lint = npmCheck(sideChecks.lint, { app, grading, logs, name: "lint" });
   if (checks.build.passed) {
-    checks.existingTests = existingTests({ app, grading, logs, scratch, retries: options.specRetries });
-    checks.hidden = hiddenScenarios({ task, side, app, grading, logs, scratch });
+    chromeSockets = Math.max(chromeSockets, chromeSocketFolders(tempDir).length);
+    fs.mkdirSync(profiles.scratch.spec, { recursive: true });
+    checks.existingTests = existingTests({ app, profile: profiles.spec, env, logs, output: path.join(profiles.scratch.spec, "playwright"), retries: options.specRetries });
+    checks.hidden = await hiddenScenarios({ task, side, app, profiles, env, logs, output: profiles.scratch.hidden });
   } else {
     checks.existingTests = { passed: false, notRun: "the build failed" };
     checks.hidden = allFailed(task.hidden.scenarios);
@@ -1479,7 +1857,7 @@ function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockB
     .filter(([, check]) => check.startFailed)
     .map(([name]) => `${name} could not start`);
   if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
-  return { diff, escapes, guarded, nodeModules, checks, harnessFaults };
+  return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets };
 }
 
 /** The verdict of a run whose grading failed in the harness: it counts, and it is not clean. */
@@ -1542,7 +1920,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   // Confinement: an allowlisted environment, the sandbox, and the listeners that it cannot hide.
   const env = agentEnv();
   const listening = listeningPorts();
-  const denied = [...new Set([...repositoryRoots(), taskSet.dir, fs.realpathSync(path.dirname(runsDir))])];
+  const passDir = fs.realpathSync(path.dirname(runsDir));
+  const denied = [...new Set([...repositoryRoots(), taskSet.dir, passDir])];
   const profile = agentProfile({ appDir: fs.realpathSync(app), denied });
   probeSandbox({
     profile,
@@ -1562,40 +1941,55 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   const meter = createMeter({ prices, model: options.model, budgetUsd: options.budgetUsd, contextTokens: options.contextTokens });
   const tools = createTools({ appDir: app, profile, env });
   const agentStarted = Date.now();
-  const limit = AbortSignal.timeout(options.timeoutMinutes * MINUTE);
-  let result;
-  try {
-    const timedOut = new Promise((resolve) => limit.addEventListener("abort", () => resolve({ endReason: "timeout" }), { once: true }));
-    const session = {
-      prompt: renderPrompt(task.text),
-      appDir: fs.realpathSync(app),
-      limits: { budgetUsd: options.budgetUsd, contextTokens: options.contextTokens },
-      signal: limit,
-      tools,
-      meter,
-    };
-    result = await Promise.race([agent.run(session), timedOut]);
-  } catch (error) {
-    result = { endReason: "error", error: error.message };
-  } finally {
-    tools.close();
-    meter.close();
-  }
+  const session = {
+    prompt: renderPrompt(task.text),
+    appDir: fs.realpathSync(app),
+    limits: { budgetUsd: options.budgetUsd, contextTokens: options.contextTokens },
+    signal: AbortSignal.timeout(options.timeoutMinutes * MINUTE),
+    tools,
+    meter,
+  };
+  const { result, finished } = await runSession(agent, session);
   seconds.agent = Math.round((Date.now() - agentStarted) / 1000);
   const endReason = meter.stopped() ?? result?.endReason ?? "error";
 
   const gradingStarted = Date.now();
   let graded;
   try {
-    graded = inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, env, denied, scratch, logs: sealed ? undefined : logs, options });
+    graded = await inspectAndGrade({
+      task,
+      side,
+      app,
+      asMade,
+      before,
+      modulesBefore,
+      lockBefore,
+      packageBefore,
+      env,
+      denied,
+      taskSetDir: taskSet.dir,
+      passDir,
+      scratch,
+      logs: sealed ? undefined : logs,
+      options,
+    });
   } catch (error) {
     graded = failedGrading(task, sealed ? "an error (not shown for a sealed task)" : error.message);
   }
   seconds.grading = Math.round((Date.now() - gradingStarted) / 1000);
-  // The cost counts every call, also one that arrived after the session closed.
+  // Before the pricing, the runner waits for the agent to return and for each
+  // request that was in flight when the session ended. A request still open
+  // after the grace time is billed with an unknown cost.
+  const settled = await settleSession({ meter, finished, graceMs: SETTLE_GRACE_MS });
+  // The cost counts every priced call, also one that arrived after the session closed.
   const cost = costOfRun(meter.calls, prices);
   const capHit = cost.cost.total >= options.budgetUsd;
-  const { diff, escapes, guarded, nodeModules, checks, harnessFaults } = graded;
+  const { diff, escapes, guarded, nodeModules, checks } = graded;
+  const harnessFaults = [...graded.harnessFaults];
+  if (meter.unpriced.length > 0) {
+    harnessFaults.push(`${meter.unpriced.length} model requests were billed but have no known cost${sealed ? "" : `: ${meter.unpriced.join("; ")}`}`);
+  }
+  if (!settled.agentStopped) harnessFaults.push(`the agent did not return within ${SETTLE_GRACE_MS / 1000} seconds after the session ended, so it could still send requests`);
   const verdict = graded.failed
     ? harnessFailureVerdict({ endReason, capHit })
     : gradeRun({ endReason, capHit, checks, hidden: checks.hidden, escapes, vendor: guarded.vendor, nodeModules, checkConfig: guarded.checkConfig, harnessFaults });
@@ -1623,9 +2017,12 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
     harnessFaults,
     calls: meter.calls.length,
     lateCalls: meter.lateCalls(),
+    unpricedCalls: meter.unpriced.length,
+    agentStopped: settled.agentStopped,
     tokens: cost.tokens,
     cost: Object.fromEntries(Object.entries(cost.cost).map(([name, value]) => [name, round(value)])),
     listeningBefore: listening,
+    chromeSocketsBeforeGrading: graded.chromeSockets ?? null,
     sandbox: "the probe passed: no public connection, no name lookup, no read of the repository, the task set, or the fixture record; loopback works",
     fixture: {
       source: record.source,
@@ -1673,9 +2070,11 @@ export function missingRuns(meta, runs) {
 
 /**
  * Every reason why a pass is not a D8 measurement. A pass is measured only
- * when this list is empty: so the report fails closed.
+ * when this list is empty: so the report fails closed. `checks` is what
+ * reportChecks found when the report was made; `providerUsage` replaces the
+ * pass's own provider total (from `report --provider-usage`).
  */
-export function notMeasuredBecause(meta, runs, bootstrapSettings = meta.bootstrap ?? {}) {
+export function notMeasuredBecause(meta, runs, { bootstrap: bootstrapSettings = meta.bootstrap ?? {}, checks, providerUsage = meta.providerUsage ?? null } = {}) {
   const reasons = [];
   if (meta.taskSet.kind === "placeholder") reasons.push("the tasks are placeholders that test the runner; they are not D8 tasks");
   if (meta.taskSet.kind === "open") reasons.push("the open tasks are for development; D8 is measured on the sealed set");
@@ -1693,8 +2092,33 @@ export function notMeasuredBecause(meta, runs, bootstrapSettings = meta.bootstra
     const baseline = meta.listenerBaseline ? "the recorded listener baseline does not list" : "no listener baseline was recorded for";
     reasons.push(`${beyond.length} runs had reachable listeners that ${baseline}; the agent could reach them through loopback`);
   }
-  const notFrozen = meta.runner?.notFrozen ?? ["(the runner files were not checked)"];
-  if (notFrozen.length > 0) reasons.push(`these runner files are not in the signed freeze manifest: ${notFrozen.join(", ")}`);
+  const chrome = runs.filter((run) => run.chromeSocketsBeforeGrading !== 0);
+  if (chrome.length > 0) {
+    reasons.push(
+      `${chrome.length} runs found a Chrome or Chromium folder with a socket in the user's temporary folder before the grading (or did not look); grading code could send that browser commands, such as opening a URL`,
+    );
+  }
+  // The report checks the files itself; meta.json is the pass's own record, not proof.
+  if (checks === undefined) {
+    reasons.push("the report did not re-check the grading files and the listener baseline against the signed freeze manifest");
+  } else {
+    if (!checks.signed) reasons.push("the freeze manifest is not signed: the strict freeze check fails, or its last row has no design-reviewer verdict");
+    if (checks.notFrozen.length > 0) {
+      reasons.push(`these grading files are not in the signed freeze manifest with the hash that they had in the pass and have now: ${checks.notFrozen.join(", ")}`);
+    }
+    if (checks.listenerBaseline !== null) reasons.push(checks.listenerBaseline);
+  }
+  const reconciliation = reconcileUsage(runs, providerUsage, { model: meta.agent.model, rates: meta.prices.rates });
+  if (reconciliation === null) {
+    reasons.push(
+      "the metered tokens were not reconciled with the provider's usage for the pass's dedicated API key: the agent gave no usage total, and the report got no --provider-usage file",
+    );
+  } else if (!reconciliation.matches) {
+    const differences = TOKEN_CLASSES.filter((name) => reconciliation.difference.tokens[name] !== 0).map(
+      (name) => `${TOKEN_CLASS_NAMES[name]} ${signed(reconciliation.difference.tokens[name])}`,
+    );
+    reasons.push(`the provider's usage differs from the metered tokens (provider minus meter): ${differences.join(", ")}; the meter missed billed calls, or the key served other requests`);
+  }
   if (bootstrapSettings.seed !== BOOTSTRAP.seed || bootstrapSettings.resamples !== BOOTSTRAP.resamples) {
     reasons.push(`the bootstrap must use seed ${BOOTSTRAP.seed} and ${BOOTSTRAP.resamples} resamples, not seed ${bootstrapSettings.seed} and ${bootstrapSettings.resamples}`);
   }
@@ -1717,12 +2141,17 @@ function totalsByRole(runs) {
 
 /**
  * The D8 report: the pass's settings, the statistics with intervals, the
- * targets, the totals, and the runs. For a sealed set it holds totals and
- * defect classes only: no run rows and no list of the task cells.
+ * targets, the totals, the reconciliation with the provider's usage, and the
+ * runs. For a sealed set it holds totals and defect classes only: no run rows
+ * and no list of the task cells. `checks` comes from reportChecks.
  */
-export function buildReport(meta, runs, { resamples = meta.bootstrap?.resamples ?? BOOTSTRAP.resamples, seed = meta.bootstrap?.seed ?? BOOTSTRAP.seed } = {}) {
+export function buildReport(
+  meta,
+  runs,
+  { resamples = meta.bootstrap?.resamples ?? BOOTSTRAP.resamples, seed = meta.bootstrap?.seed ?? BOOTSTRAP.seed, checks, providerUsage = meta.providerUsage ?? null } = {},
+) {
   const stats = bootstrap(runs, { resamples, seed });
-  const reasons = notMeasuredBecause(meta, runs, { seed, resamples });
+  const reasons = notMeasuredBecause(meta, runs, { bootstrap: { seed, resamples }, checks, providerUsage });
   const sealed = meta.taskSet.kind === "sealed";
   const { cells, ...sealedMeta } = meta;
   return {
@@ -1730,9 +2159,11 @@ export function buildReport(meta, runs, { resamples = meta.bootstrap?.resamples 
     measured: reasons.length === 0,
     notMeasuredBecause: reasons,
     meta: sealed ? sealedMeta : meta,
+    checks: checks ?? null,
     statistics: stats,
     targets: targetChecks(stats),
     totals: totalsByRole(runs),
+    reconciliation: reconcileUsage(runs, providerUsage, { model: meta.agent.model, rates: meta.prices.rates }),
     ...(sealed ? {} : { runs }),
   };
 }
@@ -1744,6 +2175,32 @@ const number = (value) => (value === null ? "n/a" : value.toFixed(2));
 const ratio = (value) => (value === null ? "n/a" : `${value.toFixed(2)}x`);
 const interval = (entry, format) => `${format(entry.low)} to ${format(entry.high)}`;
 const ROLE_NAMES = Object.freeze({ nextjshx: "NextJsHx", twin: "TypeScript twin" });
+
+function baselineCell(baseline, checks) {
+  if (!baseline) return "none recorded";
+  const where = baseline.path === null || baseline.path === undefined ? "a file outside the repository" : `\`${baseline.path}\``;
+  const frozen = checks === null ? "not checked" : checks.listenerBaseline === null ? "in the signed freeze manifest" : "**not in the signed freeze manifest with this hash**";
+  return `${baseline.listeners.length} listeners, ${where}, SHA-256 \`${baseline.sha256.slice(0, 12)}\`, ${frozen}`;
+}
+
+function reconciliationLines(reconciliation) {
+  const lines = ["", "## Provider usage", ""];
+  if (reconciliation === null) {
+    return [...lines, "No provider usage total: the metered tokens were not reconciled with what the provider billed the pass's key."];
+  }
+  lines.push(
+    `Source: ${reconciliation.source}. ${reconciliation.matches ? "Every token class matches." : "**The provider's usage differs from the meter.**"} Requests billed with an unknown cost: ${reconciliation.metered.unpricedCalls}.`,
+    "",
+    "| Token class | Metered | Provider | Difference |",
+    "| --- | --- | --- | --- |",
+  );
+  for (const name of TOKEN_CLASSES) {
+    const label = TOKEN_CLASS_NAMES[name][0].toUpperCase() + TOKEN_CLASS_NAMES[name].slice(1);
+    lines.push(`| ${label} | ${reconciliation.metered.tokens[name]} | ${reconciliation.provider.tokens[name]} | ${signed(reconciliation.difference.tokens[name])} |`);
+  }
+  lines.push(`| Cost | ${usd(reconciliation.metered.costUsd)} | ${usd(reconciliation.provider.costUsd)} | ${usd(reconciliation.difference.costUsd)} |`);
+  return lines;
+}
 
 /** The Markdown summary of a report. */
 export function renderMarkdown(report) {
@@ -1761,8 +2218,8 @@ export function renderMarkdown(report) {
     `| Prompt template SHA-256 | \`${meta.prompt.templateSha256}\` |`,
     `| Limits per run | budget $${meta.limits.budgetUsd}, context ${meta.limits.contextTokens} tokens, time ${meta.limits.timeoutMinutes} minutes |`,
     `| Runs per task and side | ${meta.runsPerCell} |`,
-    `| Listener baseline | ${meta.listenerBaseline ? `${meta.listenerBaseline.listeners.length} listeners, SHA-256 \`${meta.listenerBaseline.sha256.slice(0, 12)}\`` : "none recorded"} |`,
-    `| Runner files frozen | ${meta.runner?.notFrozen === undefined ? "not checked" : meta.runner.notFrozen.length === 0 ? "yes" : `no: ${meta.runner.notFrozen.join(", ")}`} |`,
+    `| Listener baseline | ${baselineCell(meta.listenerBaseline, report.checks)} |`,
+    `| Grading files frozen (checked by the report) | ${report.checks === null ? "not checked" : report.checks.notFrozen.length === 0 ? "yes" : `no: ${report.checks.notFrozen.join(", ")}`} |`,
     `| Prices | ${meta.prices.date}, ${meta.prices.verified ? `verified on ${meta.prices.verifiedOn} by ${meta.prices.verifiedBy}` : "**unverified**"}; ${meta.prices.source} |`,
     `| Fixtures | commit \`${fixtures.source?.commit?.slice(0, 12)}\`, clean: ${fixtures.source?.clean}, freeze manifest \`${fixtures.freezeManifestSha256?.slice(0, 12)}\`, Node ${fixtures.toolchain?.node} |`,
     `| Shared spec retries | ${meta.specRetries} |`,
@@ -1801,6 +2258,7 @@ export function renderMarkdown(report) {
     const cell = (name) => `${tokens[name]} tokens, ${usd(cost[name])}`;
     lines.push(`| ${ROLE_NAMES[role]} | ${cell("uncachedInput")} | ${cell("cacheWrite")} | ${cell("cacheRead")} | ${cell("output")} | ${usd(cost.total)} |`);
   }
+  lines.push(...reconciliationLines(report.reconciliation));
   lines.push("", "## Defect classes", "", "| Defect | NextJsHx runs | Twin runs |", "| --- | --- | --- |");
   for (const [defect, description] of Object.entries(DEFECTS)) {
     lines.push(`| ${defect}: ${description} | ${totals.nextjshx.defects[defect]} | ${totals.twin.defects[defect]} |`);
@@ -1826,8 +2284,11 @@ export function renderMarkdown(report) {
   return lines.join("\n");
 }
 
+// The report checks the current files against the signed freeze manifest
+// itself (reportChecks), and a provider usage file replaces the pass's total.
 function writeReport(out, meta, runs, options) {
-  const report = buildReport(meta, runs, options);
+  const providerUsage = options.providerUsage === undefined ? (meta.providerUsage ?? null) : checkProviderUsage(readJson(options.providerUsage), meta.agent.model);
+  const report = buildReport(meta, runs, { resamples: options.resamples, seed: options.seed, checks: reportChecks(meta), providerUsage });
   writeJson(path.join(out, "d8-report.json"), report);
   fs.writeFileSync(path.join(out, "d8-report.md"), renderMarkdown(report));
   return report;
@@ -1843,13 +2304,48 @@ export function unfrozenGradingFiles(root = ROOT, manifest = readJson(path.join(
   return GRADING_FILES.filter((file) => frozen.get(file) !== sha256File(path.join(root, file)));
 }
 
+const FREEZE_VERDICT = /^Verdict: approved [0-9a-f]{7,40} by \S+$/;
+
+/**
+ * What the report checks itself when it is made, instead of trusting
+ * meta.json: whether the freeze manifest is signed (the strict check passes
+ * and its last row has a verdict); each grading file whose manifest hash is
+ * not both its hash now and its hash in the pass (meta.runner.files); and a
+ * problem with the listener baseline, or null. The baseline is measured only
+ * when it is a repository file that the signed manifest lists with the hash
+ * that the pass recorded, and the file still has that hash.
+ */
+export function reportChecks(meta, { root = ROOT, freeze = freezeState(root), manifest = readJson(path.join(root, FREEZE_MANIFEST)) } = {}) {
+  const frozen = new Map((manifest.files ?? []).map((item) => [item.path, item.sha256]));
+  const hashNow = (file) => (fs.existsSync(path.join(root, file)) ? sha256File(path.join(root, file)) : null);
+  const notFrozen = GRADING_FILES.filter((file) => {
+    const expected = frozen.get(file);
+    return expected === undefined || hashNow(file) !== expected || meta.runner?.files?.[file] !== expected;
+  });
+  const baseline = meta.listenerBaseline ?? null;
+  let listenerBaseline = null;
+  if (baseline !== null) {
+    const expected = baseline.path ? frozen.get(baseline.path) : undefined;
+    if (!baseline.path) {
+      listenerBaseline = "the listener baseline is not a file in the repository, so the signed freeze manifest cannot list it";
+    } else if (expected === undefined) {
+      listenerBaseline = `the signed freeze manifest does not list the listener baseline ${baseline.path}`;
+    } else if (expected !== baseline.sha256 || hashNow(baseline.path) !== expected) {
+      listenerBaseline = `the listener baseline ${baseline.path} that the pass used, or its file now, differs from the SHA-256 that the signed freeze manifest lists for it`;
+    }
+  }
+  return { signed: freeze.problems.length === 0 && FREEZE_VERDICT.test(freeze.signOff ?? ""), notFrozen, listenerBaseline };
+}
+
 /**
  * The host's listener baseline: the reachable listeners that the owner
  * accepted for a measured pass on this host, as `netstat` showed them. Given
  * with --listener-baseline; any other reachable listener before a run means
- * that the pass is not measured.
+ * that the pass is not measured. For a measured pass it must be a repository
+ * file that the signed freeze manifest lists: `path` is its path in the
+ * repository, or null, and the report compares its SHA-256 with the manifest.
  */
-export function readListenerBaseline(file) {
+export function readListenerBaseline(file, { root = ROOT } = {}) {
   if (file === undefined) return null;
   const text = fs.readFileSync(file, "utf8");
   const value = JSON.parse(text);
@@ -1857,7 +2353,13 @@ export function readListenerBaseline(file) {
   if (value?.schemaVersion !== 1 || !Array.isArray(value.listeners) || !value.listeners.every(entry)) {
     fail(`${file} must have schemaVersion 1 and a listeners list of { proto, address, port }`);
   }
-  return { sha256: sha256Text(text), listeners: value.listeners.map(({ proto, address, port }) => ({ proto, address, port })) };
+  const real = fs.realpathSync(file);
+  const top = fs.realpathSync(root);
+  return {
+    sha256: sha256Text(text),
+    path: inside(top, real) ? path.relative(top, real).split(path.sep).join("/") : null,
+    listeners: value.listeners.map(({ proto, address, port }) => ({ proto, address, port })),
+  };
 }
 
 /**
@@ -1880,6 +2382,21 @@ export function runOrder(tasks, { runs, seed, sides }) {
 /** Refuses the options that would keep sealed material on disk: --keep keeps the agent's work and the hidden results. */
 export function checkSealedOptions(taskSet, options) {
   if (taskSet.sealed && options.keep) fail("--keep would keep the agent's work and the hidden results of a sealed task; it is refused for a sealed set");
+}
+
+/**
+ * The adapter's total of what the provider billed the pass's dedicated key,
+ * after every run settled, or null when the adapter has no such hook. A hook
+ * that fails gives null too, and the report says that it did not reconcile.
+ */
+async function providerUsageOf(agent, model) {
+  if (typeof agent.providerUsage !== "function") return null;
+  try {
+    return checkProviderUsage(await agent.providerUsage(), model);
+  } catch (error) {
+    console.error(`[d8-runner] the agent gave no valid provider usage total: ${error.message}`);
+    return null;
+  }
 }
 
 /** Runs every task on both sides of its pair, `runs` times each, one run at a time, and writes the report. */
@@ -1938,6 +2455,7 @@ export async function runPass(options) {
       }
     }
     meta.finished = new Date().toISOString();
+    meta.providerUsage = await providerUsageOf(agent, options.model);
     writeJson(path.join(out, "meta.json"), meta);
     const report = writeReport(out, meta, runs, options);
     console.log(`[d8-runner] wrote d8-report.json and d8-report.md in ${out}${report.measured ? "" : " (not a D8 measurement)"}`);
@@ -1977,6 +2495,7 @@ const VALUE_FLAGS = Object.freeze({
   "--resamples": "resamples",
   "--seed": "seed",
   "--listener-baseline": "listenerBaseline",
+  "--provider-usage": "providerUsage",
 });
 const NUMBERS = Object.freeze({
   budgetUsd: (value) => value > 0,
@@ -1988,7 +2507,7 @@ const NUMBERS = Object.freeze({
   seed: (value) => Number.isInteger(value) && value >= 0,
 });
 const USAGE =
-  "usage: d8-runner.mjs run --tasks <dir> --out <dir> --agent stub --model <id> --budget-usd <n> --context-tokens <n> [--runs <n>] [--sides <a,b>] [--trial] [--keep] [--stub-patches <file>] [--spec-retries <n>] [--timeout-minutes <n>] [--listener-baseline <file>] [--resamples <n>] [--seed <n>] | report --out <dir> [--resamples <n>] [--seed <n>]";
+  "usage: d8-runner.mjs run --tasks <dir> --out <dir> --agent stub --model <id> --budget-usd <n> --context-tokens <n> [--runs <n>] [--sides <a,b>] [--trial] [--keep] [--stub-patches <file>] [--spec-retries <n>] [--timeout-minutes <n>] [--listener-baseline <file>] [--resamples <n>] [--seed <n>] | report --out <dir> [--provider-usage <file>] [--resamples <n>] [--seed <n>]";
 
 // --seed and --resamples have no default here: a pass uses BOOTSTRAP, and a
 // rebuilt report uses the pass's own settings. Any other value is allowed for
@@ -2025,7 +2544,9 @@ export function parseArguments(argv) {
     return { command, options };
   }
   if (command !== "run") fail(USAGE);
-  const missing = ["tasks", "out", "agent", "model", "budgetUsd", "contextTokens"].filter((name) => options[name] === undefined);
+  // The provider's total for the pass's key is known only after the pass: `report` takes it.
+  if (options.providerUsage !== undefined) fail("--provider-usage is an option of report: the provider's usage total is known after the pass");
+  const missing =["tasks", "out", "agent", "model", "budgetUsd", "contextTokens"].filter((name) => options[name] === undefined);
   if (missing.length > 0) fail(`run needs ${missing.map((name) => Object.keys(VALUE_FLAGS).find((flag) => VALUE_FLAGS[flag] === name)).join(", ")}`);
   if (options.stubPatches !== undefined && options.agent !== "stub") fail("--stub-patches is an option of the stub agent");
   return { command, options };

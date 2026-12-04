@@ -1244,7 +1244,7 @@ shape as the Messages API, so a dry run uses the cost accounting too.
 npm run benchmark:d8:dry-run -- --out <empty folder outside the repository> [--trial]
 npm run benchmark:d8:run -- --tasks <task set> --out <empty folder outside the repository> \
   --agent <adapter> --model <price-table id> --budget-usd <n> --context-tokens <n> [--runs <n>]
-npm run benchmark:d8:report -- --out <folder of a pass>
+npm run benchmark:d8:report -- --out <folder of a pass> [--provider-usage <file>]
 ```
 
 The dry run uses the stub agent on the [placeholder tasks](#task-sets), both
@@ -1252,7 +1252,8 @@ sides, priced as `claude-sonnet-5-5`, with a cap of $2 and a context limit of
 200000 tokens. `--trial` accepts fixtures from a tree with uncommitted
 changes, and the report then says that it is not a measurement.
 `benchmark:d8:report` writes the report again from the run records of a pass,
-for example after a pass stops.
+for example after a pass stops, or after the provider's usage total for the
+pass's key is known (`--provider-usage`; see [Cost](#cost)).
 
 Other options:
 
@@ -1266,7 +1267,13 @@ Other options:
   the grading and keeps the run record. It is refused for a sealed set.
 - `--listener-baseline <file>`: the reachable listeners that the owner
   accepted on this host (`{ "schemaVersion": 1, "listeners": [{ "proto",
-  "address", "port" }] }`). A pass is measured only when no run sees another.
+  "address", "port" }] }`). A pass is measured only when no run sees another,
+  and only when the file is in the repository and the signed
+  [freeze manifest](#freeze) lists it with the SHA-256 that the pass
+  recorded. So the baseline freeze update adds the measured host's baseline
+  file to the D8 paths of the manifest, and a later change to it needs
+  sign-off. A file from anywhere else works for a trial, but the report says
+  that the pass is not measured.
 - `--resamples <n>` and `--seed <n>`: the bootstrap. A measured pass uses the
   fixed values, seed 1 and 10000 resamples. Another value is allowed for a
   look at the data, but the report then says that it is not a measurement.
@@ -1276,6 +1283,23 @@ The runner needs macOS, because it uses `sandbox-exec` to deny the network.
 On another system it stops. It also needs Chrome or Chromium for the shared
 spec, the pinned Node, and filled npm and lix caches, as
 [Make the fixtures](#make-the-fixtures) says.
+
+**Host rules for a measured pass.** The host must give all of these. The
+runner checks the ones marked "checked", and the report says "Not a D8
+measurement" when one fails:
+
+- no reachable listener beyond the recorded listener baseline (checked
+  before each run);
+- no browser running: no Chrome or Chromium, and no folder of one that did
+  not exit cleanly, in the user's temporary folder (checked before the
+  grading of each run; see
+  [Unix sockets during the grading](#known-limits));
+- no other D8 runner (checked: a lock file);
+- the pinned Node and filled npm and lix caches (the fixtures stop without
+  them);
+- no other copy of the apps, such as a kept proof folder, and no
+  credentials, proxies, or other load (not checked; see
+  [Known limits](#known-limits)).
 
 ### One run
 
@@ -1312,10 +1336,11 @@ spec, the pinned Node, and filled npm and lix caches, as
 4. **The agent.** It gets the one prompt template (its SHA-256 is in the
    report) with the task text in it. The task text describes behavior only.
    The harness tools are a shell in the sandbox and file tools that refuse
-   any path outside the fixture, links included. The harness prices each
-   model call when the agent reports it, and it ends the run at the budget
-   cap or when one call's input passes the context limit. A run ends when the
-   agent says that it is done. The harness also enforces the time limit.
+   any path outside the fixture, links included. The adapter opens each
+   model request on the meter before it sends it, and the harness prices
+   the call when its usage arrives. It ends the run at the budget cap or
+   when one call's input passes the context limit. A run ends when the agent
+   says that it is done. The harness also enforces the time limit.
    When the session ends, at the time limit too, the harness closes the
    tools and the meter before it reads the fixture. Closing the tools kills
    the process group of each shell command, such as a development server
@@ -1330,26 +1355,55 @@ spec, the pinned Node, and filled npm and lix caches, as
    fixture: the escapes that it added, any change under `vendor/`, changes in
    `node_modules`, and changes to a check configuration.
 6. **The checks.** `npm run build`, `npm run typecheck`, and `npm run lint`
-   (the twin only; Field Ledger has no lint) run first. The build runs first
-   of all: on Field Ledger, `nextjshx typecheck` checks the generated tree
-   that the build writes, and on a fresh fixture, where nothing was
-   generated yet, it stops with `NXHX-CLI-TYPECHECK-0006`. Then the shared
-   spec (the existing tests) and the task's hidden scenarios run from outside
-   the fixture. Every check, the browser specs included, runs under the
-   grading profile, with the allowlisted environment:
-   - the network rules of the agent's sandbox, so the agent's app has no
-     network during the specs either;
-   - no writing in the repository, the task set, or the pass folder, except
-     the fixture and the run's scratch folder, so the app cannot change the
-     hidden tests or another run's record;
-   - Unix sockets only in Chrome's and Chromium's own folders in the user's
-     temporary folder, because Chrome binds one there for its
-     single-instance lock (it does not use `TMPDIR`). Any other socket there,
-     such as an editor's, stays out of reach.
+   (the twin only; Field Ledger has no lint) run first, with the build first
+   of all. Since nxhx-s8y.1.28, `nextjshx typecheck` generates the adapters
+   on a fresh fixture by itself, so a fresh fixture no longer needs the
+   build first. One reason remains. When the agent's session left an
+   ownership manifest (any build, generate, or type check writes one) and a
+   later Haxe edit adds or removes a route, `nextjshx typecheck` still
+   refuses the tree with `NXHX-CLI-TYPECHECK-0006` until a build or a
+   generate publishes it. With the build first, the type check, the lint,
+   and both specs grade the one tree that the build publishes. Then the
+   shared spec (the existing tests) and the task's hidden scenarios run from
+   outside the fixture. Each phase has its own sandbox profile, and each
+   uses the allowlisted environment:
+   - **The build, the type check, and the lint** run the agent's own code
+     (its npm scripts, Haxe macros, and Next configuration), so they run
+     under the agent's profile: no network, and no reading or writing of the
+     repository, the task set, or the pass folder outside the fixture.
+   - **The shared spec** is frozen, and it starts the app itself, so that
+     app runs under the spec's profile: the network rules of the agent's
+     sandbox; no reading of the task set, or of the pass folder outside the
+     fixture and the spec's scratch folder; no writing outside those two
+     folders; and Unix sockets only in Chrome's and Chromium's own folders
+     in the user's temporary folder, because Chrome binds one there for its
+     single-instance lock (it does not use `TMPDIR`). Playwright gives its
+     JSON report on stdout, where the app cannot write.
+   - **The hidden scenarios.** The runner starts the task's app itself, with
+     `next start` on a free loopback port, under the agent's profile, and
+     waits until it answers. Then the hidden tests run from the task set
+     under the hidden-test profile: the spec's profile, but they may read
+     the task set, and they write only the fixture and their own scratch
+     folder. Their results go to that folder (`node:test`) or to stdout
+     (Playwright). No profile that runs the agent's code can reach that
+     folder, so the app cannot read the hidden tests or change their
+     results. After the tests, the runner kills each app's process group.
+     An app that does not answer within two minutes fails every hidden
+     scenario, as the agent's work.
 
    When the build fails, the spec and the hidden scenarios do not run, and
-   they count as failed.
-7. **The record.** The runner writes `run.json` and deletes the fixture.
+   they count as failed. Before the grading, and again before the shared
+   spec, the runner counts the Chrome and Chromium folders in the user's
+   temporary folder that hold a socket; see
+   [Unix sockets during the grading](#known-limits).
+7. **The pricing and the record.** After the grading, the runner waits up
+   to one minute for the adapter's `run` to return and for each request that
+   was in flight when the session ended. Then it seals the meter and prices
+   the run. A request that is still open, that the adapter abandoned (for
+   example aborted at the time limit), or whose usage the meter cannot price
+   was billed with an unknown cost: the run records it in `unpricedCalls`,
+   and it gets the `harness-fault` defect, as does a run whose adapter did
+   not return. The runner writes `run.json` and deletes the fixture.
    When the harness fails after the agent, the run still counts: its record
    has the cost and the `harness-fault` defect. After each run, the runner
    checks that the task set's tree digest is the one of the start; if it is
@@ -1370,7 +1424,7 @@ A run is clean when it has none of these defect classes:
 | `vendor-change` | A file under `vendor/` changed. |
 | `node-modules-change` | A file of a package changed while the package's lockfile entry did not. |
 | `check-config-change` | `tsconfig*.json`, an ESLint configuration, `.haxerc`, `haxe_libraries/`, `nextjshx.config.json`, or the `typecheck`, `lint`, `build`, or `styles` script, or its `pre` or `post` script, changed. |
-| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, or the harness failed after the agent. The design reviewer decides on a rerun. |
+| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, or the harness failed after the agent. The design reviewer decides on a rerun. |
 
 `node_modules` may change where npm changed the lockfile: the D8 `AGENTS.md`
 tells the agent to add a package with `npm install --offline`. A package whose
@@ -1424,6 +1478,28 @@ cache write, cache read, and output. It prices them itself; an agent adapter
 never reports a cost. The report gives the tokens and the cost of each class.
 Every run counts, also a run that failed or hit the cap.
 
+The meter counts the calls that the adapter reports, and the provider bills
+every request that it took. So the meter tracks each request from the moment
+that the adapter opens it, and the runner waits for the open ones before it
+prices a run ([One run](#one-run), step 7). A request that ends without
+usage is kept as billed with an unknown cost, never dropped. A request that
+the adapter never opened, or one sent after the run was priced, cannot be
+seen this way. So each pass is also **reconciled** with the provider's own
+usage total for the pass's dedicated API key, a key that serves nothing
+else. The adapter can give that total (`providerUsage()`, after the last
+run), or the owner gives it to `benchmark:d8:report` with `--provider-usage
+<file>`:
+
+```json
+{ "schemaVersion": 1, "source": "<where the total comes from>", "model": "<price-table id>",
+  "tokens": { "uncachedInput": 0, "cacheWrite": 0, "cacheWrite1h": 0, "cacheRead": 0, "output": 0 } }
+```
+
+The report compares the metered tokens of the pass with that total in each
+class, and gives the difference and its list-price cost in a "Provider usage"
+table. A pass is measured only when every class matches. The stub gives its
+own tally, so a dry run reconciles too.
+
 ### Statistics
 
 The report gives, for each side, the clean-run rate, the failed boundary
@@ -1453,9 +1529,10 @@ confidence" is the runner's reading, for the design reviewer to confirm.
 
 A pass writes these files in `--out`:
 
-- `d8-report.json`: the settings, the statistics with every interval, the
-  target checks, the totals by side (tokens and cost by class, defect
-  classes, escapes by kind), and every run record;
+- `d8-report.json`: the settings, what the report checked against the freeze
+  manifest, the statistics with every interval, the target checks, the
+  totals by side (tokens and cost by class, defect classes, escapes by kind),
+  the reconciliation with the provider's usage, and every run record;
 - `d8-report.md`: the same as tables;
 - `meta.json` and `runs/<task>-<side>-<n>/run.json`, from which
   `benchmark:d8:report` writes the report again.
@@ -1473,10 +1550,24 @@ A pass is a D8 measurement only when none of these holds. The report says
 - an expected run is missing: a task, a side, or a run did not run;
 - a run saw a reachable listener that the host's listener baseline does not
   list, or there is no baseline;
+- the listener baseline is not a repository file that the signed freeze
+  manifest lists with the SHA-256 that the pass recorded, or the file no
+  longer has that hash;
+- a run found a Chrome or Chromium folder with a socket in the user's
+  temporary folder before the grading, or did not look;
+- the freeze manifest is not signed (the strict check fails, or its last row
+  has no verdict);
 - a grading file (`d8-runner.mjs`, `d8-agents.mjs`,
-  `d8-scenario-reporter.mjs`) is not in the signed freeze manifest with its
-  current hash;
+  `d8-scenario-reporter.mjs`) is not in the signed freeze manifest with the
+  hash that it had in the pass and has now;
+- the metered tokens were not reconciled with the provider's usage for the
+  pass's key, or a token class differs;
 - the bootstrap does not use the fixed seed and resample count.
+
+The report checks the freeze conditions itself each time that it is made,
+`benchmark:d8:report` too: it hashes the grading files and the listener
+baseline file and compares them with the current signed manifest. It does
+not trust what `meta.json` says, because anyone can edit that file.
 
 A report holds no absolute path. For a sealed task set, it gives totals and
 defect classes only: no run rows, no list of the task cells, no file name, no
@@ -1506,21 +1597,38 @@ A task set is a folder with a `tasks.json`:
 | `tasks[].hidden.files` | `node-test`: the `node:test` files |
 | `tasks[].hidden.config` | `playwright`: the Playwright configuration |
 | `tasks[].hidden.scenarios` | `{ "behavior": [names], "boundary": [names] }`: each scenario, by its test name |
+| `tasks[].hidden.apps` | optional: the apps that the runner starts for the hidden tests, `[{ "name", "env" }]`; by default one, `[{ "name": "app" }]` |
 
 Each path is relative and stays inside the task set. The hidden tests run
 from the task set, outside the fixture, with `D8_APP_DIR` (and
-`FIELD_LEDGER_APP_DIR`), `D8_SIDE`, and `D8_ROLE` set. The task declares each
+`FIELD_LEDGER_APP_DIR`), `D8_SIDE`, and `D8_ROLE` set.
+
+**The app under test.** A hidden test never starts the app: the hidden tests
+can read the task set, and the agent's app must not. Before the hidden tests,
+the runner starts each app of `hidden.apps` from the fixture with `next
+start`, under the agent's profile, on its own loopback port. `D8_BASE_URL`
+holds the URL of the first app, and `D8_APPS` a JSON object of each app's
+name and URL. Each app gets the run environment and its own `env`: upper-case
+names and text values, which cannot change a variable of the run
+environment, such as `PATH` or `HOME`. So a task can check a missing
+configuration with one app that lacks a setting and one that has it. An app
+keeps its state in the fixture, as `next start` does without settings; a
+hidden test may write the fixture to set up state.
+
+The task declares each
 scenario by its test name, as a behavior or a boundary scenario (invalid
 input, bad params, missing configuration), and the runner matches results by
 name. A declared scenario passes only with exactly one result, and that
 result passed; one that did not run failed. A result with a name that the
 task does not declare, or a second result for one name, is a harness fault,
-and that scenario does not pass. So test names must be unique in a task, and
-a Playwright configuration has one project. `node:test` files run with the
+and that scenario does not pass. So test names must be unique in a task.
+In a Playwright report, a test has one result for each project, so the
+runner makes one result of each test: it passes only when it passed in
+every project. `node:test` files run with the
 reporter `scripts/benchmarks/d8-scenario-reporter.mjs`, which writes to a file
-in the run's scratch folder, so the output of the app under test cannot add
-a result. Playwright writes its report and its output there too
-(`--output`), never into the task set.
+in the hidden tests' scratch folder, so no output of the app can add a
+result. Playwright gives its JSON report on stdout, and it writes its output
+into that folder too (`--output`), never into the task set.
 
 A **sealed** set lives outside the repository, and the runner reads it from
 the `--tasks` path. Only its hash is committed: the runner computes the tree
@@ -1547,9 +1655,13 @@ the `nextjshx` and the `twin` side.
 An agent adapter connects one model to the harness: `run(session)` returns
 how the run ended. The session gives the prompt, the fixture folder, the
 harness tools, the limits, a time-limit signal, and the meter, and nothing
-else about the task or the side. The
-adapter calls `session.meter.record(fromAnthropicUsage(model, usage))` after
-each model call and stops when the meter says so. The adapter point for real
+else about the task or the side. Before it sends each model request, the
+adapter calls `session.meter.begin()`. When the answer comes, it calls the
+request's `record(fromAnthropicUsage(model, usage))` and stops when the
+meter says so. When a request ends without usage, for example aborted at
+the time limit, it calls the request's `abandon(reason)`. An adapter that
+can read the provider's usage for the pass's key offers `providerUsage()`.
+The adapter point for real
 agents is marked in `scripts/benchmarks/d8-agents.mjs`: an adapter for the
 Messages API with a tool loop, or for Claude Code, which runs its own tools
 and so must start them under the runner's sandbox profile. Neither exists
@@ -1559,7 +1671,11 @@ The stub sees only the session, as an agent does. It reads the prompt, runs
 `node --version` in the sandboxed shell, finds its canned change by a text
 in the prompt and its side by the fixture (Field Ledger has a
 `nextjshx.config.json`), writes those files (if any), and says that it is
-done. It reports fixed token counts for each turn.
+done. It reports fixed token counts for each turn, opens each request on
+the meter first, and gives its own tally of every request as its provider
+usage total. In the tests, it can also abort a request, which the meter
+then keeps as billed with an unknown cost, and which the reconciliation
+shows as a difference.
 
 ### Known limits
 
@@ -1584,9 +1700,28 @@ done. It reports fixed token counts for each turn.
   `setsid` or as a daemon that detaches, is not killed, and it can still
   change the fixture during the grading. One VM or container per run would
   close this too.
-- **Unix sockets during the grading.** The grading profile allows Unix
-  sockets in Chrome's own folders in the user's temporary folder, for its
-  single-instance lock. The agent's sandbox allows none.
+- **Unix sockets during the grading.** The profiles of the shared spec and
+  the hidden tests allow Unix sockets in Chrome's and Chromium's own folders
+  in the user's temporary folder, for the single-instance lock of the
+  browser that the spec starts. The rule matches those folders by name
+  (`com.google.Chrome.*`, `org.chromium.Chromium.*`), so it reaches the
+  `SingletonSocket` of any Chrome or Chromium that runs on the host, not
+  only the grading browser. Chrome takes commands on that socket, such as
+  opening a URL in a running browser and its signed-in profile. The code
+  that runs under these profiles could send them: the shared spec, the
+  hidden tests, and the app that the shared spec starts. So the runner
+  counts, before the grading and again before the shared spec, each such
+  folder that holds a socket, and with one the pass is not measured. A
+  folder of a browser that did not exit cleanly counts too; delete it. The
+  host rule is: no browser running. The agent's sandbox, and so the
+  agent's session, the build, the type check, the lint, and the app of the
+  hidden tests, allows no Unix socket at all.
+- **The app of the shared spec.** The shared spec is frozen, and it starts
+  the app itself, so that app runs under the spec's profile, not the
+  agent's: it can read the repository (Playwright needs it) and reach the
+  grading browser's socket. It cannot read the task set or another run, and
+  it cannot write outside the fixture and the spec's scratch folder. The
+  spec's result comes on Playwright's stdout, which the app cannot write.
 - **The runner is not frozen.** It decides which runs are clean, as the D4
   runner decides bands. It needs a freeze with design-reviewer sign-off
   before the baseline.
@@ -1623,7 +1758,9 @@ one VM or container per run.
 
 An earlier try graded the type check before the build. On a fresh Field
 Ledger fixture, `nextjshx typecheck` stopped with `NXHX-CLI-TYPECHECK-0006`,
-because nothing was generated yet. So the build now runs first.
+because nothing was generated yet. So the build now runs first. (Since
+nxhx-s8y.1.28 the type check generates on a fresh fixture; step 6 of
+[One run](#one-run) gives the reason that the build still runs first.)
 
 ### Dry run after the first review
 
@@ -1637,3 +1774,22 @@ the grading sandbox. It cost $0.0152 and took 279 seconds. The report gave
 seven reasons why it is not a measurement: the four of the first dry run,
 one expected run missing (the twin side), reachable listeners with no
 listener baseline, and the three grading files not in the freeze manifest.
+
+### Dry run after the before-freeze changes
+
+The changes of nxhx-s8y.6.16 moved the build, the type check, the lint, and
+the app of the hidden tests to the agent's profile, and changed the meter
+and the report. So the health endpoint task ran again on one side
+(`--sides field-ledger`) as a trial on 2026-12-04, with the stub, from a
+one-task copy of the placeholder set. The run was clean: the build and the
+type check passed under the agent's profile, all 14 shared spec tests passed
+with no retry under the spec's profile, and both hidden scenarios passed
+against the app that the runner started. It cost $0.0152 and took 376
+seconds. The stub's provider total matched the meter in every token class,
+with no request of unknown cost. The report gave eight reasons why it is
+not a measurement: the four of the first dry run, one expected run missing,
+reachable listeners with no listener baseline, the three grading files not
+in the freeze manifest, and Chrome folders with a socket before the
+grading. The development host had 45 such folders, from its own browser and
+from other browser runs, and 126 reachable listeners. A measured pass needs
+a host where no browser runs.
