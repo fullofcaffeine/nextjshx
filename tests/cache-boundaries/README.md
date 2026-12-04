@@ -18,6 +18,12 @@ build failures for explicit `dynamicParams` and `revalidate` exports. The Haxe
 surface moves both to `NXHX-SEGMENT-CACHE-COMPONENTS-0002` source diagnostics,
 before publication, strict TypeScript, or Turbopack.
 
+A Suspense negative declares a loading file for `invalid-suspense` and a page
+at `invalid-suspense/[id]` that awaits `connection()` in its own render. Next's
+production build accepts that shape and only `next dev` reports the blocking
+navigation, so the Haxe surface must fail first with `NXHX-CACHE-SUSPENSE-0008`
+at the call.
+
 Run the complete proof with:
 
 ```bash

@@ -54,6 +54,12 @@ Component, and default-exports a typed reference to the module's `render`.
 Returning `Promise<Element>` is also supported for server-owned loading and
 not-found components.
 
+With Cache Components, declare the loading fallback in the same segment as the
+page that does request-time work. A fallback in a parent segment covers a
+direct page load but not a navigation between pages of that segment. See
+[Cache Components](cache-components.md) for the `NXHX-CACHE-SUSPENSE-0008`
+check.
+
 A segment-specific not-found view uses the Haxe-friendly camel-case annotation
 while retaining Next's hyphenated filename:
 

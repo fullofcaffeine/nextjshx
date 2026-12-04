@@ -962,23 +962,32 @@ final verifiers.
 Before `next start`, the smoke gate replaces one seed record with another valid
 state file using the same IDs. Raw HTTP proves the root and detail routes reopen
 those shared bytes, calculate the deterministic count, emit typed links, and
-produce generated metadata. The `todos/loading.tsx` boundary means Next commits
-the streamed not-found document as HTTP 200; the test therefore requires the
-Haxe not-found payload, Next's `robots=noindex`, and its 404 control-flow marker
-instead of asserting a non-streamed status. System Chrome first submits invalid
-input and requires a typed `form.title` issue without persistence changes. It
-then creates a record, follows its dynamic typed detail link, toggles an
-existing record, deletes the created record, and checks the TSV bytes after
-every successful action. Finally it clicks the original typed detail/back
+produce generated metadata. The `todos/[id]/loading.tsx` boundary means Next
+commits the streamed not-found document as HTTP 200; the test therefore requires
+the Haxe not-found payload, Next's `robots=noindex`, and its 404 control-flow
+marker instead of asserting a non-streamed status. System Chrome first submits
+invalid input and requires a typed `form.title` issue without persistence
+changes. It then creates a record, follows its dynamic typed detail link,
+toggles an existing record, deletes the created record, and checks the TSV bytes
+after every successful action. Finally it clicks the original typed detail/back
 links, hydrates the custom not-found DOM, and rejects unexpected page, console,
 or network errors. Before the form flow, exact HTTP checks require a typed GET
 projection with known header/cookie values, an exact malformed-JSON 400 that
-does not alter bytes, and a valid 201 mutation. Because the list cache is
-primed before that write, the created row appearing after reload proves the
-Route Handler's immediate `revalidateTag`; subsequent action-driven list
-changes prove `updateTag`. This preserves Next's runtime behavior while proving
-the Haxe layer improves route, codec, cache, and mutation authoring without a
-parallel runtime.
+does not alter bytes, and a valid 201 mutation. Because the list cache is primed
+before that write, the created row appearing after reload proves the Route
+Handler's immediate `revalidateTag`; subsequent action-driven list changes prove
+`updateTag`. This preserves Next's runtime behavior while proving the Haxe layer
+improves route, codec, cache, and mutation authoring without a parallel runtime.
+
+`npm run test:example:todoapp:dev` (lane `todo.dev`) starts `nextjshx dev` on
+a clean tree and loads `/`, a known note, and an unknown note once. With Cache
+Components, `next dev` checks that each page's request-time work sits below a
+Suspense boundary that also covers client navigations; `next build` does not
+run this check. The lane fails when the server log has a
+`blocking-prerender` or other `Error: Route` report. It is the runtime oracle
+for `NXHX-CACHE-SUSPENSE-0008`, and it also covers calls that the Haxe check
+does not follow, such as one made through a helper function. It removes the
+generated state, `.genes`, and an `AGENTS.md` that `next dev` wrote.
 
 `npm run test:example:todoapp:e2e` is the separate browser layer. Pinned
 `@playwright/test` 1.62.1 runs fourteen tests with `fullyParallel: false`, one
@@ -989,8 +998,8 @@ state. This isolates both persistence and Next Cache Components data instead of
 assuming a clean result because the file alone was replaced.
 
 The navigation journey uses a bounded server delay to make the actual Haxe
-`todos/loading.tsx` observable before the detail page, then verifies typed back
-navigation and the streamed Haxe not-found view. Four sorting journeys exercise
+`todos/[id]/loading.tsx` observable before the detail page, then verifies typed
+back navigation and the streamed Haxe not-found view. Four sorting journeys exercise
 desktop pointer input, keyboard input, mobile pointer input, and board-lane
 movement. A separate empty-ledger journey removes every persisted record and
 requires useful live List and Board empty states, zeroed planning values, and

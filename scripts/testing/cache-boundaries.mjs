@@ -131,6 +131,19 @@ const NEGATIVE_CASES = new Map([
         "tests/cache-boundaries/negative/cache_boundaries_negative/RawImplementation.hx:14: characters 23-45 : [NXHX-BOUNDARY-IMPORT-0002] server-default module cache_boundaries_negative.RawImplementation cannot depend directly on shared cache module cache_boundaries_negative.RawImplementationOwner. Use the generated native boundary ref, or move target-neutral values into an explicit @:next.shared module.",
     },
   ],
+  [
+    "suspense-parent-loading",
+    {
+      defines: [
+        "genes.ts",
+        "genes.ts.no_extension",
+        "genes.ts.jsx_import_source=react",
+        "nextjshx.cache-components",
+      ],
+      expected:
+        'tests/cache-boundaries/negative/cache_boundaries_negative/ParentLoadingPage.hx:24: characters 9-28 : [NXHX-CACHE-SUSPENSE-0008] cache_boundaries_negative.ParentLoadingPage.render calls nextjs.raw.Server.connection with no Suspense boundary in the segment of route "/invalid-suspense/[id]". Under Cache Components, Next then blocks client navigations into this page: a loading file in a parent segment covers only a direct page load. Add @:next.loading("invalid-suspense/[id]"), or return <Suspense> and call nextjs.raw.Server.connection in its child component.',
+    },
+  ],
 ]);
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 

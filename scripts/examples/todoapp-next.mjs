@@ -43,9 +43,9 @@ const GENERATED_ADAPTERS = [
   "app/api/todos/route.ts",
   "app/layout.tsx",
   "app/page.tsx",
+  "app/todos/[id]/loading.tsx",
   "app/todos/[id]/page.tsx",
   "app/todos/error.tsx",
-  "app/todos/loading.tsx",
   "app/todos/not-found.tsx",
 ];
 const LEGACY_GENERATED_ADAPTERS = [
@@ -54,6 +54,7 @@ const LEGACY_GENERATED_ADAPTERS = [
   "app/components/SortableTodoList.tsx",
   "app/components/SortableTodoRow.tsx",
   "app/components/TodoRowActions.tsx",
+  "app/todos/loading.tsx",
 ];
 const LINKED_PACKAGES = [
   "@dnd-kit/helpers",
@@ -1527,6 +1528,90 @@ async function smoke() {
   }
 }
 
+// Next checks for blocking routes (Cache Components "instant" validation) only
+// in `next dev`. A production build accepts a page whose request-time work is
+// covered only by a loading file in a parent segment, so this proof loads each
+// page once in dev and reads Next's own report (nxhx-s8y.1.42).
+const DEV_PAGES = Object.freeze(["/", "/todos/shape-first-release", "/todos/not-seeded"]);
+const DEV_ROUTE_ERROR = /Error: Route "|blocking-prerender|encountered (?:uncached|runtime) data|outside of `<Suspense>`/;
+const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
+
+async function waitForOutput(read, predicate, label, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate(read())) {
+    if (Date.now() > deadline) {
+      throw new TodoAppFailure(`next dev did not ${label} within ${timeoutMs / 1000} s:\n${read()}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+async function devProof() {
+  await sourceProof({ exactNode: true });
+  // next dev writes AGENTS.md when it detects an AI agent, and the dev session
+  // keeps state in .genes. Remove only what this run created.
+  const existedBefore = new Map(
+    await Promise.all(DEV_LEFTOVERS.map(async (name) => [name, await exists(path.join(EXAMPLE, name))])),
+  );
+  await removeGeneratedState();
+  run(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "runtime"]);
+  const createdLinks = await linkWorkspaceDependencies();
+  const port = await reservePort();
+  const child = spawn(process.execPath, [CLI_BIN, "dev", "--", "-H", "127.0.0.1", "-p", String(port)], {
+    cwd: EXAMPLE,
+    env: { ...COMMAND_ENV, NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  let lastOutputAt = Date.now();
+  const record = (chunk) => {
+    output += chunk;
+    lastOutputAt = Date.now();
+  };
+  child.stdout.on("data", record);
+  child.stderr.on("data", record);
+  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
+  const read = () => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new TodoAppFailure(`nextjshx dev exited early:\n${output}`);
+    }
+    return output;
+  };
+
+  try {
+    await waitForOutput(read, (value) => /✓ Ready in/.test(value), "become ready", 300_000);
+    for (const page of DEV_PAGES) {
+      const response = await fetch(`http://127.0.0.1:${port}${page}`, {
+        headers: { accept: "text/html" },
+        signal: AbortSignal.timeout(120_000),
+      });
+      // An unknown note keeps HTTP 200: its not-found view streams after the loading fallback.
+      assert.equal(response.status, 200, `next dev answered ${page} with HTTP ${response.status}`);
+      await response.text();
+    }
+    await waitForOutput(
+      read,
+      (value) => DEV_PAGES.every((page) => value.includes(` GET ${page} 200 `)),
+      "log every page request",
+      30_000,
+    );
+    // Next prints the route check after the request line; wait for two quiet seconds.
+    await waitForOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
+    const routeErrors = output.split(/\r?\n/).filter((line) => DEV_ROUTE_ERROR.test(line));
+    assert.deepEqual(routeErrors, [], `next dev reported a blocking route:\n${output}`);
+    console.log(`[todoapp-next] dev: OK: next dev reported no blocking route for ${DEV_PAGES.join(", ")}`);
+  } finally {
+    await stopServer(child, exitPromise);
+    await removeGeneratedState();
+    for (const [name, existed] of existedBefore) {
+      if (!existed) {
+        await fs.rm(path.join(EXAMPLE, name), { recursive: true, force: true });
+      }
+    }
+    await removeFixtureLinks(createdLinks);
+  }
+}
+
 try {
   const mode = process.argv[2] ?? "verify";
   if (mode === "source") {
@@ -1535,11 +1620,13 @@ try {
     await verifyBuild();
   } else if (mode === "smoke") {
     await smoke();
+  } else if (mode === "dev") {
+    await devProof();
   } else if (mode === "clean") {
     await removeGeneratedState();
     console.log("[todoapp-next] clean: OK");
   } else {
-    throw new TodoAppFailure(`unknown mode ${mode}; expected source, verify, smoke, or clean`);
+    throw new TodoAppFailure(`unknown mode ${mode}; expected source, verify, smoke, dev, or clean`);
   }
 } catch (error) {
   console.error(`[todoapp-next] ERROR: ${error.message}`);

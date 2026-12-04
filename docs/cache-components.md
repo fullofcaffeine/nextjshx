@@ -116,6 +116,41 @@ the direct typed `nextjs.raw.react.Suspense` component and put the request-time
 work in its child component; do not suppress Next's blocking-route diagnostic
 or move request data into a shared cache merely to make prerendering pass.
 
+A `@:next.loading` file is also a Suspense boundary, but only for its own
+segment and the segments below it. Put it in the page's own segment. A loading
+file in a parent segment covers a direct page load, so `next build` passes, but
+it does not cover a client navigation between two pages of that segment. Next
+reports that case only in `next dev`, as `blocking-prerender-dynamic`. The
+Field Ledger detail page awaits `connection()` at its top level, so its
+fallback is declared for the page's own segment:
+
+```haxe
+@:next.loading("todos/[id]")
+function render():Element {
+	return <main id="todo-loading" className="state-page">Loading</main>;
+}
+```
+
+NextJsHx reports the parent-only shape at the call, before Next runs:
+
+```text
+TodoDetailPage.hx:57: characters 9-28 : [NXHX-CACHE-SUSPENSE-0008]
+todoapp.app.TodoDetailPage.render calls nextjs.raw.Server.connection with no
+Suspense boundary in the segment of route "/todos/[id]". ...
+Add @:next.loading("todos/[id]"), or return <Suspense> and call
+nextjs.raw.Server.connection in its child component.
+```
+
+The check applies when Cache Components are on. It reads only calls to
+`Server.connection()`, `Headers.headers()`, `Headers.cookies()`, and
+`Headers.mutableCookies()` that the page's `render` function makes itself, not
+calls inside a nested function or a helper. A `@:next.loading` or
+`@:next.layout` for the same path, or a `loading`, `layout`, or `template` file
+already in the page's App Router folder, turns it off, because those can hold
+the boundary. `npm run test:example:todoapp:dev` loads every Field Ledger page
+in `next dev` and fails on any blocking-route report, which also covers the
+calls this check does not follow.
+
 ## Reusable cached function
 
 Declare one concrete class with a portable, extensionless logical path. Every
@@ -336,9 +371,10 @@ npm run test:cache-boundaries
 ```
 
 The fixture compiles every cache variant twice, validates the adapter plan,
-checks exact module/function directive placement, and requires nine focused
+checks exact module/function directive placement, and requires ten focused
 Haxe failures for missing capabilities, request access, a raw implementation
-edge, sync boundaries, unsupported values, and incompatible segment exports.
+edge, sync boundaries, unsupported values, incompatible segment exports, and
+request-time work under a parent-only loading file.
 It then publishes with the real
 CLI, runs strict TypeScript and a pinned-Next Turbopack production build,
 starts the production
