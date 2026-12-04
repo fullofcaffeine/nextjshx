@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The benchmark freeze check accepts "pending review" only when this is 1.
+# Only the pre-commit hook may set it; a push needs the design-reviewer
+# verdict, even from a shell that exported it (docs/dx-benchmark.md#freeze).
+unset NEXTJSHX_FREEZE_ALLOW_PENDING
+
 if [[ "${BD_GIT_HOOK:-}" == "1" ]]; then
   exit 0
 fi

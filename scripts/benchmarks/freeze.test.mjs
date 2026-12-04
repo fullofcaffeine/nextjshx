@@ -29,8 +29,10 @@ function git(root, args) {
   return result.stdout.trim();
 }
 
-const record = (digest, signOff) =>
-  `# Benchmark\n\nprose ${digest}\n\n## Freeze\n\n| Date | Manifest SHA-256 | Made from | Change | Sign-off |\n| --- | --- | --- | --- | --- |\n| 2026-01-01 | \`${digest}\` | \`0000000\` | Test. | ${signOff} |\n\n## Later\n`;
+const row = (digest, signOff) => `| 2026-01-01 | \`${digest}\` | \`0000000\` | Test. | ${signOff} |\n`;
+// A record whose Freeze table has the row for `digest`, then the `later` rows.
+const record = (digest, signOff, later = "") =>
+  `# Benchmark\n\nprose ${digest}\n\n## Freeze\n\n| Date | Manifest SHA-256 | Made from | Change | Sign-off |\n| --- | --- | --- | --- | --- |\n${row(digest, signOff)}${later}\n## Later\n`;
 
 // A Git repository with a frozen folder (with its own frozen .gitignore), a
 // frozen file, a free file, and a Freeze table whose row says `pending review`.
@@ -80,6 +82,25 @@ test("a file in a frozen folder that a rule outside the frozen files ignores fai
   assert.equal(problems[1], "hidden: twin/debug.log (ignored by .gitignore:1, outside the frozen files)");
 });
 
+test("an OS metadata file in a frozen folder passes, but a folder with its name does not", (t) => {
+  const { root } = fixture(t);
+  // Finder and Windows Explorer write these files; the root .gitignore hides
+  // them, and neither the D4 runner nor the D1 counter reads them.
+  write(root, {
+    ".gitignore": "*.log\n.DS_Store\nThumbs.db\n",
+    "twin/.DS_Store": "finder\n",
+    "twin/build/.DS_Store": "finder\n",
+    "twin/finder-only/.DS_Store": "finder\n",
+    "twin/finder-only/Thumbs.db": "explorer\n",
+  });
+  assert.deepEqual(findFreezeProblems(root, HOOK), []);
+  write(root, { "twin/M30/.DS_Store/meta.json": "{}\n", "twin/M31/Thumbs.db/meta.json": "{}\n" });
+  assert.deepEqual(findFreezeProblems(root, HOOK), [
+    "hidden: twin/M30/.DS_Store/ (ignored by .gitignore:2, outside the frozen files)",
+    "hidden: twin/M31/Thumbs.db/ (ignored by .gitignore:3, outside the frozen files)",
+  ]);
+});
+
 test("the row must name the manifest SHA-256 in the Freeze table and carry a sign-off", (t) => {
   const { root, digest } = fixture(t);
   write(root, { [RECORD]: record("f".repeat(64), PENDING) });
@@ -107,6 +128,36 @@ test("a verdict passes in strict mode only when its commit holds this exact mani
   assert.deepEqual(findFreezeProblems(root, HOOK), [
     `not approved: the verdict names ${approved}, but ${MANIFEST} at that commit is not this manifest (${next.digest})`,
   ]);
+});
+
+test("a verdict that names a commit this clone does not have says so", (t) => {
+  const { root, digest } = fixture(t);
+  // A squash or a rebase gives the approved commit a new hash, and a shallow
+  // clone lacks it; the verdict then names a commit that Git cannot find.
+  const missing = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+  write(root, { [RECORD]: record(digest, `Verdict: approved ${missing} by claude-fable-5-2`) });
+  assert.deepEqual(findFreezeProblems(root), [
+    `not approved: the verdict names ${missing}: commit not found (merge freeze branches with --no-ff, and use a full clone)`,
+  ]);
+});
+
+test("only the last row of the Freeze table can sign off, so a rollback to an earlier row fails", (t) => {
+  const { root, digest } = fixture(t);
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-q", "-m", "freeze"]);
+  const verdict = `Verdict: approved ${git(root, ["rev-parse", "--short", "HEAD"])} by claude-fable-5-2`;
+  write(root, { "twin/app.ts": "export const a = 2;\n" });
+  const next = updateManifest(root, STAMP);
+  write(root, { [RECORD]: record(digest, verdict, row(next.digest, PENDING)) });
+  assert.deepEqual(findFreezeProblems(root, HOOK), []);
+  // Restore the files and the manifest of the approved first row.
+  git(root, ["checkout", "HEAD", "--", "twin/app.ts", MANIFEST]);
+  const rolledBack = `not current: the row for ${digest} is not the last row of the Freeze table in ${RECORD}; the last row is for ${next.digest}`;
+  assert.deepEqual(findFreezeProblems(root), [rolledBack]);
+  assert.deepEqual(findFreezeProblems(root, HOOK), [rolledBack]);
+  // A manifest may come back in a new last row, for example after a rejection.
+  write(root, { [RECORD]: record(digest, "Changes requested 0000000 by claude-fable-5-2.", row(next.digest, PENDING) + row(digest, verdict)) });
+  assert.deepEqual(findFreezeProblems(root), []);
 });
 
 test("update writes nothing when no frozen file changed, and refuses an empty frozen path", (t) => {
@@ -141,9 +192,14 @@ test("the freeze lane runs when any frozen path changes, and pre-push runs it in
     .filter((sample) => !lane.paths.some((pattern) => compilePattern(pattern).test(sample)));
   assert.deepEqual(uncovered, []);
   // Pre-push runs the smoke lanes and CI the harness lanes, both without the
-  // pending switch; only the pre-commit hook sets it.
+  // pending switch; only the pre-commit hook sets it. Pre-push unsets it
+  // before the smoke lanes, in case the shell that pushes exported it.
   assert(lane.groups.includes("smoke") && lane.groups.includes("harness") && lane.hook);
   const hooks = (name) => fs.readFileSync(path.join(ROOT, "scripts/hooks", name), "utf8");
   assert.match(hooks("pre-commit"), /^export NEXTJSHX_FREEZE_ALLOW_PENDING=1$/m);
-  assert.doesNotMatch(hooks("pre-push"), /NEXTJSHX_FREEZE_ALLOW_PENDING/);
+  const prePush = hooks("pre-push");
+  const unset = prePush.search(/^unset NEXTJSHX_FREEZE_ALLOW_PENDING$/m);
+  assert(unset !== -1, "pre-push must unset NEXTJSHX_FREEZE_ALLOW_PENDING");
+  assert(unset < prePush.indexOf("run test:smoke"), "pre-push must unset NEXTJSHX_FREEZE_ALLOW_PENDING before the smoke lanes");
+  assert.doesNotMatch(prePush, /NEXTJSHX_FREEZE_ALLOW_PENDING=/);
 });

@@ -9,12 +9,13 @@
  * SHA-256 of each file under them. `check` fails, and names the file, when a
  * listed file is missing or changed, when a frozen folder holds a file that
  * the manifest does not list, or when a rule from outside the frozen files
- * hides a file in a frozen folder. It also fails unless the Freeze table in
- * docs/dx-benchmark.md has a row for the manifest's own SHA-256 with a
- * sign-off: `Verdict: approved <commit> by <reviewer>`, where <commit> holds
- * this exact manifest. The pre-commit hook sets NEXTJSHX_FREEZE_ALLOW_PENDING=1,
- * so a commit may carry `pending review` until the verdict; CI and pre-push
- * do not set it. `update` rewrites the manifest from the working tree.
+ * hides a file in a frozen folder (OS metadata files such as .DS_Store are
+ * exempt). It also fails unless the last row of the Freeze table in
+ * docs/dx-benchmark.md is for the manifest's own SHA-256 and has a sign-off:
+ * `Verdict: approved <commit> by <reviewer>`, where <commit> holds this exact
+ * manifest. The pre-commit hook sets NEXTJSHX_FREEZE_ALLOW_PENDING=1, so a
+ * commit may carry `pending review` until the verdict; CI does not set it, and
+ * pre-push unsets it. `update` rewrites the manifest from the working tree.
  * How: `npm run benchmark:freeze:check` and `npm run benchmark:freeze:update`.
  * docs/dx-benchmark.md#freeze explains the process.
  *
@@ -35,6 +36,8 @@ export const RECORD = "docs/dx-benchmark.md";
 export const ALLOW_PENDING = "NEXTJSHX_FREEZE_ALLOW_PENDING";
 export const PENDING = "pending review";
 const VERDICT = /^Verdict: approved ([0-9a-f]{7,40}) by (\S+)$/;
+// Finder and Windows Explorer write these files into any folder that they show.
+const OS_METADATA = new Set([".DS_Store", "Thumbs.db"]);
 
 export class FreezeFailure extends Error {}
 
@@ -106,12 +109,24 @@ export function hashFrozenFiles(paths, root = ROOT) {
  * benchmarks/dx-mistakes/. A twin's own `.gitignore` is frozen, so the build
  * and install output that it ignores is safe. A rule from anywhere else
  * (.git/info/exclude, the root .gitignore, a global excludes file) is not.
+ *
+ * OS metadata files are exempt, but only as files: the runner copies a twin
+ * through Git, the counter lists files through Git, and in
+ * benchmarks/dx-mistakes/ the runner reads only folders and the files that it
+ * names. A folder with such a name could be a mistake folder, so it still fails.
  */
 function findHiddenFiles(paths, frozenFiles, root) {
   const folders = paths.filter((frozen) => frozen.endsWith("/"));
   if (folders.length === 0) return [];
   const listed = git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ...folders], root);
-  const ignored = listed.split("\0").filter((entry) => entry !== "");
+  const entries = listed.split("\0").filter((entry) => entry !== "");
+  // Git lists an untracked folder that holds only ignored entries, and then
+  // each entry: the entries are judged, not the folder. A folder ends in `/`.
+  const ignored = entries.filter((entry) =>
+    entry.endsWith("/")
+      ? !entries.some((other) => other !== entry && other.startsWith(entry))
+      : !OS_METADATA.has(path.posix.basename(entry)),
+  );
   if (ignored.length === 0) return [];
   // -z -v --non-matching prints four fields per path: source, line, pattern, path.
   const result = runGit(["check-ignore", "-z", "-v", "--non-matching", "--stdin"], root, `${ignored.join("\0")}\0`);
@@ -129,27 +144,51 @@ function findHiddenFiles(paths, frozenFiles, root) {
   return hidden.sort(compareText);
 }
 
-/** Returns the sign-off cell of the Freeze table row whose manifest cell is `digest`, or null. */
-export function signOffCell(record, digest) {
+/** Returns the rows of the Freeze table, in order, as { digest, signOff }. */
+function freezeRows(record) {
   const lines = record.split("\n");
   const start = lines.indexOf("## Freeze");
-  if (start === -1) return null;
+  if (start === -1) return [];
+  const rows = [];
   for (const line of lines.slice(start + 1)) {
     if (line.startsWith("## ")) break;
     // | date | `manifest SHA-256` | made from | change | sign-off |
     const cells = line.split("|").map((cell) => cell.trim());
-    if (cells.length === 7 && cells[0] === "" && cells[6] === "" && cells[2] === `\`${digest}\``) return cells[5];
+    const digest = /^`([0-9a-f]{64})`$/.exec(cells[2] ?? "");
+    if (cells.length === 7 && cells[0] === "" && cells[6] === "" && digest !== null) {
+      rows.push({ digest: digest[1], signOff: cells[5] });
+    }
   }
-  return null;
+  return rows;
+}
+
+/**
+ * Returns the sign-off cell of the last row of the Freeze table when that row
+ * is for `digest`, or null. An earlier row cannot sign off: restoring its
+ * files and manifest is a rollback, and a rollback needs a row of its own.
+ */
+export function signOffCell(record, digest) {
+  const last = freezeRows(record).at(-1);
+  return last?.digest === digest ? last.signOff : null;
 }
 
 function signOffProblem(root, digest, allowPending) {
-  const cell = signOffCell(readText(root, RECORD), digest);
-  if (cell === null) {
+  const rows = freezeRows(readText(root, RECORD));
+  if (!rows.some((row) => row.digest === digest)) {
     return `not recorded: the Freeze table in ${RECORD} has no row for the SHA-256 of ${MANIFEST} (${digest})`;
   }
+  const last = rows.at(-1);
+  if (last.digest !== digest) {
+    return `not current: the row for ${digest} is not the last row of the Freeze table in ${RECORD}; the last row is for ${last.digest}`;
+  }
+  const cell = last.signOff;
   const verdict = VERDICT.exec(cell);
   if (verdict !== null) {
+    // The approved commit must exist here: a squash or a rebase gives it a new
+    // hash, and a shallow clone does not have it.
+    if (runGit(["cat-file", "-e", `${verdict[1]}^{commit}`], root).status !== 0) {
+      return `not approved: the verdict names ${verdict[1]}: commit not found (merge freeze branches with --no-ff, and use a full clone)`;
+    }
     // The approved commit must hold this exact manifest.
     const approved = runGit(["cat-file", "blob", `${verdict[1]}:${MANIFEST}`], root);
     if (approved.status === 0 && sha256(approved.stdout) === digest) return null;
@@ -213,7 +252,7 @@ const SIGN_OFF =
   "These files are frozen benchmark inputs. A change needs design-reviewer sign-off " +
   "(the no-gaming rule in docs/vision.md, and ruling 7 of docs/dx-mistake-catalogue.md). " +
   "Run `npm run benchmark:freeze:update`, add a row for the new manifest SHA-256 with " +
-  `"${PENDING}" to the Freeze table in ${RECORD}, and commit it with the change. After the design ` +
+  `"${PENDING}" to the end of the Freeze table in ${RECORD}, and commit it with the change. After the design ` +
   'reviewer approves that commit, put "Verdict: approved <commit> by <reviewer>" in the row in a ' +
   "second commit, and push both: CI and pre-push accept only the verdict. Without sign-off, undo the change.";
 
@@ -229,7 +268,7 @@ function main(args) {
       return 0;
     }
     console.log(`benchmark-freeze: wrote ${MANIFEST} with ${result.files} files; its SHA-256 is ${result.digest}`);
-    console.log(`benchmark-freeze: add a row for it with "${PENDING}" to the Freeze table in ${RECORD}`);
+    console.log(`benchmark-freeze: add a row for it with "${PENDING}" to the end of the Freeze table in ${RECORD}`);
     return 0;
   }
   const allowPending = process.env[ALLOW_PENDING] === "1";
