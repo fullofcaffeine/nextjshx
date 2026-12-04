@@ -23,10 +23,13 @@ import {
   firstLine,
   formatReport,
   HAXE_LINTED_MODULES,
+  installedPlaywright,
   loadMistakes,
   parseArgs,
   parseBrowserVersion,
   patchProblems,
+  pinDifferences,
+  PINNED_BROWSER,
   runStages,
   SIDES,
   SPEC_RETRIES,
@@ -384,6 +387,25 @@ test("stage 4 never takes its browser from the host", () => {
   const source = fs.readFileSync(path.join(ROOT, "scripts/benchmarks/dx-mistakes.mjs"), "utf8");
   assert.doesNotMatch(source, /Google Chrome\.app|\/usr\/bin\/(?:google-chrome|chromium)|process\.env\.NEXTJSHX_CHROME/);
   assert.match(source, /NEXTJSHX_CHROME: executablePath/, "the shared spec gets the pinned Chromium");
+});
+
+test("the runner pins the D4 browser, and a Playwright bump does not match the pin", () => {
+  const chromium = (browserVersion, revision) => ({ name: "chromium", revision, browserVersion });
+  const installed = { playwright: "1.62.1", browsers: [chromium("151.0.7922.34", "1234"), { name: "firefox", revision: "1538" }] };
+  assert.deepEqual(PINNED_BROWSER, { playwright: "1.62.1", version: "151.0.7922.34", revision: "1234" });
+  assert.deepEqual(pinDifferences(installed), []);
+  assert.deepEqual(pinDifferences({ playwright: "1.63.0", browsers: [chromium("152.0.7990.12", "1240")] }), [
+    "Playwright 1.63.0, not 1.62.1",
+    "Chromium 152.0.7990.12, not 151.0.7922.34",
+    "Chromium revision 1240, not 1234",
+  ]);
+  assert.deepEqual(pinDifferences({ playwright: "1.62.1", browsers: [chromium("151.0.7922.34", "1235")] }), ["Chromium revision 1235, not 1234"]);
+  assert.deepEqual(pinDifferences({ playwright: "1.62.1", browsers: [] }), [
+    "Chromium undefined, not 151.0.7922.34",
+    "Chromium revision undefined, not 1234",
+  ]);
+  // The root lockfile is not frozen; this fails first when a bump changes the installed browser.
+  assert.deepEqual(pinDifferences(installedPlaywright()), [], "the installed playwright-core matches the D4 pin");
 });
 
 // ------------------------------------------------------------ patches

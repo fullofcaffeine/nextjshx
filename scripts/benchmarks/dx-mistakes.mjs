@@ -772,37 +772,72 @@ export function parseBrowserVersion(text) {
   return match === null ? null : { name: match[1], version: match[2] };
 }
 
+/**
+ * The D4 browser: the Playwright release and the Chromium build that it
+ * installs. The root package-lock.json is not frozen, so this frozen file
+ * holds the pin. A Playwright bump stops the run until this pin changes with
+ * design-reviewer sign-off.
+ */
+export const PINNED_BROWSER = Object.freeze({ playwright: "1.62.1", version: "151.0.7922.34", revision: "1234" });
+
+/**
+ * Lists each way in which the installed Playwright differs from
+ * PINNED_BROWSER. `playwright` is the version in playwright-core's
+ * package.json, and `browsers` is the list in its browsers.json.
+ */
+export function pinDifferences({ playwright, browsers }) {
+  const chromium = browsers.find((browser) => browser.name === "chromium");
+  const differences = [];
+  if (playwright !== PINNED_BROWSER.playwright) differences.push(`Playwright ${playwright}, not ${PINNED_BROWSER.playwright}`);
+  if (chromium?.browserVersion !== PINNED_BROWSER.version) differences.push(`Chromium ${chromium?.browserVersion}, not ${PINNED_BROWSER.version}`);
+  if (chromium?.revision !== PINNED_BROWSER.revision) differences.push(`Chromium revision ${chromium?.revision}, not ${PINNED_BROWSER.revision}`);
+  return differences;
+}
+
+/** Reads the installed playwright-core's version and browser list. */
+export function installedPlaywright(root = ROOT) {
+  const core = path.join(root, "node_modules/playwright-core");
+  return {
+    playwright: JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8")).version,
+    browsers: JSON.parse(fs.readFileSync(path.join(core, "browsers.json"), "utf8")).browsers,
+  };
+}
+
 let pinned;
 
 /**
  * The browser of stage 4, for the witnesses and the shared spec: the Chromium
- * build that the pinned Playwright (`playwright-core` in the root lockfile)
- * installs. Never a browser of the host, which can update itself during a run,
- * so `NEXTJSHX_CHROME` does not apply. The binary must report the version
- * that Playwright pins. Returns `{ executablePath, record }`, once per run;
- * `record` (name, version, Playwright version, Chromium revision) goes into
- * the report, which holds no local path.
+ * build of PINNED_BROWSER. Never a browser of the host, which can update
+ * itself during a run, so `NEXTJSHX_CHROME` does not apply. The installed
+ * Playwright must match the pin, and the binary must report the pinned
+ * version. Returns `{ executablePath, record }`, once per run; `record`
+ * (name, version, Playwright version, Chromium revision) goes into the report,
+ * which holds no local path.
  */
 function pinnedBrowser() {
   pinned ??= (async () => {
+    const differences = pinDifferences(installedPlaywright());
+    if (differences.length > 0) {
+      throw new DxMistakesFailure(
+        `the installed Playwright is not the D4 pin: ${differences.join("; ")}. A new D4 browser needs design-reviewer sign-off (docs/dx-benchmark.md#freeze)`,
+      );
+    }
+    const { playwright, version, revision } = PINNED_BROWSER;
     const { chromium } = await import("playwright-core");
-    const core = path.join(ROOT, "node_modules/playwright-core");
-    const playwright = JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8")).version;
-    const pin = JSON.parse(fs.readFileSync(path.join(core, "browsers.json"), "utf8")).browsers.find((browser) => browser.name === "chromium");
     const executablePath = chromium.executablePath();
     if (!fs.existsSync(executablePath)) {
       throw new DxMistakesFailure(
-        `the Chromium ${pin.browserVersion} that Playwright ${playwright} pins is not installed; run \`npx --no-install playwright install chromium\``,
+        `the Chromium ${version} that Playwright ${playwright} pins is not installed; run \`npx --no-install playwright install chromium\``,
       );
     }
     const result = spawnSync(executablePath, ["--version"], { env: cleanEnv(process.env), encoding: "utf8", timeout: MINUTE });
     const found = parseBrowserVersion(result.stdout ?? "");
-    if (result.status !== 0 || found === null || found.version !== pin.browserVersion) {
+    if (result.status !== 0 || found === null || found.version !== version) {
       throw new DxMistakesFailure(
-        `the pinned Chromium reports ${JSON.stringify(sanitize((result.stdout ?? "").trim()))}, not version ${pin.browserVersion} of Playwright ${playwright}: ${sanitize(result.error?.message ?? (result.stderr ?? "").trim())}`,
+        `the pinned Chromium reports ${JSON.stringify(sanitize((result.stdout ?? "").trim()))}, not version ${version} of Playwright ${playwright}: ${sanitize(result.error?.message ?? (result.stderr ?? "").trim())}`,
       );
     }
-    return { executablePath, record: { ...found, playwright, revision: pin.revision } };
+    return { executablePath, record: { ...found, playwright, revision } };
   })();
   return pinned;
 }
