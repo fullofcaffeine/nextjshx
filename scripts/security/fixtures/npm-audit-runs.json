@@ -1,11 +1,106 @@
 {
   "about": [
     "Real npm audit runs, recorded with npm 10.8.2 on 2026-12-04 from scratch lockfiles outside the repository.",
-    "stdout is stored as parsed JSON; the test prints it again. stderr drops only npm's line that names its local debug log.",
-    "Each run without an args field, except offline, used the script's arguments of that time: npmAuditArgs(folder, POLICIES[policy]) without --color=false. That flag changes nothing when stderr is not a terminal, and these folders are not workspace roots.",
-    "The workspace-root runs come from a scratch npm workspace root with the workspaces pattern packages/*. The root's own production dependency is minimist 1.2.5 (critical). Workspace packages/clean (ws-clean) has cookie 0.7.2 (no advisory). Workspace packages/vulnerable (ws-vulnerable) has semver 7.5.1 (high).",
-    "Each workspace-root run records its folder .npmrc line (npmrc) and its arguments (args). workspace-root and the runs that end in -old had no workspace flags; the others used npmAuditArgs(folder, POLICIES.ci, [\"ws-clean\", \"ws-vulnerable\"])."
+    "stdout is stored as parsed JSON; the test prints it again. In the runs at --loglevel=http, stderr drops only npm's line that names its local debug log.",
+    "Each run without an args field, except offline, used the script's arguments of that time: npmAuditArgs(folder, POLICIES[policy]) at --loglevel=http, without --color=false and --no-legacy-peer-deps. These folders are not workspace roots.",
+    "The runs with a lockfile field come from the scratch npm workspace roots in lockfiles, which keep only the fields that the script reads. npmrc is the line of the run's folder .npmrc, and args are its arguments.",
+    "workspace-root: the root's own production dependency is minimist 1.2.5 (critical). Workspace packages/clean (ws-clean) has cookie 0.7.2 (no advisory). Workspace packages/vulnerable (ws-vulnerable) has semver 7.5.1 (high).",
+    "peer-root: the root's peer dependency is json5 2.2.1 (high). Workspace packages/plain (ws-plain) has cookie 0.7.2.",
+    "The oracle runs (workspace-root, peer-root) and the runs that end in -old used the arguments of 20b2a44, without workspace flags. The run that ends in -without-flag used the script's arguments without --no-legacy-peer-deps, as in 19fb91a. The other runs used the script's arguments, npmAuditArgs(folder, POLICIES.ci, workspaceNames(lock, manifest).names). The runs at --loglevel=silly keep in stderr npm's request lines, warnings, errors, and the logged body of the bulk advisory request, and drop the other silly and verbose lines, which name local paths."
   ],
+  "lockfiles": {
+    "workspace-root": {
+      "lockfileVersion": 3,
+      "packages": {
+        "": {
+          "name": "audit-ws-root",
+          "version": "0.0.0",
+          "workspaces": [
+            "packages/*"
+          ],
+          "dependencies": {
+            "minimist": "1.2.5"
+          }
+        },
+        "node_modules/cookie": {
+          "version": "0.7.2"
+        },
+        "node_modules/lru-cache": {
+          "version": "6.0.0",
+          "dependencies": {
+            "yallist": "^4.0.0"
+          }
+        },
+        "node_modules/minimist": {
+          "version": "1.2.5"
+        },
+        "node_modules/semver": {
+          "version": "7.5.1",
+          "dependencies": {
+            "lru-cache": "^6.0.0"
+          }
+        },
+        "node_modules/ws-clean": {
+          "link": true,
+          "resolved": "packages/clean"
+        },
+        "node_modules/ws-vulnerable": {
+          "link": true,
+          "resolved": "packages/vulnerable"
+        },
+        "node_modules/yallist": {
+          "version": "4.0.0"
+        },
+        "packages/clean": {
+          "name": "ws-clean",
+          "version": "0.0.0",
+          "dependencies": {
+            "cookie": "0.7.2"
+          }
+        },
+        "packages/vulnerable": {
+          "name": "ws-vulnerable",
+          "version": "0.0.0",
+          "dependencies": {
+            "semver": "7.5.1"
+          }
+        }
+      }
+    },
+    "peer-root": {
+      "lockfileVersion": 3,
+      "packages": {
+        "": {
+          "name": "audit-peer-root",
+          "version": "0.0.0",
+          "workspaces": [
+            "packages/*"
+          ],
+          "peerDependencies": {
+            "json5": "2.2.1"
+          }
+        },
+        "node_modules/cookie": {
+          "version": "0.7.2"
+        },
+        "node_modules/json5": {
+          "version": "2.2.1",
+          "peer": true
+        },
+        "node_modules/ws-plain": {
+          "link": true,
+          "resolved": "packages/plain"
+        },
+        "packages/plain": {
+          "name": "ws-plain",
+          "version": "0.0.0",
+          "dependencies": {
+            "cookie": "0.7.2"
+          }
+        }
+      }
+    }
+  },
   "runs": {
     "vulnerable": {
       "about": "lodash 4.17.15 and minimist 1.2.5 as production dependencies: high and critical advisories.",
@@ -441,9 +536,263 @@
       },
       "stderr": "npm error code ENOLOCK\nnpm error audit This command requires an existing lockfile.\nnpm error audit Try creating one first with: npm i --package-lock-only\nnpm error audit Original error: loadVirtual requires existing shrinkwrap file\n"
     },
-    "workspace-root": {
-      "about": "No .npmrc and no workspace flags: npm's own full audit of the root and both workspaces, the oracle for the other workspace-root runs.",
+    "peer-root": {
+      "about": "No .npmrc and no workspace flags: npm's own full audit finds the root's peer dependency json5, the oracle for the other peer-root runs.",
       "policy": "ci",
+      "lockfile": "peer-root",
+      "npmrc": "",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--json",
+        "--prefix",
+        "<scratch peer root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "json5": {
+            "name": "json5",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1096544,
+                "name": "json5",
+                "dependency": "json5",
+                "title": "Prototype Pollution in JSON5 via Parse Method",
+                "url": "https://github.com/advisories/GHSA-9c47-m6qq-7p4h",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 7.1,
+                  "vectorString": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:L/A:H"
+                },
+                "range": ">=2.0.0 <2.2.2"
+              }
+            ],
+            "effects": [],
+            "range": "2.0.0 - 2.2.1",
+            "nodes": [
+              "node_modules/json5"
+            ],
+            "fixAvailable": {
+              "name": "json5",
+              "version": "2.2.3",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 0,
+            "total": 1
+          },
+          "dependencies": {
+            "prod": 4,
+            "dev": 0,
+            "optional": 0,
+            "peer": 1,
+            "peerOptional": 0,
+            "total": 4
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 250ms\nnpm http fetch GET 200 https://registry.npmjs.org/json5 64ms (cache revalidated)\n"
+    },
+    "peer-root-legacy-peer-deps-old": {
+      "about": "Without workspace flags: npm leaves the peer dependency out, and the run passes.",
+      "policy": "ci",
+      "lockfile": "peer-root",
+      "npmrc": "legacy-peer-deps=true",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--json",
+        "--prefix",
+        "<scratch peer root>"
+      ],
+      "status": 0,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {},
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0,
+            "total": 0
+          },
+          "dependencies": {
+            "prod": 4,
+            "dev": 1,
+            "optional": 1,
+            "peer": 1,
+            "peerOptional": 0,
+            "total": 4
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 304ms\n"
+    },
+    "peer-root-legacy-peer-deps-without-flag": {
+      "about": "The script's arguments without --no-legacy-peer-deps, as in 19fb91a: npm leaves json5 out of its request, and the run passes.",
+      "policy": "ci",
+      "lockfile": "peer-root",
+      "npmrc": "legacy-peer-deps=true",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=silly",
+        "--color=false",
+        "--json",
+        "--workspaces",
+        "--workspace=ws-plain",
+        "--include-workspace-root",
+        "--prefix",
+        "<scratch peer root>"
+      ],
+      "status": 0,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {},
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0,
+            "total": 0
+          },
+          "dependencies": {
+            "prod": 4,
+            "dev": 1,
+            "optional": 1,
+            "peer": 1,
+            "peerOptional": 0,
+            "total": 4
+          }
+        }
+      },
+      "stderr": "npm silly audit bulk request { cookie: [ '0.7.2' ], 'ws-plain': [ '0.0.0' ] }\nnpm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 257ms\n"
+    },
+    "peer-root-legacy-peer-deps": {
+      "about": "With the script's arguments: --no-legacy-peer-deps wins, and npm finds json5.",
+      "policy": "ci",
+      "lockfile": "peer-root",
+      "npmrc": "legacy-peer-deps=true",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--no-legacy-peer-deps",
+        "--loglevel=silly",
+        "--color=false",
+        "--json",
+        "--workspaces",
+        "--workspace=ws-plain",
+        "--include-workspace-root",
+        "--prefix",
+        "<scratch peer root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "json5": {
+            "name": "json5",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1096544,
+                "name": "json5",
+                "dependency": "json5",
+                "title": "Prototype Pollution in JSON5 via Parse Method",
+                "url": "https://github.com/advisories/GHSA-9c47-m6qq-7p4h",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 7.1,
+                  "vectorString": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:L/A:H"
+                },
+                "range": ">=2.0.0 <2.2.2"
+              }
+            ],
+            "effects": [],
+            "range": "2.0.0 - 2.2.1",
+            "nodes": [
+              "node_modules/json5"
+            ],
+            "fixAvailable": {
+              "name": "json5",
+              "version": "2.2.3",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 0,
+            "total": 1
+          },
+          "dependencies": {
+            "prod": 4,
+            "dev": 0,
+            "optional": 0,
+            "peer": 1,
+            "peerOptional": 0,
+            "total": 4
+          }
+        }
+      },
+      "stderr": "npm silly audit bulk request { cookie: [ '0.7.2' ], json5: [ '2.2.1' ], 'ws-plain': [ '0.0.0' ] }\nnpm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 257ms\nnpm http fetch GET 200 https://registry.npmjs.org/json5 39ms (cache hit)\n"
+    },
+    "workspace-root": {
+      "about": "No .npmrc and no workspace flags: npm's own full audit, the oracle for the other workspace-root runs.",
+      "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "",
       "args": [
         "audit",
@@ -549,11 +898,12 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 688ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 35ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 332ms (cache miss)\n"
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 319ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 22ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 23ms (cache hit)\n"
     },
     "workspace-root-workspace-old": {
-      "about": "Folder .npmrc workspace=packages/clean, without workspace flags: npm audits the clean workspace only, and the run passes.",
+      "about": "Without workspace flags: npm audits the clean workspace only, and the run passes.",
       "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "workspace=packages/clean",
       "args": [
         "audit",
@@ -592,11 +942,12 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 630ms\n"
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 255ms\n"
     },
     "workspace-root-workspace": {
-      "about": "The same .npmrc with the workspace flags: the full result.",
+      "about": "With the script's arguments: the full result.",
       "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "workspace=packages/clean",
       "args": [
         "audit",
@@ -607,7 +958,8 @@
         "--audit-level=high",
         "--no-offline",
         "--registry=https://registry.npmjs.org/",
-        "--loglevel=http",
+        "--no-legacy-peer-deps",
+        "--loglevel=silly",
         "--color=false",
         "--json",
         "--workspaces",
@@ -707,11 +1059,12 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 539ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 53ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 58ms (cache hit)\n"
+      "stderr": "npm silly audit bulk request {\nnpm silly audit   cookie: [ '0.7.2' ],\nnpm silly audit   'lru-cache': [ '6.0.0' ],\nnpm silly audit   minimist: [ '1.2.5' ],\nnpm silly audit   semver: [ '7.5.1' ],\nnpm silly audit   yallist: [ '4.0.0' ],\nnpm silly audit   'ws-clean': [ '0.0.0' ],\nnpm silly audit   'ws-vulnerable': [ '0.0.0' ]\nnpm silly audit }\nnpm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 259ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 21ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 25ms (cache hit)\n"
     },
     "workspace-root-workspaces-true-old": {
-      "about": "Folder .npmrc workspaces=true, without workspace flags: npm drops the root's own dependencies.",
+      "about": "Without workspace flags: npm drops the root's own dependencies.",
       "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "workspaces=true",
       "args": [
         "audit",
@@ -784,11 +1137,12 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 431ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 145ms (cache hit)\n"
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 284ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 37ms (cache hit)\n"
     },
     "workspace-root-workspaces-true": {
-      "about": "The same .npmrc with the workspace flags: the full result.",
+      "about": "With the script's arguments: the full result.",
       "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "workspaces=true",
       "args": [
         "audit",
@@ -799,7 +1153,8 @@
         "--audit-level=high",
         "--no-offline",
         "--registry=https://registry.npmjs.org/",
-        "--loglevel=http",
+        "--no-legacy-peer-deps",
+        "--loglevel=silly",
         "--color=false",
         "--json",
         "--workspaces",
@@ -899,11 +1254,12 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 502ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 152ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 157ms (cache hit)\n"
+      "stderr": "npm silly audit bulk request {\nnpm silly audit   cookie: [ '0.7.2' ],\nnpm silly audit   'lru-cache': [ '6.0.0' ],\nnpm silly audit   minimist: [ '1.2.5' ],\nnpm silly audit   semver: [ '7.5.1' ],\nnpm silly audit   yallist: [ '4.0.0' ],\nnpm silly audit   'ws-clean': [ '0.0.0' ],\nnpm silly audit   'ws-vulnerable': [ '0.0.0' ]\nnpm silly audit }\nnpm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 508ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 21ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 23ms (cache hit)\n"
     },
     "workspace-root-workspaces-false-old": {
-      "about": "Folder .npmrc workspaces=false, without workspace flags: npm drops every workspace's dependencies.",
+      "about": "Without workspace flags: npm drops the dependencies of every workspace.",
       "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "workspaces=false",
       "args": [
         "audit",
@@ -976,11 +1332,12 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 320ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 202ms (cache hit)\n"
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 274ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 11ms (cache hit)\n"
     },
     "workspace-root-workspaces-false": {
-      "about": "The same .npmrc with the workspace flags: --workspaces wins, and the result is full.",
+      "about": "With the script's arguments: --workspaces wins, and the result is full.",
       "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "workspaces=false",
       "args": [
         "audit",
@@ -991,7 +1348,8 @@
         "--audit-level=high",
         "--no-offline",
         "--registry=https://registry.npmjs.org/",
-        "--loglevel=http",
+        "--no-legacy-peer-deps",
+        "--loglevel=silly",
         "--color=false",
         "--json",
         "--workspaces",
@@ -1091,11 +1449,12 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 359ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 55ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 61ms (cache hit)\n"
+      "stderr": "npm silly audit bulk request {\nnpm silly audit   cookie: [ '0.7.2' ],\nnpm silly audit   'lru-cache': [ '6.0.0' ],\nnpm silly audit   minimist: [ '1.2.5' ],\nnpm silly audit   semver: [ '7.5.1' ],\nnpm silly audit   yallist: [ '4.0.0' ],\nnpm silly audit   'ws-clean': [ '0.0.0' ],\nnpm silly audit   'ws-vulnerable': [ '0.0.0' ]\nnpm silly audit }\nnpm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 258ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 12ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 16ms (cache hit)\n"
     },
     "workspace-root-color": {
-      "about": "Folder .npmrc color=always with the workspace flags: --color=false keeps npm's request log a plain line.",
+      "about": "With the script's arguments: --color=false keeps npm's log plain.",
       "policy": "ci",
+      "lockfile": "workspace-root",
       "npmrc": "color=always",
       "args": [
         "audit",
@@ -1106,7 +1465,8 @@
         "--audit-level=high",
         "--no-offline",
         "--registry=https://registry.npmjs.org/",
-        "--loglevel=http",
+        "--no-legacy-peer-deps",
+        "--loglevel=silly",
         "--color=false",
         "--json",
         "--workspaces",
@@ -1206,7 +1566,7 @@
           }
         }
       },
-      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 671ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 41ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 61ms (cache hit)\n"
+      "stderr": "npm silly audit bulk request {\nnpm silly audit   cookie: [ '0.7.2' ],\nnpm silly audit   'lru-cache': [ '6.0.0' ],\nnpm silly audit   minimist: [ '1.2.5' ],\nnpm silly audit   semver: [ '7.5.1' ],\nnpm silly audit   yallist: [ '4.0.0' ],\nnpm silly audit   'ws-clean': [ '0.0.0' ],\nnpm silly audit   'ws-vulnerable': [ '0.0.0' ]\nnpm silly audit }\nnpm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 259ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 14ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 16ms (cache hit)\n"
     }
   }
 }

@@ -1,7 +1,7 @@
 // Offline tests for the lockfile audit. They prove the checks that keep an
 // audit from passing while it checks less than it should. The decision on an
 // npm audit run is tested on real runs recorded in
-// fixtures/npm-audit-runs.json, among them runs on a scratch workspace root
+// fixtures/npm-audit-runs.json, among them runs on scratch workspace roots
 // with a folder .npmrc. The live npm audit and the archive download need the
 // network; security:audit runs them.
 
@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,6 +22,8 @@ import {
   npmAuditArgs,
   npmEnvironment,
   packagesInScope,
+  requestProblems,
+  requestedPackages,
   reviewedArchiveProblems,
   selectLockfiles,
   unauditedPackages,
@@ -33,7 +34,9 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const readJson = (relative) => JSON.parse(fs.readFileSync(path.join(ROOT, relative), "utf8"));
 const RECORD = readJson("support_matrix.json").toolchain.genesTooling;
-const RUNS = readJson("scripts/security/fixtures/npm-audit-runs.json").runs;
+const FIXTURE = readJson("scripts/security/fixtures/npm-audit-runs.json");
+const RUNS = FIXTURE.runs;
+const LOCKFILES = FIXTURE.lockfiles;
 
 /** A recorded run as spawnSync returned it, and the policy it ran with. */
 function recorded(name) {
@@ -45,7 +48,14 @@ test("npm audit always runs online against the pinned registry, with its request
   for (const policy of Object.values(POLICIES)) {
     const args = npmAuditArgs("/repo/app", policy);
     assert.deepEqual(args.slice(0, 2), ["audit", "--package-lock-only"]);
-    const flags = ["--no-offline", "--registry=https://registry.npmjs.org/", "--loglevel=http", "--color=false", "--json"];
+    const flags = [
+      "--no-offline",
+      "--registry=https://registry.npmjs.org/",
+      "--no-legacy-peer-deps",
+      "--loglevel=silly",
+      "--color=false",
+      "--json",
+    ];
     for (const flag of flags) {
       assert.ok(args.includes(flag), `${policy.scope}: ${flag}`);
     }
@@ -126,11 +136,11 @@ test("an empty report from an offline run cannot pass", () => {
 test("an empty report passes without a request only when the lockfile has nothing to audit", () => {
   const lock = (packages) => ({ lockfileVersion: 3, packages: { "": { name: "app" }, ...packages } });
   const devOnly = lock({ "node_modules/typescript": { version: "5.0.0", dev: true } });
-  assert.equal(packagesInScope(devOnly, POLICIES.ci), 0);
-  assert.equal(packagesInScope(devOnly, POLICIES.full), 1);
-  assert.equal(packagesInScope(lock({}), POLICIES.full), 0);
-  assert.equal(packagesInScope(lock({ "node_modules/next": { version: "1.0.0" } }), POLICIES.ci), 1);
-  assert.equal(packagesInScope(lock({ "tools/cli": { version: "0.0.0" } }), POLICIES.ci), 1);
+  assert.equal(packagesInScope(devOnly, POLICIES.ci).size, 0);
+  assert.equal(packagesInScope(devOnly, POLICIES.full).size, 1);
+  assert.equal(packagesInScope(lock({}), POLICIES.full).size, 0);
+  assert.equal(packagesInScope(lock({ "node_modules/next": { version: "1.0.0" } }), POLICIES.ci).size, 1);
+  assert.equal(packagesInScope(lock({ "tools/cli": { name: "cli", version: "0.0.0" } }), POLICIES.ci).size, 1);
   const { run, policy } = recorded("offline");
   assert.deepEqual(auditProblems(run, policy, false), []);
 });
@@ -164,7 +174,7 @@ test("the registry answer must be a whole line of npm's request log", () => {
   }
 });
 
-test("the OK line counts the locked packages in the audited scope, not npm's total", () => {
+test("the packages in scope are the name@version pairs that npm must ask about", () => {
   const lock = {
     lockfileVersion: 3,
     packages: {
@@ -174,38 +184,75 @@ test("the OK line counts the locked packages in the audited scope, not npm's tot
       "node_modules/fsevents": { version: "2.0.0", optional: true },
       // npm omits a dev-or-optional package only when it omits both types.
       "node_modules/chokidar": { version: "3.0.0", devOptional: true },
+      // An alias records the package's own name, which npm sends.
+      "node_modules/ts": { name: "@typescript/typescript6", version: "6.0.2" },
+      // The same version in two folders is one request entry.
+      "node_modules/a/node_modules/next": { version: "1.0.0" },
       "node_modules/cli": { resolved: "tools/cli", link: true },
       "tools/cli": { name: "cli", version: "0.0.0" },
     },
   };
-  assert.equal(packagesInScope(lock, POLICIES.ci), 4);
-  assert.equal(packagesInScope(lock, POLICIES.full), 5);
+  assert.deepEqual(
+    [...packagesInScope(lock, POLICIES.ci)].sort(),
+    ["@typescript/typescript6@6.0.2", "chokidar@3.0.0", "cli@0.0.0", "fsevents@2.0.0", "next@1.0.0"],
+  );
+  assert.equal(packagesInScope(lock, POLICIES.full).size, 6);
   // npm's report counts every locked package, whatever the policy: 516 here.
   const report = JSON.parse(recorded("clean").run.stdout);
   assert.equal(report.metadata.dependencies.total, 516);
   assert.equal(
-    auditSummary(report, POLICIES.ci, 143, []),
-    "143 locked packages in production dependencies; npm audit found 0 critical, 0 high, 0 moderate, 0 low",
+    auditSummary(report, POLICIES.ci, 142, []),
+    "npm audit asked about all 142 locked package versions in production dependencies, " +
+      "and found 0 critical, 0 high, 0 moderate, 0 low",
   );
   assert.equal(
-    auditSummary(report, POLICIES.full, 506, ["a", "b"]),
-    "506 locked packages in all dependencies of the root and its 2 workspaces; " +
-      "npm audit found 0 critical, 0 high, 0 moderate, 0 low",
+    auditSummary(report, POLICIES.full, 504, ["a", "b"]),
+    "npm audit asked about all 504 locked package versions in all dependencies of the root and its 2 workspaces, " +
+      "and found 0 critical, 0 high, 0 moderate, 0 low",
   );
 });
 
-/** Makes a folder tree in a new temporary folder. `folders` maps each folder to its package.json, or to null for none. */
-function temporaryTree(t, folders) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "audit-workspaces-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [folder, manifest] of Object.entries(folders)) {
-    fs.mkdirSync(path.join(root, folder), { recursive: true });
-    if (manifest !== null) {
-      fs.writeFileSync(path.join(root, folder, "package.json"), JSON.stringify(manifest));
-    }
-  }
-  return root;
-}
+test("npm's request body is read from its silly log, short or long", () => {
+  const noise = "npm verbose cwd /srv/ci/app\nnpm http fetch POST 200 https://registry.npmjs.org/x 3ms\n";
+  const short = `${noise}npm silly audit bulk request { cookie: [ '0.7.2' ], 'ws-plain': [ '0.0.0' ] }\n`;
+  assert.deepEqual([...requestedPackages(short)].sort(), ["cookie@0.7.2", "ws-plain@0.0.0"]);
+  const long = [
+    "npm silly audit bulk request {",
+    "npm silly audit   '@babel/core': [ '7.24.0' ],",
+    "npm silly audit   semver: [",
+    "npm silly audit     '5.7.2',",
+    "npm silly audit     '6.3.1',",
+    "npm silly audit     '7.6.0-rc.1'",
+    "npm silly audit   ],",
+    "npm silly audit   $odd_name: [ '1.0.0' ]",
+    "npm silly audit }",
+    "npm silly audit   later: [ '9.9.9' ]",
+  ].join("\n");
+  assert.deepEqual(
+    [...requestedPackages(`${noise}${long}\n`)].sort(),
+    ["$odd_name@1.0.0", "@babel/core@7.24.0", "semver@5.7.2", "semver@6.3.1", "semver@7.6.0-rc.1"],
+  );
+  assert.deepEqual([...requestedPackages("npm silly audit bulk request {}\n")], []);
+  assert.equal(requestedPackages(noise), null);
+  // A body that never ends is no evidence.
+  assert.equal(requestedPackages("npm silly audit bulk request {\nnpm silly audit   a: [ '1.0.0' ],\n"), null);
+});
+
+test("a package left out of npm's request fails the audit, whatever the reason", () => {
+  const expected = new Set(["cookie@0.7.2", "json5@2.2.1", "ws-plain@0.0.0"]);
+  const log = "npm silly audit bulk request { cookie: [ '0.7.2' ], 'ws-plain': [ '0.0.0' ], extra: [ '1.0.0' ] }\n";
+  const [problem, ...rest] = requestProblems(log, expected);
+  assert.deepEqual(rest, []);
+  assert.match(problem, /^npm audit left 1 locked package\(s\) in the policy's scope out of its advisory request: json5@2\.2\.1; /);
+  // A package that npm asks about beyond the lockfile's scope narrows nothing.
+  assert.deepEqual(requestProblems(log, new Set(["cookie@0.7.2"])), []);
+  // No body: right only when there is nothing to ask about.
+  assert.deepEqual(requestProblems("", new Set()), []);
+  assert.match(requestProblems("", expected)[0], /does not show the body of its advisory request/);
+  const many = new Set(Array.from({ length: 12 }, (_, index) => `p${String(index).padStart(2, "0")}@1.0.0`));
+  const [listed] = requestProblems("npm silly audit bulk request {}\n", many);
+  assert.match(listed, /left 12 locked .*: p00@1\.0\.0, .*, p09@1\.0\.0, \.\.\.; /);
+});
 
 test("a workspace root names the root and every workspace on the command line", () => {
   const args = npmAuditArgs("/repo", POLICIES.ci, ["@scope/a", "b"]);
@@ -222,64 +269,64 @@ test("a workspace root names the root and every workspace on the command line", 
   assert.deepEqual(npmAuditArgs("/repo", POLICIES.ci, []), plain);
 });
 
-test("workspace patterns expand to the workspaces that npm finds", (t) => {
-  const root = temporaryTree(t, {
-    "": { name: "root", workspaces: [] },
-    "packages/a": { name: "pkg-a" },
-    // Without a name, npm names a workspace after its folder.
-    "packages/b": {},
-    // Without a package.json, a folder is not a workspace.
-    "packages/no-manifest": null,
-    // A wildcard does not match a leading dot, and npm ignores node_modules.
-    "packages/.hidden": { name: "hidden" },
-    "packages/a/node_modules/dep": { name: "dep" },
-    // A scope folder becomes part of the name.
-    "scoped/@team/c": {},
-    "tools/deep/cli": { name: "deep-cli" },
-    "apps/web": { name: "web" },
-    "apps/w1": { name: "w1" },
-    "apps/w22": { name: "w22" },
-  });
-  const expand = (workspaces) => workspaceNames(root, { workspaces });
-  assert.deepEqual(expand(["packages/*"]), { names: ["b", "pkg-a"], problems: [] });
-  assert.deepEqual(expand(["packages/**"]), { names: ["b", "pkg-a"], problems: [] });
-  // npm strips a leading ./ or /, and a trailing / changes nothing.
-  assert.deepEqual(expand(["./apps/web/", "/tools/**"]), { names: ["deep-cli", "web"], problems: [] });
-  // The object form that npm also reads, a scope folder, and ? for one character.
-  assert.deepEqual(expand({ packages: ["scoped/*/*", "apps/w?"] }), { names: ["@team/c", "w1"], problems: [] });
-  assert.deepEqual(expand(["missing/*", "apps/web", "apps/*"]), { names: ["w1", "w22", "web"], problems: [] });
-  // ** at the top reaches every folder, but the root is not its own workspace.
-  assert.deepEqual(expand(["**"]), { names: ["@team/c", "b", "deep-cli", "pkg-a", "w1", "w22", "web"], problems: [] });
-  assert.deepEqual(workspaceNames(root, {}), { names: [], problems: [] });
-});
-
-test("a workspace pattern that this script cannot expand fails closed", (t) => {
-  const root = temporaryTree(t, { "packages/a": { name: "a" }, "target/b": { name: "b" } });
-  const refused = ["!packages/a", "packages/{a,b}", "packages/[ab]", "packages/@(a|b)", "packages\\a"];
-  // npm's glob does not resolve . or .. as a path does.
-  refused.push(".", "packages/../target/b", "./packages/./a");
-  for (const pattern of refused) {
-    const { names, problems } = workspaceNames(root, { workspaces: ["packages/a", pattern] });
-    assert.deepEqual(names, [], pattern);
-    assert.equal(problems.length, 1, pattern);
-    assert.match(problems[0], /uses glob syntax that this script does not expand/, pattern);
-  }
-  assert.match(workspaceNames(root, { workspaces: "packages/*" }).problems[0], /must be an array/);
-  // npm's ** can follow a symbolic link. The script does not guess where it leads.
-  fs.symlinkSync(path.join(root, "target"), path.join(root, "packages/link"));
-  const linked = workspaceNames(root, { workspaces: ["packages/**"] });
-  assert.deepEqual(linked.names, []);
-  assert.match(linked.problems[0], /packages\/link is a symbolic link/);
-});
-
-test("a workspace setting in an .npmrc cannot narrow the audit of a workspace root", (t) => {
-  // Findings as "severity: package". The package total in npm's report is 9
-  // in every run, narrowed or not, so it cannot show what npm audited.
-  const findings = (name) => {
-    const { run, policy } = recorded(name);
-    assert.equal(JSON.parse(run.stdout).metadata.dependencies.total, 9, name);
-    return auditProblems(run, policy, true).map((problem) => problem.split(" ").slice(0, 2).join(" "));
+test("a workspace root's workspaces are the links into the root in its lockfile", () => {
+  const lock = {
+    lockfileVersion: 3,
+    packages: {
+      "": { name: "root", workspaces: ["packages/*", "tools/cli"] },
+      "node_modules/@scope/a": { resolved: "packages/a", link: true },
+      "node_modules/b": { resolved: "packages/b", link: true },
+      "node_modules/cli": { resolved: "tools/cli", link: true },
+      // A link out of the root, a nested link, and a registry package are no workspaces.
+      "node_modules/outside": { resolved: "../shared", link: true },
+      "node_modules/b/node_modules/inner": { resolved: "packages/inner", link: true },
+      "node_modules/next": { version: "1.0.0", resolved: "https://registry.npmjs.org/next/-/next-1.0.0.tgz" },
+      "packages/a": { name: "@scope/a", version: "1.0.0" },
+      "packages/b": { name: "b", version: "1.0.0" },
+      "tools/cli": { name: "cli", version: "1.0.0" },
+    },
   };
+  assert.deepEqual(workspaceNames(lock, { workspaces: ["packages/*", "tools/cli"] }), {
+    names: ["@scope/a", "b", "cli"],
+    problems: [],
+  });
+  // In this repository, the root's eight workspaces.
+  assert.equal(workspaceNames(readJson("package-lock.json"), readJson("package.json")).names.length, 8);
+  // A folder without workspaces names none.
+  const flat = { lockfileVersion: 3, packages: { "": { name: "app" }, "node_modules/local": { resolved: "local", link: true } } };
+  assert.deepEqual(workspaceNames(flat, {}), { names: [], problems: [] });
+});
+
+test("a lockfile whose workspaces differ from package.json is refused", () => {
+  const lock = { lockfileVersion: 3, packages: { "": { workspaces: ["packages/*"] } } };
+  for (const manifest of [{ workspaces: ["packages/*", "tools/*"] }, {}, { workspaces: { packages: ["packages/*"] } }]) {
+    const { names, problems } = workspaceNames(lock, manifest);
+    assert.deepEqual(names, [], JSON.stringify(manifest));
+    assert.equal(problems.length, 1, JSON.stringify(manifest));
+    assert.match(problems[0], /^package\.json declares the workspaces .*, but the lockfile lists \["packages\/\*"\]; run npm install/);
+  }
+  assert.match(workspaceNames({ packages: { "": {} } }, { workspaces: ["a"] }).problems[0], /but the lockfile lists none/);
+});
+
+/** Findings of a recorded run as "severity: package". */
+function findings(name) {
+  const { run, policy } = recorded(name);
+  return auditProblems(run, policy, true).map((problem) => problem.split(" ").slice(0, 2).join(" "));
+}
+
+/** The script's arguments for a recorded scratch root, and the packages that npm must ask about there. */
+function scratchRoot(lockfile, placeholder) {
+  const lock = LOCKFILES[lockfile];
+  const { names, problems } = workspaceNames(lock, { workspaces: lock.packages[""].workspaces });
+  assert.deepEqual(problems, []);
+  return { args: npmAuditArgs(placeholder, POLICIES.ci, names), expected: packagesInScope(lock, POLICIES.ci) };
+}
+
+test("a workspace setting in an .npmrc cannot narrow the audit of a workspace root", () => {
+  // npm's report gives the same package total, 9, narrowed or not.
+  for (const name of Object.keys(RUNS).filter((run) => run.startsWith("workspace-root"))) {
+    assert.equal(JSON.parse(recorded(name).run.stdout).metadata.dependencies.total, 9, name);
+  }
   // npm's own audit, with no .npmrc and no workspace flags, is the oracle.
   const full = ["critical: minimist", "high: semver"];
   assert.deepEqual(findings("workspace-root"), full);
@@ -287,15 +334,10 @@ test("a workspace setting in an .npmrc cannot narrow the audit of a workspace ro
   assert.deepEqual(findings("workspace-root-workspace-old"), []);
   assert.deepEqual(findings("workspace-root-workspaces-true-old"), ["high: semver"]);
   assert.deepEqual(findings("workspace-root-workspaces-false-old"), ["critical: minimist"]);
-  // The scratch root's workspace folders, expanded as the script expands them.
-  const root = temporaryTree(t, {
-    "packages/clean": { name: "ws-clean", version: "0.0.0" },
-    "packages/vulnerable": { name: "ws-vulnerable", version: "0.0.0" },
-  });
-  const { names, problems } = workspaceNames(root, { workspaces: ["packages/*"] });
-  assert.deepEqual(problems, []);
-  const args = npmAuditArgs("<scratch workspace root>", POLICIES.ci, names);
-  // With the flags, every setting gives the full result.
+  // With the script's arguments, every setting gives the full result, and
+  // npm's request holds every locked package of the policy's scope.
+  const { args, expected } = scratchRoot("workspace-root", "<scratch workspace root>");
+  assert.ok(args.includes("--workspace=ws-clean") && args.includes("--workspace=ws-vulnerable"));
   const settings = {
     "workspace-root-workspace": "workspace=packages/clean",
     "workspace-root-workspaces-true": "workspaces=true",
@@ -306,7 +348,30 @@ test("a workspace setting in an .npmrc cannot narrow the audit of a workspace ro
     assert.equal(RUNS[name].npmrc, npmrc, name);
     assert.deepEqual(RUNS[name].args, args, name);
     assert.deepEqual(findings(name), full, name);
+    assert.deepEqual(requestProblems(RUNS[name].stderr, expected), [], name);
   }
+});
+
+test("legacy-peer-deps in an .npmrc cannot drop a peer dependency from the audit", () => {
+  const peer = ["high: json5"];
+  assert.deepEqual(findings("peer-root"), peer);
+  for (const name of ["peer-root-legacy-peer-deps-old", "peer-root-legacy-peer-deps-without-flag", "peer-root-legacy-peer-deps"]) {
+    assert.equal(RUNS[name].npmrc, "legacy-peer-deps=true", name);
+  }
+  // Without --no-legacy-peer-deps, npm leaves json5 out, and the report is clean.
+  assert.deepEqual(findings("peer-root-legacy-peer-deps-old"), []);
+  const { args, expected } = scratchRoot("peer-root", "<scratch peer root>");
+  const without = RUNS["peer-root-legacy-peer-deps-without-flag"];
+  assert.deepEqual(without.args, args.filter((arg) => arg !== "--no-legacy-peer-deps"));
+  assert.deepEqual(findings("peer-root-legacy-peer-deps-without-flag"), []);
+  // The request check catches it even so.
+  const [problem, ...rest] = requestProblems(without.stderr, expected);
+  assert.deepEqual(rest, []);
+  assert.match(problem, /left 1 locked package\(s\) in the policy's scope out of its advisory request: json5@2\.2\.1; /);
+  // With the flag, npm audits json5 and finds its advisory.
+  assert.deepEqual(RUNS["peer-root-legacy-peer-deps"].args, args);
+  assert.deepEqual(findings("peer-root-legacy-peer-deps"), peer);
+  assert.deepEqual(requestProblems(RUNS["peer-root-legacy-peer-deps"].stderr, expected), []);
 });
 
 test("an npm error or unparsable output fails, with npm's message", () => {
@@ -318,12 +383,20 @@ test("an npm error or unparsable output fails, with npm's message", () => {
   const noLock = recorded("no-lockfile");
   assert.deepEqual(auditProblems(noLock.run, noLock.policy, true), ["npm audit failed: This command requires an existing lockfile."]);
   const clean = recorded("clean");
+  // At --loglevel=silly, the other lines of npm's log name local paths; the
+  // messages keep only npm's warnings and errors.
+  const noisy = "npm verbose cwd /srv/ci/app\nnpm error code E500\nnpm error A complete log of this run can be found in: /x\n";
   const failures = [
     [{ status: 1, stdout: "", stderr: "npm error code E500\n" }, /^npm audit exited 1 without a JSON report: npm error code E500$/],
-    [{ status: 0, stdout: '{"auditReportVersion": 2, "vulnerabilities": {', stderr: "" }, /^npm audit exited 0 without a JSON report/],
+    [{ status: 1, stdout: "", stderr: noisy }, /^npm audit exited 1 without a JSON report: npm error code E500$/],
+    [{ status: 0, stdout: '{"auditReportVersion": 2, "vulnerabilities": {', stderr: "" }, /^npm audit exited 0 without a JSON report$/],
     [{ status: 0, stdout: "null", stderr: "" }, /not a version 2 audit report/],
     [{ status: 0, stdout: '{"auditReportVersion": 3, "vulnerabilities": {}}', stderr: "" }, /not a version 2 audit report/],
-    [{ ...clean.run, status: 1 }, /^npm audit exited 1: npm http fetch POST 200 /],
+    [{ ...clean.run, status: 1 }, /^npm audit exited 1$/],
+    [
+      { ...clean.run, status: 1, stderr: `${clean.run.stderr}npm warn config something odd\n` },
+      /^npm audit exited 1: npm warn config something odd$/,
+    ],
     [{ status: null, stdout: "", stderr: "", error: new Error("spawnSync npm ENOENT") }, /^npm audit did not start: spawnSync npm ENOENT$/],
   ];
   for (const [run, expected] of failures) {

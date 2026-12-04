@@ -979,18 +979,19 @@ def validate_dependency_audit() -> int:
     """security:audit and security:audit:full audit every tracked lockfile
     with the reviewed policy, and Dependabot watches each lockfile folder.
     npm settings cannot narrow the audit: the command line forces online mode,
-    the pinned registry, and the dependency types, and in a workspace root it
-    names the root and every workspace; npm gets no npm_config_* variables;
-    and an empty report passes only when a whole line of npm's log shows the
-    registry answering."""
+    the pinned registry, peer dependencies, and the dependency types, and in a
+    workspace root it names the root and every workspace from the lockfile;
+    npm gets no npm_config_* variables; an empty report passes only when a
+    whole line of npm's log shows the registry answering; and a run fails when
+    npm's logged advisory request leaves out a locked package in scope."""
     audit = read_text(ROOT / "scripts/security/audit-lockfiles.mjs")
     for fragment in (
         'spawnSync("git", ["ls-files", "-z"]',
         'const NPM_LOCKFILE = "package-lock.json";',
         'const REGISTRY = "https://registry.npmjs.org/";',
         '    "--package-lock-only",\n    ...policy.flags,\n    "--no-offline",\n'
-        '    `--registry=${REGISTRY}`,\n    "--loglevel=http",\n    "--color=false",\n'
-        '    "--json",\n    ...workspaceFlags,\n    "--prefix",\n',
+        '    `--registry=${REGISTRY}`,\n    "--no-legacy-peer-deps",\n    "--loglevel=silly",\n'
+        '    "--color=false",\n    "--json",\n    ...workspaceFlags,\n    "--prefix",\n',
         '["--workspaces", ...workspaces.map((name) => `--workspace=${name}`), "--include-workspace-root"]',
         'ci: {\n    flags: ["--omit=dev", "--include=optional", "--include=peer", '
         '"--audit-level=high"],\n    lowest: "high",',
@@ -1003,7 +1004,14 @@ def validate_dependency_audit() -> int:
         '    "-/npm/v1/security/(?:advisories/bulk|audits/quick) \\\\d+ms$",\n'
         '  "m",\n',
         "auditsAnything && !REGISTRY_ANSWER.test(log)",
-        "const workspaces = workspaceNames(path.join(ROOT, folder), manifest);",
+        'const REQUEST_START = "npm silly audit bulk request ";',
+        'const REQUEST_END = "npm silly audit }";',
+        "const missing = [...expected].filter((name) => !sent.has(name)).sort();",
+        "const problems = auditProblems(run, policy, packages.size > 0);\n"
+        "  if (problems.length === 0) {\n"
+        '    problems.push(...requestProblems(run.stderr ?? "", packages));\n',
+        "  if (declared !== locked) {\n",
+        "const workspaces = workspaceNames(lock, manifest);",
         "runAudit(folder, policy, packagesInScope(lock, policy), workspaces.names)",
         'const policy = args[0] === "--full" ? POLICIES.full : POLICIES.ci;',
         'readJson("support_matrix.json").toolchain.genesTooling',
@@ -1032,11 +1040,14 @@ def validate_dependency_audit() -> int:
         'test("an empty report from an offline run cannot pass"',
         'test("an empty report passes without a request only when the lockfile has nothing to audit"',
         'test("the registry answer must be a whole line of npm\'s request log"',
-        'test("the OK line counts the locked packages in the audited scope, not npm\'s total"',
+        'test("the packages in scope are the name@version pairs that npm must ask about"',
+        'test("npm\'s request body is read from its silly log, short or long"',
+        'test("a package left out of npm\'s request fails the audit, whatever the reason"',
         'test("a workspace root names the root and every workspace on the command line"',
-        'test("workspace patterns expand to the workspaces that npm finds"',
-        'test("a workspace pattern that this script cannot expand fails closed"',
+        'test("a workspace root\'s workspaces are the links into the root in its lockfile"',
+        'test("a lockfile whose workspaces differ from package.json is refused"',
         'test("a workspace setting in an .npmrc cannot narrow the audit of a workspace root"',
+        'test("legacy-peer-deps in an .npmrc cannot drop a peer dependency from the audit"',
         'test("an npm error or unparsable output fails, with npm\'s message"',
         'test("the archive download retries once after a pause, then gives up"',
     ):

@@ -13,12 +13,15 @@
  * above. `--full` is the release policy (`security:audit:full`): every
  * dependency, moderate severity and above.
  * npm settings must not narrow the audit. Each run passes the dependency
- * types, --no-offline, and the registry on the command line, which wins over
- * every .npmrc file, and npm gets no npm_config_* variables. In a workspace
- * root, the command line also names the root and every workspace, so that a
- * workspace setting cannot drop part of the tree. An offline `npm audit`
- * prints the same empty report as a clean run, so a pass also needs npm's log
- * line that shows the registry answering.
+ * types, --no-offline, --no-legacy-peer-deps, and the registry on the command
+ * line, which wins over every .npmrc file, and npm gets no npm_config_*
+ * variables. In a workspace root, the command line also names the root and
+ * every workspace, so that a workspace setting cannot drop part of the tree.
+ * A pass needs proof as well: npm's log must show the registry answering,
+ * because an offline `npm audit` prints the same empty report as a clean run.
+ * And the packages that npm put in its advisory request must include every
+ * package of the lockfile in the policy's scope, so that a setting nobody
+ * thought of cannot narrow the audit without a word.
  * `npm audit` asks the registry about registry packages only, and it skips
  * other packages without a word. So each package from another source must be
  * the reviewed `@genes-ts/tooling` archive in `support_matrix.json`. The
@@ -39,25 +42,21 @@ const NPM_LOCKFILE = "package-lock.json";
 // that the lockfile cannot go unaudited without a word.
 const OTHER_LOCKFILES = new Set(["npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]);
 const REGISTRY = "https://registry.npmjs.org/";
-// At --loglevel=http, npm logs each request on a line of its own, with its
-// status and time. A whole line like this shows that the pinned registry
-// answered the advisory request (bulk, or the older quick endpoint that npm
-// falls back to). --color=false keeps color codes out of the line.
+// At --loglevel=http and above, npm logs each request on a line of its own,
+// with its status and time. A whole line like this shows that the pinned
+// registry answered the advisory request (bulk, or the older quick endpoint
+// that npm falls back to). --color=false keeps color codes out of the line.
 const REGISTRY_ANSWER = new RegExp(
   `^npm http fetch POST 200 ${REGISTRY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` +
     "-/npm/v1/security/(?:advisories/bulk|audits/quick) \\d+ms$",
   "m",
 );
+// At --loglevel=silly, npm 10 logs the body of its bulk advisory request
+// before it sends it, as util.inspect prints it: one line for a short body,
+// or one line per package between these two lines.
+const REQUEST_START = "npm silly audit bulk request ";
+const REQUEST_END = "npm silly audit }";
 const SEVERITIES = ["low", "moderate", "high", "critical"];
-// The glob syntax of npm workspace patterns that workspaceNames does not
-// expand: negation, character classes, braces, extglobs, and backslashes.
-// A . or .. folder also counts, because npm's glob does not resolve it as a
-// path does. The script refuses such a pattern rather than guess which
-// folders npm picks.
-const UNEXPANDED_GLOB = /^!|[[\]{}()\\]/;
-const UNEXPANDED_FOLDERS = new Set([".", ".."]);
-// npm's glob matches names without regard to case on macOS and Windows.
-const NOCASE = process.platform === "darwin" || process.platform === "win32";
 // An --include flag wins over every omit setting, wherever that comes from:
 // NODE_ENV=production, omit=..., or optional=false in an .npmrc file. So the
 // CI policy audits all production dependencies, optional and peer ones
@@ -112,125 +111,35 @@ export function lockProblems(file, lock, manifest) {
   ];
 }
 
-/** The entries of a folder below `directory`, or none when it does not exist. */
-function folderEntries(directory, folder) {
-  try {
-    return fs.readdirSync(path.join(directory, folder), { withFileTypes: true });
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") {
-      return [];
-    }
-    throw error;
-  }
-}
-
-function isFolder(file) {
-  return fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
-}
-
 /**
- * Every folder below `folder` that `**` reaches. Like npm's glob, it skips
- * names that start with a dot. npm's `**` can follow a symbolic link, so a
- * link to a folder is a problem: the script does not guess where it leads.
+ * The workspace names of a workspace root, read from its lockfile. npm links
+ * each workspace into the top node_modules folder, so each top-level link to
+ * a folder inside the root names one. (A file: dependency inside the root is
+ * linked the same way; npm ignores a --workspace flag that names no
+ * workspace.) The lockfile must list the same workspaces patterns as
+ * package.json, so that it describes the current workspaces. A workspace
+ * that the lockfile does not hold has no locked packages to audit, and
+ * requestProblems catches a locked package that npm leaves out.
  */
-function descendants(directory, folder, problems) {
-  return folderEntries(directory, folder).flatMap((entry) => {
-    const child = path.posix.join(folder, entry.name);
-    if (entry.name.startsWith(".") || entry.name === "node_modules") {
-      return [];
-    }
-    if (entry.isSymbolicLink() && isFolder(path.join(directory, child))) {
-      problems.push(`${child} is a symbolic link to a folder, and a ** workspace pattern reaches it; use a pattern without **`);
-      return [];
-    }
-    return entry.isDirectory() ? [child, ...descendants(directory, child, problems)] : [];
-  });
-}
-
-/** A regular expression for one folder name: `*` and `?` match within it, but not a leading dot. */
-function namePattern(segment) {
-  const source = segment.replace(/[.+^$|]/g, "\\$&").replaceAll("*", "[^/]*").replaceAll("?", "[^/]");
-  return new RegExp(`^${/^[*?]/.test(segment) ? "(?!\\.)" : ""}${source}$`, NOCASE ? "i" : "");
-}
-
-/** The folder names in a workspace pattern. npm strips a leading ./ or /, and skips empty names. */
-function patternSegments(pattern) {
-  return pattern.replace(/^\.?\/+/, "").split("/").filter((segment) => segment !== "");
-}
-
-/** The folders below `directory`, as relative paths, that match one workspace pattern. */
-function matchingFolders(directory, pattern, problems) {
-  let folders = [""];
-  for (const segment of patternSegments(pattern)) {
-    folders = folders.flatMap((folder) => {
-      if (segment === "**") {
-        return [folder, ...descendants(directory, folder, problems)];
-      }
-      const name = namePattern(segment);
-      // A link to a folder matches, as in npm's glob.
-      return folderEntries(directory, folder)
-        .map((entry) => path.posix.join(folder, entry.name))
-        .filter((child) => name.test(path.posix.basename(child)) && isFolder(path.join(directory, child)));
-    });
-  }
-  // The root is not its own workspace, and npm ignores every node_modules folder.
-  return folders.filter((folder) => folder !== "" && !folder.split("/").includes("node_modules"));
-}
-
-/**
- * The names of the workspaces that npm finds for `manifest`, the package.json
- * in `directory`, as npm's @npmcli/map-workspaces finds them. Each pattern in
- * `workspaces`, or in `workspaces.packages`, matches folders below
- * `directory`. A folder without a package.json is not a workspace. A
- * workspace's name is its package.json name, or else its folder name, with
- * the parent folder in front when that starts with @.
- */
-export function workspaceNames(directory, manifest) {
-  const declared = manifest?.workspaces;
-  if (declared === undefined) {
-    return { names: [], problems: [] };
-  }
-  const patterns = Array.isArray(declared?.packages) ? declared.packages : declared;
-  if (!Array.isArray(patterns) || !patterns.every((pattern) => typeof pattern === "string")) {
+export function workspaceNames(lock, manifest) {
+  const declared = JSON.stringify(manifest?.workspaces);
+  const locked = JSON.stringify(lock.packages[""]?.workspaces);
+  if (declared !== locked) {
     return {
       names: [],
-      problems: ["package.json workspaces must be an array of folder patterns, or an object with one in packages"],
+      problems: [
+        `package.json declares the workspaces ${declared ?? "none"}, but the lockfile lists ${locked ?? "none"}; ` +
+          "run npm install in its folder",
+      ],
     };
   }
-  const refused = patterns.filter(
-    (pattern) =>
-      UNEXPANDED_GLOB.test(pattern) || patternSegments(pattern).some((segment) => UNEXPANDED_FOLDERS.has(segment)),
-  );
-  if (refused.length > 0) {
-    return {
-      names: [],
-      problems: refused.map(
-        (pattern) =>
-          `workspace pattern ${JSON.stringify(pattern)} uses glob syntax that this script does not expand; ` +
-          "use folder names, *, ? and **, or teach workspaceNames the syntax",
-      ),
-    };
-  }
-  const problems = [];
-  const folders = new Set(patterns.flatMap((pattern) => matchingFolders(directory, pattern, problems)));
-  const names = new Set();
-  for (const folder of folders) {
-    const location = path.join(directory, folder);
-    let workspace;
-    try {
-      workspace = JSON.parse(fs.readFileSync(path.join(location, "package.json"), "utf8"));
-    } catch (error) {
-      if (error.code === "ENOENT" || error.code === "ENOTDIR") {
-        continue;
-      }
-      problems.push(`${path.posix.join(folder, "package.json")}: ${error.message}`);
-      continue;
-    }
-    const parent = path.basename(path.dirname(location));
-    const folderName = parent.startsWith("@") ? `${parent}/${path.basename(location)}` : path.basename(location);
-    names.add(typeof workspace?.name === "string" && workspace.name !== "" ? workspace.name : folderName);
-  }
-  return problems.length > 0 ? { names: [], problems } : { names: [...names].sort(), problems };
+  const marker = "node_modules/";
+  const names = Object.entries(lock.packages)
+    .filter(([key]) => key.startsWith(marker) && !key.slice(marker.length).includes(marker))
+    .filter(([, entry]) => entry.link === true && typeof entry.resolved === "string")
+    .filter(([, entry]) => !entry.resolved.startsWith("..") && !path.isAbsolute(entry.resolved))
+    .map(([key]) => key.slice(marker.length));
+  return { names: manifest?.workspaces === undefined ? [] : names.sort(), problems: [] };
 }
 
 /**
@@ -300,8 +209,9 @@ function trackedPaths() {
  * read that lockfile even when a parent folder is an npm workspace root.
  * Command-line flags win over every .npmrc file: --no-offline and --registry
  * keep a folder or user .npmrc from turning the audit off or sending it to
- * another registry. --loglevel=http logs the request that auditProblems
- * looks for, and --color=false keeps that log plain.
+ * another registry. --no-legacy-peer-deps keeps the peer dependencies in the
+ * tree that npm audits. --loglevel=silly logs the request lines that
+ * auditProblems and requestProblems read, and --color=false keeps them plain.
  *
  * `workspaces` holds the workspace names of a workspace root, from
  * workspaceNames. Then the command line names the root and each workspace,
@@ -321,7 +231,8 @@ export function npmAuditArgs(directory, policy, workspaces = []) {
     ...policy.flags,
     "--no-offline",
     `--registry=${REGISTRY}`,
-    "--loglevel=http",
+    "--no-legacy-peer-deps",
+    "--loglevel=silly",
     "--color=false",
     "--json",
     ...workspaceFlags,
@@ -339,16 +250,38 @@ export function npmEnvironment(env) {
 }
 
 /**
- * The number of locked packages that npm audit asks the registry about under
- * this policy. npm skips the root and entries without a version, such as
- * links, and the CI policy skips development packages. When there is none,
- * npm sends no request, and its empty report is right.
+ * The locked packages that npm audit must ask the registry about under this
+ * policy, as name@version: every entry with a version except the root, and,
+ * for the CI policy, no development package. Links have no version. An alias
+ * entry records the package's own name, which npm uses. When the set is
+ * empty, npm sends no request, and its empty report is right.
  */
 export function packagesInScope(lock, policy) {
   const omitsDev = policy.flags.includes("--omit=dev");
-  return Object.entries(lock.packages).filter(
-    ([key, entry]) => key !== "" && typeof entry.version === "string" && !(omitsDev && entry.dev === true),
-  ).length;
+  const marker = "node_modules/";
+  const nameOf = (key, entry) => {
+    if (typeof entry.name === "string") {
+      return entry.name;
+    }
+    const at = key.lastIndexOf(marker);
+    return at === -1 ? path.posix.basename(key) : key.slice(at + marker.length);
+  };
+  return new Set(
+    Object.entries(lock.packages)
+      .filter(([key, entry]) => key !== "" && typeof entry.version === "string" && !(omitsDev && entry.dev === true))
+      .map(([key, entry]) => `${nameOf(key, entry)}@${entry.version}`),
+  );
+}
+
+/**
+ * npm's warning and error lines. At --loglevel=silly the rest of the log is
+ * long, and it names local paths and settings.
+ */
+function npmMessages(log) {
+  return log
+    .split("\n")
+    .filter((line) => /^npm (?:warn|error|ERR!) /.test(line) && !line.includes("A complete log of this run"))
+    .join("\n");
 }
 
 /**
@@ -363,15 +296,17 @@ export function auditProblems(run, policy, auditsAnything) {
     return [`npm audit did not start: ${run.error.message}`];
   }
   const log = run.stderr ?? "";
+  const messages = npmMessages(log);
+  const withMessages = messages === "" ? "" : `: ${messages}`;
   let report;
   try {
     report = JSON.parse(run.stdout);
   } catch {
-    return [`npm audit exited ${run.status} without a JSON report: ${log.trim()}`];
+    return [`npm audit exited ${run.status} without a JSON report${withMessages}`];
   }
   if (report?.error !== undefined) {
     // npm puts a registry failure in message and leaves the summary empty.
-    const reason = [report.message, report.error?.summary, report.error?.detail, log]
+    const reason = [report.message, report.error?.summary, report.error?.detail, messages]
       .map((text) => (typeof text === "string" ? text.trim() : ""))
       .find((text) => text !== "");
     return [`npm audit failed: ${reason ?? JSON.stringify(report.error)}`];
@@ -392,7 +327,7 @@ export function auditProblems(run, policy, auditsAnything) {
     return findings;
   }
   if (run.status !== 0) {
-    return [`npm audit exited ${run.status}: ${log.trim()}`];
+    return [`npm audit exited ${run.status}${withMessages}`];
   }
   if (auditsAnything && !REGISTRY_ANSWER.test(log)) {
     return [
@@ -404,11 +339,60 @@ export function auditProblems(run, policy, auditsAnything) {
 }
 
 /**
- * The OK line for a passing run. `report` is npm's JSON report, `packages`
- * comes from packagesInScope, and `workspaces` from workspaceNames. npm's
- * report does not say how many packages it checked, and its package total
- * counts every locked package, whatever the policy. So the line gives the
- * number of locked packages in the policy's scope.
+ * The packages that npm put in its bulk advisory request, as name@version,
+ * read from its log at --loglevel=silly; null when the log holds no request
+ * body. util.inspect quotes a name that is not a plain identifier.
+ */
+export function requestedPackages(log) {
+  const lines = log.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(REQUEST_START));
+  if (start === -1) {
+    return null;
+  }
+  const end = lines[start].endsWith("}") ? start : lines.indexOf(REQUEST_END, start);
+  if (end === -1) {
+    return null;
+  }
+  const body = lines.slice(start, end + 1).join("\n");
+  const sent = new Set();
+  for (const [, quoted, plain, versions] of body.matchAll(/(?:'([^']+)'|([\w$]+)): \[([^\]]*)\]/g)) {
+    for (const [, version] of versions.matchAll(/'([^']+)'/g)) {
+      sent.add(`${quoted ?? plain}@${version}`);
+    }
+  }
+  return sent;
+}
+
+/**
+ * Problems when npm's advisory request left out a package that `expected`,
+ * from packagesInScope, holds. npm then says nothing about that package,
+ * whatever the reason: a workspace or peer setting, or one nobody has found
+ * yet.
+ */
+export function requestProblems(log, expected) {
+  const sent = requestedPackages(log);
+  if (sent === null) {
+    return expected.size === 0
+      ? []
+      : ["npm audit's log does not show the body of its advisory request; check this script against the npm in use"];
+  }
+  const missing = [...expected].filter((name) => !sent.has(name)).sort();
+  if (missing.length === 0) {
+    return [];
+  }
+  const shown = missing.length > 10 ? `${missing.slice(0, 10).join(", ")}, ...` : missing.join(", ");
+  return [
+    `npm audit left ${missing.length} locked package(s) in the policy's scope out of its advisory request: ${shown}; ` +
+      "an npm setting may narrow the audit",
+  ];
+}
+
+/**
+ * The OK line for a passing run. `report` is npm's JSON report, `packages` is
+ * the number of packages from packagesInScope, all of them in npm's advisory
+ * request, and `workspaces` comes from workspaceNames. npm's own package
+ * total counts every locked package, whatever the policy, and stays the same
+ * when npm audits less, so the line does not use it.
  */
 export function auditSummary(report, policy, packages, workspaces) {
   const found = report.metadata?.vulnerabilities ?? {};
@@ -417,7 +401,7 @@ export function auditSummary(report, policy, packages, workspaces) {
     workspaces.length === 0
       ? ""
       : ` of the root and its ${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`;
-  return `${packages} locked packages in ${policy.scope}${owners}; npm audit found ${counts}`;
+  return `npm audit asked about all ${packages} locked package versions in ${policy.scope}${owners}, and found ${counts}`;
 }
 
 /**
@@ -431,13 +415,16 @@ export function runAudit(folder, policy, packages, workspaces) {
     cwd: directory,
     encoding: "utf8",
     env: npmEnvironment(process.env),
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: 256 * 1024 * 1024,
   });
-  const problems = auditProblems(run, policy, packages > 0);
+  const problems = auditProblems(run, policy, packages.size > 0);
+  if (problems.length === 0) {
+    problems.push(...requestProblems(run.stderr ?? "", packages));
+  }
   if (problems.length > 0) {
     return { problems };
   }
-  return { problems, summary: auditSummary(JSON.parse(run.stdout), policy, packages, workspaces) };
+  return { problems, summary: auditSummary(JSON.parse(run.stdout), policy, packages.size, workspaces) };
 }
 
 /** Runs `action`, and once more after `delayMs` when it throws. */
@@ -490,7 +477,7 @@ async function main() {
       if (unaudited.length > 0 && local.length === 0) {
         archiveUsers.push(file);
       }
-      const workspaces = workspaceNames(path.join(ROOT, folder), manifest);
+      const workspaces = workspaceNames(lock, manifest);
       local.push(...workspaces.problems.map((problem) => `${file}: ${problem}`));
       if (workspaces.problems.length === 0) {
         const audit = runAudit(folder, policy, packagesInScope(lock, policy), workspaces.names);
