@@ -75,6 +75,8 @@ interface FakeToolchain {
   duringTypescript?: () => void;
   /** Runs once, inside `next build`, like a second terminal. */
   duringNextBuild?: () => void;
+  /** Runs once, inside the next Haxe build, like a second terminal. */
+  duringHaxe?: () => void;
   readonly genesFiles: Set<string>;
   readonly requests: ProcessRequest[];
 }
@@ -475,6 +477,9 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
         );
         const relative = define.slice(PLAN_DEFINE.length);
         writeJson(path.join(request.cwd, ...relative.split("/")), state.plan);
+        const duringHaxe = state.duringHaxe;
+        delete state.duringHaxe;
+        duringHaxe?.();
         const boundaryDefine = request.args.find((argument) =>
           argument.startsWith(BOUNDARY_PLAN_DEFINE),
         );
@@ -3100,6 +3105,78 @@ test("commands that write generated files refuse while nextjshx dev owns the pro
     }
   });
 
+  await t.test("a dev that starts during a writer's Haxe build stops its publication under the publication lock", async () => {
+    for (const command of ["generate", "typecheck"] as const) {
+      const root = fixtureRoot();
+      try {
+        const state = stateFor(simplePlan("Accepted"));
+        const runtime = runtimeFor(state);
+        await runGenerateCommand({ start: root, runtime, validate: false });
+        const published = (): readonly string[] => [
+          read(root, ".nextjshx/manifest.json"),
+          ...readdirSync(path.join(root, "src/app"), { recursive: true })
+            .map(String)
+            .sort(),
+        ];
+        const before = published();
+        state.plan = simplePlan("Changed");
+        state.requests.length = 0;
+        // The writer passed its first check. Then dev starts in another
+        // terminal while the writer's Haxe build runs.
+        let lease: { release(): void } | null = null;
+        state.duringHaxe = () => {
+          lease = acquireDevelopmentSessionLease(root);
+        };
+        try {
+          await assert.rejects(
+            command === "generate"
+              ? runGenerateCommand({ start: root, runtime })
+              : runTypecheckCommand({ start: root, runtime }),
+            assertDevOwnsProject(command),
+          );
+          assert(lease !== null, `${command} ran no Haxe build`);
+          // Nothing was published over the tree that dev now owns, and no
+          // check ran.
+          assert.deepEqual(published(), before, command);
+          assert.equal(
+            state.requests.some(
+              (request) =>
+                request.source === "next" || request.source === "tsc",
+            ),
+            false,
+            command,
+          );
+          assert.equal(
+            existsSync(path.join(root, ".nextjshx/publish.lock")),
+            false,
+            command,
+          );
+        } finally {
+          (lease as { release(): void } | null)?.release();
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test("a lease that names this process's PID, from an earlier process, does not block typecheck", async () => {
+    const root = fixtureRoot();
+    try {
+      writeDevSessionLease(
+        root,
+        devSessionLeaseBytes(process.pid, os.hostname()),
+      );
+      const result = await runTypecheckCommand({
+        start: root,
+        runtime: runtimeFor(stateFor(simplePlan("Restarted"))),
+      });
+      assert.equal(result.publication.action, "published");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   await t.test("a lease left by a dev process that no longer runs does not block typecheck", async () => {
     const root = fixtureRoot();
     try {
@@ -3122,6 +3199,9 @@ test("commands that write generated files refuse while nextjshx dev owns the pro
   await t.test("a lease from another host or a damaged lease blocks, because nothing proves that dev stopped", async () => {
     for (const bytes of [
       devSessionLeaseBytes(process.pid, "another-host.invalid"),
+      // Complete JSON in a shape that this version cannot read.
+      '{ "protocol": "nextjshx.dev-session-lease", "version": 99 }\n',
+      // An incomplete record that a starting dev may still write.
       "{\n",
     ]) {
       const root = fixtureRoot();
