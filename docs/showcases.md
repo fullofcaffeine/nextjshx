@@ -154,7 +154,12 @@ drift back to noisier TSX.
 | Closed portable remote-content decoder and exhaustive renderer |  |  |  | ✓ | executable/malformed data negatives |
 | Reviewed remark/rehype plugins |  |  |  | GFM, slugs, code | package drift controls |
 | Responsive production-browser proof | ✓ | ✓ | ✓ | ✓ |  |
-| No React list-key warning under `next dev` | ✓ | ✓ | ✓ | ✓ |  |
+| No missing or repeated React list key under `next dev` | ✓ | ✓ | ✓ | ✓ |  |
+
+The `next dev` key check covers the first render of each prerendered route,
+on the server and in Chrome. It clicks nothing, so a list that appears only
+after an interaction, such as the commerce bag lines, is not checked. Field
+Ledger is not a showcase, and it has no key check yet.
 
 ## JSX-safe Next component names
 

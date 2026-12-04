@@ -1158,12 +1158,16 @@ async function browserSmoke(showcase) {
   }
 }
 
-// React reports a list child without a stable `key` only in its development
-// build, so the production browser smoke above cannot see the warning. This
-// pass renders each prerendered route once under `nextjshx dev` and fails when
-// React prints the warning to the server log (nxhx-s8y.1.46). Server Components
-// and the server render of Client Components both report it there.
-const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop/;
+// React reports list-key mistakes only in its development build, so the
+// production browser smoke above cannot see them. This pass serves the site
+// with `nextjshx dev`, requests each prerendered route, and then loads it in
+// Chrome (nxhx-s8y.1.46). The server render reports a missing key in the
+// server log. Only the browser reconciler reports a repeated key, in the
+// console. The pass fails on either warning in either place.
+//
+// Limit: it loads each route once and clicks nothing, so a list that appears
+// only after an interaction (the commerce bag lines) is not checked here.
+const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
 // next dev writes AGENTS.md when it detects an AI agent, and the dev session
 // keeps state in .genes. The pass removes only what this run created.
 const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
@@ -1206,6 +1210,8 @@ async function devReactKeySmoke(showcase) {
     }
     return output;
   };
+  let browser = null;
+  let failure;
   try {
     await waitForDevOutput(read, (value) => /✓ Ready in/.test(value), "become ready", 300_000);
     for (const route of showcase.prerendered) {
@@ -1216,22 +1222,62 @@ async function devReactKeySmoke(showcase) {
       assert.equal(response.status, 200, `${showcase.name}: next dev answered ${route} with HTTP ${response.status}`);
       await response.text();
     }
+    const executablePath = await browserExecutable();
+    browser = await launchBoundedBrowser({
+      label: `showcases ${showcase.name} dev`,
+      executablePath,
+      launch: () =>
+        chromium.launch({
+          executablePath,
+          headless: true,
+          args: ["--disable-dev-shm-usage", "--no-sandbox"],
+        }),
+    });
+    const context = await browser.newContext();
+    const consoleWarnings = [];
+    try {
+      const page = await browser.newContextPage(context);
+      page.on("console", (message) => {
+        if (REACT_KEY_WARNING.test(message.text())) {
+          consoleWarnings.push(message.text());
+        }
+      });
+      for (const route of showcase.prerendered) {
+        await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
+      }
+    } catch (error) {
+      await browser.closeContext(context, { cause: error });
+      throw error;
+    }
+    await browser.closeContext(context);
     // Wait for two quiet seconds so every render has finished logging.
     await waitForDevOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
-    const warnings = output.split(/\r?\n/).filter((line) => REACT_KEY_WARNING.test(line));
+    const warnings = [
+      ...output.split(/\r?\n/).filter((line) => REACT_KEY_WARNING.test(line)),
+      ...consoleWarnings,
+    ];
     assert.deepEqual(
       warnings,
       [],
-      `${showcase.name}: React rendered a list child without a stable key under next dev:\n${output}`,
+      `${showcase.name}: React reported a missing or repeated list key under next dev:\n${output}`,
     );
     console.log(
-      `[showcases] ${showcase.name}: next dev rendered every prerendered route without a React key warning`,
+      `[showcases] ${showcase.name}: next dev and Chrome rendered every prerendered route without a React key warning`,
     );
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await stopServer(child, exitPromise);
-    for (const [name, existed] of existedBefore) {
-      if (!existed) {
-        await fs.rm(path.join(showcase.directory, name), { recursive: true, force: true });
+    try {
+      if (browser !== null) {
+        await browser.close({ cause: failure });
+      }
+    } finally {
+      await stopServer(child, exitPromise);
+      for (const [name, existed] of existedBefore) {
+        if (!existed) {
+          await fs.rm(path.join(showcase.directory, name), { recursive: true, force: true });
+        }
       }
     }
   }

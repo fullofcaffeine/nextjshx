@@ -134,19 +134,19 @@ class SortableTodoList {
 			}
 		};
 		final statusButtons = [
-			choice("All work", discovery.status == TodoStatusFilter.All, () -> discovery.selectStatus(TodoStatusFilter.All)),
-			choice("Open", discovery.status == TodoStatusFilter.Open, () -> discovery.selectStatus(TodoStatusFilter.Open)),
-			choice("Complete", discovery.status == TodoStatusFilter.Done, () -> discovery.selectStatus(TodoStatusFilter.Done))
+			choice("All work", TodoStatusFilter.All, discovery.status, discovery.selectStatus),
+			choice("Open", TodoStatusFilter.Open, discovery.status, discovery.selectStatus),
+			choice("Complete", TodoStatusFilter.Done, discovery.status, discovery.selectStatus)
 		];
 		final priorityButtons = [
-			choice("All levels", discovery.priority == TodoPriorityFilter.All, () -> discovery.selectPriority(TodoPriorityFilter.All)),
-			choice("P0", discovery.priority == TodoPriorityFilter.Critical, () -> discovery.selectPriority(TodoPriorityFilter.Critical)),
-			choice("P1", discovery.priority == TodoPriorityFilter.Important, () -> discovery.selectPriority(TodoPriorityFilter.Important)),
-			choice("P2", discovery.priority == TodoPriorityFilter.Routine, () -> discovery.selectPriority(TodoPriorityFilter.Routine))
+			choice("All levels", TodoPriorityFilter.All, discovery.priority, discovery.selectPriority),
+			choice("P0", TodoPriorityFilter.Critical, discovery.priority, discovery.selectPriority),
+			choice("P1", TodoPriorityFilter.Important, discovery.priority, discovery.selectPriority),
+			choice("P2", TodoPriorityFilter.Routine, discovery.priority, discovery.selectPriority)
 		];
 		final viewButtons = [
-			choice("List", discovery.view == TodoView.List, () -> discovery.selectView(TodoView.List)),
-			choice("Board", discovery.view == TodoView.Board, () -> discovery.selectView(TodoView.Board))
+			choice("List", TodoView.List, discovery.view, discovery.selectView),
+			choice("Board", TodoView.Board, discovery.view, discovery.selectView)
 		];
 		final resultLabel = projection.visible.length + " shown / " + projection.open + " open / " + projection.total + " total";
 		final workbenchClass = discovery.view == TodoView.Board ? "workbench is-board" : "workbench is-list";
@@ -296,17 +296,20 @@ class SortableTodoList {
 
 	/**
 	 * Renders one lens button. Each button group is a list, so React needs a
-	 * stable `key`; a label is unique within its group, so it is the key.
+	 * stable `key`. The filter value names each button of a group once, so it
+	 * is the key. `T` gives the value, the selected value, and `select` one
+	 * closed type, so a status button cannot select a priority.
 	 */
-	static function choice(label:String, active:Bool, select:Void->Void):Element {
+	static function choice<T:String>(label:String, value:T, selected:T, select:T->Void):Element {
+		final active = value == selected;
 		return <UiButton
-			key={label}
+			key={(value : String)}
 			type={ButtonType.Button}
 			variant={active ? ButtonVariant.Default : ButtonVariant.Ghost}
 			size={ButtonSize.Small}
 			className="lens-option"
 			ariaPressed={active}
-			onClick={_ -> select()}
+			onClick={_ -> select(value)}
 		>{label}</UiButton>;
 	}
 

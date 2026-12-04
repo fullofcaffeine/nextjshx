@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,78 @@ function run(command, args, env = process.env) {
     );
   }
   return `${result.stdout}${result.stderr}`;
+}
+
+// React prints these warnings in its development build. Its server renderer
+// reports a missing key, but only the browser reconciler reports a repeated
+// one, so `keyProblems` below checks repeated keys directly.
+const REACT_KEY_WARNING = /unique "key" prop|Encountered two children with the same key/;
+
+function isElement(value) {
+  return typeof value === "object" && value !== null && typeof value.$$typeof === "symbol";
+}
+
+/**
+ * Applies React's list-key rule to a rendered element tree.
+ *
+ * Every element of a children array needs a key, and the keys of one array
+ * must differ. Static children, the several authored children of one element,
+ * are exempt as in React: its development JSX runtime marks each of them with
+ * `_store.validated`. So the tree must come from React's development build.
+ */
+function keyProblems(element) {
+  const problems = [];
+  const visit = (children, where) => {
+    if (isElement(children)) {
+      visit(children.props.children, `${where} > ${String(children.type)}`);
+      return;
+    }
+    if (!Array.isArray(children)) {
+      return;
+    }
+    const seen = new Set();
+    children.forEach((child, index) => {
+      if (Array.isArray(child)) {
+        visit(child, `${where}[${index}]`);
+        return;
+      }
+      if (!isElement(child)) {
+        return;
+      }
+      const label = `${where}[${index}] <${String(child.type)}>`;
+      if (child.key === null) {
+        if (!child._store?.validated) {
+          problems.push(`${label} has no key`);
+        }
+      } else if (seen.has(child.key)) {
+        problems.push(`${label} repeats key "${child.key}"`);
+      } else {
+        seen.add(child.key);
+      }
+      visit(child.props.children, label);
+    });
+  };
+  visit(element, "render");
+  return problems;
+}
+
+// Repeated text is legal in remote content, so it must not repeat a key.
+function auditRenderedKeys() {
+  process.env.NODE_ENV = "development";
+  const load = createRequire(path.join(RUNTIME, "index.js"));
+  const { ContentBlock } = load("./nextjs/content/ContentBlock.js");
+  const { ContentBlockRenderer } = load("./nextjs/content/ContentBlockRenderer.js");
+  const prose = () => ContentBlock.Prose({ paragraphs: ["Same words.", "Same words."] });
+  const series = ContentBlock.DataSeries({
+    title: "Repeated labels",
+    unit: "pts",
+    points: [
+      { label: "North", value: 1 },
+      { label: "North", value: 2 },
+    ],
+  });
+  const problems = keyProblems(ContentBlockRenderer.render([prose(), prose(), series]));
+  assert.deepEqual(problems, [], `the semantic renderer broke React's list-key rule:\n${problems.join("\n")}`);
 }
 
 function treeDigest(root) {
@@ -118,12 +191,13 @@ function main() {
   ], { ...process.env, NODE_ENV: "development" });
   assert(output.includes("content-blocks-runtime: OK"));
   assert(
-    !/unique "key" prop/.test(output),
+    !REACT_KEY_WARNING.test(output),
     `the semantic renderer rendered a list without stable React keys\n${output}`,
   );
+  auditRenderedKeys();
   fs.rmSync(TEMP, { recursive: true, force: true });
   process.stdout.write(
-    "content-blocks: OK: deterministic strict output, 8 closed variants, keyed lists, exhaustive-switch failure, escaped executable text, and 7 malformed controls\n",
+    "content-blocks: OK: deterministic strict output, 8 closed variants, unique list keys, exhaustive-switch failure, escaped executable text, and 7 malformed controls\n",
   );
 }
 

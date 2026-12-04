@@ -1,6 +1,7 @@
 package nextjs.content;
 
 import genes.react.Element;
+import nextjs.codec.Decode;
 
 /**
  * Default semantic HTML renderer for the complete portable block algebra.
@@ -14,12 +15,18 @@ import genes.react.Element;
  */
 class ContentBlockRenderer {
 	public static function render(blocks:Array<ContentBlock>):Element {
-		final children = [for (index in 0...blocks.length) renderBlock(blocks[index], "$[" + index + "]")];
+		final children = [
+			for (index in 0...blocks.length)
+				renderBlock(blocks[index], Decode.indexPath("$", index))
+		];
 		return <div className="portable-content">{children}</div>;
 	}
 
-	/** Renders one block; `key` is its React key in the surrounding list. */
-	public static function renderBlock(block:ContentBlock, key:String):Element {
+	/**
+	 * Renders one block. `render` passes `key`, the block's React key in its
+	 * list; a block rendered on its own needs none.
+	 */
+	public static function renderBlock(block:ContentBlock, ?key:String):Element {
 		return switch block {
 			case Heading(value): renderHeading(value, key);
 			case Prose(value):
@@ -58,7 +65,7 @@ class ContentBlockRenderer {
 		};
 	}
 
-	static function renderHeading(value:HeadingBlock, key:String):Element {
+	static function renderHeading(value:HeadingBlock, key:Null<String>):Element {
 		return switch value.level {
 			case HeadingLevel.Section: <h2 key={key}>{value.text}</h2>;
 			case HeadingLevel.Subsection: <h3 key={key}>{value.text}</h3>;
@@ -66,7 +73,7 @@ class ContentBlockRenderer {
 		};
 	}
 
-	static function renderDataSeries(value:DataSeriesBlock, key:String):Element {
+	static function renderDataSeries(value:DataSeriesBlock, key:Null<String>):Element {
 		var maximum = 0.0;
 		for (point in value.points) {
 			final magnitude = Math.abs(point.value);
