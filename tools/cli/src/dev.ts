@@ -17,6 +17,7 @@ import {
   type ManagedDevProcess,
   startManagedProcess,
 } from "./dev-process.js";
+import type { DevelopmentSessionLease } from "./dev-session-lease.js";
 import { createNextJsHxDevelopmentSession } from "./development-session.js";
 import {
   NEXT_VERSION,
@@ -70,9 +71,15 @@ export interface DevSignalSource {
 }
 
 export interface DevRuntime {
+  /**
+   * Claim the project and create its Genes session. The lease tells commands
+   * that write generated files that dev owns them; dev releases it after the
+   * session closes.
+   */
   createSession(options: DevCommandOptions): Promise<{
     readonly project: DevelopmentProject;
     readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
+    readonly lease: DevelopmentSessionLease;
   }>;
   startNext(
     project: DevelopmentProject,
@@ -418,6 +425,7 @@ export async function runDevCommand(
   const runtime = options.runtime ?? defaultRuntime(options.commandRuntime);
   let project: DevelopmentProject | null = null;
   let session: DevelopmentSession<DevelopmentAdmissionDiagnostic> | null = null;
+  let lease: DevelopmentSessionLease | null = null;
   let next: ManagedDevProcess | null = null;
   let receivedSignal: DevShutdownSignal | null = null;
   let shuttingDown = false;
@@ -453,10 +461,15 @@ export async function runDevCommand(
       return;
     }
     shuttingDown = true;
-    await Promise.all([
-      stopNext ? (next?.stop() ?? Promise.resolve()) : Promise.resolve(),
-      session?.close() ?? Promise.resolve(),
-    ]);
+    try {
+      await Promise.all([
+        stopNext ? (next?.stop() ?? Promise.resolve()) : Promise.resolve(),
+        session?.close() ?? Promise.resolve(),
+      ]);
+    } finally {
+      // Only now has the session stopped writing generated files.
+      lease?.release();
+    }
     friendly(options.emit, "development processes stopped");
   };
 
@@ -469,6 +482,7 @@ export async function runDevCommand(
     const created = await runtime.createSession(options);
     project = created.project;
     session = created.session;
+    lease = created.lease;
     unsubscribeSession = session.subscribe((record) => {
       reportSessionEvent(record, options.emit);
       if (record.event.kind === "failed" && !record.event.failure.recoverable) {

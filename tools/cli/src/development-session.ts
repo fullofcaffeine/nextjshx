@@ -26,6 +26,10 @@ import {
   BOUNDARY_PLAN_COMPILER_DATA_ID,
 } from "./compiler-data-plans.js";
 import { snapshotGeneratedTree } from "./dev-generated-tree.js";
+import {
+  acquireDevelopmentSessionLease,
+  type DevelopmentSessionLease,
+} from "./dev-session-lease.js";
 import { resolveNativeHaxeCommand } from "./dev-process.js";
 import {
   type GeneratedCompilerOutputRecord,
@@ -308,8 +312,31 @@ export async function createNextJsHxDevelopmentSession(
 ): Promise<{
   readonly project: DevelopmentProject;
   readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
+  readonly lease: DevelopmentSessionLease;
 }> {
-  let project = resolveDevelopmentProject(options);
+  const project = resolveDevelopmentProject(options);
+  // Claim the project before recovery or the session can write generated
+  // files. Commands that write the same files refuse while the lease exists.
+  const lease = acquireDevelopmentSessionLease(project.projectRoot);
+  try {
+    return Object.freeze({
+      ...(await createLeasedDevelopmentSession(options, project)),
+      lease,
+    });
+  } catch (error) {
+    lease.release();
+    throw error;
+  }
+}
+
+async function createLeasedDevelopmentSession(
+  options: CommandBaseOptions,
+  initialProject: DevelopmentProject,
+): Promise<{
+  readonly project: DevelopmentProject;
+  readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
+}> {
+  let project = initialProject;
   await recoverGeneratedOutputPublication({ projectRoot: project.projectRoot });
   project = resolveDevelopmentProject(options);
   if (project.sessionHxmlPath === null) {

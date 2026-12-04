@@ -47,6 +47,7 @@ import {
 import { CliDiagnosticError, cliFailure } from "./cli-diagnostic.js";
 import { parseCompilerDataPlans } from "./compiler-data-plans.js";
 import { adapterImplementationDigests } from "./dev-generated-tree.js";
+import { requireNoDevelopmentSession } from "./dev-session-lease.js";
 import { type NextProjectDiscovery, discoverNextProject } from "./discovery.js";
 import {
   encodeGeneratedOutputManifest,
@@ -56,6 +57,7 @@ import {
 } from "./manifest.js";
 import { inspectNextClientArtifacts } from "./next-client-artifacts.js";
 import { formatGeneratedOutput } from "./output-formatter.js";
+import { OwnershipDiagnosticError } from "./ownership-diagnostic.js";
 import type { PlannedGeneratedOutput } from "./ownership-preflight.js";
 import {
   type OwnershipTransferOperation,
@@ -260,16 +262,14 @@ export interface TypecheckCommandResult {
   readonly command: "typecheck";
   readonly projectRoot: string;
   readonly recovery: RecoveryResult;
-  readonly planned: Readonly<
-    Record<"create" | "update" | "unchanged" | "remove", readonly string[]>
-  >;
   /**
-   * `published` when the adapter tree or the ownership manifest differed from
-   * the current plan, for example on a fresh checkout or after a Haxe edit,
-   * so typecheck first published the plan, as `generate --no-check` does, and
-   * then checked it. `unchanged` when nothing was written.
+   * The same result as `generate` reports. `action` is `published` when the
+   * adapter tree or the ownership manifest differed from the current plan,
+   * for example on a fresh checkout or after a Haxe edit, so typecheck first
+   * published the plan, as `generate --no-check` does, and then checked it.
+   * It is `unchanged` when nothing was written.
    */
-  readonly publication: PublicationResult["action"];
+  readonly publication: PublicationResult;
   readonly nextTypegen: "passed";
   readonly typescript: "passed";
 }
@@ -412,7 +412,15 @@ function runtimeValue(
   };
 }
 
-function projectContext(options: CommandBaseOptions): ProjectContext {
+/**
+ * Discover the project and prepare its compiler files. `writer` names a
+ * command that writes the generated tree; it refuses here, before any write,
+ * while `nextjshx dev` owns the project.
+ */
+function projectContext(
+  options: CommandBaseOptions,
+  writer?: string,
+): ProjectContext {
   const discovery = discoverNextProject(options.start, {
     requireConfig: true,
     ...(options.configPath === undefined
@@ -428,6 +436,9 @@ function projectContext(options: CommandBaseOptions): ProjectContext {
       "config missing after required discovery",
       "Run nextjshx setup or add the documented declarative config.",
     );
+  }
+  if (writer !== undefined) {
+    requireNoDevelopmentSession(discovery.packageRoot, writer);
   }
   const toolchain = ensureCompilerToolchain(discovery, {
     ...(options.runtime?.uuid === undefined
@@ -1597,22 +1608,15 @@ function requireStrictTsconfig(
   });
 }
 
-function requireCurrentGeneratedTree(
+/** Each difference between the live tree and the intended tree, or none. */
+function generatedTreeDrift(
   preflight: ReturnType<typeof preflightGeneratedOutputs>,
-  code: "NXHX-CLI-ROUTE-0007" | "NXHX-CLI-BUILD-0009",
-  command: "routes --check" | "build verification",
-): void {
-  const changed = preflight.changes.filter(
-    (change) => change.disposition !== "unchanged",
-  );
+): readonly string[] {
+  const changed = preflight.changes
+    .filter((change) => change.disposition !== "unchanged")
+    .map((change) => `${change.disposition}:${change.path}`);
   const previous = preflight.previousManifest;
   const intended = preflight.intendedManifest;
-  const manifestCurrent =
-    previous !== null &&
-    previous.generation === intended.generation &&
-    previous.nextVersion === intended.nextVersion &&
-    previous.genesVersion === intended.genesVersion &&
-    previous.outputProfileFingerprint === intended.outputProfileFingerprint;
   const manifestDrift =
     previous === null
       ? ["manifest:missing"]
@@ -1633,17 +1637,110 @@ function requireCurrentGeneratedTree(
                 `profile:${previous.outputProfileFingerprint.slice(0, 12)}->${intended.outputProfileFingerprint.slice(0, 12)}`,
               ]),
         ];
-  if (changed.length > 0 || !manifestCurrent) {
+  return Object.freeze([...changed, ...manifestDrift]);
+}
+
+function requireCurrentGeneratedTree(
+  preflight: ReturnType<typeof preflightGeneratedOutputs>,
+  code: "NXHX-CLI-ROUTE-0007" | "NXHX-CLI-BUILD-0009",
+  command: "routes --check" | "build verification",
+): void {
+  const drift = generatedTreeDrift(preflight);
+  if (drift.length > 0) {
     cliFailure(
       code,
       `${command} refuses to validate stale or unpublished adapter identity.`,
       "generated adapter tree and ownership manifest",
       "every planned output and the configured output profile classified unchanged against the verified manifest",
-      [
-        ...changed.map((change) => `${change.disposition}:${change.path}`),
-        ...(!manifestCurrent ? manifestDrift : []),
-      ].join(", "),
+      drift.join(", "),
       "Run nextjshx generate, review the transaction result, then rerun this validation command.",
+    );
+  }
+}
+
+/** The Genes output files that differ from the checked records, or none. */
+function compilerOutputDrift(
+  context: ProjectContext,
+  checked: readonly GeneratedCompilerOutputRecord[],
+): readonly string[] {
+  let current: readonly GeneratedCompilerOutputRecord[];
+  try {
+    current = currentCompilerOutputRecords(context);
+  } catch (error) {
+    return Object.freeze([
+      `compiler-output:${error instanceof Error ? error.message : "unreadable"}`,
+    ]);
+  }
+  const identity = (record: GeneratedCompilerOutputRecord): string =>
+    `${record.sha256}:${record.sizeBytes}:${record.mode}`;
+  const before = new Map(
+    checked.map((record) => [record.path, identity(record)]),
+  );
+  const after = new Map(
+    current.map((record) => [record.path, identity(record)]),
+  );
+  const changed = [...new Set([...before.keys(), ...after.keys()])]
+    .filter((file) => before.get(file) !== after.get(file))
+    .sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
+  const shown = changed.slice(0, 10).map((file) => `compiler-output:${file}`);
+  return Object.freeze(
+    changed.length > shown.length
+      ? [...shown, `compiler-output:${changed.length - shown.length} more`]
+      : shown,
+  );
+}
+
+/**
+ * Fail unless the tree still holds the exact bytes that a check just read.
+ *
+ * `next typegen`, strict TypeScript, and the route parity probe run without
+ * the publication lock, so another publisher, such as a second terminal, can
+ * replace the adapters, the Genes output, or the ownership manifest while
+ * they read them. Then the result describes bytes that are no longer live.
+ * This reads the tree again; it writes nothing. It cannot see a change that
+ * was undone before it reads.
+ */
+function requireCheckedTreeUnchanged(
+  context: ProjectContext,
+  plan: AdapterPlan,
+  outputs: readonly PlannedGeneratedOutput[],
+  compilerOutputs: readonly GeneratedCompilerOutputRecord[],
+  code: "NXHX-CLI-TYPECHECK-0006" | "NXHX-CLI-ROUTE-0007",
+  command: "typecheck" | "routes --check",
+): void {
+  let drift: readonly string[];
+  try {
+    const preflight = preflightGeneratedOutputs({
+      projectRoot: context.discovery.packageRoot,
+      manifestPath: relativeManifestPath(context),
+      allowedOutputRoots: [context.discovery.appRootRelative],
+      allowedOutputFiles: exactConventionOutputFiles(context),
+      nextVersion: plan.toolchain.next,
+      genesVersion: plan.toolchain.genesTs,
+      outputProfile: effectiveOutputProfile(context.config),
+      compilerOutputs,
+      outputs,
+    });
+    drift = [
+      ...generatedTreeDrift(preflight),
+      ...compilerOutputDrift(context, compilerOutputs),
+    ];
+  } catch (error) {
+    if (!(error instanceof OwnershipDiagnosticError)) {
+      throw error;
+    }
+    drift = [`${error.diagnostic.code}:${error.diagnostic.target}`];
+  }
+  if (drift.length > 0) {
+    cliFailure(
+      code,
+      `The generated tree changed while ${command} checked it.`,
+      "generated adapter tree, Genes output, and ownership manifest",
+      "the exact bytes that the check read",
+      drift.join(", "),
+      "Another command or a nextjshx dev session changed generated files " +
+        "during the check, so its result does not describe the current " +
+        `tree. Wait for it to finish, then run ${command} again.`,
     );
   }
 }
@@ -1948,7 +2045,7 @@ function sameCompilerOutputs(
 export async function runGenerateCommand(
   options: GenerateCommandOptions,
 ): Promise<GenerateCommandResult> {
-  const context = projectContext(options);
+  const context = projectContext(options, "generate");
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
   });
@@ -2058,7 +2155,7 @@ function removeEmptyOwnedParents(
 export async function runCleanCommand(
   options: CleanCommandOptions,
 ): Promise<CleanCommandResult> {
-  const context = projectContext(options);
+  const context = projectContext(options, "clean");
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
   });
@@ -2124,7 +2221,10 @@ export async function runOwnershipTransferCommand(
       "Run nextjshx --help and correct the invocation.",
     );
   }
-  const context = projectContext(options);
+  const context = projectContext(
+    options,
+    options.path === null ? "adopt --all" : options.operation,
+  );
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
   });
@@ -2168,12 +2268,15 @@ export async function runOwnershipTransferCommand(
 export async function runTypecheckCommand(
   options: CommandBaseOptions,
 ): Promise<TypecheckCommandResult> {
-  const context = projectContext(options);
+  // While `nextjshx dev` runs, its session is the only writer of the
+  // generated tree; the Haxe build below would already rewrite src-gen.
+  const context = projectContext(options, "typecheck");
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
   });
   const plan = collectAdapterPlan(context, options.runtime, false);
   const outputs = await formattedPlanOutputs(context, plan);
+  const compilerOutputs = currentCompilerOutputRecords(context);
   // The Haxe build above has already replaced the genes-ts output that the
   // adapters import. Checking the adapters as they were would test a mix of
   // the two, so first publish the current plan as `generate --no-check`
@@ -2189,21 +2292,23 @@ export async function runTypecheckCommand(
     nextVersion: plan.toolchain.next,
     genesVersion: plan.toolchain.genesTs,
     outputProfile: effectiveOutputProfile(context.config),
-    compilerOutputs: currentCompilerOutputRecords(context),
+    compilerOutputs,
     outputs,
   });
   validationCommands(context, options.runtime);
+  requireCheckedTreeUnchanged(
+    context,
+    plan,
+    outputs,
+    compilerOutputs,
+    "NXHX-CLI-TYPECHECK-0006",
+    "typecheck",
+  );
   return Object.freeze({
     command: "typecheck",
     projectRoot: context.discovery.packageRoot,
     recovery,
-    planned: Object.freeze({
-      create: publication.created,
-      update: publication.updated,
-      unchanged: publication.unchanged,
-      remove: publication.removed,
-    }),
-    publication: publication.action,
+    publication,
     nextTypegen: "passed",
     typescript: "passed",
   });
@@ -2581,6 +2686,34 @@ export async function runRoutesCommand(
     }
   }
   if (check) {
+    if (manifest === null) {
+      // A fresh checkout: Git ignores `.nextjshx/` and the Genes output, so
+      // nothing is published yet, and this command never publishes.
+      cliFailure(
+        "NXHX-CLI-ROUTE-0007",
+        "routes --check refuses to validate stale or unpublished adapter identity.",
+        "generated adapter tree and ownership manifest",
+        "a published adapter tree with its verified ownership manifest",
+        "manifest:missing",
+        "Run nextjshx generate (or typecheck), which publishes the adapters " +
+          "and the ownership manifest, then rerun this validation command. " +
+          "If the repository commits its adapters, run nextjshx adopt --all " +
+          "instead.",
+      );
+    }
+    let compilerOutputs: readonly GeneratedCompilerOutputRecord[];
+    try {
+      compilerOutputs = currentCompilerOutputRecords(context);
+    } catch (error) {
+      cliFailure(
+        "NXHX-CLI-ROUTE-0007",
+        "routes --check refuses to validate stale or unpublished adapter identity.",
+        "generated adapter tree and ownership manifest",
+        "the complete Genes output that the ownership manifest records",
+        `compiler-output:${error instanceof Error ? error.message : "unreadable"}`,
+        "Run nextjshx generate, review the transaction result, then rerun this validation command.",
+      );
+    }
     const preflight = preflightGeneratedOutputs({
       projectRoot: context.discovery.packageRoot,
       manifestPath: relativeManifestPath(context),
@@ -2589,7 +2722,7 @@ export async function runRoutesCommand(
       nextVersion: plan.toolchain.next,
       genesVersion: plan.toolchain.genesTs,
       outputProfile: effectiveOutputProfile(context.config),
-      compilerOutputs: currentCompilerOutputRecords(context),
+      compilerOutputs,
       outputs,
     });
     requireCurrentGeneratedTree(
@@ -2598,6 +2731,14 @@ export async function runRoutesCommand(
       "routes --check",
     );
     validationCommands(context, options.runtime, routes);
+    requireCheckedTreeUnchanged(
+      context,
+      plan,
+      outputs,
+      compilerOutputs,
+      "NXHX-CLI-ROUTE-0007",
+      "routes --check",
+    );
   }
   return Object.freeze({
     command: "routes",
@@ -3277,6 +3418,7 @@ export async function runBuildCommand(
   options: BuildCommandOptions,
 ): Promise<BuildCommandResult> {
   const nextArguments = validatedNextBuildArguments(options.nextArgs ?? []);
+  const context = projectContext(options, "build");
   const doctor = await runDoctorCommand(options);
   if (!doctor.ok) {
     const failed = doctor.checks
@@ -3292,7 +3434,6 @@ export async function runBuildCommand(
     );
   }
 
-  const context = projectContext(options);
   const cleanedGeneratedEntries = cleanGeneratedRoot(context);
   const generation = await runGenerateCommand({
     start: options.start,
@@ -3302,6 +3443,9 @@ export async function runBuildCommand(
     ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
     validate: true,
   });
+  // The generation that generate published and checked under its lock.
+  // `next build` reads the tree later without that lock.
+  const publishedGeneration = readManifest(context)?.generation ?? null;
   const generatedEntries = requireFreshGeneratedRoot(context);
 
   const runtime = runtimeValue(options.runtime);
@@ -3366,6 +3510,21 @@ export async function runBuildCommand(
     "NXHX-CLI-BUILD-0009",
     "build verification",
   );
+  // A tree that matches the fresh plan can still come from another publisher
+  // that ran during `next build` after a source change. Then `.next` may mix
+  // both trees, so only the published generation is accepted.
+  if (verification.intendedManifest.generation !== publishedGeneration) {
+    cliFailure(
+      "NXHX-CLI-BUILD-0009",
+      "The generated tree changed during the build.",
+      "generated adapter tree, Genes output, and ownership manifest",
+      `generation ${publishedGeneration ?? "missing"}, which generate published and checked`,
+      `generation ${verification.intendedManifest.generation}`,
+      "Another command or a nextjshx dev session published generated files " +
+        "while next build ran, so the build output may mix both trees. Wait " +
+        "for it to finish, then run build again.",
+    );
+  }
 
   return Object.freeze({
     command: "build",

@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,6 +23,7 @@ import type {
 
 import {
   CliDiagnosticError,
+  acquireDevelopmentSessionLease,
   nextDevProcessArguments,
   runCli,
   runDevCommand,
@@ -48,6 +58,47 @@ test("development input kind keeps missing paths watchable", () => {
     const file = path.join(directory, "domain.json");
     writeFileSync(file, "{}\n", "utf8");
     assert.equal(developmentExtraInputKind(file), "exact");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("one dev session owns a project, and its lease ends with it", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "nextjshx-dev-lease-"));
+  try {
+    const file = path.join(root, ".nextjshx", "dev-session.json");
+    const lease = acquireDevelopmentSessionLease(root);
+    const record = JSON.parse(readFileSync(file, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    assert.equal(record.pid, process.pid);
+    assert.equal(record.hostname, os.hostname());
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.throws(
+      () => acquireDevelopmentSessionLease(root),
+      (error: unknown) =>
+        error instanceof CliDiagnosticError &&
+        error.diagnostic.code === "NXHX-CLI-DEV-0010" &&
+        /another nextjshx dev/.test(error.diagnostic.message),
+    );
+    lease.release();
+    assert.equal(existsSync(file), false);
+    lease.release();
+
+    // A lease left by a dev process that no longer runs is replaced.
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    assert.equal(exited.status, 0);
+    writeFileSync(file, `${JSON.stringify({ ...record, pid: exited.pid })}\n`);
+    const next = acquireDevelopmentSessionLease(root);
+    assert.equal(
+      (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>).pid,
+      process.pid,
+    );
+    // Release never removes a lease that another process wrote since.
+    writeFileSync(file, "replaced\n");
+    next.release();
+    assert.equal(readFileSync(file, "utf8"), "replaced\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -381,6 +432,8 @@ interface FakeDevState {
   readonly session: ControlledSession;
   readonly events: DevOutputEvent[];
   readonly nextProcesses: ControlledProcess[];
+  /** Session close counts seen at each release of the project lease. */
+  readonly leaseReleases: number[];
   emitSignal(signal: DevShutdownSignal): void;
 }
 
@@ -390,10 +443,19 @@ function fakeRuntime(
   const project = projectFixture();
   const events: DevOutputEvent[] = [];
   const nextProcesses: ControlledProcess[] = [];
+  const leaseReleases: number[] = [];
   let signalHandler: ((signal: DevShutdownSignal) => void) | null = null;
   const runtime: DevRuntime = Object.freeze({
     async createSession() {
-      return Object.freeze({ project, session });
+      return Object.freeze({
+        project,
+        session,
+        lease: Object.freeze({
+          release(): void {
+            leaseReleases.push(session.closeCount);
+          },
+        }),
+      });
     },
     startNext(): ManagedDevProcess {
       const child = controlledProcess(3_000 + nextProcesses.length);
@@ -414,6 +476,7 @@ function fakeRuntime(
     session,
     events,
     nextProcesses,
+    leaseReleases,
     emitSignal(signal: DevShutdownSignal): void {
       assert.notEqual(signalHandler, null, "signal subscription is installed");
       signalHandler?.(signal);
@@ -555,6 +618,8 @@ test("a failed edit keeps one Next process alive and a later edit recovers", asy
   const result = await running;
   assert.equal(result.exitCode, 0);
   assert.equal(session.closeCount, 1);
+  // The project lease ends only after the Genes session stops publishing.
+  assert.deepEqual(state.leaseReleases, [1]);
 });
 
 test("a recoverable first failure waits for a source fix before starting Next", async () => {
@@ -619,6 +684,8 @@ test("a fatal first failure stops safely with a clear CLI diagnostic", async () 
   );
   assert.equal(state.nextProcesses.length, 0);
   assert.equal(session.closeCount, 1);
+  // The project lease ends only after the Genes session stops publishing.
+  assert.deepEqual(state.leaseReleases, [1]);
 });
 
 test("a signal while waiting for the first generation closes only owned work", async () => {
@@ -634,6 +701,8 @@ test("a signal while waiting for the first generation closes only owned work", a
   assert.equal(result.exitCode, 143);
   assert.equal(state.nextProcesses.length, 0);
   assert.equal(state.session.closeCount, 1);
+  // The project lease ends only after the Genes session stops publishing.
+  assert.deepEqual(state.leaseReleases, [1]);
 });
 
 test("a signal cancels session startup before the first generation wait", async () => {
@@ -655,6 +724,8 @@ test("a signal cancels session startup before the first generation wait", async 
   assert.equal(result.exitCode, 143);
   assert.equal(state.nextProcesses.length, 0);
   assert.equal(session.closeCount, 1);
+  // The project lease ends only after the Genes session stops publishing.
+  assert.deepEqual(state.leaseReleases, [1]);
 });
 
 test("a signal after startup stops Next and the Genes session once", async () => {
@@ -673,4 +744,6 @@ test("a signal after startup stops Next and the Genes session once", async () =>
   assert.equal(result.exitCode, 130);
   assert.equal(state.nextProcesses[0]?.stopCount(), 1);
   assert.equal(session.closeCount, 1);
+  // The project lease ends only after the Genes session stops publishing.
+  assert.deepEqual(state.leaseReleases, [1]);
 });

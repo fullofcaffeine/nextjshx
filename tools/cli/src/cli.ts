@@ -480,11 +480,16 @@ function humanTypecheck(result: TypecheckCommandResult): string {
     `project: ${result.projectRoot}`,
     `recovery: ${result.recovery.action}`,
     `publication: ${
-      result.publication === "published"
+      result.publication.action === "published"
         ? "published (as generate --no-check), then checked"
         : "unchanged"
     }`,
-    ...linesForChanges(result.planned),
+    ...linesForChanges({
+      create: result.publication.created,
+      update: result.publication.updated,
+      unchanged: result.publication.unchanged,
+      remove: result.publication.removed,
+    }),
     `next typegen: ${result.nextTypegen}`,
     `strict TypeScript: ${result.typescript}`,
   ].join("\n");
