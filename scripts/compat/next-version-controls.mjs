@@ -1,20 +1,30 @@
 /**
- * Regression controls for the Next version sync.
+ * Regression controls for the Next version sync and the unmanaged-copy check.
  *
  * Why: a sync that silently skips a copy, or rewrites a history note, would
- * make a Next bump look complete when it is not.
- * What: each control copies the managed files into a temporary directory,
- * changes one thing, and runs the planner and writer there. The checked-in
- * tree is never written.
+ * make a Next bump look complete when it is not. A pre-commit check that
+ * misses a staged copy lets it reach main and turn CI red.
+ * What: controls 1 to 5 copy the managed files into a temporary directory,
+ * change one thing, and run the planner and writer there. Control 6 stages
+ * files in a temporary Git repository and runs the pre-commit check there.
+ * The checked-in tree is never written.
  * How: `npm run test:support-matrix` runs these controls after its checks.
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { BENCHMARK_TWINS, findTwinPinDrift, planNextVersionSync, writeNextVersionSync } from "./next-version.mjs";
+import {
+  BENCHMARK_TWINS,
+  findStagedUnmanagedVersionCopies,
+  findTwinPinDrift,
+  planNextVersionSync,
+  unmanagedCopiesProblem,
+  writeNextVersionSync,
+} from "./next-version.mjs";
 
 const HISTORY_FILES = ["config/next-binding-overrides.json", "docs/next-history-control.md"];
 const FAKE_VERSION = "99.88.77";
@@ -22,6 +32,97 @@ const FAKE_VERSION = "99.88.77";
 function replaceOnce(text, from, to, label) {
   assert.equal(text.split(from).length - 1, 1, `${label}: expected one ${JSON.stringify(from)}`);
   return text.replace(from, to);
+}
+
+/**
+ * Control 6: the pre-commit check of staged files. It runs in a temporary Git
+ * repository whose `support_matrix.json` is a copy of the real one. Git finds
+ * that repository from its directory: a hook's GIT_DIR or GIT_INDEX_FILE must
+ * not point the control at the repository being committed.
+ */
+function runStagedCopyControl(root, version) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const repo = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "nextjshx-next-version-staged-"));
+  const git = (args, extraEnv = {}) => {
+    const config = ["-c", "user.name=version-control", "-c", "user.email=version-control@example.invalid"];
+    const hooks = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
+    const result = spawnSync("git", [...config, ...hooks, ...args], { cwd: repo, env: { ...env, ...extraEnv }, encoding: "utf8" });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.error?.message ?? result.stderr}`);
+  };
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), text, "utf8");
+  };
+  const stage = (files) => {
+    for (const [file, text] of Object.entries(files)) write(file, text);
+    git(["add", "--", ...Object.keys(files)]);
+  };
+  const check = (options = { env }) => findStagedUnmanagedVersionCopies(repo, options);
+  const baseline = {
+    "docs/guide.md": "# Guide\n\nRun the pinned Next release.\n",
+    "scripts/tool.mjs": "export const answer = 42;\n",
+    "package.json": `${JSON.stringify({ name: "control", dependencies: { next: FAKE_VERSION } }, null, 2)}\n`,
+  };
+  try {
+    git(["init", "-q"]);
+    stage({ ...baseline, "support_matrix.json": fs.readFileSync(path.join(root, "support_matrix.json"), "utf8") });
+    git(["commit", "-q", "-m", "baseline"]);
+    assert.deepEqual(check(), { version, findings: [] }, "nothing staged, nothing found");
+
+    // A docs-only change that writes the version into prose fails and names the line.
+    stage({ "docs/guide.md": `${baseline["docs/guide.md"]}Measured with Next.js ${version}.\n` });
+    const prose = check();
+    assert.deepEqual(prose.findings, ["docs/guide.md:4"], "a staged prose copy must be reported");
+    const message = unmanagedCopiesProblem(prose.version, prose.findings);
+    assert.match(message, new RegExp(`^unmanaged copies of Next ${version.replaceAll(".", "\\.")} would go stale`));
+    assert.match(message, /import NEXT_VERSION from scripts\/compat\/next-version\.mjs/);
+    assert.match(message, /say "the pinned Next release" \(prose\): docs\/guide\.md:4$/);
+
+    // Removing the line again passes.
+    stage({ "docs/guide.md": baseline["docs/guide.md"] });
+    assert.deepEqual(check().findings, [], "a removed prose copy must pass");
+
+    // A code comment in a script fails.
+    stage({ "scripts/tool.mjs": `// Next ${version} renamed this option.\n${baseline["scripts/tool.mjs"]}` });
+    assert.deepEqual(check().findings, ["scripts/tool.mjs:1"], "a staged comment copy must be reported");
+    stage({ "scripts/tool.mjs": baseline["scripts/tool.mjs"] });
+
+    // The declared unmanaged paths and a managed npm pin pass; a second copy
+    // in the same manifest is not managed and fails.
+    stage({
+      "package-lock.json": `{ "packages": { "node_modules/next": { "version": "${version}" } } }\n`,
+      ".beads/issues.jsonl": `{"title":"Patch Next ${version}"}\n`,
+      "surface/next.json": `{ "next": "${version}" }\n`,
+      "docs/compatibility.md": `Next.js stable: ${version}\n`,
+      "package.json": baseline["package.json"].replace(FAKE_VERSION, version),
+    });
+    assert.deepEqual(check().findings, [], "unmanaged paths and managed copies must pass");
+    const described = JSON.parse(baseline["package.json"].replace(FAKE_VERSION, version));
+    stage({ "package.json": `${JSON.stringify({ ...described, description: `Built on Next ${version}` }, null, 2)}\n` });
+    assert.deepEqual(check().findings, ["package.json:4,6"], "a copy beside the managed pin must be reported");
+    stage({ "package.json": baseline["package.json"] });
+
+    // The check reads the bytes being committed: an unstaged copy passes, and a
+    // staged copy that the working tree no longer holds still fails.
+    write("docs/guide.md", `${baseline["docs/guide.md"]}Next ${version}\n`);
+    assert.deepEqual(check().findings, [], "an unstaged copy is not committed");
+    git(["add", "docs/guide.md"]);
+    write("docs/guide.md", baseline["docs/guide.md"]);
+    assert.deepEqual(check().findings, ["docs/guide.md:4"], "a staged copy must fail even when the working tree changed");
+    git(["add", "docs/guide.md"]);
+
+    // `git commit -a` and `git commit <path>` give the hook another index in
+    // GIT_INDEX_FILE; the check must read that index.
+    const otherIndex = path.join(repo, "other-index");
+    fs.copyFileSync(path.join(repo, ".git", "index"), otherIndex);
+    write("scripts/tool.mjs", `// Next ${version}\n`);
+    git(["add", "scripts/tool.mjs"], { GIT_INDEX_FILE: otherIndex });
+    const committed = check({ env: { ...env, GIT_INDEX_FILE: otherIndex } });
+    assert.deepEqual(committed.findings, ["scripts/tool.mjs:1"], "the check must read the index in GIT_INDEX_FILE");
+    assert.deepEqual(check().findings, [], "the default index does not hold the copy");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 }
 
 /** Runs every control against copies of the managed files under `root`. */
@@ -126,5 +227,8 @@ export function runNextVersionControls(root, version) {
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
-  return { controls: 5, managed: managed.length };
+
+  // 6. The pre-commit check rejects a staged unmanaged copy in any path.
+  runStagedCopyControl(root, version);
+  return { controls: 6, managed: managed.length };
 }

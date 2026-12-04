@@ -10,8 +10,10 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import {
   findReviewedPinDrift,
+  findStagedUnmanagedVersionCopies,
   findUnmanagedVersionCopies,
   planNextVersionSync,
+  unmanagedCopiesProblem,
   writeNextVersionSync
 } from "./next-version.mjs";
 import { runNextVersionControls } from "./next-version-controls.mjs";
@@ -294,9 +296,7 @@ function assertNextVersionCopies(matrix) {
   problems.push(...findReviewedPinDrift(ROOT, version));
   const unmanaged = findUnmanagedVersionCopies(ROOT, version, plan.managedCounts);
   if (unmanaged.length > 0) {
-    problems.push(
-      `unmanaged copies of Next ${version} would go stale on the next bump; import NEXT_VERSION from scripts/compat/next-version.mjs (scripts), tools/cli/src/toolchain-identities.ts (CLI), or say "the pinned Next release" (prose): ${unmanaged.join(" ")}`
-    );
+    problems.push(unmanagedCopiesProblem(version, unmanaged));
   }
   if (problems.length > 0) {
     throw new MatrixFailure(
@@ -713,6 +713,20 @@ function main() {
     );
     return;
   }
+  if (command === "check-staged") {
+    // The pre-commit hook runs this for every staged path. It reads the staged
+    // files from the Git index and skips the schema checks, so it stays fast;
+    // the check command above runs the same rule on every tracked file.
+    if (args.length > 0) {
+      throw new MatrixFailure("check-staged does not accept options");
+    }
+    const { version, findings } = findStagedUnmanagedVersionCopies(ROOT);
+    if (findings.length > 0) {
+      throw new MatrixFailure(unmanagedCopiesProblem(version, findings));
+    }
+    console.log(`support-matrix: OK: no staged file holds an unmanaged copy of Next ${version}`);
+    return;
+  }
   if (command === "docs") {
     if (args.length !== 1 || args[0] !== "--write") {
       throw new MatrixFailure("docs requires --write");
@@ -780,7 +794,7 @@ function main() {
     return;
   }
   throw new MatrixFailure(
-    "usage: support-matrix.mjs check | docs --write | controls | sync-next [--dry-run] | discover [--require-genes] [--require-upstream] [--json]"
+    "usage: support-matrix.mjs check | check-staged | docs --write | controls | sync-next [--dry-run] | discover [--require-genes] [--require-upstream] [--json]"
   );
 }
 
