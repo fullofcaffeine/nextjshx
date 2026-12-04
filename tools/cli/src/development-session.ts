@@ -17,6 +17,7 @@ import {
   type CommandBaseOptions,
   type DevelopmentAdmissionDiagnostic,
   type DevelopmentProject,
+  publishDevelopmentStartingTree,
   resolveDevelopmentProject,
   verifyLastGoodGeneratedTree,
 } from "./commands.js";
@@ -37,7 +38,10 @@ import {
   OUTPUT_MANIFEST_PROTOCOL,
   OUTPUT_MANIFEST_VERSION,
 } from "./manifest.js";
-import { recoverGeneratedOutputPublication } from "./publisher.js";
+import {
+  type PublicationResult,
+  recoverGeneratedOutputPublication,
+} from "./publisher.js";
 import {
   GENES_TS_IDENTITY,
   HAXE_VERSION,
@@ -148,13 +152,14 @@ function existingGeneration(
   if (generatedRoot === undefined) {
     throw new Error("verified generation has no resolved Genes output root");
   }
-  const generated = snapshotGeneratedTree(generatedRoot);
   if (manifest.compilerOutputs.length === 0) {
-    if (generated.files.size === 0) return undefined;
+    // developmentStartingGeneration has published a manifest that records
+    // the Genes output before this runs.
     throw new Error(
-      "This generated tree predates safe development-session handoff. Run nextjshx generate once, then start nextjshx dev again.",
+      "The ownership manifest records no Genes output, so dev cannot hand the generated tree to the development session.",
     );
   }
+  const generated = snapshotGeneratedTree(generatedRoot);
   const generatedPaths = [...generated.files.keys()]
     .map((relativePath) =>
       slashPath(project.projectRoot, path.join(generatedRoot, relativePath)),
@@ -189,6 +194,32 @@ function existingGeneration(
       genesFiles: Object.freeze(genesFiles),
       supplementalFiles: Object.freeze(supplementalFiles),
     }),
+  });
+}
+
+/**
+ * Prepare the tree that a new dev session starts from. dev runs this after it
+ * claims the project and before its Genes session starts.
+ *
+ * Genes takes over an existing tree only from an exact record of every file.
+ * When the ownership manifest records no Genes output, for example after
+ * `nextjshx clean`, dev first publishes the current plan as
+ * `generate --no-check` does. Then the manifest records every Genes file and
+ * adapter, and dev hands that tree to Genes like any earlier generation.
+ * `publication` is that publication, or null when dev published nothing.
+ */
+export async function developmentStartingGeneration(
+  options: CommandBaseOptions,
+  project: DevelopmentProject,
+  lease: DevelopmentSessionLease,
+): Promise<{
+  readonly publication: PublicationResult | null;
+  readonly imported: ExistingGenerationPolicy | undefined;
+}> {
+  const published = await publishDevelopmentStartingTree(options, lease);
+  return Object.freeze({
+    publication: published?.publication ?? null,
+    imported: existingGeneration(options, project),
   });
 }
 
@@ -313,6 +344,7 @@ export async function createNextJsHxDevelopmentSession(
   readonly project: DevelopmentProject;
   readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
   readonly lease: DevelopmentSessionLease;
+  readonly startingPublication: PublicationResult | null;
 }> {
   const project = resolveDevelopmentProject(options);
   // Claim the project before recovery or the session can write generated
@@ -320,7 +352,7 @@ export async function createNextJsHxDevelopmentSession(
   const lease = acquireDevelopmentSessionLease(project.projectRoot);
   try {
     return Object.freeze({
-      ...(await createLeasedDevelopmentSession(options, project)),
+      ...(await createLeasedDevelopmentSession(options, project, lease)),
       lease,
     });
   } catch (error) {
@@ -332,9 +364,11 @@ export async function createNextJsHxDevelopmentSession(
 async function createLeasedDevelopmentSession(
   options: CommandBaseOptions,
   initialProject: DevelopmentProject,
+  lease: DevelopmentSessionLease,
 ): Promise<{
   readonly project: DevelopmentProject;
   readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
+  readonly startingPublication: PublicationResult | null;
 }> {
   let project = initialProject;
   await recoverGeneratedOutputPublication({ projectRoot: project.projectRoot });
@@ -373,7 +407,7 @@ async function createLeasedDevelopmentSession(
       "Genes DevelopmentSession requires a direct native Haxe command without wrapper arguments.",
     );
   }
-  const imported = existingGeneration(options, project);
+  const starting = await developmentStartingGeneration(options, project, lease);
   const projectIdentity = `nextjshx:${
     path.relative(project.discovery.workspaceRoot, project.projectRoot) || "."
   }`;
@@ -412,7 +446,9 @@ async function createLeasedDevelopmentSession(
           maxBytes: COMPILER_DATA_LIMIT,
         }),
       ]),
-      existingGeneration: developmentExistingGenerationPolicy(imported),
+      existingGeneration: developmentExistingGenerationPolicy(
+        starting.imported,
+      ),
       resolveInvocation: () => {
         const current = resolveDevelopmentProject(options);
         const currentConfigPath = current.discovery.configPath;
@@ -471,5 +507,9 @@ async function createLeasedDevelopmentSession(
       debounceMs: 75,
     },
   );
-  return Object.freeze({ project, session });
+  return Object.freeze({
+    project,
+    session,
+    startingPublication: starting.publication,
+  });
 }

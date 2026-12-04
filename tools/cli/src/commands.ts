@@ -47,7 +47,10 @@ import {
 import { CliDiagnosticError, cliFailure } from "./cli-diagnostic.js";
 import { parseCompilerDataPlans } from "./compiler-data-plans.js";
 import { adapterImplementationDigests } from "./dev-generated-tree.js";
-import { requireNoDevelopmentSession } from "./dev-session-lease.js";
+import {
+  type DevelopmentSessionLease,
+  requireNoDevelopmentSession,
+} from "./dev-session-lease.js";
 import { type NextProjectDiscovery, discoverNextProject } from "./discovery.js";
 import {
   encodeGeneratedOutputManifest,
@@ -398,6 +401,8 @@ interface ProjectContext {
   readonly manifestPath: string;
   /** The command that writes the generated tree, or null for a reader. */
   readonly writer: string | null;
+  /** The lease of the dev session that runs this writer itself, if any. */
+  readonly holder: DevelopmentSessionLease | null;
 }
 
 interface CompilationPlans {
@@ -423,11 +428,13 @@ function runtimeValue(
 /**
  * Discover the project and prepare its compiler files. `writer` names a
  * command that writes the generated tree; it refuses here, before any write,
- * while `nextjshx dev` owns the project.
+ * while `nextjshx dev` owns the project. `holder` is the lease of the dev
+ * session that runs the writer itself.
  */
 function projectContext(
   options: CommandBaseOptions,
   writer?: string,
+  holder?: DevelopmentSessionLease,
 ): ProjectContext {
   const discovery = discoverNextProject(options.start, {
     requireConfig: true,
@@ -446,7 +453,7 @@ function projectContext(
     );
   }
   if (writer !== undefined) {
-    requireNoDevelopmentSession(discovery.packageRoot, writer);
+    requireNoDevelopmentSession(discovery.packageRoot, writer, holder);
   }
   const toolchain = ensureCompilerToolchain(discovery, {
     ...(options.runtime?.uuid === undefined
@@ -460,6 +467,7 @@ function projectContext(
     sessionHxmlPath: toolchain.sessionHxmlPath,
     manifestPath: discovery.configuredPaths.manifest,
     writer: writer ?? null,
+    holder: holder ?? null,
   });
 }
 
@@ -474,8 +482,9 @@ function writeAccess(context: ProjectContext): () => void {
   if (writer === null) {
     throw new Error("Only a command that writes generated files publishes.");
   }
+  const holder = context.holder ?? undefined;
   return () =>
-    requireNoDevelopmentSession(context.discovery.packageRoot, writer);
+    requireNoDevelopmentSession(context.discovery.packageRoot, writer, holder);
 }
 
 function containedBy(parent: string, child: string): boolean {
@@ -2204,15 +2213,68 @@ function sameCompilerOutputs(
 export async function runGenerateCommand(
   options: GenerateCommandOptions,
 ): Promise<GenerateCommandResult> {
-  const context = projectContext(options, "generate");
+  return generateTransaction(
+    projectContext(options, "generate"),
+    options.runtime,
+    options.validate ?? true,
+  );
+}
+
+/**
+ * Publish the current plan before a new `nextjshx dev` session starts, when
+ * the ownership manifest records no Genes output. That is the state after
+ * `clean`, which keeps the Genes output but records none of it, and the state
+ * of a manifest older than version 3. Genes takes over an existing tree only
+ * from an exact record of every file, and it does not publish over the
+ * manifest, which it does not own. So dev runs the same transaction as
+ * `generate --no-check`, as `typecheck` does: one Haxe build, then the locked
+ * publisher with every ownership guard. Only the exact lease that dev holds
+ * lets this writer pass the dev guard.
+ *
+ * Returns null, and runs nothing, when no manifest exists (Genes then runs
+ * the first build itself, as on a fresh checkout) or when the manifest
+ * records the Genes output (dev then hands that exact tree to Genes).
+ */
+export async function publishDevelopmentStartingTree(
+  options: CommandBaseOptions,
+  lease: DevelopmentSessionLease,
+): Promise<GenerateCommandResult | null> {
+  const context = projectContext(options, "dev", lease);
+  if (!existsSync(context.manifestPath)) {
+    return null;
+  }
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(readFileSync(context.manifestPath, "utf8"));
+  } catch (error) {
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "Development cannot read the ownership manifest.",
+      relativeManifestPath(context),
+      "a valid generated-output manifest",
+      error instanceof Error ? error.message : "malformed JSON",
+      "Preserve every live file and repair the ownership manifest explicitly.",
+    );
+  }
+  if (parseGeneratedOutputManifest(decoded).compilerOutputs.length > 0) {
+    return null;
+  }
+  return generateTransaction(context, options.runtime, false);
+}
+
+/** One Haxe build, then one locked ownership transaction of its plan. */
+async function generateTransaction(
+  context: ProjectContext,
+  runtime: CommandRuntime | undefined,
+  validate: boolean,
+): Promise<GenerateCommandResult> {
   const requireWriteAccess = writeAccess(context);
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
     requireWriteAccess,
   });
-  const plan = collectAdapterPlan(context, options.runtime, false);
+  const plan = collectAdapterPlan(context, runtime, false);
   const outputs = renderPlanOutputs(context, plan);
-  const validate = options.validate ?? true;
   const publication = await publishGeneratedOutputs({
     projectRoot: context.discovery.packageRoot,
     requireWriteAccess,
@@ -2227,7 +2289,7 @@ export async function runGenerateCommand(
     ...(validate
       ? {
           postValidate: () => {
-            validationCommands(context, options.runtime);
+            validationCommands(context, runtime);
           },
         }
       : {}),

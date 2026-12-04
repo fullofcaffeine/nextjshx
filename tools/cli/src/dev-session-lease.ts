@@ -58,6 +58,8 @@ const CLAIM_RETRY_MS = 20;
 
 /** Nonces of the leases that this process holds now. */
 const HELD_NONCES = new Set<string>();
+/** The exact record bytes of each lease that this process holds now. */
+const HELD_RECORDS = new WeakMap<DevelopmentSessionLease, string>();
 
 interface LeaseRecord extends RecordedProcess {
   readonly nonce: string;
@@ -244,15 +246,43 @@ function inspectLease(projectRoot: string): LeaseState {
 }
 
 /**
+ * Whether the lease file of the project holds exactly the record of `lease`,
+ * which this process has not released.
+ */
+function holdsLease(
+  projectRoot: string,
+  lease: DevelopmentSessionLease,
+): boolean {
+  const bytes = HELD_RECORDS.get(lease);
+  if (bytes === undefined) {
+    return false;
+  }
+  try {
+    return readLease(leaseFile(projectRoot))?.bytes === bytes;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Refuse a command that writes generated files while `nextjshx dev` owns them.
  * Call it before the command runs Haxe, because the one-shot Haxe build
  * already rewrites the Genes output in place, and again under the publication
  * lock before the command publishes.
+ *
+ * `holder` is the lease of the dev session that runs the command itself:
+ * dev publishes its first generation through the same transaction as
+ * `generate` when the ownership manifest records no Genes output. Only the
+ * exact record of that unreleased lease lets the command write.
  */
 export function requireNoDevelopmentSession(
   projectRoot: string,
   command: string,
+  holder?: DevelopmentSessionLease,
 ): void {
+  if (holder !== undefined && holdsLease(projectRoot, holder)) {
+    return;
+  }
   const state = inspectLease(projectRoot);
   if (state.kind !== "held") {
     return;
@@ -523,12 +553,13 @@ function leaseFor(
   nonce: string,
 ): DevelopmentSessionLease {
   let released = false;
-  return Object.freeze({
+  const lease: DevelopmentSessionLease = Object.freeze({
     release(): void {
       if (released) {
         return;
       }
       released = true;
+      HELD_RECORDS.delete(lease);
       try {
         // Exact bytes are the release authority: never remove a replacement.
         if (readFileSync(file, "utf8") === bytes) {
@@ -543,4 +574,6 @@ function leaseFor(
       }
     },
   });
+  HELD_RECORDS.set(lease, bytes);
+  return lease;
 }

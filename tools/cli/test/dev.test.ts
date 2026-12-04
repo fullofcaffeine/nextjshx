@@ -36,6 +36,7 @@ import {
   type ManagedDevProcess,
   type NextJsHxConfig,
   type NextProjectDiscovery,
+  type PublicationResult,
 } from "../src/index.js";
 import {
   developmentAllowedRoots,
@@ -439,6 +440,7 @@ interface FakeDevState {
 
 function fakeRuntime(
   session: ControlledSession = new ControlledSession(),
+  startingPublication: PublicationResult | null = null,
 ): FakeDevState {
   const project = projectFixture();
   const events: DevOutputEvent[] = [];
@@ -455,6 +457,7 @@ function fakeRuntime(
             leaseReleases.push(session.closeCount);
           },
         }),
+        startingPublication,
       });
     },
     startNext(): ManagedDevProcess {
@@ -674,6 +677,65 @@ test("a verified earlier generation lets Next start before the first new build s
   );
   state.nextProcesses[0]?.finish(0);
   assert.equal((await running).exitCode, 0);
+});
+
+test("dev says that it published the plan first when the manifest recorded no Haxe output", async () => {
+  const session = new ControlledSession(async (active) => {
+    active.accept("external");
+  });
+  const state = fakeRuntime(
+    session,
+    Object.freeze({
+      transactionId: "11111111-1111-4111-8111-111111111111",
+      action: "published",
+      created: Object.freeze(["app/page.tsx", "app/todos/page.tsx"]),
+      updated: Object.freeze([]),
+      unchanged: Object.freeze([]),
+      removed: Object.freeze([]),
+      adopted: Object.freeze([]),
+    }),
+  );
+  const running = runDevCommand({
+    start: "/fixture/app",
+    emit: (event) => state.events.push(event),
+    runtime: state.runtime,
+  });
+  await eventually(() => state.nextProcesses.length === 1);
+  const lines = state.events.map((event) => event.line);
+  const published = lines.findIndex((line) =>
+    line.startsWith("published the current plan first"),
+  );
+  assert.notEqual(published, -1, lines.join("\n"));
+  assert.match(
+    lines[published] ?? "",
+    /after nextjshx clean\): 2 created, 0 updated, 0 removed$/,
+  );
+  // dev says so before Genes reports the tree that it took over.
+  assert(
+    published <
+      lines.findIndex((line) => line.includes("verified existing generation")),
+  );
+  state.nextProcesses[0]?.finish(0);
+  assert.equal((await running).exitCode, 0);
+
+  // A start that published nothing says nothing about it.
+  const quiet = fakeRuntime(
+    new ControlledSession(async (active) => {
+      active.accept("external");
+    }),
+  );
+  const quietRun = runDevCommand({
+    start: "/fixture/app",
+    emit: (event) => quiet.events.push(event),
+    runtime: quiet.runtime,
+  });
+  await eventually(() => quiet.nextProcesses.length === 1);
+  assert.equal(
+    quiet.events.some((event) => event.line.startsWith("published")),
+    false,
+  );
+  quiet.nextProcesses[0]?.finish(0);
+  assert.equal((await quietRun).exitCode, 0);
 });
 
 test("a fatal first failure stops safely with a clear CLI diagnostic", async () => {

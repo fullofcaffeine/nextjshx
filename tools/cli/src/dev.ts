@@ -20,6 +20,7 @@ import {
 } from "./dev-process.js";
 import type { DevelopmentSessionLease } from "./dev-session-lease.js";
 import { createNextJsHxDevelopmentSession } from "./development-session.js";
+import type { PublicationResult } from "./publisher.js";
 import { NEXT_VERSION } from "./toolchain-identities.js";
 
 const NEXT_DEV_BOOLEAN_FLAGS = new Map<string, string>([
@@ -71,12 +72,15 @@ export interface DevRuntime {
   /**
    * Claim the project and create its Genes session. The lease tells commands
    * that write generated files that dev owns them; dev releases it after the
-   * session closes.
+   * session closes. `startingPublication` is the plan that dev published
+   * first because the ownership manifest recorded no Genes output, for
+   * example after `nextjshx clean`.
    */
   createSession(options: DevCommandOptions): Promise<{
     readonly project: DevelopmentProject;
     readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
     readonly lease: DevelopmentSessionLease;
+    readonly startingPublication?: PublicationResult | null;
   }>;
   startNext(
     project: DevelopmentProject,
@@ -376,6 +380,20 @@ function reportSessionEvent(
   }
 }
 
+function reportStartingPublication(
+  publication: PublicationResult,
+  emit: DevOutputEmitter,
+): void {
+  friendly(
+    emit,
+    "published the current plan first, as nextjshx generate does, because " +
+      "the ownership manifest recorded no generated Haxe output (for " +
+      `example after nextjshx clean): ${publication.created.length} created, ` +
+      `${publication.updated.length} updated, ` +
+      `${publication.removed.length} removed`,
+  );
+}
+
 function signalExitCode(signal: DevShutdownSignal): number {
   return signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143;
 }
@@ -452,6 +470,10 @@ export async function runDevCommand(
     project = created.project;
     session = created.session;
     lease = created.lease;
+    const startingPublication = created.startingPublication ?? null;
+    if (startingPublication !== null) {
+      reportStartingPublication(startingPublication, options.emit);
+    }
     unsubscribeSession = session.subscribe((record) => {
       reportSessionEvent(record, options.emit);
       if (record.event.kind === "failed" && !record.event.failure.recoverable) {

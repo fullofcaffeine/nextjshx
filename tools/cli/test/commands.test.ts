@@ -30,6 +30,7 @@ import {
   type AdapterPlan,
   type BoundaryPlan,
   type CommandRuntime,
+  type DevelopmentSessionLease,
   type ProcessRequest,
   type ProcessResult,
   OwnershipDiagnosticError,
@@ -38,6 +39,7 @@ import {
   parseAdapterPlan,
   parseBoundaryPlan,
   parseGeneratedOutputManifest,
+  resolveDevelopmentProject,
   runCli,
   runBoundariesCommand,
   runBuildCommand,
@@ -50,6 +52,7 @@ import {
   verifyLastGoodGeneratedTree,
 } from "../src/index.js";
 import { admitDevelopmentCandidate } from "../src/commands.js";
+import { developmentStartingGeneration } from "../src/development-session.js";
 import { runProcess } from "../src/process.js";
 import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
@@ -3382,6 +3385,199 @@ test("commands that write generated files refuse while nextjshx dev owns the pro
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
+    }
+  });
+});
+
+test("dev after clean publishes the plan first, as typecheck does, then hands that tree to Genes", async (t) => {
+  // What dev does after it claims the project and before its Genes session
+  // starts. Genes takes over an existing tree only from an exact record of
+  // every file, and clean keeps src-gen but records none of it.
+  const startingGeneration = async (
+    root: string,
+    runtime: CommandRuntime,
+    lease: DevelopmentSessionLease,
+  ) => {
+    const options = { start: root, runtime };
+    return developmentStartingGeneration(
+      options,
+      resolveDevelopmentProject(options),
+      lease,
+    );
+  };
+
+  await t.test("clean, then dev", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Cleaned"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      await runCleanCommand({ start: root, runtime });
+      assert.deepEqual(
+        parseGeneratedOutputManifest(JSON.parse(read(root, MANIFEST)))
+          .compilerOutputs,
+        [],
+      );
+      assert(existsSync(path.join(root, "src-gen/index.tsx")));
+      state.requests.length = 0;
+
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        const starting = await startingGeneration(root, runtime, lease);
+        assert.equal(starting.publication?.action, "published");
+        assert.deepEqual(starting.publication.created, [
+          "src/app/cleaned/page.tsx",
+        ]);
+        // One Haxe build, as `generate --no-check`: dev's session checks
+        // each later candidate itself.
+        assert.deepEqual(
+          state.requests.map((request) => request.source),
+          ["haxe"],
+        );
+        const manifest = parseGeneratedOutputManifest(
+          JSON.parse(read(root, MANIFEST)),
+        );
+        assert.deepEqual(
+          manifest.outputs.map((output) => output.path),
+          ["src/app/cleaned/page.tsx"],
+        );
+        // The claim names exactly the files that the manifest records.
+        const claim = starting.imported?.import;
+        assert(claim !== undefined, "dev hands no exact tree to Genes");
+        assert.deepEqual(
+          claim.genesFiles.map((file) => file.path),
+          manifest.compilerOutputs.map((output) => output.path),
+        );
+        assert.deepEqual(
+          claim.supplementalFiles.map((file) => file.path),
+          [MANIFEST, "src/app/cleaned/page.tsx"],
+        );
+
+        // The next start finds that record and runs no Haxe build.
+        state.requests.length = 0;
+        const again = await startingGeneration(root, runtime, lease);
+        assert.equal(again.publication, null);
+        assert.deepEqual(again.imported, starting.imported);
+        assert.deepEqual(state.requests, []);
+      } finally {
+        lease.release();
+      }
+      // Oracle: generate finds the tree that dev published current.
+      const generated = await runGenerateCommand({
+        start: root,
+        runtime,
+        validate: false,
+      });
+      assert.equal(generated.publication.action, "unchanged");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a fresh checkout leaves the first build to Genes", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Fresh"));
+      const runtime = runtimeFor(state);
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        const starting = await startingGeneration(root, runtime, lease);
+        assert.equal(starting.publication, null);
+        assert.equal(starting.imported, undefined);
+        assert.deepEqual(state.requests, []);
+        assert.equal(existsSync(path.join(root, MANIFEST)), false);
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("the first publication keeps every ownership guard", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Guarded"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      await runCleanCommand({ start: root, runtime });
+      const emptyManifest = read(root, MANIFEST);
+      // A handwritten file now sits where the plan puts its adapter.
+      const native = path.join(root, "src/app/guarded/page.tsx");
+      mkdirSync(path.dirname(native), { recursive: true });
+      writeFileSync(native, "export default function Page() {}\n", "utf8");
+
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        await assert.rejects(
+          startingGeneration(root, runtime, lease),
+          (error) => {
+            assert(error instanceof OwnershipDiagnosticError, String(error));
+            assert.equal(
+              error.diagnostic.code,
+              "NXHX-OWNERSHIP-UNOWNED-0008",
+            );
+            return true;
+          },
+        );
+        assert.equal(
+          readFileSync(native, "utf8"),
+          "export default function Page() {}\n",
+        );
+        assert.equal(read(root, MANIFEST), emptyManifest);
+        rmSync(native);
+
+        // Only the exact lease that dev holds lets it write. A record that
+        // replaced it stops the publication before Haxe runs.
+        const replaced = devSessionLeaseBytes(
+          process.pid,
+          "another-host.invalid",
+        );
+        writeDevSessionLease(root, replaced);
+        state.requests.length = 0;
+        await assert.rejects(
+          startingGeneration(root, runtime, lease),
+          assertDevOwnsProject("dev"),
+        );
+        assert.deepEqual(state.requests, []);
+        assert.equal(read(root, MANIFEST), emptyManifest);
+        assert.equal(read(root, DEV_SESSION_LEASE), replaced);
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a damaged manifest stops dev before Haxe runs", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Damaged"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      await runCleanCommand({ start: root, runtime });
+      writeFileSync(path.join(root, MANIFEST), "{\n", "utf8");
+      state.requests.length = 0;
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        await assert.rejects(
+          startingGeneration(root, runtime, lease),
+          (error) => {
+            assert(error instanceof CliDiagnosticError, String(error));
+            assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+            assert.equal(error.diagnostic.subject, MANIFEST);
+            assert.match(error.diagnostic.resolution, /repair the ownership/);
+            return true;
+          },
+        );
+        assert.deepEqual(state.requests, []);
+        assert.equal(read(root, MANIFEST), "{\n");
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

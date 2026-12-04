@@ -64,13 +64,17 @@ fingerprints, and inconsistent generation digests fail closed.
 
 Manifest v1 and v2 remain readable during migration. They do not contain the
 exact compiler file list, so they cannot authorize the first handoff to the
-shared Genes development session. Run `nextjshx generate` once to create a v3
-manifest before `nextjshx dev`. Reading an old manifest never rewrites it.
+shared Genes development session. Reading an old manifest never rewrites it.
 
 `nextjshx clean` removes the verified Next adapter set and writes an empty
 manifest. It also clears `compilerOutputs` from that manifest. The compiler
-files can remain on disk under Genes ownership, but `dev` must build a fresh
-accepted application result before it starts Next.js.
+files can remain on disk, but no record lists them any more.
+
+When the manifest records no compiler output, after `clean` or in a v1 or v2
+manifest, `nextjshx dev` first publishes the current plan through the same
+transaction as `generate --no-check`. It holds its dev-session lease while it
+does so. The new v3 manifest lists every compiler file and adapter, and dev
+hands exactly that tree to the Genes session. Only then does it start Next.js.
 
 A missing manifest means NextJsHx owns no live output. A malformed manifest is
 preserved for inspection and is never treated like a missing manifest.
