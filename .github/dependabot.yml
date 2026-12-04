@@ -2,6 +2,13 @@ version: 2
 
 # Each folder with a tracked package-lock.json needs an npm entry here.
 # scripts/ci/check_security_tooling.py fails when one is missing.
+#
+# Each entry sets rebase-strategy: disabled. With automatic rebases, a push to
+# main made Dependabot rebase its open pull requests. Each rebase started a
+# full Governance run, and those runs held the runners that main's run waited
+# for. Dependabot still opens version and security updates. To rebase one
+# pull request, comment `@dependabot rebase` on it (SECURITY.md). The security
+# tooling check fails when an entry loses this setting.
 updates:
   # The root lockfile: weekly version updates, and security updates.
   - package-ecosystem: npm
@@ -10,6 +17,7 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    rebase-strategy: disabled
 
   # The TypeScript twins of the DX benchmark. Their lockfiles are frozen
   # (benchmarks/freeze.json), so a limit of 0 turns version updates off.
@@ -25,6 +33,7 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 0
+    rebase-strategy: disabled
 
   - package-ecosystem: github-actions
     directory: /
@@ -32,3 +41,4 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    rebase-strategy: disabled
