@@ -540,8 +540,30 @@ to strings, as the twin review asked ("measure coerced and un-coerced").
 
 You need what the Field Ledger build needs (`npm ci` and
 `npx --no-install lix download`), the twin's own packages
-(`npm ci` in `benchmarks/field-ledger-ts`), and Chrome or Chromium. Set
-`NEXTJSHX_CHROME` if Chrome is not in a standard place.
+(`npm ci` in `benchmarks/field-ledger-ts`), and the Chromium build that the
+pinned Playwright installs (`npx --no-install playwright install chromium`).
+
+The harness runs the witnesses and the shared spec in that Chromium, never in
+the host's Chrome, because a host browser can update itself during a run. It
+ignores `NEXTJSHX_CHROME`. The runner itself holds the pin: Playwright
+1.62.1, Chromium 151.0.7922.34, revision 1234. The root `package-lock.json`
+is not frozen, so the runner stops when the installed Playwright differs
+from that pin, and a new D4 browser needs design-reviewer sign-off. Before
+the first build, the runner also checks that the browser reports the pinned
+version. The report names the browser, its version, the Playwright release,
+and the Chromium revision, for example `Google Chrome for Testing
+151.0.7922.34 (Playwright 1.62.1, Chromium revision 1234)`.
+
+In this Chromium, the twin's error view shows a failed request that the
+host's Chrome did not report. Its "Retry this field note" button calls Next's
+`retry()`, which is `router.refresh()` and a reset. The refresh's RSC GET of
+`/todos/shape-first-release` returns 200, and the page shows the right
+record, but the browser then reports the request as `net::ERR_ABORTED`. The
+spec test at line 1020 failed on that report alone, on all six attempts.
+Catalogue ruling 8 (2026-12-04) says that such an abort is not a runtime
+rejection. So test 1020 now allows it on that path, as the tests at lines
+343 and 713 already did. Field Ledger's reset sends no request, so the
+allowance changes nothing there.
 
 ```sh
 npm run benchmark:dx-mistakes                      # every mistake, a Markdown table
@@ -561,11 +583,16 @@ runs that in the harness job.
 
 ### Result
 
+**This result is pre-pin.** It ran in the host's Google Chrome, whose version
+was not recorded, and with the shared spec before the allowance of catalogue
+ruling 8. A run in the pinned Chromium has not replaced it yet.
+
 Measured in full on 2026-12-03, with the app files of commit `98afdfc`, Node
 20.19.3, the pinned Next release, and Playwright 1.62.1 from the root
 lockfile. The browser was the host's own Chrome, not the Chromium build that
-Playwright pins (151.0.7922.34): the harness launches the Chrome that
-`NEXTJSHX_CHROME` or a standard install path names. The run did not log the
+Playwright pins (151.0.7922.34): the harness then launched the Chrome that
+`NEXTJSHX_CHROME` or a standard install path named. It now uses the pinned
+Chromium and records its version (nxhx-s8y.6.10). The run did not log the
 Chrome version. That Chrome now reports 158.0.8127.108, but its app bundle
 changed at about 21:30 UTC that day, so the full run may have used an
 earlier version than the later re-runs. The host was heavily loaded
@@ -770,7 +797,8 @@ lists 166 files and the SHA-256 hash of each:
   `benchmarks/dx-areas.json`.
 - **For D4:** exactly the list in
   [What the freeze hashes for D4](dx-mistake-catalogue.md#what-the-freeze-hashes-for-d4).
-  That is the catalogue itself, so the catalogue is frozen at draft 2; every
+  That is the catalogue itself, so the catalogue is frozen at draft 2 with
+  ruling 8, which the design reviewer added on 2026-12-04; every
   file in `benchmarks/dx-mistakes/`; the runner,
   `scripts/benchmarks/dx-mistakes.mjs`; `scripts/testing/bounded-browser.mjs`;
   the shared spec, `tests/e2e/todoapp-next.spec.mjs`; the root
@@ -798,6 +826,10 @@ block every push. They cannot change a result. The runner and the counter
 list files through Git, which skips them. In `benchmarks/dx-mistakes/`, the
 runner reads only folders and the files that it names, such as `meta.json`.
 The exemption is for files only: a folder with one of these names still fails.
+In `benchmarks/dx-mistakes/`, a folder that holds no file other than these,
+or no file at all, also fails, and the check names it. Git does not see such
+a folder, but the runner reads every folder there as a mistake, and it would
+stop on the missing `meta.json`.
 
 The frozen scripts hold their own rules. The counting script imports no other
 repository file, and every rule that decides what counts is in it, not in its
@@ -821,8 +853,9 @@ test. Apart from the witnesses, the runner imports only
   (nxhx-s8y.6.12).
 - Tool versions: Node, the root `typescript` package that the counter uses,
   Next, Playwright, and the browser. The D1 baseline and the D4 result record
-  the Node and Next versions, and the D4 result records Playwright and what it
-  knows of the browser. The frozen lockfiles fix the packages of the twins.
+  the Node and Next versions. The D4 runner uses the Chromium that the root
+  lockfile's Playwright pins, and its report records that browser's name and
+  version. The frozen lockfiles fix the packages of the twins.
 
 **Check it.**
 
@@ -834,9 +867,17 @@ NEXTJSHX_FREEZE_ALLOW_PENDING=1 npm run benchmark:freeze:check  # as the pre-com
 The check fails, and names each file, when a frozen file is missing or
 changed, when a frozen folder holds a file that the manifest does not list, or
 when a rule from outside the frozen files hides a file in a frozen folder,
-other than the two operating-system files above.
+other than the two operating-system files above, or when a folder in
+`benchmarks/dx-mistakes/` holds no other file.
 
-Then it reads the last row of the table below. The manifest cell of that row
+Then it reads the table below. Every line of this section that holds a pipe
+character must be part of that one table: the header row, the delimiter row,
+and then rows of five cells with the manifest SHA-256 in backticks. A table
+cell can hold a pipe only when a backslash escapes it. Any other line with a
+pipe fails the check, which names the line, so this prose uses none. A broken
+row is never skipped, so it cannot make an earlier row the last one.
+
+The check reads the last row of the table. The manifest cell of that row
 must hold the SHA-256 of `benchmarks/freeze.json`. An earlier row does not
 count. If the files and the manifest go back to an earlier row while a later
 row exists, the check fails with `not current`. A rollback is a change too,
@@ -856,8 +897,11 @@ so it needs a new row at the end. The sign-off cell of the last row decides:
 **Known limit.** The check does not authenticate the verdict line: it cannot
 tell who wrote it. So a verdict that names one's own commit, with no review,
 passes. In the same way, a deleted later row makes an earlier row the last
-one. Both are explicit false records in the diff, not quiet edits. Review and
-the Git history catch them. The check catches the quiet changes: a changed or
+one. And a rollback can copy a verdict: a new last row for an earlier
+manifest can repeat that manifest's old verdict line. The old commit holds
+that exact manifest, so the check passes, with no new review. All three are
+explicit false records in the diff, not quiet edits. Review and the Git
+history catch them. The check catches the quiet changes: a changed or
 added file, a manifest without its row, and a verdict for another manifest.
 
 **Change a frozen file.** A change takes two commits, and `main` never gets
@@ -901,6 +945,8 @@ says how.
 | 2026-12-03 | `13d31a5f1a2c14aa2b99753d924f7bbed5cba1ef9e2ceaf3f9334a1cf3dae4d9` | `569ec6d` | `dx-tokens.mjs` now applies the excluded-primitive rule itself. 163 files. | Verdict: approved b245237253428cbb2eeabd6cab474a120a013ced by claude-fable-5-2 |
 | 2026-12-04 | `368a68f24ccb5a63ac01a7298b4361cb7a3c374ce91ff6023890af83ec7c32bc` | `0beafd1` | Adds D8: `benchmarks/d8/` (the `AGENTS.md` template and both copies, as nxhx-s8y.6.13 changed them: a column limit, an author line for the twin's copy, and a decode rule and docs pointer for Field Ledger), and the Field Ledger twin, already frozen. Fixes the manifest description, which said "in the same commit" (nxhx-s8y.6.11 item 5). No other frozen file changed. 166 files. | Changes requested 148652c by claude-fable-5-2. |
 | 2026-12-04 | `aca7ff6a2de2b4d5125356c0a166f447c08025dbdd5d9a316e332fcc9afa7329` | `148652c` | The twin's `AGENTS.md` copy names its true author, the D8 fixture worker, working from the twin's README. 166 files. | Verdict: approved 6aac898a6c5ad9b37089a7cf841f6a8ce88a876d by claude-fable-5-2 |
+| 2026-12-04 | `587843cb982050b5e2c85203d8fe014ab1c1fe68a0b5371042620a745e886f71` | `d887f99` | The D4 runner runs the witnesses and the shared spec in the Chromium that the root lockfile's Playwright pins (1.62.1: Chrome for Testing 151.0.7922.34), not in the host's Chrome, and it ignores `NEXTJSHX_CHROME`. Before the first build, it checks that the browser reports the pinned version. The JSON report gets a `browser` field (name, version, Playwright release, Chromium revision), and the Markdown report a browser line. No stage, decision rule, or diagnostic changed (nxhx-s8y.6.10). But the browser changes a result: in this Chromium, the unpatched twin fails spec line 1020 (an aborted RSC request after "Retry this field note"), so the M01 and M10 run measured no row. The same twin build passed that test 3 of 3 times in the host's Chrome 158.0.8127.108 and failed it 6 of 6 times in the pinned Chromium. `playwright.config.mjs` and `bounded-browser.mjs` did not change. 166 files. | Changes requested 6a853fd by claude-fable-5-2. |
+| 2026-12-04 | `0d594e1f0a8dce66cceff02d63be548c6fdb6f68219e04f4fa0f9367f5671130` | `6a853fd` | The changes that 6a853fd's review asked for. Spec test 1020 allows the aborted RSC request for `/todos/shape-first-release`, as the tests at lines 343 and 713 do. The catalogue gets ruling 8, which says why. The runner holds the D4 pin (Playwright 1.62.1, Chromium 151.0.7922.34, revision 1234) and stops when the installed Playwright differs. In a run of M01 and M03 in the pinned Chromium, both baselines passed every stage and all 14 spec tests on the first attempt, test 1020 included. M01 is 1 compile on both sides, and M03 is 4 runtime on both sides, as before. 166 files. | Verdict: approved 2604d365bbed090671fb6d48c0b99905914f32bc by claude-fable-5-2 |
 
 ## D8 fixtures
 

@@ -104,6 +104,11 @@ when this file is frozen.
      at the same commit, and the record keeps the failed start.
    - While a counted row is invalid, no D4 result is reported: not the D4
      rule, and not the bet-gate counts.
+8. An aborted RSC GET that Next's router issues on a path the test names is
+   not a runtime rejection. Test 1020 allows it for
+   `/todos/shape-first-release`, as the tests at lines 343 and 713 do. In
+   pinned Chromium 151 the twin's `retry()` request ends as
+   `net::ERR_ABORTED` after a 200, and the page recovers.
 
 Notes on the rulings:
 

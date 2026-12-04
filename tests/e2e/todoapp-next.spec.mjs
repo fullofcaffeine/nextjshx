@@ -1023,6 +1023,7 @@ test("contains a deliberate client failure and recovers through the typed Haxe r
   diagnostics,
 }) => {
   diagnostics.allowError(RECOVERABLE_ERROR);
+  diagnostics.allowAbortedRsc("/todos/shape-first-release");
   await page.goto(`${todoApp.baseURL}/todos/shape-first-release`, { waitUntil: "networkidle" });
   await expect(page.locator("#failure-proof-title")).toHaveText("Test this route's safety net.");
   await page.getByRole("button", { name: "Trigger recoverable fault" }).click();

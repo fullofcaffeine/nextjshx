@@ -8,12 +8,14 @@
  * What: benchmarks/freeze.json lists the frozen paths of each measure and the
  * SHA-256 of each file under them. `check` fails, and names the file, when a
  * listed file is missing or changed, when a frozen folder holds a file that
- * the manifest does not list, or when a rule from outside the frozen files
- * hides a file in a frozen folder (OS metadata files such as .DS_Store are
- * exempt). It also fails unless the last row of the Freeze table in
+ * the manifest does not list, when a rule from outside the frozen files hides
+ * a file in a frozen folder (OS metadata files such as .DS_Store are exempt),
+ * or when a folder in benchmarks/dx-mistakes/ holds no file but OS metadata
+ * files. It also fails unless the last row of the Freeze table in
  * docs/dx-benchmark.md is for the manifest's own SHA-256 and has a sign-off:
  * `Verdict: approved <commit> by <reviewer>`, where <commit> holds this exact
- * manifest. The pre-commit hook sets NEXTJSHX_FREEZE_ALLOW_PENDING=1, so a
+ * manifest. A line of that table that does not parse fails the check, so no
+ * row is skipped. The pre-commit hook sets NEXTJSHX_FREEZE_ALLOW_PENDING=1, so a
  * commit may carry `pending review` until the verdict; CI does not set it, and
  * pre-push unsets it. `update` rewrites the manifest from the working tree.
  * How: `npm run benchmark:freeze:check` and `npm run benchmark:freeze:update`.
@@ -144,36 +146,91 @@ function findHiddenFiles(paths, frozenFiles, root) {
   return hidden.sort(compareText);
 }
 
-/** Returns the rows of the Freeze table, in order, as { digest, signOff }. */
-function freezeRows(record) {
+/**
+ * The D4 runner reads each folder in this frozen folder from disk as a mistake
+ * (loadMistakes in dx-mistakes.mjs), not through Git. Git does not see a
+ * folder that holds no file, or only ignored OS metadata files, so the checks
+ * above pass it, and the runner then stops on its missing meta.json.
+ */
+const RUNNER_FOLDER = "benchmarks/dx-mistakes/";
+
+const holdsFile = (directory) =>
+  fs.readdirSync(directory, { withFileTypes: true }).some((entry) =>
+    entry.isDirectory() ? holdsFile(path.join(directory, entry.name)) : !OS_METADATA.has(entry.name),
+  );
+
+/** Lists each folder in RUNNER_FOLDER that holds no file but OS metadata files. */
+function findEmptyFolders(paths, root) {
+  const folder = path.join(root, RUNNER_FOLDER);
+  if (!paths.includes(RUNNER_FOLDER) || !fs.existsSync(folder)) return [];
+  return fs
+    .readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !holdsFile(path.join(folder, entry.name)))
+    .map((entry) => `empty: ${RUNNER_FOLDER}${entry.name}/ holds no file but OS metadata files, and the D4 runner reads every folder there as a mistake`)
+    .sort(compareText);
+}
+
+const HEADER = "| Date | Manifest SHA-256 | Made from | Change | Sign-off |";
+const DELIMITER = "| --- | --- | --- | --- | --- |";
+// The cells of a table line, split at each pipe that is not escaped as `\|`.
+// A line of five cells starts and ends with a pipe, so it has seven parts.
+const cellsOf = (line) => line.split(/(?<!\\)\|/).map((cell) => cell.trim());
+const fiveCells = (cells) => cells.length === 7 && cells[0] === "" && cells[6] === "";
+const isHeader = (cells) => cells.join("|") === cellsOf(HEADER).join("|");
+const isDelimiter = (cells) => fiveCells(cells) && cells.slice(1, 6).every((cell) => /^:?-{3,}:?$/.test(cell));
+
+/**
+ * Reads the Freeze table: its rows, in order, as { digest, signOff }, and a
+ * problem for each line that does not parse. Every line of the Freeze section
+ * that holds a `|` must be in the table, and the table is one block of lines:
+ * the header, the delimiter, then the rows. So a broken or moved row fails;
+ * if it were skipped, an earlier row could become the last one.
+ */
+function readFreezeTable(record) {
   const lines = record.split("\n");
   const start = lines.indexOf("## Freeze");
-  if (start === -1) return [];
   const rows = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## ")) break;
+  const unparsable = [];
+  let block = 0; // table lines read so far; -1 once the block has ended
+  for (let index = start + 1; start !== -1 && index < lines.length && !lines[index].startsWith("## "); index += 1) {
+    const line = lines[index];
+    if (!line.includes("|")) {
+      if (block > 0) block = -1;
+      continue;
+    }
+    const at = `unparsable: line ${index + 1} of ${RECORD}`;
+    const cells = cellsOf(line);
     // | date | `manifest SHA-256` | made from | change | sign-off |
-    const cells = line.split("|").map((cell) => cell.trim());
     const digest = /^`([0-9a-f]{64})`$/.exec(cells[2] ?? "");
-    if (cells.length === 7 && cells[0] === "" && cells[6] === "" && digest !== null) {
+    if (block === -1) {
+      unparsable.push(`${at} holds a "|" outside the Freeze table, which is one block of lines with no blank line in it`);
+    } else if (block === 0 && !isHeader(cells)) {
+      unparsable.push(`${at} is not the header row of the Freeze table: ${HEADER}`);
+    } else if (block === 1 && !isDelimiter(cells)) {
+      unparsable.push(`${at} is not the delimiter row of the Freeze table: ${DELIMITER}`);
+    } else if (block > 1 && !(fiveCells(cells) && digest !== null)) {
+      unparsable.push(`${at} is not a row of the Freeze table: five cells, with the manifest SHA-256 in backticks`);
+    } else if (block > 1) {
       rows.push({ digest: digest[1], signOff: cells[5] });
     }
+    if (block !== -1) block += 1;
   }
-  return rows;
+  return { rows, unparsable };
 }
 
 /**
  * Returns the sign-off cell of the last row of the Freeze table when that row
  * is for `digest`, or null. An earlier row cannot sign off: restoring its
  * files and manifest is a rollback, and a rollback needs a row of its own.
+ * A table with a line that does not parse has no last row.
  */
 export function signOffCell(record, digest) {
-  const last = freezeRows(record).at(-1);
+  const { rows, unparsable } = readFreezeTable(record);
+  const last = unparsable.length === 0 ? rows.at(-1) : undefined;
   return last?.digest === digest ? last.signOff : null;
 }
 
-function signOffProblem(root, digest, allowPending) {
-  const rows = freezeRows(readText(root, RECORD));
+function signOffProblem(rows, root, digest, allowPending) {
   if (!rows.some((row) => row.digest === digest)) {
     return `not recorded: the Freeze table in ${RECORD} has no row for the SHA-256 of ${MANIFEST} (${digest})`;
   }
@@ -220,9 +277,11 @@ export function findFreezeProblems(root = ROOT, { allowPending = false } = {}) {
     if (!recorded.has(file)) problems.push(`not listed: ${file}`);
   }
   problems.push(...findHiddenFiles(manifest.paths, recorded, root));
+  problems.push(...findEmptyFolders(manifest.paths, root));
   if (problems.length === 0) {
-    const problem = signOffProblem(root, sha256(readText(root, MANIFEST)), allowPending);
-    if (problem !== null) problems.push(problem);
+    const { rows, unparsable } = readFreezeTable(readText(root, RECORD));
+    const problem = unparsable.length > 0 ? null : signOffProblem(rows, root, sha256(readText(root, MANIFEST)), allowPending);
+    problems.push(...unparsable, ...(problem === null ? [] : [problem]));
   }
   return problems;
 }
