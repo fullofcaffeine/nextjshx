@@ -220,7 +220,8 @@ export interface OwnershipTransferCommandOptions extends CommandBaseOptions {
   /**
    * One adapter path. `null` is `adopt --all`: publish the complete plan as
    * `generate` does, and adopt each existing unowned adapter whose bytes
-   * equal the planned adapter. Only `adopt` accepts `null`.
+   * equal the planned adapter. It also accepts an owned adapter that a pull
+   * changed to its planned adapter, or deleted. Only `adopt` accepts `null`.
    */
   readonly path: string | null;
   /** @internal Deterministic crash injection for the recovery corpus. */
@@ -2139,7 +2140,8 @@ export async function runCleanCommand(
  *
  * `adopt --all` (a `null` path) is the explicit recovery for a fresh clone of
  * a repository that commits its adapters: Git ignores the ownership manifest,
- * so the clone has adapters that NextJsHx does not own yet.
+ * so the clone has adapters that NextJsHx does not own yet. It is also the
+ * recovery after a pull that changes or deletes an owned adapter.
  */
 export async function runOwnershipTransferCommand(
   options: OwnershipTransferCommandOptions,

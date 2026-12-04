@@ -23,6 +23,7 @@ import {
   type PlannedGeneratedOutput,
   type PublicationDiagnosticCode,
   type PublicationFaultPoint,
+  type PublicationJournalChange,
   type PublishGeneratedOutputsOptions,
   PublicationCrashSimulationError,
   PublicationDiagnosticError,
@@ -350,6 +351,51 @@ test("journal v1 is closed, canonical, schema-valid, and semantically checked", 
       expectPublicationDiagnostic(error, "NXHX-TRANSACTION-JOURNAL-0002") !==
       null,
   );
+});
+
+test("journal records dropping the ownership of an already absent file", () => {
+  // `adopt --all` after a pull that deleted an owned adapter: the file is
+  // absent before and after, and only its manifest record goes.
+  const dropped = {
+    path: "src/app/page.tsx",
+    disposition: "unchanged",
+    previousOwnershipSha256: "b".repeat(64),
+    intendedOwnershipSha256: null,
+    previousSha256: null,
+    intendedSha256: null,
+    previousMode: null,
+    intendedMode: null,
+  } as const;
+  const journalWith = (change: PublicationJournalChange) =>
+    createPublicationJournal({
+      transactionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      phase: "prepared",
+      manifestPath: MANIFEST_PATH,
+      allowedOutputRoots: ["src/app"],
+      allowedOutputFiles: [],
+      previousManifestSha256: "a".repeat(64),
+      previousManifestMode: 0o644,
+      intendedManifestSha256: "c".repeat(64),
+      intendedManifestMode: 0o644,
+      changes: [change],
+    });
+  assert.deepEqual(journalWith(dropped).changes, [dropped]);
+  // An absent file never becomes, or stays, owned.
+  for (const owned of [
+    { ...dropped, intendedOwnershipSha256: "b".repeat(64) },
+    {
+      ...dropped,
+      previousOwnershipSha256: null,
+      intendedOwnershipSha256: "b".repeat(64),
+    },
+  ]) {
+    assert.throws(
+      () => journalWith(owned),
+      (error) =>
+        expectPublicationDiagnostic(error, "NXHX-TRANSACTION-JOURNAL-0002") !==
+        null,
+    );
+  }
 });
 
 test("publishes create/update/remove atomically, manifest last, without rewriting unchanged files", async () => {

@@ -729,6 +729,13 @@ export function preflightOwnershipTransfer(
  * `nextjshx adopt --all`), an existing unowned target whose bytes equal its
  * planned adapter is adopted in place instead of refused. Any other existing
  * unowned target still blocks the whole publication.
+ *
+ * The same mode also accepts what a `git pull` of committed adapters does to
+ * owned files, when the result is what the plan would publish anyway: a
+ * changed file whose bytes equal its planned adapter becomes owned in place,
+ * a deleted file that the plan drops loses its record, and a deleted file
+ * that the plan keeps is created again. A changed file whose bytes match
+ * neither its record nor its planned adapter still blocks the publication.
  */
 export function preflightGeneratedOutputs(
   options: OwnershipPreflightOptions,
@@ -762,32 +769,71 @@ export function preflightGeneratedOutputs(
   const previousByPath = new Map(
     previousManifest?.outputs.map((output) => [output.path, output]) ?? [],
   );
+  const intendedByPath = new Map(
+    intendedManifest.outputs.map((output) => [output.path, output]),
+  );
 
+  // Owned paths whose live state differs from the record but that
+  // `adopt --all` accepts: the live digest, or null for a deleted file.
+  const drifted = new Map<string, string | null>();
   for (const previous of previousManifest?.outputs ?? []) {
     const target = targetPath(root, allowedRoots, allowedFiles, previous.path);
     if (target.stats === null) {
+      if (adoptMatchingUnowned) {
+        drifted.set(previous.path, null);
+        continue;
+      }
       ownershipFailure(
         "NXHX-OWNERSHIP-MISSING-0010",
         "A manifest-owned output is missing.",
         previous.path,
         previous.sha256,
         "missing",
-        "Use explicit repair or ownership release; do not infer that another file can replace it.",
+        "Use explicit repair; do not infer that another file can replace " +
+          "it. If a git pull deleted this committed adapter, run nextjshx " +
+          "adopt --all.",
         previous.source,
       );
     }
     const actual = fileSha256(target.absolute);
-    if (actual !== previous.sha256) {
+    if (actual === previous.sha256) {
+      continue;
+    }
+    const planned = intendedByPath.get(previous.path);
+    if (adoptMatchingUnowned && planned?.sha256 === actual) {
+      drifted.set(previous.path, actual);
+      continue;
+    }
+    if (adoptMatchingUnowned) {
       ownershipFailure(
         "NXHX-OWNERSHIP-MODIFIED-0009",
-        "A manifest-owned output has changed since publication.",
+        "A manifest-owned output has changed, and its bytes match neither " +
+          "the recorded adapter nor the planned adapter. adopt --all does " +
+          "not take ownership of them or overwrite them.",
         previous.path,
-        previous.sha256,
+        planned === undefined
+          ? `recorded ${previous.sha256} or missing ` +
+            "(the Haxe plan drops this path)"
+          : `recorded ${previous.sha256} or planned ${planned.sha256}`,
         actual,
-        "Preserve the file and use explicit repair, adopt, or release after reviewing the modification.",
+        "Review the change. To keep the planned result, delete the file " +
+          "and run nextjshx adopt --all again. To keep these bytes, change " +
+          "the Haxe source until it plans them, then run nextjshx adopt " +
+          "--all again.",
         previous.source,
       );
     }
+    ownershipFailure(
+      "NXHX-OWNERSHIP-MODIFIED-0009",
+      "A manifest-owned output has changed since publication.",
+      previous.path,
+      previous.sha256,
+      actual,
+      "Preserve the file and use explicit repair, adopt, or release after " +
+        "reviewing the modification. If a git pull changed this committed " +
+        "adapter, run nextjshx adopt --all.",
+      previous.source,
+    );
   }
 
   const changes: OutputPreflightChange[] = [];
@@ -796,6 +842,22 @@ export function preflightGeneratedOutputs(
     intendedPaths.add(intended.path);
     const target = targetPath(root, allowedRoots, allowedFiles, intended.path);
     const previous = previousByPath.get(intended.path);
+    if (previous !== undefined && drifted.has(intended.path)) {
+      // Either the live bytes already equal the planned adapter and stay as
+      // they are, or the file is missing and is created from the plan.
+      const actual = drifted.get(intended.path) ?? null;
+      changes.push(
+        outputChange(
+          intended,
+          actual === null ? "create" : "unchanged",
+          previous.sha256,
+          intended.sha256,
+          actual,
+          actual ?? intended.sha256,
+        ),
+      );
+      continue;
+    }
     if (target.stats !== null && previous === undefined) {
       if (!adoptMatchingUnowned) {
         ownershipFailure(
@@ -857,7 +919,20 @@ export function preflightGeneratedOutputs(
   }
   for (const previous of previousManifest?.outputs ?? []) {
     if (!intendedPaths.has(previous.path)) {
-      changes.push(outputChange(previous, "remove", previous.sha256, null));
+      // A drifted path that the plan drops is always a deleted file: only
+      // its record goes, and the file stays absent.
+      changes.push(
+        drifted.has(previous.path)
+          ? outputChange(
+              previous,
+              "unchanged",
+              previous.sha256,
+              null,
+              null,
+              null,
+            )
+          : outputChange(previous, "remove", previous.sha256, null),
+      );
     }
   }
   changes.sort((left, right) =>
