@@ -280,6 +280,11 @@ record below.
   Net: Field Ledger code 21,395 → 21,369 (1.72), area 5 10,658 → 10,632
   (1.47), all areas 30,115 → 30,089. Commerce code went from 7,805 to 7,826
   (1.77).
+- nxhx-s8y.1.43: each Haxe example's `next.config.mjs` gained
+  `agentRules: false` (4 tokens and 1 line), so `next dev` writes no
+  `AGENTS.md` when an AI agent runs it. The twins keep Next's default. Only
+  area 9 moves: Field Ledger config 577 → 581 (1.34), all areas 30,089 →
+  30,093; commerce config 551 → 555 (1.42). Code is unchanged.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -292,10 +297,10 @@ record below.
 | 7a App-owned externs and bindings | 1,683 | 0 | - | counts in Code | 303 | 0 | 16 | 0 |
 | 7b shadcn primitives | 1,838 | 1,411 | 1.30 | counts in Code | 405 | 311 | 20 | 20 |
 | 8 Styles (CSS) | 8,143 | 7,896 | 1.03 | none | 258 | 250 | 0 | 0 |
-| 9 Config | 577 | 434 | 1.33 | none | 182 | 108 | 1 | 4 |
+| 9 Config | 581 | 434 | 1.34 | none | 183 | 108 | 1 | 4 |
 | **Code: areas 1 to 7b** | **21,369** | **12,422** | **1.72** | **at most 0.90** | 2,910 | 1,964 | 294 | 123 |
 | **Boundary: areas 2, 3, 6** | **3,124** | **1,274** | **2.45** | **at most 0.75** | 444 | 169 | 53 | 15 |
-| All: areas 1 to 9 | 30,089 | 20,752 | 1.45 | none | 3,350 | 2,322 | 295 | 127 |
+| All: areas 1 to 9 | 30,093 | 20,752 | 1.45 | none | 3,351 | 2,322 | 295 | 127 |
 
 The file with the most imports is `client/SortableTodoList.hx` in Haxe (38)
 and `components/todo-workbench.tsx` in the twin (15).
@@ -360,10 +365,10 @@ script and its README also changed, which moves no count.
 | 7a App-owned externs and bindings | 1,611 | 0 | - | 304 | 0 | 9 | 0 |
 | 7b shadcn primitives | 1,407 | 1,345 | 1.05 | 315 | 295 | 16 | 16 |
 | 8 Styles (CSS) | 4,118 | 4,109 | 1.00 | 152 | 149 | 0 | 0 |
-| 9 Config | 551 | 390 | 1.41 | 174 | 97 | 1 | 4 |
+| 9 Config | 555 | 390 | 1.42 | 175 | 97 | 1 | 4 |
 | **Code: areas 1 to 7b** | **7,826** | **4,415** | **1.77** | 1,138 | 787 | 116 | 49 |
 | **Boundary: areas 2, 3, 6** | **181** | **94** | **1.93** | 31 | 19 | 0 | 0 |
-| All: areas 1 to 9 | 12,495 | 8,914 | 1.40 | 1,464 | 1,033 | 117 | 53 |
+| All: areas 1 to 9 | 12,499 | 8,914 | 1.40 | 1,465 | 1,033 | 117 | 53 |
 
 The file with the most imports is `client/ShopClient.hx` in Haxe (38) and
 `components/shop.tsx` in the twin (11). The commerce app has no Server Actions
@@ -436,10 +441,10 @@ measure. It shows the size of both pairs together.
 | 7a App-owned externs and bindings | 3,294 | 0 | - | 607 | 0 | 25 | 0 |
 | 7b shadcn primitives | 3,245 | 2,756 | 1.18 | 720 | 606 | 36 | 36 |
 | 8 Styles (CSS) | 12,261 | 12,005 | 1.02 | 410 | 399 | 0 | 0 |
-| 9 Config | 1,128 | 824 | 1.37 | 356 | 205 | 2 | 8 |
+| 9 Config | 1,136 | 824 | 1.38 | 358 | 205 | 2 | 8 |
 | **Code: areas 1 to 7b** | **29,195** | **16,837** | **1.73** | 4,048 | 2,751 | 410 | 172 |
 | **Boundary: areas 2, 3, 6** | **3,305** | **1,368** | **2.42** | 475 | 188 | 53 | 15 |
-| All: areas 1 to 9 | 42,584 | 29,666 | 1.44 | 4,814 | 3,355 | 412 | 180 |
+| All: areas 1 to 9 | 42,592 | 29,666 | 1.44 | 4,816 | 3,355 | 412 | 180 |
 
 Together, the Haxe apps need 1.73 times the twins' code tokens, and 2.42
 times in the boundary areas.
@@ -1203,7 +1208,9 @@ or the `<!-- NEXT-AGENTS-MD-START -->` of older releases), the run gets the
 environment, so the environment leaked. The other ways out were worse. Next.js's
 `agentRules: false` setting would stop the change too, but it needs a change
 to the twin's frozen `next.config.ts`, and it puts a new line in each app's
-configuration, which the agent reads. Adding the block to both frozen copies
+configuration, which the agent reads. The repository's Field Ledger example
+sets it for its own dev runs (nxhx-s8y.1.43), so the fixture removes those
+two lines, and both fixtures keep Next's default. Adding the block to both frozen copies
 would break their 40-line and 80-column limits. Fixtures that a person
 makes and runs by hand from an agent's shell do get the block.
 

@@ -411,6 +411,20 @@ real applications still get the reminder. The TypeScript benchmark twins in
 `benchmarks/field-ledger-ts` and `benchmarks/commerce-ts` also keep the
 create-next-app default, because no harness lane builds them.
 
+### Next.js `agentRules`
+
+When `next dev` finds an AI coding agent, for example from the `CLAUDECODE` or
+`AI_AGENT` variable, it writes its agent rules into `AGENTS.md` in the app
+folder. In an example, that file is new and Git does not track it, so the
+tree is not clean after a dev run. Every next.config in `examples/` therefore
+sets `agentRules: false`, and `next dev` writes no `AGENTS.md` there, for a
+person, an agent, or CI. The lanes that start `next dev` also give the server
+only the variables in `scripts/testing/dev-server-env.mjs`, the same list as
+the D8 fixture proof. The lanes fail if `AGENTS.md` changes. The D8 Field
+Ledger fixture removes the setting, so it keeps Next's default like its frozen
+twin (see [dx-benchmark.md](dx-benchmark.md)). The starter config keeps Next's
+default.
+
 ## Part 2: What each lane proves
 
 Each section below names a command and the evidence it produces. The linked
@@ -747,10 +761,16 @@ commerce filtering, cart quantity and total, and product navigation.
 React reports a missing or repeated list `key` only in its development build,
 so the production browser cannot see these mistakes. After the browser pass,
 each site runs once under `nextjshx dev` with Turbopack. The lane requests
-every prerendered route and then loads it in Chrome. It fails if React's
-missing-key or repeated-key warning appears in the server log or the browser
-console. The server render reports a missing key. Only the browser reconciler
-reports a repeated key.
+every prerendered route and then loads it in Chrome. The commerce bag lines
+appear only after a click, so for commerce Chrome then adds two products to
+the bag and opens it. The lane fails if React's missing-key or repeated-key
+warning appears in the server log or the browser console. The server render
+reports a missing key. Only the browser reconciler reports a repeated key.
+
+Each dev server, the webpack pass of Field Atlas included, gets only the
+variables of the shared allowlist, and the lane fails if `AGENTS.md` changes
+(see [Next.js `agentRules`](#nextjs-agentrules)). The dev session keeps its
+locks in a `.genes` folder. Git ignores that folder, and the lane removes it.
 
 Field Atlas then runs once more under `nextjshx dev` with webpack. `@next/mdx`
 compiles MDX through its own webpack rule, so a page that works with Turbopack
@@ -767,12 +787,11 @@ repeats paragraph text and data labels.
 
 These checks have limits:
 
-- Field Ledger has no key check. Its lanes use `next start`, and the shared
-  Playwright spec is frozen. A dev-mode check is planned with the `todo.dev`
-  lane.
-- The showcase pass loads each route once and clicks nothing. A list that
-  appears only after an interaction, such as the commerce bag lines or the
-  Field Ledger form issues, is not checked.
+- The Field Ledger key check is in the `todo.dev` lane, because the shared
+  Playwright spec is frozen.
+- A list that appears only after an interaction is checked only when a lane
+  makes that interaction. The lanes open the commerce bag, and they show the
+  Field Ledger form issues, Board lanes, and command desk.
 
 Cleanup removes only dedicated build roots and adapters listed in the validated
 ownership manifest. The detailed site/surface map and TSX ownership rationale
@@ -1059,9 +1078,21 @@ each page (`All depths passed` or `Failed`), and fails unless every page
 passed and the log has no `blocking-prerender` or other `Error: Route` report.
 It is the runtime oracle for `NXHX-CACHE-SUSPENSE-0008`, and it also covers
 calls that the Haxe check does not follow, such as one made through a helper
-function. A Haxe error in the first generation fails the lane at once. It
-removes the generated state, `.genes`, and an `AGENTS.md` that `next dev`
-wrote.
+function. A Haxe error in the first generation fails the lane at once.
+
+The same lane is the Field Ledger check for React list keys. React reports a
+missing or repeated `key` only in its development build, so the production
+lanes cannot see these mistakes. After the route checks, system Chrome loads
+each page. Then it makes the clicks that show lists that no server render
+shows: it submits a blank title to get the form issues, it opens the Board
+view with its two lanes, and it opens the command desk. The lane fails if
+React's missing-key or repeated-key warning appears in the server log or the
+browser console.
+
+The example sets `agentRules: false`, and the dev server gets only the
+variables of the shared allowlist (see [Next.js `agentRules`](#nextjs-agentrules)).
+The lane fails if `AGENTS.md` changes. It removes the generated state and the
+`.genes` folder of the dev session, which Git also ignores.
 
 `npm run test:example:todoapp:e2e` is the separate browser layer. Pinned
 `@playwright/test` 1.62.1 runs fourteen tests with `fullyParallel: false`, one
