@@ -79,6 +79,48 @@ The production browser gate rejects invalid nesting and hydration errors. This
 matters because a malformed `<p><p>…</p></p>` can look acceptable in static
 markup while React must discard and regenerate that subtree in the browser.
 
+### Metadata for an MDX page
+
+Do not export `metadata` or `generateMetadata` from an App Router `page.mdx`
+file. Declare the metadata in a Haxe layout for the same route segment:
+
+```haxe
+@:next.layout("dispatches/soil-signals")
+class SoilSignalsLayout {
+	public static final metadata:Metadata = {
+		title: "The soil keeps a second weather | Field Atlas",
+		description: "Dispatch 04 follows the moisture signal beneath a recovering canopy."
+	};
+
+	public static function render(props:LayoutProps<NoParams>):Element {
+		return <main>{props.children}</main>;
+	}
+}
+```
+
+Next applies a layout's metadata to the page below it, with both bundlers.
+Haxe also checks the fields against Next's `Metadata` type. An object that an
+MDX file exports gets no such check.
+
+The Next.js MDX guide says that an MDX page can export metadata. With the
+pinned Next release, that works with Turbopack but not with webpack.
+`@next/mdx` gives `.mdx` files to webpack through its own rule, and that rule
+does not tell Next's compiler which layer the file is for. The compiler then
+checks every `page.mdx` file as a Client Component, and a `metadata` export
+fails in `next dev` and in `next build`:
+
+```text
+You are attempting to export "metadata" from a component marked with "use client", which is disallowed.
+```
+
+The file has no `"use client"` directive, and NextJsHx does not compile it.
+A plain Next.js app with only `@next/mdx`, a root layout, and one `page.mdx`
+that exports `metadata` fails in the same way with `next build --webpack`, and
+builds with Turbopack. On macOS a bare `nextjshx dev` uses webpack with the
+pinned Next release (see [the CLI guide](cli.md)), so this error can appear
+before any production build. The Field Atlas showcase lane serves its MDX page
+with webpack `next dev` to keep the layout pattern working.
+
 ## Untrusted or remote content
 
 MDX includes JavaScript and JSX and therefore must not be evaluated from a CMS,
@@ -134,3 +176,7 @@ The focused lane covers deterministic Haxe output, the closed adapter plan,
 strict TypeScript, exact negative diagnostics, both supported convention roots,
 native-file ownership refusal, all eight portable variants, escaped executable
 text, malformed remote data, and an incomplete-renderer compile failure.
+
+`npm run test:showcase:field-atlas` builds the Field Atlas MDX page for
+production and checks its title in Chrome. It also serves every Field Atlas
+route with `nextjshx dev`, once with Turbopack and once with webpack.

@@ -1446,7 +1446,7 @@
     },
     {
       "id": "showcase.field-atlas",
-      "description": "Build and browser-test only Field Atlas, including MDX and Recharts integration.",
+      "description": "Build and browser-test only Field Atlas, including MDX and Recharts integration, and serve every route with webpack next dev.",
       "npmScript": "test:showcase:field-atlas",
       "coveredBy": "showcases.all",
       "owners": ["Field Atlas showcase"],

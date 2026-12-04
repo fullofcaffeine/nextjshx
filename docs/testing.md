@@ -712,6 +712,13 @@ missing-key or repeated-key warning appears in the server log or the browser
 console. The server render reports a missing key. Only the browser reconciler
 reports a repeated key.
 
+Field Atlas then runs once more under `nextjshx dev` with webpack. `@next/mdx`
+compiles MDX through its own webpack rule, so a page that works with Turbopack
+can fail with webpack, and on macOS a bare `nextjshx dev` uses webpack. This
+pass requests every prerendered route and fails unless each one answers HTTP
+200. It uses no browser, so only the MDX showcase pays for one more dev server
+start.
+
 The `content.blocks` lane renders portable content in React's development build
 and fails on the missing-key warning. React's server renderer never reports a
 repeated key, so the lane also walks the rendered element tree. Every element
