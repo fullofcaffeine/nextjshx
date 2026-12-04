@@ -1195,6 +1195,72 @@ async function browserExecutable() {
   throw new TodoAppFailure("no system Chrome/Chromium executable found; configure NEXTJSHX_CHROME");
 }
 
+async function reloadLedger(page) {
+  await page.reload({ waitUntil: "networkidle", timeout: 20_000 });
+  await page.locator("#todo-list-page:visible").waitFor({ state: "visible" });
+}
+
+// Reloads, then completes or reopens one note with its row button. The row
+// must show the server's "updated" message, not the replay message, and the
+// new status must reach the page and the state file.
+async function toggleAfterReload(page, statePath, title, id, completed) {
+  await reloadLedger(page);
+  const action = completed ? "Complete" : "Reopen";
+  const row = page.locator(".todo-row").filter({ hasText: title });
+  await row.getByRole("button", { name: `${action} ${title}` }).click();
+  const outcome = row
+    .locator(".row-action-status")
+    .filter({ hasText: /Status updated in the shared ledger|Already committed/ });
+  await outcome.waitFor({ state: "visible", timeout: 10_000 });
+  assert.equal(
+    await outcome.textContent(),
+    "Status updated in the shared ledger.",
+    `"${action}" after a reload was answered as a replay of an earlier change`,
+  );
+  await page.waitForFunction(
+    ([rowTitle, done]) =>
+      Array.from(document.querySelectorAll(".todo-row")).some(
+        (element) => element.textContent?.includes(rowTitle) && element.classList.contains("is-done") === done,
+      ),
+    [title, completed],
+    { timeout: 10_000 },
+  );
+  const records = parseState(await fs.readFile(statePath, "utf8"));
+  assert.equal(
+    records.find((record) => record.id === id)?.completed,
+    completed,
+    `"${action}" after a reload did not persist`,
+  );
+}
+
+// Adds a note through the API, reloads, then deletes the note with its row
+// button. Each new note takes the same place in the list as the one before.
+async function deleteAfterReload(page, port, statePath, title, headers) {
+  const created = await requestJson(port, "/api/todos", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ title, note: "Delete this note right after a page reload.", priority: "P2" }),
+  });
+  assert.equal(created.response.status, 201, `API create of "${title}" returned the wrong status`);
+  await reloadLedger(page);
+  const row = page.locator(".todo-row").filter({ hasText: title });
+  await row.getByRole("button", { name: `Delete ${title}` }).click();
+  // Wait until the row is gone or the row shows the replay message.
+  await page.waitForFunction(
+    (rowTitle) => {
+      const element = Array.from(document.querySelectorAll(".todo-row")).find((candidate) =>
+        candidate.textContent?.includes(rowTitle),
+      );
+      return element === undefined || element.textContent?.includes("Already committed");
+    },
+    title,
+    { timeout: 10_000 },
+  );
+  assert.equal(await row.count(), 0, `"Delete" after a reload was answered as a replay of an earlier change`);
+  const records = parseState(await fs.readFile(statePath, "utf8"));
+  assert(!records.some((record) => record.title === title), `"Delete" after a reload left "${title}" in persistence`);
+}
+
 async function browserProof(port, statePath) {
   const executablePath = await browserExecutable();
   // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
@@ -1382,6 +1448,22 @@ async function browserProof(port, statePath) {
     assert.equal(await page.locator(".todo-row").count(), 3, "delete did not refresh the server list");
     stateRecords = parseState(await fs.readFile(statePath, "utf8"));
     assert(!stateRecords.some((record) => record.id === createdId), "delete left the record in persistence");
+
+    // A reload must not turn the next change into a replay (nxhx-s8y.1.63).
+    // The server keeps every mutation id that it applied. If a row sends an id
+    // again after a reload, the server answers "Already committed" and drops
+    // the change. So each click below comes right after a reload, on the same
+    // row or on a new note that takes the same place in the list.
+    await toggleAfterReload(page, statePath, "Runtime state won the read", "shape-first-release", false);
+    await toggleAfterReload(page, statePath, "Runtime state won the read", "shape-first-release", true);
+    for (const title of ["Delete after the first reload", "Delete after the second reload"]) {
+      await deleteAfterReload(page, port, statePath, title, requestHeaders);
+    }
+    assert.equal(
+      await fs.readFile(statePath, "utf8"),
+      SMOKE_STATE.replace("shape-first-release\tfalse", "shape-first-release\ttrue"),
+      "the changes after a reload did not leave the expected persistence",
+    );
 
     if (process.env.NEXTJSHX_TODO_SCREENSHOT === "1") {
       await page.screenshot({ path: path.join(path.dirname(statePath), "todoapp-preview.png"), fullPage: true });

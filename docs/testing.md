@@ -1073,7 +1073,12 @@ marker instead of asserting a non-streamed status. System Chrome first submits
 invalid input and requires a typed `form.title` issue without persistence
 changes. It then creates a record, follows its dynamic typed detail link,
 toggles an existing record, deletes the created record, and checks the TSV bytes
-after every successful action. Finally it clicks the original typed detail/back
+after every successful action. Then it reloads before each of four row clicks:
+it reopens the same record, completes it again, and deletes two new records
+that take the same place in the list. Each click must change the record, not
+show "Already committed", because the server answers a repeated mutation id as
+a replay (nxhx-s8y.1.63). The shared Playwright spec is frozen, so this check
+lives here. Finally it clicks the original typed detail/back
 links, hydrates the custom not-found DOM, and rejects unexpected page, console,
 or network errors. Before the form flow, exact HTTP checks require a typed GET
 projection with known header/cookie values, an exact malformed-JSON 400 that
