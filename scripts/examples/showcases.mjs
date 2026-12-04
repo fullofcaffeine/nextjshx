@@ -116,12 +116,15 @@ const SHOWCASES = Object.freeze([
     adapters: Object.freeze([
       "app/_nextjshx/client/df20b53d0458/SignalPlot.tsx",
       "app/briefing/page.tsx",
+      "app/dispatches/soil-signals/layout.tsx",
       "app/layout.tsx",
       "app/page.tsx",
       "mdx-components.tsx",
     ]),
     rootAdapters: Object.freeze(["mdx-components.tsx"]),
     prerendered: Object.freeze(["/", "/briefing", "/dispatches/soil-signals"]),
+    // MDX pages also run under webpack `next dev`; see devWebpackSmoke.
+    webpackDev: true,
   }),
 ]);
 
@@ -1065,7 +1068,9 @@ async function smokeFieldAtlas(page, port, viewport) {
 
   const dispatch = await open(page, port, "/dispatches/soil-signals");
   assert.equal(dispatch?.status(), 200);
-  assert.equal(await page.locator("h1").textContent(), "The soil keeps a second weather.");
+  // The MDX page's metadata comes from the Haxe SoilSignalsLayout.
+  assert.equal(await page.title(), "The soil keeps a second weather | Field Atlas");
+  assert.equal(await page.locator("main h1").textContent(), "The soil keeps a second weather.");
   assert.equal(await page.locator("h2[id]").count(), 2);
   assert.equal(await page.locator("[data-rehype-pretty-code-figure]").count(), 1);
   assert.equal(await page.locator(".dispatch-kicker ~ table tbody tr").count(), 3);
@@ -1169,7 +1174,7 @@ async function browserSmoke(showcase) {
 // only after an interaction (the commerce bag lines) is not checked here.
 const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
 // next dev writes AGENTS.md when it detects an AI agent, and the dev session
-// keeps state in .genes. The pass removes only what this run created.
+// keeps state in .genes. A dev pass removes only what its run created.
 const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
 
 async function waitForDevOutput(read, predicate, label, timeoutMs) {
@@ -1182,17 +1187,21 @@ async function waitForDevOutput(read, predicate, label, timeoutMs) {
   }
 }
 
-async function devReactKeySmoke(showcase) {
+// Serves the showcase with `nextjshx dev` and the given bundler flag, waits
+// until Next is ready, and runs `body`. `read()` returns the server output so
+// far and fails if the server has exited; `waitForQuiet()` waits until the
+// server has written nothing for two seconds. The server always stops after
+// `body`, and the run's leftovers are removed.
+async function withDevServer(showcase, bundlerFlag, body) {
   const existedBefore = new Map(
     await Promise.all(
       DEV_LEFTOVERS.map(async (name) => [name, await pathExists(path.join(showcase.directory, name))]),
     ),
   );
   const port = await reservePort();
-  // Turbopack matches the bundler of the production build in these lanes.
   const child = spawn(
     process.execPath,
-    [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)],
+    [CLI_BIN, "dev", "--", bundlerFlag, "-H", "127.0.0.1", "-p", String(port)],
     { cwd: showcase.directory, env: COMMAND_ENV, stdio: ["ignore", "pipe", "pipe"] },
   );
   let output = "";
@@ -1210,20 +1219,41 @@ async function devReactKeySmoke(showcase) {
     }
     return output;
   };
-  let browser = null;
-  let failure;
+  const waitForQuiet = () => waitForDevOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
   try {
     await waitForDevOutput(read, (value) => /✓ Ready in/.test(value), "become ready", 300_000);
-    for (const route of showcase.prerendered) {
-      const response = await fetch(`http://127.0.0.1:${port}${route}`, {
-        headers: { accept: "text/html" },
-        signal: AbortSignal.timeout(120_000),
-      });
-      assert.equal(response.status, 200, `${showcase.name}: next dev answered ${route} with HTTP ${response.status}`);
-      await response.text();
+    return await body({ port, read, waitForQuiet });
+  } finally {
+    await stopServer(child, exitPromise);
+    for (const [name, existed] of existedBefore) {
+      if (!existed) {
+        await fs.rm(path.join(showcase.directory, name), { recursive: true, force: true });
+      }
     }
+  }
+}
+
+async function requestDevRoutes(showcase, port, read, bundler) {
+  for (const route of showcase.prerendered) {
+    const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+      headers: { accept: "text/html" },
+      signal: AbortSignal.timeout(120_000),
+    });
+    await response.text();
+    if (response.status !== 200) {
+      throw new ShowcaseFailure(
+        `${showcase.name}: next dev with ${bundler} answered ${route} with HTTP ${response.status}:\n${read()}`,
+      );
+    }
+  }
+}
+
+async function devReactKeySmoke(showcase) {
+  // Turbopack matches the bundler of the production build in these lanes.
+  await withDevServer(showcase, "--turbopack", async ({ port, read, waitForQuiet }) => {
+    await requestDevRoutes(showcase, port, read, "Turbopack");
     const executablePath = await browserExecutable();
-    browser = await launchBoundedBrowser({
+    const browser = await launchBoundedBrowser({
       label: `showcases ${showcase.name} dev`,
       executablePath,
       launch: () =>
@@ -1233,25 +1263,34 @@ async function devReactKeySmoke(showcase) {
           args: ["--disable-dev-shm-usage", "--no-sandbox"],
         }),
     });
-    const context = await browser.newContext();
     const consoleWarnings = [];
+    let failure;
     try {
-      const page = await browser.newContextPage(context);
-      page.on("console", (message) => {
-        if (REACT_KEY_WARNING.test(message.text())) {
-          consoleWarnings.push(message.text());
+      const context = await browser.newContext();
+      try {
+        const page = await browser.newContextPage(context);
+        page.on("console", (message) => {
+          if (REACT_KEY_WARNING.test(message.text())) {
+            consoleWarnings.push(message.text());
+          }
+        });
+        for (const route of showcase.prerendered) {
+          await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
         }
-      });
-      for (const route of showcase.prerendered) {
-        await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
+      } catch (error) {
+        await browser.closeContext(context, { cause: error });
+        throw error;
       }
+      await browser.closeContext(context);
     } catch (error) {
-      await browser.closeContext(context, { cause: error });
+      failure = error;
       throw error;
+    } finally {
+      await browser.close({ cause: failure });
     }
-    await browser.closeContext(context);
     // Wait for two quiet seconds so every render has finished logging.
-    await waitForDevOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
+    await waitForQuiet();
+    const output = read();
     const warnings = [
       ...output.split(/\r?\n/).filter((line) => REACT_KEY_WARNING.test(line)),
       ...consoleWarnings,
@@ -1261,26 +1300,25 @@ async function devReactKeySmoke(showcase) {
       [],
       `${showcase.name}: React reported a missing or repeated list key under next dev:\n${output}`,
     );
-    console.log(
-      `[showcases] ${showcase.name}: next dev and Chrome rendered every prerendered route without a React key warning`,
-    );
-  } catch (error) {
-    failure = error;
-    throw error;
-  } finally {
-    try {
-      if (browser !== null) {
-        await browser.close({ cause: failure });
-      }
-    } finally {
-      await stopServer(child, exitPromise);
-      for (const [name, existed] of existedBefore) {
-        if (!existed) {
-          await fs.rm(path.join(showcase.directory, name), { recursive: true, force: true });
-        }
-      }
-    }
-  }
+  });
+  console.log(
+    `[showcases] ${showcase.name}: next dev and Chrome rendered every prerendered route without a React key warning`,
+  );
+}
+
+// `@next/mdx` compiles `.mdx` files with its own webpack rule. Under that rule
+// the pinned Next release checks every App Router `page.mdx` as a Client
+// Component, so a page that exports `metadata` fails with webpack and still
+// passes every Turbopack check above (nxhx-s8y.1.49). On macOS a bare
+// `nextjshx dev` uses webpack, so users meet such a failure first. This pass
+// serves an MDX showcase once with webpack and requests each prerendered
+// route. It uses no browser, so it adds only one dev server start and the
+// webpack compiles.
+async function devWebpackSmoke(showcase) {
+  await withDevServer(showcase, "--webpack", ({ port, read }) =>
+    requestDevRoutes(showcase, port, read, "webpack"),
+  );
+  console.log(`[showcases] ${showcase.name}: next dev with webpack rendered every prerendered route`);
 }
 
 async function verifyAll(showcases = SHOWCASES) {
@@ -1293,12 +1331,15 @@ async function verifyAll(showcases = SHOWCASES) {
       await verifyBuild(showcase);
       await browserSmoke(showcase);
       await devReactKeySmoke(showcase);
+      if (showcase.webpackDev === true) {
+        await devWebpackSmoke(showcase);
+      }
     } finally {
       await cleanShowcase(showcase);
     }
   }
   console.log(
-    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict builds, static routes, desktop/mobile behavior, and keyed lists under next dev",
+    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict builds, static routes, desktop/mobile behavior, keyed lists under next dev, and MDX pages under webpack next dev",
   );
 }
 

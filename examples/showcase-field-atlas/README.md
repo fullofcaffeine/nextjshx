@@ -16,8 +16,9 @@ remains native because Next’s MDX compiler is already the right tool.
 | Source | Vanilla Next.js equivalent | Trust boundary |
 | --- | --- | --- |
 | `field_atlas/app/*.hx` | layouts and pages | application code |
-| `content/*.mdx` | native App Router MDX | trusted local source |
-| `data/briefing.json` | CMS/API-like payload | decoded, never executed |
+| `app/dispatches/soil-signals/page.mdx` | native App Router MDX | trusted local source |
+| `SoilSignalsLayout.hx` | `layout.tsx` that exports the MDX page's `metadata` | application code |
+| `content/remote-brief.json` | CMS/API-like payload | decoded, never executed |
 | `AtlasMdxComponents.hx` | root `mdx-components.tsx` registry | typed component map |
 | `SignalPlot.hx` | `"use client"` Recharts component | browser |
 
@@ -81,6 +82,10 @@ npm run build --workspace @nextjshx/showcase-field-atlas
 
 - MDX is executable source; use it only for trusted content.
 - External content belongs behind a decoder and a closed model.
+- Do not export `metadata` from `page.mdx`. With webpack, which a bare
+  `nextjshx dev` uses on macOS, the pinned Next release rejects it and says the
+  page is a `"use client"` module. `SoilSignalsLayout.hx` holds the dispatch
+  metadata instead, and that works with both bundlers.
 - The maintained Recharts subset intentionally omits declarations that expose
   broad host types.
 

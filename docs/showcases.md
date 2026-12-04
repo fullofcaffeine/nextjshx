@@ -155,11 +155,18 @@ drift back to noisier TSX.
 | Reviewed remark/rehype plugins |  |  |  | GFM, slugs, code | package drift controls |
 | Responsive production-browser proof | ✓ | ✓ | ✓ | ✓ |  |
 | No missing or repeated React list key under `next dev` | ✓ | ✓ | ✓ | ✓ |  |
+| Every route answers under webpack `next dev` |  |  |  | ✓ |  |
 
 The `next dev` key check covers the first render of each prerendered route,
 on the server and in Chrome. It clicks nothing, so a list that appears only
 after an interaction, such as the commerce bag lines, is not checked. Field
 Ledger is not a showcase, and it has no key check yet.
+
+Field Atlas also runs once under webpack `next dev`, because `@next/mdx`
+compiles MDX through a webpack rule that Turbopack does not use. The pass
+requests each prerendered route and needs HTTP 200, with no browser. It
+guards the metadata of the MDX page, which must live in a Haxe layout (see
+[MDX and portable content](mdx-and-content.md#metadata-for-an-mdx-page)).
 
 ## JSX-safe Next component names
 
