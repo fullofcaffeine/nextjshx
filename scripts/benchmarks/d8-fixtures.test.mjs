@@ -25,6 +25,7 @@ import {
   makeFieldLedgerStandalone,
   NETWORK_OFF_PROFILE,
   networkOffCommand,
+  packedCliManifest,
   parseArguments,
   parseStatus,
   parseTemplate,
@@ -153,12 +154,24 @@ test("the Field Ledger rewrites still match the example, and its copied sources 
   );
 });
 
-test("the Field Ledger starting lockfile keeps what the app reaches, with showcase-ui moved into the app", () => {
-  const rootLock = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"));
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "examples/todoapp-next/package.json"), "utf8"));
-  manifest.dependencies["@nextjshx/showcase-ui"] = "file:showcase-ui";
-  const roots = [...Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }), "@genes-ts/tooling", "lix"];
-  const { packages } = seedFieldLedgerLock(rootLock, manifest, roots);
+// The app's manifest as the fixture writes it, with the packed CLI at vendor/cli.tgz.
+function standaloneFieldLedgerManifest(t) {
+  const app = path.join(scratch(t), "field-ledger");
+  copyTracked(FIXTURES[0], app);
+  makeFieldLedgerStandalone(app, {
+    cliTarball: "cli.tgz",
+    showcaseVersion: JSON.parse(fs.readFileSync(path.join(ROOT, "examples/showcase-ui/package.json"), "utf8")).version,
+    rootDevDependencies: ROOT_DEV_DEPENDENCIES,
+  });
+  return JSON.parse(fs.readFileSync(path.join(app, "package.json"), "utf8"));
+}
+
+const ROOT_LOCK = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"));
+const CLI = Object.freeze({ manifest: packedCliManifest(), integrity: `sha512-${Buffer.alloc(64, 7).toString("base64")}` });
+
+test("the Field Ledger starting lockfile keeps what the app reaches, with showcase-ui moved into the app", (t) => {
+  const manifest = standaloneFieldLedgerManifest(t);
+  const { packages } = seedFieldLedgerLock(ROOT_LOCK, manifest, CLI);
   assert.deepEqual(packages["node_modules/@nextjshx/showcase-ui"], { resolved: "showcase-ui", link: true });
   assert.ok(packages["showcase-ui"]);
   assert.ok(packages["showcase-ui/node_modules/@radix-ui/react-separator"]);
@@ -167,6 +180,49 @@ test("the Field Ledger starting lockfile keeps what the app reaches, with showca
   assert.equal(packages["node_modules/@playwright/test"], undefined, "an optional peer of next is not kept");
   assert.equal(packages["node_modules/eslint"], undefined, "a root-only package is not kept");
   assert.deepEqual(Object.keys(packages).filter((key) => key.startsWith("examples/") || key.startsWith("tools/")), []);
+});
+
+// npm adds an unlocked package by reading the registry metadata of each of its
+// peers, and an npm cache that npm ci filled has none, so the nightly's
+// offline install of an unlocked CLI failed with "Found: typescript@undefined"
+// (nxhx-s8y.6.17). The expected entry has the fields of the entry that npm
+// 10.8.2 wrote for the CLI when a developer's cache still had that metadata;
+// npm drops the "./" of the bin path when it writes the lockfile again.
+test("the starting lockfile locks the packed CLI with its integrity, and every package that the app names", (t) => {
+  const manifest = standaloneFieldLedgerManifest(t);
+  const { packages } = seedFieldLedgerLock(ROOT_LOCK, manifest, CLI);
+  const source = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/cli/package.json"), "utf8"));
+  assert.deepEqual(packages["node_modules/@nextjshx/cli-internal"], {
+    version: source.version,
+    resolved: "file:vendor/cli.tgz",
+    integrity: CLI.integrity,
+    dev: true,
+    license: "MIT",
+    dependencies: { "@genes-ts/tooling": ROOT_DEV_DEPENDENCIES["@genes-ts/tooling"] },
+    bin: { nextjshx: "./bin/nextjshx.js" },
+    engines: source.engines,
+    peerDependencies: { typescript: "6.0.2" },
+  });
+  for (const name of Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })) {
+    assert.ok(packages[`node_modules/${name}`], `${name} is locked`);
+  }
+  assert.equal(packages["node_modules/typescript"].version, CLI.manifest.peerDependencies.typescript);
+});
+
+test("a package that the app or the CLI names but the root lockfile lacks fails the starting lockfile", (t) => {
+  const manifest = standaloneFieldLedgerManifest(t);
+  const unlocked = { "@nextjshx-test/not-locked": "1.0.0" };
+  const needsMetadata = /does not lock @nextjshx-test\/not-locked, so npm install --offline would need registry metadata/;
+  const withDev = (devDependencies) => ({ ...manifest, devDependencies: { ...manifest.devDependencies, ...devDependencies } });
+  const withCli = (fields) => ({ ...CLI, manifest: { ...CLI.manifest, ...fields } });
+  assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, withDev(unlocked), CLI), needsMetadata);
+  const cliDependencies = { dependencies: { ...CLI.manifest.dependencies, ...unlocked } };
+  assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, manifest, withCli(cliDependencies)), needsMetadata);
+  const cliPeers = { peerDependencies: { ...CLI.manifest.peerDependencies, ...unlocked } };
+  assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, manifest, withCli(cliPeers)), needsMetadata);
+  const notFile = withDev({ "@nextjshx/cli-internal": CLI.manifest.version });
+  assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, notFile, CLI), /as a file: dev dependency/);
+  assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, manifest, { ...CLI, integrity: undefined }), /sha512 integrity/);
 });
 
 test("the twin's copied sources stay inside without the files the fixture leaves out", (t) => {
