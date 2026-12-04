@@ -9,7 +9,9 @@
 //
 // What: a pick is the SHA-256 of the seed, one line feed, and the label, read
 // as one integer, modulo the place's candidate count. A replacement takes the
-// next candidate of the same place (after the last, the first).
+// next candidate of the same place (after the last, the first), but never one
+// that already left the set. Only a place with no candidate left gets a new
+// commitment and a new seed; any other new draw is a re-roll.
 
 import crypto from "node:crypto";
 
@@ -71,18 +73,29 @@ export function drawTableRows(markdown) {
 const sameLabels = (left, right) => [...left.keys()].sort().join(",") === [...right.keys()].sort().join(",");
 
 /**
- * Every problem of the draw record table: a cell in the wrong form, or a pick
- * that the seed does not give. A commitment row has the places and their
- * candidate counts, the SHA-256 of candidates.txt, and, once the owner gave
- * it, the seed (32 hexadecimal characters, from `openssl rand -hex 16`) and
- * one pick for each place (with `keep` for the block draw). A replacement row
- * has the fault class, the words "confirmed by the owner", and the new pick
- * of one place, which is the next candidate after that place's pick.
+ * Every problem of the draw record table: a cell in the wrong form, a pick
+ * that the seed does not give, or a draw that step 6 forbids. A commitment
+ * row has the places and their candidate counts, the SHA-256 of
+ * candidates.txt, and, once the owner gave it, the seed (32 hexadecimal
+ * characters, from `openssl rand -hex 16`) and one pick for each place (with
+ * `keep` for the block draw). A replacement row has the fault class, the
+ * words "confirmed by the owner", and the new pick of one place, which is the
+ * next candidate after that place's pick, or `none` when that next candidate
+ * already left the set.
+ *
+ * Step 6 forbids two draws, and the check refuses both. A place gets a new
+ * commitment only when no candidate is left: a new list or a new seed for a
+ * place that still has a candidate is a re-roll, and so is a second block
+ * draw. A replacement never comes back to a candidate that left the set.
  */
 export function drawRecordProblems(rows) {
   const problems = [];
-  // The current pick and the candidate count of each place, from the rows so far.
+  // Each place, from the rows so far: its candidate count, its current pick
+  // (null before its seed and after its last candidate left), the candidates
+  // that left the set, and the line of its commitment row.
   const places = new Map();
+  // The line of the row that made the block draw, once one did.
+  let keepLine = null;
   for (const { line, cells } of rows) {
     const at = `the draw record row of line ${line}`;
     if (cells.length !== 7) {
@@ -98,6 +111,13 @@ export function drawRecordProblems(rows) {
         continue;
       }
       if ([...read.values].some(([label, count]) => label === "keep" || count < 2)) problems.push(`${at}: each place needs at least two candidates, and keep is not a place`);
+      for (const [label, count] of read.values) {
+        const earlier = places.get(label);
+        if (earlier !== undefined && earlier.left.size < earlier.count) {
+          problems.push(`${at}: ${label} still has a candidate from the commitment of line ${earlier.line}, so a new commitment for it is a re-roll; a place is drawn again only when no candidate is left (step 6)`);
+        }
+        places.set(label, { count, pick: null, left: new Set(), line });
+      }
       if (!/^[0-9a-f]{64}$/.test(hash)) problems.push(`${at}: the SHA-256 of candidates.txt must be 64 lower-case hexadecimal characters`);
       if (seed === "") {
         if (picks !== "") problems.push(`${at}: picks need the seed`);
@@ -118,10 +138,12 @@ export function drawRecordProblems(rows) {
       for (const [label, count] of read.values) {
         const expected = drawPick(seed, label, count);
         if (drawn.has(label) && drawn.get(label) !== expected) problems.push(`${at}: the pick of ${label} is ${drawn.get(label)}, but the seed gives ${expected}`);
-        places.set(label, { count, pick: expected });
+        places.set(label, { ...places.get(label), pick: expected });
       }
-      if (chosen.values.has("keep") && chosen.values.get("keep") !== drawPick(seed, "keep", 2)) {
-        problems.push(`${at}: the pick of keep is ${chosen.values.get("keep")}, but the seed gives ${drawPick(seed, "keep", 2)}`);
+      if (chosen.values.has("keep")) {
+        if (keepLine !== null) problems.push(`${at}: keep was drawn in the row of line ${keepLine}; the block draw is made once, so a second one is a re-roll`);
+        keepLine ??= line;
+        if (chosen.values.get("keep") !== drawPick(seed, "keep", 2)) problems.push(`${at}: the pick of keep is ${chosen.values.get("keep")}, but the seed gives ${drawPick(seed, "keep", 2)}`);
       }
     } else if (what.startsWith("replacement")) {
       const fault = /^replacement, (.+), confirmed by the owner$/.exec(what);
@@ -129,20 +151,35 @@ export function drawRecordProblems(rows) {
         problems.push(`${at}: a replacement says "replacement, <class>, confirmed by the owner", with one class of ${FAULT_CLASSES.join(", ")}`);
       }
       if (counts !== "" || hash !== "" || seed !== "") problems.push(`${at}: a replacement has no places, hash, or seed of its own`);
-      const chosen = readDrawCell(picks);
+      // When the last candidate of a place leaves, no candidate is left, and the row gives "<label>: none".
+      const last = /^([^:\s]+):\s+none$/.exec(picks);
+      const chosen = last === null ? readDrawCell(picks) : { values: new Map([[last[1], "none"]]) };
       if (chosen.problem !== undefined || chosen.values.size !== 1) {
-        problems.push(`${at}: a replacement gives the new pick of one place, "<label>: <pick>"`);
+        problems.push(`${at}: a replacement gives the new pick of one place, "<label>: <pick>", or "<label>: none" when no candidate is left`);
         continue;
       }
       const [[label, pick]] = chosen.values;
       const place = places.get(label);
-      if (place === undefined) {
+      if (place === undefined || (place.pick === null && place.left.size === 0)) {
         problems.push(`${at}: ${label} has no pick in an earlier row`);
         continue;
       }
-      const expected = (place.pick + 1) % place.count;
-      if (pick !== expected) problems.push(`${at}: the new pick of ${label} is ${pick}, but the next candidate is ${expected}`);
-      places.set(label, { ...place, pick: expected });
+      if (place.pick === null) {
+        problems.push(`${at}: ${label} has no candidate left; it needs a new commitment, not a replacement`);
+        continue;
+      }
+      const left = new Set([...place.left, place.pick]);
+      const next = (place.pick + 1) % place.count;
+      if (left.has(next)) {
+        if (pick !== "none") {
+          problems.push(`${at}: the next candidate of ${label}, ${next}, already left the set, so no candidate is left: the row gives "${label}: none", and the place gets a new commitment (step 6)`);
+        }
+        places.set(label, { ...place, pick: null, left });
+      } else {
+        if (pick === "none") problems.push(`${at}: ${label} still has a candidate, ${next}, so its new pick is ${next}, not none`);
+        else if (pick !== next) problems.push(`${at}: the new pick of ${label} is ${pick}, but the next candidate is ${next}`);
+        places.set(label, { ...place, pick: next, left });
+      }
     } else {
       problems.push(`${at}: the second cell must be "commitment" or "replacement, <class>, confirmed by the owner"`);
     }

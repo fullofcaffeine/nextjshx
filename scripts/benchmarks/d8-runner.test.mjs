@@ -1339,7 +1339,7 @@ const SEED_APP = Object.freeze({
   "node_modules/pkg/index.js": "module.exports = 1;\n",
 });
 
-// The defect, by hand: two hunks in one file (the second changes a last line without a line feed), a new file in a new folder, and a removed file.
+// The defect, by hand: two hunks in one file (the second changes a last line without a line feed), a new file in a folder of the app, and a removed file.
 const SEED_PATCH = [
   "diff --git a/lib/store.ts b/lib/store.ts",
   "index 1111111..2222222 100644",
@@ -1355,10 +1355,10 @@ const SEED_PATCH = [
   "\\ No newline at end of file",
   '+export const last = "END";',
   "\\ No newline at end of file",
-  "diff --git a/lib/extra/added.ts b/lib/extra/added.ts",
+  "diff --git a/lib/added.ts b/lib/added.ts",
   "new file mode 100644",
   "--- /dev/null",
-  "+++ b/lib/extra/added.ts",
+  "+++ b/lib/added.ts",
   "@@ -0,0 +1,2 @@",
   "+// Added by the seed.",
   "+export const added = true;",
@@ -1387,7 +1387,7 @@ test("a seed patch that git diff wrote applies exactly: the seeded app is the tr
   git(repo, ["add", "-A"]);
   git(repo, ["-c", "user.name=d8", "-c", "user.email=d8@example.invalid", "commit", "-q", "-m", "as made"]);
   // The independent oracle: git writes the patch from a tree with the defect.
-  write(repo, { "lib/store.ts": SEED_APP["lib/store.ts"].replace("title.trim()", "title").replace('"end"', '"END"'), "lib/extra/added.ts": "// Added.\nexport const added = true;\n" });
+  write(repo, { "lib/store.ts": SEED_APP["lib/store.ts"].replace("title.trim()", "title").replace('"end"', '"END"'), "lib/added.ts": "// Added.\nexport const added = true;\n" });
   fs.rmSync(path.join(repo, "lib/old.ts"));
   git(repo, ["add", "-A"]);
   const patch = git(repo, ["diff", "--cached"]);
@@ -1402,7 +1402,7 @@ test("a seed patch that git diff wrote applies exactly: the seeded app is the tr
     changed: 1,
     removed: 1,
     treeSha256: digestTree(listTree(app, AUTHORED)).sha256,
-    files: ["lib/extra/added.ts", "lib/old.ts", "lib/store.ts"],
+    files: ["lib/added.ts", "lib/old.ts", "lib/store.ts"],
   });
 });
 
@@ -1424,13 +1424,13 @@ test("a seeded fixture shows the agent no trace of the seed: no other file, no n
   seedFixture(app, seedOf(SEED_PATCH));
   assert.equal(fs.readFileSync(path.join(app, "lib/store.ts"), "utf8"), SEED_APP["lib/store.ts"].replace("title.trim()", "title").replace('"end"', '"END"'));
   // No patch, backup, or reject file stays: the files are the app's, with the patch's file added and its removed file gone.
-  assert.deepEqual(authored(), ["AGENTS.md", "data/seed.tsv", "lib/extra/added.ts", "lib/store.ts", "package.json", "tsconfig.json"]);
+  assert.deepEqual(authored(), ["AGENTS.md", "data/seed.tsv", "lib/added.ts", "lib/store.ts", "package.json", "tsconfig.json"]);
   // The seeded file and its folders keep their times as made, and the added file gets the newest time of the fixture's files.
   const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1, `${what}: ${actual} is not ${expected}`);
   near(stat("lib/store.ts").mtimeMs, asMade.store, "the seeded file");
   near(stat("lib").mtimeMs, asMade.lib, "its folder");
   near(stat(".").mtimeMs, asMade.app, "the app folder");
-  near(stat("lib/extra/added.ts").mtimeMs, newest, "the added file");
+  near(stat("lib/added.ts").mtimeMs, newest, "the added file");
   for (const file of authored()) assert.ok(stat(file).mtimeMs <= newest + 1, `${file} is newer than the fixture as made`);
   // Every authored file was made new, so no change time, creation time, or file number singles out the seeded ones.
   for (const file of authored()) assert.ok(stat(file).ctimeMs > installed.ctimeMs, `${file} was not made new`);
@@ -1451,6 +1451,10 @@ test("a seed patch must apply exactly and may not change what grades the run; a 
     [["--- /dev/null", "+++ b/lib/old.ts", "@@ -0,0 +1 @@", "+x", ""].join("\n"), /adds lib\/old\.ts, which is already in the fixture/],
     [patchOf("lib/missing.ts", "a", "b"), /changes lib\/missing\.ts, which is not in the fixture/],
     [patchOf("lib/outside/x.ts", "a", "b"), /leads outside the app through a link/],
+    // A new folder keeps a newer file number than the app's folders, so the agent could find the seed by it (review of 6a97ac0).
+    [["--- /dev/null", "+++ b/lib/extra/added.ts", "@@ -0,0 +1 @@", "+x", ""].join("\n"), /adds lib\/extra\/added\.ts in a folder that the fixture does not have/],
+    [["--- /dev/null", "+++ b/extra/deep/added.ts", "@@ -0,0 +1 @@", "+x", ""].join("\n"), /adds extra\/deep\/added\.ts in a folder that the fixture does not have/],
+    [["--- /dev/null", "+++ b/lib/store.ts/added.ts", "@@ -0,0 +1 @@", "+x", ""].join("\n"), /adds lib\/store\.ts\/added\.ts in a folder that the fixture does not have/],
   ];
   for (const [patch, message] of cases) {
     const folder = temporary(t);
@@ -1473,7 +1477,7 @@ test("a seed patch is a unified diff of text files with git's a/ and b/ paths in
     parseSeedPatch(SEED_PATCH).map(({ path: file, create, remove, hunks }) => [file, create, remove, hunks.length]),
     [
       ["lib/store.ts", false, false, 2],
-      ["lib/extra/added.ts", true, false, 1],
+      ["lib/added.ts", true, false, 1],
       ["lib/old.ts", false, true, 1],
     ],
   );
@@ -1519,7 +1523,33 @@ test("only a bug-fix task can seed a defect, with one patch for each side, and t
   assert.throws(() => load({ seed: { nextjshx: "one/seed-nextjshx.patch" } }), /one patch for each side/);
   assert.throws(() => load({ seed: { ...seed.seed, field: "one/seed-twin.patch" } }), /one patch for each side/);
   assert.throws(() => load(seed, { "one/seed-nextjshx.patch": SEED_PATCH }), /tasks\[0\]\.seed\.twin names one\/seed-twin\.patch, which is not a file in the task set/);
-  assert.throws(() => load(seed, { ...patches, "one/seed-twin.patch": "no diff here\n" }), /tasks\[0\]\.seed\.twin changes no file/);
+  assert.throws(() => load(seed, { ...patches, "one/seed-twin.patch": "no diff here\n" }), /tasks\[0\]\.seed\.twin is not a seed patch that the runner reads \(no names for a sealed task\)/);
+});
+
+// A sealed patch names the files of its defect, so the loader hides them, as the apply failure does (review of 6a97ac0).
+test("the loader refuses a malformed seed patch of a sealed task without its file names, and names them for an open task", (t) => {
+  const load = (set, patch) => {
+    const folder = temporary(t);
+    sealedSet(folder, { seed: { nextjshx: "one/seed-nextjshx.patch", twin: "one/seed-twin.patch" } });
+    const tasks = JSON.parse(fs.readFileSync(path.join(folder, "tasks.json"), "utf8"));
+    write(folder, { "tasks.json": JSON.stringify({ ...tasks, set }), "one/seed-nextjshx.patch": SEED_PATCH, "one/seed-twin.patch": patch });
+    return () => loadTaskSet(folder, { roots: [ROOT], approved: [digestTree(listTree(folder)).sha256] });
+  };
+  const malformed = [
+    [["--- a/lib/secret-place.ts", "+++ b/lib/secret-place.ts", "@@ -1,2 +1,2 @@", "-a", "+b", ""], /a hunk of lib\/secret-place\.ts ends before its header's line counts/],
+    [["--- a/lib/secret-place.ts", "+++ b/lib/secret-other.ts", "@@ -1 +1 @@", "-a", "+b", ""], /renames lib\/secret-place\.ts/],
+    [["--- lib/secret-place.ts", "+++ lib/secret-place.ts", "@@ -1 +1 @@", "-a", "+b", ""], /names "lib\/secret-place\.ts"/],
+    [["--- a/lib/secret-place.ts", "+++ b/lib/secret-place.ts", ""], /names lib\/secret-place\.ts with no hunk/],
+  ];
+  for (const [lines, named] of malformed) {
+    const patch = lines.join("\n");
+    assert.throws(load("open", patch), named, patch);
+    assert.throws(
+      load("sealed", patch),
+      (error) => /^tasks\[0\]\.seed\.twin is not a seed patch that the runner reads \(no names for a sealed task\)/.test(error.message) && !error.message.includes("secret"),
+      patch,
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1574,8 +1604,11 @@ test("the draw record check recomputes every pick and each replacement, and the 
       COMMITMENT,
       "| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/2: 0` |  |",
       "| 2026-12-13 | replacement, `leaked`, confirmed by the owner |  |  |  | `field-ledger-a/2: 1` |  |",
-      // A place with no candidate left draws again, with its own commitment and seed.
-      `| 2026-12-20 | commitment | \`field-ledger-b/5: 4\` | \`${"b".repeat(64)}\` | \`${DRAW_SEED}\` | \`field-ledger-b/5: 3\` |  |`,
+      // The last candidate leaves: no candidate is left, so the place draws again, with its own commitment and seed.
+      "| 2026-12-14 | replacement, `unclear text`, confirmed by the owner |  |  |  | `field-ledger-a/2: none` |  |",
+      `| 2026-12-20 | commitment | \`field-ledger-a/2: 3\` | \`${"b".repeat(64)}\` | \`${DRAW_SEED}\` | \`field-ledger-a/2: 2\` |  |`,
+      // The new draw starts again: its candidates are new, and a replacement takes the next one.
+      "| 2026-12-21 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/2: 0` |  |",
     ),
     [],
   );
@@ -1596,6 +1629,53 @@ test("the draw record check recomputes every pick and each replacement, and the 
   const page = fs.readFileSync(DOCS, "utf8");
   assert.deepEqual(drawRecordProblems(drawTableRows(page)), []);
   for (const name of FAULT_CLASSES) assert.ok(page.includes(`\`${name}\``), `the page names the fault class ${name}`);
+});
+
+// Step 6 of the draw: a place is drawn again only when no candidate is left (review of 6a97ac0).
+test("the draw record check refuses a re-roll: a new commitment for a place that still has a candidate, or a second block draw", () => {
+  const check = (...rows) => drawRecordProblems(drawTableRows(drawTable(...rows))).join("\n") || "no problem";
+  const redraw = (places, picks) => `| 2026-12-20 | commitment | \`${places}\` | \`${"b".repeat(64)}\` | \`${"c".repeat(32)}\` | \`${picks}\` |  |`;
+  const reroll = /field-ledger-b\/5 still has a candidate from the commitment of line 3, so a new commitment for it is a re-roll/;
+  // No candidate of field-ledger-b/5 left the set: a new seed for it is a re-roll, whatever the seed gives.
+  assert.match(check(COMMITMENT, redraw("field-ledger-b/5: 4", `field-ledger-b/5: ${drawPick("c".repeat(32), "field-ledger-b/5", 4)}`)), reroll);
+  // One candidate left, and others are still there.
+  assert.match(
+    check(COMMITMENT, "| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-b/5: 0` |  |", redraw("field-ledger-b/5: 4", `field-ledger-b/5: ${drawPick("c".repeat(32), "field-ledger-b/5", 4)}`)),
+    /field-ledger-b\/5 still has a candidate from the commitment of line 3/,
+  );
+  // A second list for the same places before the seed: the seed could then go into the row that gives the wanted picks.
+  const pending = `| 2026-12-10 | commitment | \`field-ledger-a: 2 3 5 2 2; field-ledger-b: 2 2 3 2 4\` | \`${"a".repeat(64)}\` |  |  |  |`;
+  assert.match(check(pending, pending.replace("a".repeat(64), "d".repeat(64))), /field-ledger-a\/1 still has a candidate from the commitment of line 3/);
+  // The block draw is made once: a later commitment cannot draw keep again.
+  const emptied = [
+    "| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/1: 0` |  |",
+    "| 2026-12-13 | replacement, `leaked`, confirmed by the owner |  |  |  | `field-ledger-a/1: none` |  |",
+  ];
+  const picked = drawPick("c".repeat(32), "field-ledger-a/1", 2);
+  assert.equal(check(COMMITMENT, ...emptied, redraw("field-ledger-a/1: 2", `field-ledger-a/1: ${picked}`)), "no problem");
+  assert.match(
+    check(COMMITMENT, ...emptied, redraw("field-ledger-a/1: 2", `field-ledger-a/1: ${picked}; keep: ${drawPick("c".repeat(32), "keep", 2)}`)),
+    /keep was drawn in the row of line 3; the block draw is made once, so a second one is a re-roll/,
+  );
+});
+
+test("a replacement never comes back to a candidate that left the set: the last one leaves with none, and only then the place is drawn again", () => {
+  const check = (...rows) => drawRecordProblems(drawTableRows(drawTable(...rows))).join("\n") || "no problem";
+  const replacement = (pick) => `| 2026-12-12 | replacement, \`wrong test\`, confirmed by the owner |  |  |  | \`field-ledger-a/1: ${pick}\` |  |`;
+  // field-ledger-a/1 has two candidates, and the seed picks 1. Its replacement is 0; after 0, the next one would be 1 again, which left the set.
+  assert.equal(check(COMMITMENT, replacement(0)), "no problem");
+  assert.match(
+    check(COMMITMENT, replacement(0), replacement(1)),
+    /the next candidate of field-ledger-a\/1, 1, already left the set, so no candidate is left: the row gives "field-ledger-a\/1: none"/,
+  );
+  assert.equal(check(COMMITMENT, replacement(0), replacement("none")), "no problem");
+  // "none" while a candidate is still there.
+  assert.match(check(COMMITMENT, replacement("none")), /field-ledger-a\/1 still has a candidate, 0, so its new pick is 0, not none/);
+  // A place with no candidate left needs a new commitment, not one more replacement.
+  assert.match(check(COMMITMENT, replacement(0), replacement("none"), replacement(1)), /field-ledger-a\/1 has no candidate left; it needs a new commitment, not a replacement/);
+  // A longer cycle: field-ledger-a/2 has three candidates and the seed picks 2, so 0 and 1 follow, and then 2 again.
+  const second = (pick) => `| 2026-12-12 | replacement, \`leaked\`, confirmed by the owner |  |  |  | \`field-ledger-a/2: ${pick}\` |  |`;
+  assert.match(check(COMMITMENT, second(0), second(1), second(2)), /the next candidate of field-ledger-a\/2, 2, already left the set/);
 });
 
 // The Haxe libraries that a fixture record hashes in the lix cache.

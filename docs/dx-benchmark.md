@@ -2072,7 +2072,8 @@ the runner applies it to the fixture before the session:
   `a/` and `b/` before the paths. It may add, change, and remove files. It
   may not rename or copy a file, change a binary file, or name a path
   outside the app, in `node_modules`, or in `.git`. The loader reads both
-  patches, so a patch in the wrong form stops the pass at its start.
+  patches, so a patch in the wrong form stops the pass at its start. For a
+  sealed task, that message names no file.
 - **Exact or not at all.** After the fixture matches the tree hash in its
   record, the runner applies the side's patch. Each hunk must match exactly
   at its own line: no search for another place and no fuzz. So a patch for
@@ -2088,11 +2089,12 @@ the runner applies it to the fixture before the session:
   its own access and modification times. A file that the patch adds gets
   the newest time of the fixture's files, and each folder gets its own
   times back. So no seeded file has a newer time, change time, creation
-  time, or file number than the other authored files. A folder that the
-  patch adds is still new on disk, with a newer file number, so a seed
-  should add files only in folders that the app has. `node_modules` does
-  not change. The runner then checks that the fixture differs from the one
-  as made in exactly the files of the patch, each with its new text.
+  time, or file number than the other authored files. A new folder would
+  still be new on disk, with a newer file number. So the runner refuses a
+  patch that adds a file in a folder that the app does not have, before it
+  changes a file. `node_modules` does not change. The runner then checks
+  that the fixture differs from the one as made in exactly the files of the
+  patch, each with its new text.
 - **Graded from the seeded app.** The escape scan and the checks of
   `vendor/`, `node_modules`, and the check configuration compare the agent's
   work with the seeded fixture, so the seed itself counts as the app before
@@ -2449,9 +2451,11 @@ generator.
    [`scripts/benchmarks/d8-draw.mjs`](../scripts/benchmarks/d8-draw.mjs))
    computes every pick again from the row's seed, labels, and counts, and
    each replacement from the pick before it. So a row with a wrong pick
-   fails CI. The same test checks the module against a known vector that
-   `shasum` and Python computed, and checks that the command above gives the
-   same picks.
+   fails CI. The test also refuses the two draws that step 6 forbids: a
+   re-roll, and a replacement that comes back to a candidate that already
+   left the set. The same test checks the module against a known vector
+   that `shasum` and Python computed, and checks that the command above
+   gives the same picks.
 5. **The work.** The reviewer then writes the text, the hidden tests, and a
    reference solution for each side, outside the repository. Every scenario
    must fail on the fixture as made and pass on both references, and both
@@ -2476,9 +2480,15 @@ generator.
    of the same task is not a replacement, and it needs no row.
 
    When a place has no candidate left, steps 1 to 4 run again for that
-   place, with a new commitment and a new seed. A task that is hard, or not
-   possible without an escape, on one side stays in the set. The reviewer
-   reports it to the owner with the list, because it is a result.
+   place, with a new commitment and a new seed. A place has no candidate
+   left when the task that leaves is its last one: the next candidate in
+   the list already left the set. The row of that replacement gives `none`
+   as the new pick. A replacement never comes back to a candidate that
+   left the set. A new commitment or a new seed for a place that still has
+   a candidate is a re-roll, and so is a second block draw: the test of
+   step 4 refuses both. A task that is hard, or not possible without an
+   escape, on one side stays in the set. The reviewer reports it to the
+   owner with the list, because it is a result.
 
 **The block draw.** When two blocks run on one pair and a later block of
 another pair replaces one of them, the same seed decides which block stays,
@@ -2496,17 +2506,18 @@ forms (backticks are allowed):
   block with the candidate count of each of its places, from place 1, and
   joins the blocks with `;`, for example
   `field-ledger-a: 2 3 2 2 2; field-ledger-b: 2 2 2 2 2`. A new draw of one
-  place names the place, for example `field-ledger-a/3: 2`. Each place has
-  at least two candidates. The hash is 64 lower-case hexadecimal
-  characters. The seed and the picks stay empty until the owner gives the
-  seed. The seed is then 32 lower-case hexadecimal characters, as
-  `openssl rand -hex 16` gives them. The picks cell has the same form as the
-  places cell, with one pick for each place, and `keep: <pick>` for the
-  block draw.
+  place names the place, for example `field-ledger-a/3: 2`, and comes only
+  after a replacement row gave that place `none`. Each place has at least
+  two candidates. The hash is 64 lower-case hexadecimal characters. The
+  seed and the picks stay empty until the owner gives the seed. The seed is
+  then 32 lower-case hexadecimal characters, as `openssl rand -hex 16`
+  gives them. The picks cell has the same form as the places cell, with
+  one pick for each place, and `keep: <pick>` for the block draw.
 - **A replacement.** "What" is
   `replacement, <class>, confirmed by the owner`, with one class of step 6.
   The places, hash, and seed cells stay empty. The picks cell gives the new
-  pick of one place, for example `field-ledger-a/3: 1`.
+  pick of one place, for example `field-ledger-a/3: 1`, or
+  `field-ledger-a/3: none` when no candidate is left.
 
 | Date | What | Blocks, and candidates of each place | SHA-256 of `candidates.txt` | Seed (random, from the owner, after the commit of this row) | Picks | Checked by the owner |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2523,6 +2534,9 @@ have before the run. The reviewer looks for a real one first. When a pair
 has none, the task needs a seeded defect: one patch for each side in
 `tasks[].seed`, which the runner applies to the fixture before the session
 and hides from the agent (see "A seeded defect" in [Task sets](#task-sets)).
+A seed adds files only in folders that the app has. A new folder keeps a
+newer file number, which can show the agent where the seed is, so the
+runner refuses such a patch before it changes a file.
 Both references must fix the seeded app, and every scenario must fail on
 the seeded fixture. A defect that only one app has is not a task. It is a
 difference between the apps, and it goes to the loop as a bug.
