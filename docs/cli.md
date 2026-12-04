@@ -46,8 +46,14 @@ NextJsHx Haxe-library capabilities, then creates or validates:
 - a manifest-owned compiler session under `.nextjshx/toolchain/`;
 - a small typed Haxe home page only when no native root `page.js`, `.jsx`,
   `.ts`, or `.tsx` exists;
-- missing `.next/`, `.nextjshx/`, and `src-gen/` ignore entries; and
+- missing `.next/`, `.nextjshx/`, `src-gen/`, and `.genes/` ignore entries;
+  and
 - missing `dev`, `generate`, and `typecheck` package scripts.
+
+`.genes/` holds the locks and recovery records of the genes-ts dev session.
+genes-ts sets that path, and the first `nextjshx dev` creates the folder.
+Setup adds each missing entry once, below a comment, and keeps every
+existing line of `.gitignore`.
 
 Setup does not ignore the generated adapters. They sit beside native routes
 in the App Router directory, and their paths change when the Haxe plan
@@ -56,6 +62,29 @@ Git: like `src-gen/`, which they import, they are made again from Haxe, and
 the first `typecheck` on a fresh checkout creates them. The examples in this
 repository do not commit them. If your repository commits them, read
 [Committed adapters](#committed-adapters).
+
+`dev`, `generate`, and `typecheck` leave the adapters on disk, so Git shows
+them as untracked files. To hide them, list each adapter by its exact path
+in `.gitignore`, as the examples in this repository do:
+
+```gitignore
+/app/page.tsx
+/app/todos/\[id\]/page.tsx
+```
+
+The `/` at the start anchors the line to the folder of the `.gitignore`
+file. The backslashes make `[` and `]` literal. Without them, Git reads
+`[id]` as one letter, `i` or `d`, and the line does not match the adapter.
+Do not use a folder or wildcard pattern, such as `app/**/page.tsx`. Such a
+pattern can also match a handwritten route, and then Git does not show that
+new file. When the Haxe plan adds, moves, or removes an adapter, update the
+list. The `outputs` list of `.nextjshx/manifest.json` names every current
+adapter. In this repository, the tests of each example compare its list
+with that manifest. If you do not keep such a list, run `nextjshx clean`
+after the dev session stops. It removes every adapter that NextJsHx owns.
+The genes-ts output in `src-gen/` stays, so the next `dev` stops with
+`NXHX-CLI-PROCESS-0002`. Run `nextjshx generate` once, then start `dev`
+again.
 
 Application config contains source roots, Next capabilities, and output policy;
 it cannot override compiler-owned Genes defines, planner installation, output
