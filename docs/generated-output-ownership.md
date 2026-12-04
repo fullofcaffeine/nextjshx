@@ -93,7 +93,8 @@ Before returning a plan, it:
 3. rejects symbolic-link targets or path components and output-root escapes;
 4. parses the previous manifest with exact version semantics;
 5. verifies that every previously owned regular file exists and still matches
-   its recorded SHA-256;
+   its recorded SHA-256, unless the user ran `nextjshx adopt --all` and the
+   difference is one that the plan would publish anyway (see below);
 6. rejects every existing intended target absent from that verified manifest,
    unless the user ran `nextjshx adopt --all` and the target's bytes are
    identical to its planned adapter;
@@ -135,6 +136,27 @@ manifest, so the clone has adapters that NextJsHx does not own. Both commands
 claim a file only when its bytes are identical to the planned adapter, and
 only when the user runs them. `generate`, `typecheck`, and `build` never
 adopt a file. See [committed adapters](cli.md#committed-adapters).
+
+`adopt --all` also recovers after a `git pull` that changes or deletes an
+owned adapter. It accepts only a result that the fresh plan would publish
+anyway:
+
+- an owned file whose new bytes are identical to its planned adapter becomes
+  owned in place, without a rewrite;
+- an owned file that is deleted, and that the plan drops, loses its manifest
+  record; and
+- an owned file that is deleted, but that the plan keeps, is created again
+  from the plan.
+
+An owned file whose bytes match neither its recorded digest nor its planned
+adapter stops the whole command with `NXHX-OWNERSHIP-MODIFIED-0009`.
+NextJsHx neither claims nor overwrites those bytes. The diagnostic gives both
+acceptable digests, and the user decides: delete the file to accept the
+plan, or change the Haxe source until it plans those bytes. This is
+consistent with
+[ADR 0001](adr/0001-adapter-first-app-router-integration.md): every owned
+digest is still checked, ownership comes only from exact byte equality with
+the fresh plan, and only an explicit command accepts a change.
 
 A missing or hand-modified owned output also blocks ordinary generation. The
 diagnostic includes the expected and current digest when bytes exist. Repair,

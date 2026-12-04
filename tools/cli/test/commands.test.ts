@@ -1373,6 +1373,396 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
   });
 });
 
+// A later `git pull` in a repository that commits its adapters. The local
+// manifest still records the adapters that this checkout published.
+const ALPHA = "src/app/alpha/page.tsx";
+const BETA = "src/app/beta/page.tsx";
+const MANIFEST = ".nextjshx/manifest.json";
+
+function edgePageIntent(name: string): Record<string, unknown> {
+  const intent = pageIntent(name);
+  intent.config = [
+    { name: "runtime", value: { kind: "string", value: "edge" } },
+  ];
+  return intent;
+}
+
+// The independent oracle: the adapters that a teammate's own checkout
+// generates, and commits, for the same Haxe plan.
+async function teammateAdapters(
+  value: AdapterPlan,
+): Promise<ReadonlyMap<string, string>> {
+  const teammate = fixtureRoot();
+  try {
+    await runGenerateCommand({
+      start: teammate,
+      runtime: runtimeFor(stateFor(value)),
+      validate: false,
+    });
+    const manifest = parseGeneratedOutputManifest(
+      JSON.parse(read(teammate, MANIFEST)),
+    );
+    return new Map(
+      manifest.outputs.map((output) => [
+        output.path,
+        read(teammate, output.path),
+      ]),
+    );
+  } finally {
+    rmSync(teammate, { recursive: true, force: true });
+  }
+}
+
+async function pulledAdapter(
+  value: AdapterPlan,
+  file: string,
+): Promise<string> {
+  const bytes = (await teammateAdapters(value)).get(file);
+  assert(bytes !== undefined, `the teammate generates ${file}`);
+  return bytes;
+}
+
+function sha256Text(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+interface AdoptAllJson {
+  readonly result: {
+    readonly path: string | null;
+    readonly recovery: { readonly action: string };
+    readonly validation: string;
+    readonly publication: {
+      readonly action: string;
+      readonly adopted: readonly string[];
+      readonly created: readonly string[];
+      readonly updated: readonly string[];
+      readonly unchanged: readonly string[];
+      readonly removed: readonly string[];
+    };
+  };
+}
+
+interface FailureJson {
+  readonly error: {
+    readonly code: string;
+    readonly target: string;
+    readonly expected: string;
+    readonly actual: string;
+    readonly resolution: string;
+  };
+  readonly blocked: readonly string[];
+}
+
+async function adoptAll(
+  root: string,
+  runtime: CommandRuntime,
+): Promise<AdoptAllJson["result"]> {
+  const run = await cliRun(root, ["adopt", "--all", "--json"], runtime);
+  assert.equal(run.stderr, "");
+  assert.equal(run.exit, 0);
+  return (JSON.parse(run.stdout) as AdoptAllJson).result;
+}
+
+async function adoptAllFailure(
+  root: string,
+  runtime: CommandRuntime,
+): Promise<FailureJson> {
+  const run = await cliRun(root, ["adopt", "--all", "--json"], runtime);
+  assert.equal(run.exit, 1);
+  assert.equal(run.stdout, "");
+  return JSON.parse(run.stderr) as FailureJson;
+}
+
+function ownedDigests(root: string): ReadonlyMap<string, string> {
+  const manifest = parseGeneratedOutputManifest(
+    JSON.parse(read(root, MANIFEST)),
+  );
+  return new Map(
+    manifest.outputs.map((output) => [output.path, output.sha256]),
+  );
+}
+
+async function assertOrdinaryCommandsRefuse(
+  root: string,
+  runtime: CommandRuntime,
+  code: string,
+  target: string,
+): Promise<void> {
+  for (const command of [
+    () => runGenerateCommand({ start: root, runtime, validate: false }),
+    () => runTypecheckCommand({ start: root, runtime }),
+  ]) {
+    await assert.rejects(command(), (error) => {
+      assert(error instanceof OwnershipDiagnosticError);
+      assert.equal(error.diagnostic.code, code);
+      assert.equal(error.diagnostic.target, target);
+      assert.match(error.diagnostic.resolution, /nextjshx adopt --all/);
+      return true;
+    });
+  }
+}
+
+async function assertCurrentTree(
+  root: string,
+  runtime: CommandRuntime,
+  files: readonly string[],
+): Promise<void> {
+  const typecheck = await runTypecheckCommand({ start: root, runtime });
+  assert.equal(typecheck.firstGeneration, "not-needed");
+  assert.deepEqual(typecheck.planned.unchanged, files);
+  const generated = await runGenerateCommand({
+    start: root,
+    runtime,
+    validate: false,
+  });
+  assert.equal(generated.publication.action, "unchanged");
+}
+
+test("adopt --all accepts a pull that changed or deleted committed adapters", async (t) => {
+  await t.test("a pulled change equal to the plan becomes owned in place", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      // A teammate changes the Alpha page and commits the Haxe source and
+      // its regenerated adapter together. The pull brings both.
+      const pulledPlan = plan(edgePageIntent("Alpha"), pageIntent("Beta"));
+      const pulled = await pulledAdapter(pulledPlan, ALPHA);
+      assert.notEqual(pulled, read(root, ALPHA));
+      writeFileSync(path.join(root, ALPHA), pulled, "utf8");
+      state.plan = pulledPlan;
+      const manifest = read(root, MANIFEST);
+
+      // The reported failure, now with a hint to the supported recovery.
+      await assertOrdinaryCommandsRefuse(
+        root,
+        runtime,
+        "NXHX-OWNERSHIP-MODIFIED-0009",
+        ALPHA,
+      );
+      assert.equal(read(root, ALPHA), pulled);
+      assert.equal(read(root, MANIFEST), manifest);
+
+      const inode = statSync(path.join(root, ALPHA)).ino;
+      state.requests.length = 0;
+      const result = await adoptAll(root, runtime);
+      assert.equal(result.path, null);
+      assert.equal(result.validation, "passed");
+      assert.equal(result.publication.action, "published");
+      assert.deepEqual(result.publication.adopted, [ALPHA]);
+      assert.deepEqual(result.publication.unchanged, [ALPHA, BETA]);
+      assert.deepEqual(result.publication.created, []);
+      assert.deepEqual(result.publication.updated, []);
+      assert.deepEqual(result.publication.removed, []);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+      assert.equal(read(root, ALPHA), pulled);
+      assert.equal(statSync(path.join(root, ALPHA)).ino, inode);
+      assert.equal(ownedDigests(root).get(ALPHA), sha256Text(pulled));
+      await assertCurrentTree(root, runtime, [ALPHA, BETA]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a pulled deletion that the plan also drops leaves the manifest", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const alpha = read(root, ALPHA);
+      // A teammate removes the Beta page from Haxe; their generate deletes
+      // its adapter, and the pull deletes it here.
+      state.plan = plan(pageIntent("Alpha"));
+      rmSync(path.join(root, "src/app/beta"), { recursive: true });
+
+      await assertOrdinaryCommandsRefuse(
+        root,
+        runtime,
+        "NXHX-OWNERSHIP-MISSING-0010",
+        BETA,
+      );
+      assert.deepEqual([...ownedDigests(root).keys()], [ALPHA, BETA]);
+
+      state.requests.length = 0;
+      const result = await adoptAll(root, runtime);
+      assert.equal(result.publication.action, "published");
+      assert.deepEqual(result.publication.removed, [BETA]);
+      assert.deepEqual(result.publication.unchanged, [ALPHA]);
+      assert.deepEqual(result.publication.adopted, []);
+      assert.deepEqual(result.publication.created, []);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+      assert.equal(read(root, ALPHA), alpha);
+      assert.equal(existsSync(path.join(root, BETA)), false);
+      assert.deepEqual([...ownedDigests(root).keys()], [ALPHA]);
+      await assertCurrentTree(root, runtime, [ALPHA]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a pulled change that matches neither stops until the user decides", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const recorded = ownedDigests(root).get(ALPHA);
+      // The pull brings Alpha bytes that neither the manifest records nor
+      // the local Haxe plans, for example a hand edit to the adapter.
+      const pulledPlan = plan(edgePageIntent("Alpha"), pageIntent("Beta"));
+      const planned = await pulledAdapter(pulledPlan, ALPHA);
+      const conflicting = planned.replace("export default", "export  default");
+      assert.notEqual(conflicting, planned);
+      writeFileSync(path.join(root, ALPHA), conflicting, "utf8");
+      state.plan = pulledPlan;
+      const manifest = read(root, MANIFEST);
+
+      state.requests.length = 0;
+      const failure = await adoptAllFailure(root, runtime);
+      assert.equal(failure.error.code, "NXHX-OWNERSHIP-MODIFIED-0009");
+      assert.deepEqual(failure.blocked, [ALPHA]);
+      assert.equal(failure.error.actual, sha256Text(conflicting));
+      assert(recorded !== undefined);
+      assert.match(failure.error.expected, new RegExp(recorded));
+      assert.match(failure.error.expected, new RegExp(sha256Text(planned)));
+      assert.match(failure.error.resolution, /delete the file/);
+      assert.match(failure.error.resolution, /nextjshx adopt --all/);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+      assert.equal(read(root, ALPHA), conflicting);
+      assert.equal(read(root, MANIFEST), manifest);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+
+      // The user's explicit decision: drop the pulled bytes. Then the same
+      // command writes the planned adapter.
+      rmSync(path.join(root, ALPHA));
+      const result = await adoptAll(root, runtime);
+      assert.deepEqual(result.publication.created, [ALPHA]);
+      assert.deepEqual(result.publication.unchanged, [BETA]);
+      assert.deepEqual(result.publication.adopted, []);
+      assert.equal(read(root, ALPHA), planned);
+      await assertCurrentTree(root, runtime, [ALPHA, BETA]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a changed adapter that the plan drops is a conflict too", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const edited = read(root, BETA).replace(
+        "export default",
+        "export  default",
+      );
+      writeFileSync(path.join(root, BETA), edited, "utf8");
+      state.plan = plan(pageIntent("Alpha"));
+
+      const failure = await adoptAllFailure(root, runtime);
+      assert.equal(failure.error.code, "NXHX-OWNERSHIP-MODIFIED-0009");
+      assert.deepEqual(failure.blocked, [BETA]);
+      assert.match(failure.error.expected, /missing/);
+      assert.equal(read(root, BETA), edited);
+
+      rmSync(path.join(root, BETA));
+      const result = await adoptAll(root, runtime);
+      assert.deepEqual(result.publication.removed, [BETA]);
+      assert.deepEqual([...ownedDigests(root).keys()], [ALPHA]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a failed check or a crash restores the pulled tree exactly", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      // One pull changes Alpha and deletes Beta.
+      const pulledPlan = plan(edgePageIntent("Alpha"));
+      const pulled = await pulledAdapter(pulledPlan, ALPHA);
+      writeFileSync(path.join(root, ALPHA), pulled, "utf8");
+      rmSync(path.join(root, "src/app/beta"), { recursive: true });
+      state.plan = pulledPlan;
+      const manifest = read(root, MANIFEST);
+      const assertPulledTree = (): void => {
+        assert.equal(read(root, ALPHA), pulled);
+        assert.equal(existsSync(path.join(root, BETA)), false);
+        assert.equal(read(root, MANIFEST), manifest);
+      };
+
+      state.typescriptExit = 1;
+      await assert.rejects(
+        runOwnershipTransferCommand({
+          start: root,
+          runtime,
+          operation: "adopt",
+          path: null,
+        }),
+        (error) => {
+          assert(error instanceof PublicationDiagnosticError);
+          assert.equal(
+            error.diagnostic.code,
+            "NXHX-TRANSACTION-VALIDATION-0008",
+          );
+          return true;
+        },
+      );
+      assertPulledTree();
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+
+      state.typescriptExit = 0;
+      await assert.rejects(
+        runOwnershipTransferCommand({
+          start: root,
+          runtime,
+          operation: "adopt",
+          path: null,
+          faultInjector(point): void {
+            if (point.kind === "manifest-published") {
+              throw new PublicationCrashSimulationError(point);
+            }
+          },
+        }),
+        PublicationCrashSimulationError,
+      );
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        true,
+      );
+
+      const result = await adoptAll(root, runtime);
+      assert.equal(result.recovery.action, "rolled-back");
+      assert.deepEqual(result.publication.adopted, [ALPHA]);
+      assert.deepEqual(result.publication.removed, [BETA]);
+      assert.equal(read(root, ALPHA), pulled);
+      assert.deepEqual([...ownedDigests(root).keys()], [ALPHA]);
+      await assertCurrentTree(root, runtime, [ALPHA]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 test("clean transactionally removes verified outputs and retains native siblings", async () => {
   const root = fixtureRoot();
   try {

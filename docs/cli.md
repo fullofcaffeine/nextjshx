@@ -239,22 +239,50 @@ the file is a stale copy of the adapter, delete it and run the command again.
 If it is a real native route, keep it and move the Haxe route.
 
 `--all` is accepted only by `adopt`, and never together with a path. The JSON
-result has `path: null`. Its `publication.adopted` list names the files that
-became owned; they also appear under `unchanged`, because their bytes did not
-change. A second run adopts nothing and checks the same tree.
+result has `path: null`. Its `publication.adopted` list names the files whose
+current bytes became owned; they also appear under `unchanged`, because their
+bytes did not change. A second run adopts nothing and checks the same tree.
 
-`adopt --all` recovers a fresh clone. It does not make the local manifest
-follow later pulls. If a pull changes or deletes a committed adapter, the
-manifest no longer matches it, and `generate` stops with
-`NXHX-OWNERSHIP-MODIFIED-0009` or `NXHX-OWNERSHIP-MISSING-0010`. Thus the
-simplest policy is still not to commit adapters.
+A later `git pull` can add, change, or delete a committed adapter. The local
+manifest still records the adapters that this checkout published. Thus
+`generate`, `typecheck`, and `build` stop: a new adapter gives
+`NXHX-OWNERSHIP-UNOWNED-0008`, a changed adapter gives
+`NXHX-OWNERSHIP-MODIFIED-0009`, and a deleted adapter gives
+`NXHX-OWNERSHIP-MISSING-0010`. Run `nextjshx adopt --all` again. It compares
+each adapter with its record and with the fresh Haxe plan:
+
+| After the pull | `adopt --all` |
+| --- | --- |
+| A new adapter equals its planned adapter. | Owns it in place (`adopted`). |
+| A changed adapter equals its planned adapter. | Owns the new bytes in place (`adopted`). |
+| An adapter is deleted, and the plan drops it too. | Drops its record (`remove`). |
+| An adapter is deleted, but the plan still has it. | Creates it again (`create`). |
+| A changed adapter matches neither its record nor its planned adapter. | Stops with `NXHX-OWNERSHIP-MODIFIED-0009` and writes nothing. |
+
+The first four results are what `generate` would publish from the same Haxe
+source, so they are safe to accept. A teammate who generated the adapter from
+that source made the same bytes. In the last case the bytes came from
+somewhere else, for example a hand edit, or a local Haxe change that the pull
+did not include. NextJsHx does not choose for you. The diagnostic gives the
+recorded and planned digests. To keep the planned result, delete the file and
+run the command again. To keep the pulled bytes, change the Haxe source until
+it plans them, and then run the command again. The same rule applies when the
+pull changes an adapter that the plan drops.
+
+`generate`, `typecheck`, and `build` never accept these changes. Their
+diagnostics name `adopt --all`. A team that commits adapters thus runs one
+more command after some pulls, so the simplest policy is still not to commit
+them.
 
 Positive example: a clone with committed `alpha` and `beta` adapters and a
 new Haxe `gamma` page reports `adopted (2)` and `create (1)`, and a later
-`typecheck` reports all three `unchanged`. Negative control: when the
+`typecheck` reports all three `unchanged`. A later pull changes `alpha` to
+its new planned adapter and deletes `beta` with its Haxe page; the command
+then reports `adopted (1)` and `remove (1)`. Negative control: when the
 committed `beta` adapter has one extra space, the command stops before
 running Next or TypeScript, writes no manifest, and leaves both files
-unchanged.
+unchanged. After a pull, an `alpha` adapter with one extra space likewise
+stops the command with `NXHX-OWNERSHIP-MODIFIED-0009`.
 
 ## `generate`
 
@@ -345,7 +373,8 @@ that tree again in the usual way. After `clean`, an empty manifest remains, so
 
 The fresh-checkout case above assumes that the repository does not commit
 its adapters. If it commits them, they are existing files at planned paths,
-and `typecheck` refuses them. Run `nextjshx adopt --all` once first; see
+and `typecheck` refuses them. Run `nextjshx adopt --all` first, and again
+after a pull that changes or deletes an adapter; see
 [Committed adapters](#committed-adapters).
 
 Positive example: on a fresh Field Ledger checkout, `npm run typecheck`

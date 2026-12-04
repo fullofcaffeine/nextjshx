@@ -34,6 +34,7 @@ import {
 import type {
   OwnershipTransferRequest,
   OutputDisposition,
+  OutputPreflightChange,
   OwnershipPreflightOptions,
   OwnershipPreflightResult,
   PlannedGeneratedOutput,
@@ -102,7 +103,9 @@ export interface PublishGeneratedOutputsOptions extends OwnershipPreflightOption
   readonly transfer?: OwnershipTransferRequest;
   /**
    * Adopt, without rewriting, each existing unowned target whose bytes equal
-   * its planned adapter (`nextjshx adopt --all`). Never with `transfer`.
+   * its planned adapter (`nextjshx adopt --all`). Never with `transfer`. It
+   * also accepts owned targets that a pull changed to their planned adapter
+   * or deleted; see `preflightGeneratedOutputs`.
    */
   readonly adoptMatchingUnowned?: boolean;
 }
@@ -121,7 +124,11 @@ export interface PublicationResult {
   readonly updated: readonly string[];
   readonly unchanged: readonly string[];
   readonly removed: readonly string[];
-  /** Paths that became owned without a rewrite; also listed as unchanged. */
+  /**
+   * Paths whose current bytes became the owned bytes without a rewrite: an
+   * unowned file, or an owned file that a pull changed to the planned
+   * adapter. They are also listed as unchanged.
+   */
   readonly adopted: readonly string[];
 }
 
@@ -899,6 +906,10 @@ function expectedDisposition(
   previous: string | undefined,
   intended: string | undefined,
 ): OutputDisposition {
+  if (previous === undefined && intended === undefined) {
+    // Only the ownership record of an already absent file changes.
+    return "unchanged";
+  }
   if (previous === undefined) {
     return "create";
   }
@@ -1265,10 +1276,16 @@ function categorizedResult(
   action: PublicationResult["action"],
   preflight: OwnershipPreflightResult,
 ): PublicationResult {
+  // A record dropped for a file that a pull already deleted is reported as
+  // removed: the adapter is gone from the tree and from the manifest.
+  const reported = (change: OutputPreflightChange): OutputDisposition =>
+    change.disposition === "unchanged" && change.intendedSha256 === null
+      ? "remove"
+      : change.disposition;
   const paths = (disposition: OutputDisposition): readonly string[] =>
     Object.freeze(
       preflight.changes
-        .filter((change) => change.disposition === disposition)
+        .filter((change) => reported(change) === disposition)
         .map((change) => change.path),
     );
   return Object.freeze({
@@ -1283,7 +1300,8 @@ function categorizedResult(
         .filter(
           (change) =>
             change.disposition === "unchanged" &&
-            change.previousOwnershipSha256 === null,
+            change.intendedOwnershipSha256 !== null &&
+            change.previousOwnershipSha256 !== change.intendedOwnershipSha256,
         )
         .map((change) => change.path),
     ),

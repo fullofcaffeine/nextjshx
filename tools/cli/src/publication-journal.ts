@@ -284,6 +284,12 @@ function changeValue(value: unknown, index: number): PublicationJournalChange {
         parsed.previousSha256 !== null &&
         parsed.previousSha256 === parsed.intendedSha256 &&
         parsed.previousMode === parsed.intendedMode) ||
+      // `adopt --all` drops the record of an owned file that a pull deleted.
+      // The file is absent before and after, and never becomes owned.
+      (disposition === "unchanged" &&
+        parsed.previousSha256 === null &&
+        parsed.intendedSha256 === null &&
+        parsed.intendedOwnershipSha256 === null) ||
       (disposition === "remove" &&
         parsed.previousSha256 !== null &&
         parsed.intendedSha256 === null));

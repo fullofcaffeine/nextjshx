@@ -157,6 +157,14 @@ Manifest-artifact verification uses ownership digests, while staging, rollback,
 and recovery use file digests. This separation preserves exact local bytes on a
 failed repair without treating those unreviewed bytes as owned output.
 
+`adopt --all` uses the same separation after a pull. A changed adapter that
+equals its planned adapter is ownership `recorded → planned` while the file
+stays `planned → planned`. A deleted adapter that the plan drops is ownership
+`recorded → missing` while the file stays `missing → missing`; the journal
+records it as `unchanged`, and the command reports it under `remove`. The
+journal accepts a `missing → missing` file only when its ownership ends
+missing, so an absent file never becomes owned.
+
 ## Stable diagnostic families
 
 - `NXHX-TRANSACTION-LOCKED-0001`: active, unprovable, or malformed lock.

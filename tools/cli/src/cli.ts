@@ -72,7 +72,8 @@ Commands:
   generate   Compile Haxe and transactionally publish owned adapters.
   clean      Transactionally remove only the complete verified ownership set.
   adopt      Claim one byte-identical native adapter requested by the Haxe plan;
-             --all claims every one, e.g. committed adapters in a fresh clone.
+             --all claims every one, e.g. committed adapters in a fresh clone,
+             and accepts pulled adapter changes that equal the Haxe plan.
   release    Leave one verified adapter in place while dropping its ownership.
   repair     Restore one missing or modified owned adapter from the Haxe plan.
   typecheck  Compile Haxe, run Next route typegen, then strict TypeScript.
