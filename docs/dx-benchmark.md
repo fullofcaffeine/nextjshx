@@ -939,6 +939,17 @@ and a verdict. Step 5 of
 [Changing the Next.js version](compatibility.md#changing-the-nextjs-version)
 says how.
 
+A security fix in a twin is such a change too. CI's `npm run security:audit`
+audits both twin lockfiles, and Dependabot opens security pull requests for
+them. Their version updates are off. A Dependabot pull request changes a
+frozen lockfile, so the strict check fails on it. Do not merge it. Make the
+same change with npm in the twin's folder, follow the steps above, and then
+close the Dependabot pull request. A high or critical advisory in a twin's
+production dependencies fails CI's audit until the fix lands, so ask for
+the review at once.
+[Dependency audits and updates](../SECURITY.md#dependency-audits-and-updates)
+says more.
+
 | Date | Manifest SHA-256 | Made from | Change | Sign-off |
 | --- | --- | --- | --- | --- |
 | 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | Changes requested 569ec6d by claude-fable-5-2. |

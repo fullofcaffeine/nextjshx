@@ -289,7 +289,7 @@ jobs:
       - name: Install locked development dependencies
         run: npm ci --ignore-scripts
 
-      - name: Reject high-severity vulnerabilities in production dependencies
+      - name: Reject high-severity production vulnerabilities in every tracked lockfile
         run: npm run security:audit
 
       - name: Validate the test-lane manifest and its CI coverage

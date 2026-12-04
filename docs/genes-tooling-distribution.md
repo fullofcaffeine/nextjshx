@@ -93,6 +93,42 @@ Before NextJsHx can depend on the archive, its change must record:
 The dependency must use an exact URL. It must not use a branch, a moving tag,
 or a URL whose bytes can change.
 
+## How the archive is checked
+
+`npm audit` asks the npm registry about registry packages only, so it skips
+this archive without a word. Dependabot alerts do not cover it either,
+because the GitHub Advisory Database lists registry packages, not release
+archives. So the archive has its own checks.
+
+How its bytes are pinned:
+
+- `support_matrix.json` records the archive URL, its SHA-256, and its npm
+  integrity (a SHA-512 hash). `npm run test:support-matrix` requires
+  `package.json` to use that exact URL, and `package-lock.json` to lock that
+  URL, version, and integrity.
+- `npm ci` compares the bytes that it downloads with the lockfile integrity.
+  It fails when they differ.
+- GitHub marks the release immutable, so its files cannot be replaced.
+- `npm run security:audit` downloads the archive from its URL and compares
+  its bytes with both recorded hashes. CI runs it on each push, on each pull
+  request, and every night. So a changed release file fails CI within a day,
+  also while the npm cache in CI still holds the old bytes. The same audit
+  fails when another locked package comes from outside the npm registry.
+
+How a vulnerability is found:
+
+- The archive has no npm dependencies of its own: its lockfile entry lists
+  none. If a later version adds some, they come from the npm registry, and
+  `npm audit` checks them in `package-lock.json`.
+- The Genes repository belongs to the same GitHub owner as NextJsHx. A
+  vulnerability in the package's own code is reported there, and its fix
+  comes as a new immutable `tooling-v*` release.
+- To see new releases and published advisories, watch the
+  [Genes repository](https://github.com/fullofcaffeine/genes-ts) on GitHub:
+  **Watch**, then **Custom**, then **Releases** and **Security alerts**.
+- NextJsHx takes a fixed release only through a reviewed release update,
+  with the complete record that the previous section lists.
+
 ## Sources that are and are not allowed
 
 | Package source | Current use | Reason |

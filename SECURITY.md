@@ -52,8 +52,8 @@ report privately first.
 
 Tracked hooks scan staged content, full reachable Git history, and decoded
 Beads records. CI installs a checksum-pinned Gitleaks binary, pins external
-Actions to full commit SHAs, verifies exact Haxe formatting, and audits locked
-npm dependencies.
+Actions to full commit SHAs, verifies exact Haxe formatting, and audits every
+tracked npm lockfile.
 
 The pre-push hook scans every reachable Git revision and decoded Beads
 history before a push leaves the machine. When a push reaches `main`, or a
@@ -68,6 +68,53 @@ Publish Beads data only with `npm run beads:push`. Repository-host settings such
 as private vulnerability reporting, secret scanning, push protection,
 Dependabot security updates, and branch protection must be enabled and verified
 separately from repository files.
+
+### Dependency audits and updates
+
+`npm run security:audit` audits every `package-lock.json` that Git tracks. It
+does not install anything: `scripts/security/audit-lockfiles.mjs` takes the
+list from `git ls-files` and runs `npm audit --package-lock-only` in each
+lockfile's folder. A new lockfile is therefore audited at once. CI runs the
+audit on each push, on each pull request, and every night. It fails on a high
+or critical advisory in production dependencies. The release gate runs
+`npm run security:audit:full`. That audits the same lockfiles and fails on a
+moderate or higher advisory in any dependency. Both audits also fail when:
+
+- a lockfile does not lock a dependency that its `package.json` declares,
+  because npm audit would not check that dependency;
+- Git tracks a lockfile of another package manager, which npm audit cannot
+  read; or
+- a locked package does not come from the npm registry and is not the
+  reviewed `@genes-ts/tooling` archive.
+
+The tracked lockfiles are `package-lock.json` and the lockfiles of the two
+benchmark twins, `benchmarks/field-ledger-ts/` and `benchmarks/commerce-ts/`.
+The test apps in `tests/*/next-app/` have no lockfile: their tests link the
+root `node_modules`, so the root lockfile holds what they run.
+
+`.github/dependabot.yml` has an npm entry for each lockfile folder.
+`npm run test:security-tooling` fails when a folder has no entry.
+
+- The root gets weekly version updates and security updates.
+- The twins get security updates only. Their lockfiles are frozen benchmark
+  inputs ([Freeze](docs/dx-benchmark.md#freeze)), so a pull request
+  limit of 0 turns their version updates off. Security updates have their
+  own limit, so Dependabot still opens them when the repository setting is
+  on. Such a pull request changes a frozen file, and the strict freeze check
+  fails on it. Do not merge it. Make the same lockfile change through the
+  freeze flow, with the design reviewer's sign-off, and then close the
+  Dependabot pull request. A fix that moves `next`, `react`, or `react-dom`
+  is a Next.js bump
+  ([Changing the Next.js version](docs/compatibility.md#changing-the-nextjs-version)).
+  A high or critical advisory in a twin's production dependencies also fails
+  CI's audit until the fix lands, so treat that review as urgent.
+
+`@genes-ts/tooling` comes from a GitHub Release archive, not from the npm
+registry, so npm audit cannot check it. `npm run security:audit` downloads
+the archive and compares its bytes with the SHA-256 and the npm integrity in
+`support_matrix.json`.
+[How the archive is checked](docs/genes-tooling-distribution.md#how-the-archive-is-checked)
+says how its integrity is pinned and how a vulnerability in it is found.
 
 ### What the Beads scan covers
 
