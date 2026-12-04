@@ -2,25 +2,17 @@
 // tasks.json declares each test name as a behavior or a boundary scenario.
 
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 
-import { startApp } from "../server.mjs";
-
-let app;
-before(async () => {
-  app = await startApp();
-});
-after(async () => {
-  await app?.stop();
-});
+import { appUrl } from "../server.mjs";
 
 test('GET /api/echo?text=hello answers 200 with {"text":"hello"}', async () => {
-  const response = await fetch(`${app.base}/api/echo?text=hello`);
+  const response = await fetch(`${appUrl()}/api/echo?text=hello`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { text: "hello" });
 });
 
 test("GET /api/echo without text answers 400", async () => {
-  const response = await fetch(`${app.base}/api/echo`);
+  const response = await fetch(`${appUrl()}/api/echo`);
   assert.equal(response.status, 400);
 });

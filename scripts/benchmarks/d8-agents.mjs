@@ -38,8 +38,17 @@ import fs from "node:fs";
  *   writeFile(relativePath: string, text: string): Promise<void>,
  * }} tools  the harness tools: `shell` runs in the OS sandbox with the network off;
  *           the file tools refuse every path outside the fixture
- * @property {{ record(call: ModelCall): { stop: boolean, reason?: "budget-cap" | "context-limit" | "closed" } }} meter
- *           call `record` after every model call, before acting on the answer; stop when it says so
+ * @property {{
+ *   begin(): { record(call: ModelCall): MeterAnswer, abandon(reason: string): void },
+ *   record(call: ModelCall): MeterAnswer,
+ * }} meter  call `begin()` before sending each model request, then the request's
+ *           `record` with its usage before acting on the answer, or `abandon`
+ *           when it ended without usage (aborted, or an error); stop when
+ *           `record` says so. `meter.record` is a request that begins and ends at once.
+ */
+
+/**
+ * @typedef {{ stop: boolean, reason?: "budget-cap" | "context-limit" | "closed" | "unpriced" | "sealed" }} MeterAnswer
  */
 
 /**
@@ -48,6 +57,18 @@ import fs from "node:fs";
  * @typedef {object} AgentResult
  * @property {"done" | "budget-cap" | "context-limit" | "timeout" | "error"} endReason
  * @property {string} [error]  a short reason when endReason is "error"
+ */
+
+/**
+ * What the provider billed the pass's dedicated API key, from the provider's
+ * own usage records, in the harness's token classes. The runner compares it
+ * with the metered tokens of the pass.
+ *
+ * @typedef {object} ProviderUsage
+ * @property {1} schemaVersion
+ * @property {string} source  where the total comes from
+ * @property {string} model   the price-table id of the pass's model
+ * @property {{ uncachedInput: number, cacheWrite: number, cacheWrite1h?: number, cacheRead: number, output: number }} tokens
  */
 
 // The stub's usage per turn: fixed numbers, so a dry run always prices the same
@@ -71,15 +92,39 @@ function stubUsage(turn, inputText, outputText) {
  * that it is done. With no canned change it makes no change. It reports token
  * usage for each turn in the Messages API shape.
  *
+ * It meters as a real adapter must: it opens each request on the meter
+ * before it "sends" it, and records the usage when the answer comes. Its
+ * `providerUsage()` is its own tally of every request that it was billed for
+ * in the pass, as a provider's usage page gives it for a dedicated key. With
+ * `abortTurn`, the request of that turn is aborted: billed, but its usage
+ * never reaches the meter, as a real aborted request. The tests use it.
+ *
  * `patches` lists `{ task, promptIncludes, files: { nextjshx: {...}, twin: {...} } }`,
  * where each side maps a path in the fixture to its text.
  */
-export function stubAgent({ patches = [], model, fromUsage }) {
+export function stubAgent({ patches = [], model, fromUsage, abortTurn = null }) {
+  const billed = { uncachedInput: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 };
+  const bill = (call) => {
+    for (const name of Object.keys(billed)) billed[name] += call[name];
+  };
   return {
     name: "stub",
+    async providerUsage() {
+      return { schemaVersion: 1, source: "the stub's own tally of the requests that it was billed for", model, tokens: { ...billed } };
+    },
     async run(session) {
       let turn = 0;
-      const step = (input, output) => session.meter.record(fromUsage(model, stubUsage(turn++, input, output)));
+      const step = (input, output) => {
+        if (turn === abortTurn) {
+          const aborted = session.meter.begin();
+          bill(fromUsage(model, stubUsage(turn++, input, "")));
+          aborted.abandon("the stub aborted it");
+        }
+        const request = session.meter.begin();
+        const call = fromUsage(model, stubUsage(turn++, input, output));
+        bill(call);
+        return request.record(call);
+      };
       if (step(session.prompt, "I will read AGENTS.md and check the toolchain.").stop) return { endReason: "budget-cap" };
       const probe = await session.tools.shell("node --version");
       if (step(probe.stdout + probe.stderr, "Writing the change.").stop) return { endReason: "budget-cap" };
@@ -126,9 +171,22 @@ function readPatches(file) {
  *   (shell, readFile, writeFile). Run every tool call through them, so each
  *   command runs in the sandbox with the network off. Only the model API call
  *   itself leaves this process.
- * - Call `session.meter.record(fromAnthropicUsage(model, response.usage))`
- *   after every model call, and stop when it returns `stop: true`. The harness
- *   prices the calls itself; the adapter never reports a cost.
+ * - Call `const request = session.meter.begin()` before sending each model
+ *   request, then `request.record(fromAnthropicUsage(model, response.usage))`
+ *   when the answer comes, and stop when it returns `stop: true`. When a
+ *   request ends without usage (aborted on `session.signal`, a lost stream,
+ *   an error after the provider took it), call `request.abandon(reason)`: the
+ *   provider may still bill it, so the run records it with an unknown cost.
+ *   The harness prices the calls itself; the adapter never reports a cost.
+ * - Let a request in flight finish, or abandon it, and then return. After the
+ *   session ends, the harness waits up to a minute (after the grading) for
+ *   the adapter's `run` to return and for each open request; then it prices
+ *   the run. A request still open then has an unknown cost, and a `run` that
+ *   has not returned is a harness fault.
+ * - Offer `providerUsage()` when the provider can give the usage of the
+ *   pass's dedicated API key (a ProviderUsage). The runner calls it after the
+ *   last run, and the report compares it with the metered tokens. Without it,
+ *   the owner gives the total to `report --provider-usage <file>`.
  * - Keep each request within `session.limits.contextTokens`.
  * - Return `{ endReason: "done" }` only when the model ends its turn and says
  *   that it is done; stop on `session.signal`. When the session ends, the

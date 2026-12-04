@@ -1338,21 +1338,32 @@ before each measured D8 pass.
 `npm run test:d8-runner` (lane `benchmark.d8-runner`, in the CI harness job)
 tests the rules of [the D8 runner](dx-benchmark.md#d8-runner) without a model
 or a fixture: the cost of each token class and the budget and context stops,
-the escape scan of both sides with look-alike negatives (JSX text, HXX markup
+the meter that tracks each request from its start (an aborted, an open, or an
+unpriceable request is billed with an unknown cost), the wait for the agent
+and its open requests before the pricing, the reconciliation with a provider
+usage total (the stub gives one, and can abort a request), the escape scan of both sides with look-alike negatives (JSX text, HXX markup
 text, comments, strings, and NextJsHx's own `Dynamic`-named binding and enum
 values) and Haxe string interpolations, the `vendor/`, `node_modules`, and
 check-configuration guards (with pre and post scripts), the grading and each
 defect class, the hidden scenarios matched by name (an unknown or a repeated
-name is a fault) and their reporter, the bootstrap that resamples tasks, its
+name is a fault, and a Playwright test passes only in every project) and
+their reporter, the bootstrap that resamples tasks, its
 fixed seed, and the target bounds, a report that fails closed on each missing
-condition and gives a sealed set totals only, the task-set and sealed-hash
-rules, the refusal of a trial fixture record, an unsigned freeze, and
+condition (a Chrome socket before the grading, an unreconciled provider
+total, a listener baseline outside the signed freeze manifest) and gives a
+sealed set totals only, the report's own re-check of the grading files and
+the listener baseline against the signed freeze manifest, the task-set,
+hidden-app, and sealed-hash rules, the refusal of a trial fixture record, an
+unsigned freeze, and
 `--keep` for a sealed set, the alternating side order, the allowlisted agent
-environment, the closed session, and the file-tool confinement. On macOS it
+environment, the closed session, and the file-tool confinement. It also
+finds a real Chrome socket folder. On macOS it
 also runs a real sandbox probe, with a profile that lacks the read denial as
 the negative control, checks that the agent's shell cannot read a denied
 folder and that closing the session kills a process that the shell left
-running, and checks the grading profile. The dry run, `npm run benchmark:d8:dry-run`, makes four sets of
+running, checks the grading profile and what each grading phase's profile
+reaches, and starts a stand-in app under the agent's profile, which cannot
+read the task set or write the hidden results. The dry run, `npm run benchmark:d8:dry-run`, makes four sets of
 fixtures and builds them, so it is in no lane.
 
 ### Compiler-upstream changes

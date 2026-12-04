@@ -8,7 +8,9 @@ import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createAgent } from "./d8-agents.mjs";
+import net from "node:net";
+
+import { createAgent, stubAgent } from "./d8-agents.mjs";
 import { digestTree, listTree, NETWORK_OFF_PROFILE } from "./d8-fixtures.mjs";
 import {
   addedEscapes,
@@ -18,7 +20,9 @@ import {
   BOOTSTRAP,
   buildReport,
   checkPrices,
+  checkProviderUsage,
   checkSealedOptions,
+  chromeSocketFolders,
   costOfCall,
   costOfRun,
   countEscapes,
@@ -35,6 +39,7 @@ import {
   GRADING_FILES,
   gradeRun,
   gradingProfile,
+  gradingProfiles,
   harnessFailureVerdict,
   haxeCode,
   loadTaskSet,
@@ -45,6 +50,7 @@ import {
   notMeasuredBecause,
   parseArguments,
   parseNetstat,
+  parsePlaywrightReport,
   parseScenarioLines,
   playwrightScenarios,
   pointStats,
@@ -55,11 +61,16 @@ import {
   PROXY_VARIABLES,
   quantile,
   readListenerBaseline,
+  reconcileUsage,
   renderMarkdown,
   renderPrompt,
+  reportChecks,
   resolveInside,
   runOrder,
+  runSession,
   runsBeyondBaseline,
+  settleSession,
+  startApps,
   targetChecks,
   unfrozenGradingFiles,
 } from "./d8-runner.mjs";
@@ -151,8 +162,114 @@ test("the meter stops a run at the budget cap and at the context limit, and refu
   assert.equal(meter.stopped(), "budget-cap");
   const context = createMeter({ prices: PRICES, model: "m", budgetUsd: 10, contextTokens: 1000 });
   assert.deepEqual(context.record({ ...call, uncachedInput: 600, cacheRead: 401 }), { stop: true, reason: "context-limit" });
-  assert.throws(() => context.record({ ...call, model: "x" }), /this run uses m/);
-  assert.throws(() => context.record({ ...call, output: -1 }), /output/);
+  // A call that the meter cannot price was still billed: it is kept as unpriced, not thrown away.
+  assert.deepEqual(context.record({ ...call, model: "x" }), { stop: true, reason: "unpriced" });
+  assert.deepEqual(context.record({ ...call, output: -1 }), { stop: true, reason: "unpriced" });
+  assert.equal(context.calls.length, 1);
+  assert.equal(context.unpriced.length, 2);
+  assert.match(context.unpriced[0], /this run uses m/);
+  assert.match(context.unpriced[1], /output/);
+});
+
+test("the meter tracks each request from its start: an aborted one, and one still open when the run is priced, are billed but unknown", async () => {
+  const meter = createMeter({ prices: PRICES, model: "m", budgetUsd: 10, contextTokens: 1_000_000 });
+  const call = { model: "m", uncachedInput: 100, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 100 };
+  const first = meter.begin();
+  const aborted = meter.begin();
+  const open = meter.begin();
+  assert.equal(meter.inFlight(), 3);
+  assert.deepEqual(first.record(call), { stop: false });
+  assert.throws(() => first.record(call), /already ended/);
+  aborted.abandon("the time limit aborted it");
+  assert.equal(meter.inFlight(), 1);
+  assert.match(meter.unpriced[0], /the time limit aborted it/);
+  // settle() waits for the open request, or gives up at the deadline.
+  assert.equal(await meter.settle(20), false);
+  const settled = meter.settle(5_000);
+  meter.close();
+  assert.deepEqual(open.record(call), { stop: true, reason: "closed" });
+  assert.equal(await settled, true);
+  assert.equal(meter.lateCalls(), 1);
+  // A request still open at the seal is unpriced; nothing that ends later changes the run.
+  const hanging = meter.begin();
+  assert.equal(meter.seal(), 1);
+  assert.match(meter.unpriced.at(-1), /still open/);
+  assert.deepEqual(hanging.record(call), { stop: true, reason: "sealed" });
+  assert.equal(meter.calls.length, 2);
+  assert.deepEqual(meter.begin().record(call), { stop: true, reason: "sealed" });
+  assert.equal(meter.calls.length, 2);
+});
+
+test("the runner waits for the agent and its requests before it prices a run, and marks an agent that does not stop", async () => {
+  const call = { model: "m", uncachedInput: 100, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 100 };
+  const session = (timeoutMs) => {
+    const closed = [];
+    return {
+      closed,
+      session: {
+        prompt: "p",
+        signal: AbortSignal.timeout(timeoutMs),
+        meter: createMeter({ prices: PRICES, model: "m", budgetUsd: 10, contextTokens: 1_000_000 }),
+        tools: { close: () => closed.push("tools") },
+      },
+    };
+  };
+  // The agent's last request is still in flight when the time limit passes.
+  const slow = session(30);
+  const slowAgent = {
+    async run({ meter }) {
+      const request = meter.begin();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      request.record(call);
+      return { endReason: "done" };
+    },
+  };
+  const ended = await runSession(slowAgent, slow.session);
+  assert.deepEqual(ended.result, { endReason: "timeout" });
+  assert.deepEqual(slow.closed, ["tools"]);
+  assert.equal(slow.session.meter.calls.length, 0);
+  assert.deepEqual(await settleSession({ meter: slow.session.meter, finished: ended.finished, graceMs: 5_000 }), { agentStopped: true, unsettled: 0 });
+  assert.equal(slow.session.meter.calls.length, 1);
+  assert.equal(slow.session.meter.lateCalls(), 1);
+  // An agent that never stops: its open request is unpriced, and the run says that the agent did not stop.
+  const stuck = session(20);
+  const stuckAgent = {
+    run({ meter }) {
+      meter.begin();
+      return new Promise(() => {});
+    },
+  };
+  const hung = await runSession(stuckAgent, stuck.session);
+  assert.deepEqual(hung.result, { endReason: "timeout" });
+  assert.deepEqual(await settleSession({ meter: stuck.session.meter, finished: hung.finished, graceMs: 50 }), { agentStopped: false, unsettled: 1 });
+  assert.equal(stuck.session.meter.unpriced.length, 1);
+  // An agent that throws ends the run with an error.
+  const broken = session(5_000);
+  const thrown = await runSession({ run: async () => { throw new Error("boom"); } }, broken.session);
+  assert.deepEqual(thrown.result, { endReason: "error", error: "boom" });
+});
+
+test("a provider usage total reconciles with the metered tokens of a pass, and any difference is reported", () => {
+  // The costs are the list prices of these tokens in PRICES.
+  const runs = [
+    { tokens: { uncachedInput: 100, cacheWrite: 20, cacheRead: 300, output: 50 }, cost: { total: 0.00078 }, unpricedCalls: 0 },
+    { tokens: { uncachedInput: 50, cacheWrite: 0, cacheRead: 100, output: 10 }, cost: { total: 0.00021 }, unpricedCalls: 1 },
+  ];
+  const usage = (tokens) => checkProviderUsage({ schemaVersion: 1, source: "the provider's usage page for the pass's key", model: "m", tokens }, "m");
+  const same = usage({ uncachedInput: 150, cacheWrite: 20, cacheWrite1h: 0, cacheRead: 400, output: 60 });
+  const rates = PRICES.models.m;
+  const matched = reconcileUsage(runs, same, { model: "m", rates });
+  assert.equal(matched.matches, true);
+  assert.deepEqual(matched.difference.tokens, { uncachedInput: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+  assert.equal(matched.metered.unpricedCalls, 1);
+  const more = reconcileUsage(runs, usage({ uncachedInput: 1150, cacheWrite: 20, cacheRead: 400, output: 60 }), { model: "m", rates });
+  assert.equal(more.matches, false);
+  assert.equal(more.difference.tokens.uncachedInput, 1000);
+  assert.ok(Math.abs(more.difference.costUsd - 0.002) < 1e-9);
+  assert.equal(reconcileUsage(runs, null, { model: "m", rates }), null);
+  assert.throws(() => usage({ uncachedInput: -1, cacheWrite: 0, cacheRead: 0, output: 0 }), /uncachedInput/);
+  assert.throws(() => checkProviderUsage({ schemaVersion: 1, source: "x", model: "other", tokens: same.tokens }, "m"), /model/);
+  assert.throws(() => checkProviderUsage({ schemaVersion: 1, source: "", model: "m", tokens: same.tokens }, "m"), /source/);
 });
 
 test("after the session closes, the meter says stop at once, and a late call still counts", () => {
@@ -506,6 +623,44 @@ test("hidden scenarios are matched by name: a missing one failed, and an unknown
   ]);
 });
 
+test("a Playwright scenario is one result per spec: it passes only when it passes in every project", () => {
+  // Playwright gives a spec one test for each project. Matching each test by
+  // the spec's title made two projects a repeated name, so always a fault.
+  const twoProjects = {
+    suites: [
+      {
+        specs: [
+          { title: "adds", tests: [{ projectName: "one", status: "expected" }, { projectName: "two", status: "expected" }] },
+          { title: "fails in two", tests: [{ projectName: "one", status: "expected" }, { projectName: "two", status: "unexpected" }] },
+          { title: "skipped in one", tests: [{ projectName: "one", status: "skipped" }, { projectName: "two", status: "expected" }] },
+          { title: "no test", tests: [] },
+        ],
+      },
+    ],
+  };
+  const results = playwrightScenarios(twoProjects);
+  assert.deepEqual(results, [
+    { name: "adds", outcome: "pass" },
+    { name: "fails in two", outcome: "fail" },
+    { name: "skipped in one", outcome: "fail" },
+    { name: "no test", outcome: "fail" },
+  ]);
+  assert.deepEqual(countScenarios(results, { behavior: ["adds", "fails in two"], boundary: ["skipped in one", "no test"] }), {
+    behavior: { passed: 1, total: 2 },
+    boundary: { passed: 0, total: 2 },
+    unknown: 0,
+    duplicate: 0,
+    fault: false,
+  });
+});
+
+test("the Playwright report comes on stdout, where the app under test cannot write, and anything else there is no report", () => {
+  assert.deepEqual(parsePlaywrightReport('{\n  "suites": [],\n  "stats": { "expected": 1 }\n}\n'), { suites: [], stats: { expected: 1 } });
+  assert.equal(parsePlaywrightReport(""), null);
+  assert.equal(parsePlaywrightReport("Running 14 tests\n{}"), null);
+  assert.equal(parsePlaywrightReport("[1]"), null);
+});
+
 test("the scenario reporter writes one line per test to its file, and a skipped test, a todo, or a suite does not pass", (t) => {
   const folder = temporary(t);
   write(folder, {
@@ -646,12 +801,17 @@ const META = Object.freeze({
   runsPerCell: 1,
   specRetries: 0,
   bootstrap: { ...BOOTSTRAP },
-  listenerBaseline: { sha256: "b".repeat(64), listeners: [LISTENER] },
+  listenerBaseline: { sha256: "b".repeat(64), path: "benchmarks/d8-host/listeners.json", listeners: [LISTENER] },
   runner: { files: {}, notFrozen: [] },
-  prices: { date: "2026-12-03", source: "test", verified: true, verifiedOn: "2026-12-04", verifiedBy: "coordinator" },
+  prices: { date: "2026-12-03", source: "test", verified: true, verifiedOn: "2026-12-04", verifiedBy: "coordinator", rates: PRICES.models.m },
+  // The four runs of FULL_PASS meter 10 uncached input tokens and 1 output token each.
+  providerUsage: { schemaVersion: 1, source: "the provider's usage for the pass's key", model: "m", tokens: { uncachedInput: 40, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 4 } },
   fixtures: { source: { commit: "c".repeat(40), clean: true }, freezeManifestSha256: "f".repeat(64), toolchain: { node: "20.19.3" } },
   finished: "2026-12-04T00:00:00.000Z",
 });
+
+// What `report` finds when it checks the current files against the signed freeze manifest.
+const CHECKS = Object.freeze({ signed: true, notFrozen: [], listenerBaseline: null });
 
 function reportRun(task, role, clean) {
   return {
@@ -662,13 +822,15 @@ function reportRun(task, role, clean) {
     endReason: "done",
     escapes: { total: clean ? 0 : 1, byKind: clean ? {} : { any: 1 } },
     listeningBefore: [LISTENER],
+    chromeSocketsBeforeGrading: 0,
+    unpricedCalls: 0,
   };
 }
 
 const FULL_PASS = Object.freeze([reportRun("T01", "nextjshx", true), reportRun("T01", "twin", true), reportRun("T02", "nextjshx", false), reportRun("T02", "twin", true)]);
 
 test("a sealed report that meets every condition is a measurement, and holds totals and defect classes only", () => {
-  const measured = buildReport(META, [...FULL_PASS]);
+  const measured = buildReport(META, [...FULL_PASS], { checks: CHECKS });
   assert.equal(measured.measured, true);
   assert.deepEqual(measured.notMeasuredBecause, []);
   assert.equal(measured.statistics.seed, BOOTSTRAP.seed);
@@ -681,18 +843,22 @@ test("a sealed report that meets every condition is a measurement, and holds tot
   assert.ok(!("cells" in measured.meta));
   assert.doesNotMatch(JSON.stringify(measured), /T01|T02/);
   const markdown = renderMarkdown(measured);
-  for (const heading of ["## Results by side", "## D8 targets", "## Tokens and cost by class", "## Defect classes"]) assert.ok(markdown.includes(heading), heading);
+  for (const heading of ["## Results by side", "## D8 targets", "## Tokens and cost by class", "## Provider usage", "## Defect classes"]) {
+    assert.ok(markdown.includes(heading), heading);
+  }
   assert.doesNotMatch(markdown, /## Runs|T01|T02/);
   assert.match(markdown, /no run rows: it gives totals and defect classes only/);
   assert.match(markdown, /\| NextJsHx \| 2 \| 1 \| 50\.0% \(0\.0% to 100\.0%\)/);
+  assert.match(markdown, /\| Uncached input \| 40 \| 40 \| 0 \|/);
   assert.doesNotMatch(markdown, /Not a D8 measurement/);
+  assert.equal(measured.reconciliation.matches, true);
 });
 
 test("the report of an open or placeholder set has run rows, and says each reason why it is not a measurement", () => {
   const trial = buildReport(
     { ...META, taskSet: { ...META.taskSet, kind: "placeholder" }, agent: { name: "stub", model: "m" }, prices: { ...META.prices, verified: false }, fixtures: { ...META.fixtures, source: { clean: false } } },
     [...FULL_PASS, { ...reportRun("T02", "twin", false), defects: ["harness-fault"] }],
-    { resamples: 50, seed: BOOTSTRAP.seed },
+    { resamples: 50, seed: BOOTSTRAP.seed, checks: CHECKS },
   );
   assert.equal(trial.measured, false);
   assert.equal(trial.runs.length, 5);
@@ -700,7 +866,7 @@ test("the report of an open or placeholder set has run rows, and says each reaso
   assert.match(markdown, /\*\*Not a D8 measurement\.\*\*[\s\S]*placeholders[\s\S]*stub[\s\S]*not verified[\s\S]*uncommitted[\s\S]*harness fault[\s\S]*seed 1 and 10000 resamples, not seed 1 and 50/);
   assert.match(markdown, /\*\*unverified\*\*/);
   assert.match(markdown, /## Runs[\s\S]*\| T01 \| field-ledger \| 1 \| 1 \|/);
-  const open = buildReport({ ...META, taskSet: { ...META.taskSet, kind: "open" } }, [...FULL_PASS]);
+  const open = buildReport({ ...META, taskSet: { ...META.taskSet, kind: "open" } }, [...FULL_PASS], { checks: CHECKS });
   assert.deepEqual(open.notMeasuredBecause, ["the open tasks are for development; D8 is measured on the sealed set"]);
 });
 
@@ -709,29 +875,119 @@ test("a pass fails closed: one run of 60, one side, unknown listeners, an unfini
   const cells = Array.from({ length: 30 }, (_, at) => `T${String(at + 1).padStart(2, "0")}`).flatMap((task) => ["field-ledger", "field-ledger-ts"].map((side) => ({ task, side })));
   const listeners = Array.from({ length: 100 }, (_, at) => ({ proto: "tcp4", address: "127.0.0.1", port: 40000 + at }));
   const { finished, ...unfinished } = META;
-  const probe = { ...unfinished, taskSet: { ...META.taskSet, tasks: 30 }, cells, runner: { files: {}, notFrozen: ["scripts/benchmarks/d8-runner.mjs"] } };
+  const probe = { ...unfinished, taskSet: { ...META.taskSet, tasks: 30 }, cells };
   const runs = [{ ...reportRun("T01", "nextjshx", true), listeningBefore: listeners }];
-  const reasons = notMeasuredBecause(probe, runs, { seed: 7, resamples: 10_000 });
+  const oneRunUsage = { ...META.providerUsage, tokens: { uncachedInput: 10, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 1 } };
+  const reasons = notMeasuredBecause(probe, runs, {
+    bootstrap: { seed: 7, resamples: 10_000 },
+    checks: { ...CHECKS, notFrozen: ["scripts/benchmarks/d8-runner.mjs"] },
+    providerUsage: oneRunUsage,
+  });
   assert.deepEqual(reasons, [
     "the pass did not finish",
     "59 of 60 expected runs are missing (a task, a side, or a run did not run)",
     "1 runs had reachable listeners that the recorded listener baseline does not list; the agent could reach them through loopback",
-    "these runner files are not in the signed freeze manifest: scripts/benchmarks/d8-runner.mjs",
+    "these grading files are not in the signed freeze manifest with the hash that they had in the pass and have now: scripts/benchmarks/d8-runner.mjs",
     "the bootstrap must use seed 1 and 10000 resamples, not seed 7 and 10000",
   ]);
-  assert.equal(buildReport(probe, runs).measured, false);
+  assert.equal(buildReport(probe, runs, { checks: CHECKS }).measured, false);
   // Each condition alone is enough.
-  const alone = (meta, passRuns = [...FULL_PASS]) => notMeasuredBecause(meta, passRuns).length;
+  const alone = (meta, passRuns = [...FULL_PASS]) => notMeasuredBecause(meta, passRuns, { checks: CHECKS }).length;
   assert.equal(alone(META), 0);
   assert.equal(alone(unfinished), 1);
   assert.equal(alone({ ...META, listenerBaseline: null }), 1);
-  assert.equal(alone({ ...META, runner: { files: {} } }), 1);
   assert.equal(alone({ ...META, cells: [] }), 1);
   assert.equal(alone({ ...META, bootstrap: { seed: 2, resamples: 10_000 } }), 1);
-  assert.equal(alone(META, FULL_PASS.filter((entry) => entry.role === "nextjshx")), 1);
+  const halfUsage = { ...META.providerUsage, tokens: { ...META.providerUsage.tokens, uncachedInput: 20, output: 2 } };
+  assert.equal(alone({ ...META, providerUsage: halfUsage }, FULL_PASS.filter((entry) => entry.role === "nextjshx")), 1);
   assert.deepEqual(missingRuns(META, FULL_PASS.slice(1)), ["T01 field-ledger 1"]);
   assert.deepEqual(runsBeyondBaseline(FULL_PASS, null).length, 4);
   assert.deepEqual(runsBeyondBaseline(FULL_PASS, META.listenerBaseline), []);
+});
+
+test("a pass is not measured when a Chrome socket was reachable before the grading, or no run looked", () => {
+  const withSocket = FULL_PASS.map((entry, at) => (at === 0 ? { ...entry, chromeSocketsBeforeGrading: 1 } : entry));
+  assert.deepEqual(notMeasuredBecause(META, withSocket, { checks: CHECKS }), [
+    "1 runs found a Chrome or Chromium folder with a socket in the user's temporary folder before the grading (or did not look); grading code could send that browser commands, such as opening a URL",
+  ]);
+  const unchecked = FULL_PASS.map(({ chromeSocketsBeforeGrading, ...entry }) => entry);
+  assert.equal(notMeasuredBecause(META, unchecked, { checks: CHECKS }).length, 1);
+});
+
+test("on this host, the runner finds each Chrome or Chromium folder that holds a socket in the temporary folder", async (t) => {
+  // Short names: a Unix socket path has at most 104 bytes on macOS.
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "d8-"));
+  const servers = [];
+  t.after(async () => {
+    await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+  const live = path.join(temp, "com.google.Chrome.a");
+  const nested = path.join(temp, "org.chromium.Chromium.b", "x");
+  for (const folder of [live, nested, path.join(temp, "com.google.Chrome.c"), path.join(temp, "other")]) fs.mkdirSync(folder, { recursive: true });
+  for (const file of [path.join(live, "s"), path.join(nested, "s"), path.join(temp, "other", "s")]) {
+    const server = net.createServer();
+    servers.push(server);
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(file, resolve);
+    });
+  }
+  fs.writeFileSync(path.join(temp, "com.google.Chrome.c", "SingletonLock"), "not a socket");
+  assert.deepEqual(chromeSocketFolders(temp), ["com.google.Chrome.a", "org.chromium.Chromium.b"]);
+  assert.deepEqual(chromeSocketFolders(path.join(temp, "missing")), []);
+});
+
+test("the provider usage must reconcile with the metered tokens for a measured pass", () => {
+  const { providerUsage, ...unreconciled } = META;
+  assert.deepEqual(notMeasuredBecause(unreconciled, [...FULL_PASS], { checks: CHECKS }), [
+    "the metered tokens were not reconciled with the provider's usage for the pass's dedicated API key: the agent gave no usage total, and the report got no --provider-usage file",
+  ]);
+  const more = { ...META.providerUsage, tokens: { ...META.providerUsage.tokens, output: 9 } };
+  assert.deepEqual(notMeasuredBecause(META, [...FULL_PASS], { checks: CHECKS, providerUsage: more }), [
+    "the provider's usage differs from the metered tokens (provider minus meter): output +5; the meter missed billed calls, or the key served other requests",
+  ]);
+  const report = buildReport(META, [...FULL_PASS], { checks: CHECKS, providerUsage: more });
+  assert.equal(report.reconciliation.difference.tokens.output, 5);
+  assert.match(renderMarkdown(report), /\| Output \| 4 \| 9 \| \+5 \|/);
+});
+
+test("report re-hashes the grading files and the listener baseline against the signed freeze manifest, and does not trust meta.json", (t) => {
+  const root = temporary(t);
+  const hash = (text) => createHash("sha256").update(text).digest("hex");
+  const files = Object.fromEntries(GRADING_FILES.map((file) => [file, `// ${file}\n`]));
+  const baselineText = JSON.stringify({ schemaVersion: 1, listeners: [LISTENER] });
+  write(root, { ...files, "benchmarks/d8-host/listeners.json": baselineText });
+  const entries = [...GRADING_FILES.map((file) => ({ path: file, sha256: hash(files[file]) })), { path: "benchmarks/d8-host/listeners.json", sha256: hash(baselineText) }];
+  const signed = { problems: [], signOff: "Verdict: approved 1a2b3c4 by claude-fable-5-2" };
+  const baseline = readListenerBaseline(path.join(root, "benchmarks/d8-host/listeners.json"), { root });
+  assert.equal(baseline.path, "benchmarks/d8-host/listeners.json");
+  assert.equal(baseline.sha256, hash(baselineText));
+  const meta = { runner: { files: Object.fromEntries(entries.slice(0, 3).map((entry) => [entry.path, entry.sha256])), notFrozen: [] }, listenerBaseline: baseline };
+  const check = (overrides = {}) => reportChecks(overrides.meta ?? meta, { root, freeze: overrides.freeze ?? signed, manifest: { files: overrides.files ?? entries } });
+  assert.deepEqual(check(), { signed: true, notFrozen: [], listenerBaseline: null });
+  // meta.json says that nothing is unfrozen, but the manifest does not list the runner.
+  assert.deepEqual(check({ files: entries.slice(1) }).notFrozen, [GRADING_FILES[0]]);
+  // The file changed after the pass: its hash now differs from the manifest.
+  fs.appendFileSync(path.join(root, GRADING_FILES[1]), "// changed\n");
+  assert.deepEqual(check().notFrozen, [GRADING_FILES[1]]);
+  fs.writeFileSync(path.join(root, GRADING_FILES[1]), files[GRADING_FILES[1]]);
+  // The pass ran other code than the frozen file.
+  assert.deepEqual(check({ meta: { ...meta, runner: { files: { ...meta.runner.files, [GRADING_FILES[2]]: "0".repeat(64) } } } }).notFrozen, [GRADING_FILES[2]]);
+  assert.equal(check({ freeze: { problems: ["pending review: no verdict"], signOff: "pending review" } }).signed, false);
+  // The listener baseline: the hash that the pass recorded must be the one that the signed manifest lists for its path.
+  assert.match(check({ files: entries.slice(0, 3) }).listenerBaseline, /does not list the listener baseline benchmarks\/d8-host\/listeners\.json/);
+  assert.match(check({ meta: { ...meta, listenerBaseline: { ...baseline, sha256: "1".repeat(64) } } }).listenerBaseline, /differs from the SHA-256/);
+  assert.match(check({ meta: { ...meta, listenerBaseline: { ...baseline, path: null } } }).listenerBaseline, /not a file in the repository/);
+  assert.equal(check({ meta: { ...meta, listenerBaseline: null } }).listenerBaseline, null);
+  const outside = path.join(temporary(t), "listeners.json");
+  fs.writeFileSync(outside, baselineText);
+  assert.equal(readListenerBaseline(outside, { root }).path, null);
+  // Each problem is a reason in the report, and a report that did not check says so.
+  const reasons = (checks) => notMeasuredBecause(META, [...FULL_PASS], { checks });
+  assert.deepEqual(reasons(undefined), ["the report did not re-check the grading files and the listener baseline against the signed freeze manifest"]);
+  assert.deepEqual(reasons({ ...CHECKS, signed: false }), ["the freeze manifest is not signed: the strict freeze check fails, or its last row has no design-reviewer verdict"]);
+  assert.deepEqual(reasons({ ...CHECKS, listenerBaseline: "the listener baseline is not a file in the repository" }), ["the listener baseline is not a file in the repository"]);
 });
 
 test("a listener baseline lists { proto, address, port }, and the runner checks its shape", (t) => {
@@ -783,6 +1039,8 @@ test("the prompt is one template, and the task text goes in unchanged", () => {
 // ---------------------------------------------------------------------------
 // Task sets and fixture records
 // ---------------------------------------------------------------------------
+
+const HIDDEN = Object.freeze({ runner: "node-test", files: ["one/hidden.test.mjs"], scenarios: { behavior: ["works"], boundary: ["rejects a bad id"] } });
 
 function sealedSet(folder, extra = {}) {
   write(folder, {
@@ -840,7 +1098,16 @@ test("a sealed set must live outside the repository and match a committed hash, 
     ["T01"],
   );
   assert.equal(set.sealed, true);
+  // The runner starts one app for the hidden tests unless the task asks for more, for example one with a setting.
+  assert.deepEqual(set.tasks[0].hidden.apps, [{ name: "app", env: {} }]);
   assert.throws(() => loadTaskSet(outside, { roots: [path.dirname(outside)], approved: [digest] }), /outside the repository/);
+  const configured = temporary(t);
+  sealedSet(configured, { hidden: { ...HIDDEN, apps: [{ name: "missing-setting" }, { name: "with-setting", env: { FIELD_LEDGER_EXPORT_URL: "http://127.0.0.1:9/x" } }] } });
+  const apps = loadTaskSet(configured, { roots: [ROOT], approved: [digestTree(listTree(configured)).sha256] }).tasks[0].hidden.apps;
+  assert.deepEqual(apps, [
+    { name: "missing-setting", env: {} },
+    { name: "with-setting", env: { FIELD_LEDGER_EXPORT_URL: "http://127.0.0.1:9/x" } },
+  ]);
   // Any change to the sealed folder changes its digest.
   fs.writeFileSync(path.join(outside, "one/task.md"), "Changed.\n");
   assert.throws(() => loadTaskSet(outside, { roots: [ROOT], approved: [digest] }), /has no committed hash/);
@@ -858,6 +1125,10 @@ test("a task set with a path out of its folder, no scenarios, or a wrong origin 
     [{ pair: "dashboard" }, /pair/],
     [{ id: "Bad Id" }, /lower-case/],
     [{ text: "missing.md" }, /not a file/],
+    [{ hidden: { ...HIDDEN, apps: [] } }, /hidden\.apps/],
+    [{ hidden: { ...HIDDEN, apps: [{ name: "app" }, { name: "app" }] } }, /hidden\.apps/],
+    [{ hidden: { ...HIDDEN, apps: [{ name: "app", env: { PATH: "/x" } }] } }, /run environment/],
+    [{ hidden: { ...HIDDEN, apps: [{ name: "app", env: { API_URL: 1 } }] } }, /hidden\.apps\[0\]\.env/],
   ];
   for (const [extra, message] of cases) {
     const folder = temporary(t);
@@ -1024,6 +1295,105 @@ Promise.all([listen(${JSON.stringify(path.join(chrome, "s"))}), listen(${JSON.st
   });
 });
 
+// The folders of one run as the grading sees them, with a task set beside the pass.
+function gradingFolders(t) {
+  const base = temporary(t);
+  const folders = {
+    tasks: path.join(base, "tasks"),
+    pass: path.join(base, "pass"),
+    app: path.join(base, "pass/runs/r1/fixtures/app"),
+    scratch: path.join(base, "pass/runs/r1/scratch"),
+    otherRun: path.join(base, "pass/runs/r0"),
+  };
+  write(folders.tasks, { "tasks.json": "{}" });
+  write(folders.app, { "package.json": "{}" });
+  write(folders.otherRun, { "run.json": "{}" });
+  fs.mkdirSync(folders.scratch, { recursive: true });
+  const profiles = gradingProfiles({ app: folders.app, scratch: folders.scratch, denied: [path.join(base, "repo"), folders.tasks, folders.pass], taskSetDir: folders.tasks, passDir: folders.pass, tempDir: base });
+  return { base, folders, profiles };
+}
+
+test("the checks and the app run under the agent's profile; only the hidden tests may read the task set; each phase writes its own scratch folder", (t) => {
+  const { folders, profiles } = gradingFolders(t);
+  assert.equal(profiles.checks, agentProfile({ appDir: folders.app, denied: [path.join(path.dirname(folders.tasks), "repo"), folders.tasks, folders.pass] }));
+  assert.equal(profiles.app, profiles.checks);
+  assert.deepEqual(profiles.scratch, { spec: path.join(folders.scratch, "spec"), hidden: path.join(folders.scratch, "hidden") });
+  // The shared spec starts the app itself (the spec is frozen), so its profile hides the task set.
+  assert.ok(profiles.spec.includes(`(deny file-read-data (subpath "${folders.tasks}"))`));
+  assert.ok(!profiles.hidden.includes(`(deny file-read-data (subpath "${folders.tasks}"))`));
+  for (const profile of [profiles.spec, profiles.hidden]) assert.ok(profile.includes(`(deny file-read-data (subpath "${folders.pass}"))`));
+});
+
+test("on macOS each grading profile reaches only what its phase needs", MACOS_SANDBOX, (t) => {
+  const { folders, profiles } = gradingFolders(t);
+  for (const folder of Object.values(profiles.scratch)) fs.mkdirSync(folder, { recursive: true });
+  const probe = `
+const fs = require("node:fs"), path = require("node:path");
+const attempt = (action) => { try { action(); return "ok"; } catch (error) { return error.code; } };
+const [tasks, app, spec, hidden, otherRun] = process.argv.slice(1);
+console.log(JSON.stringify({
+  readTasks: attempt(() => fs.readFileSync(path.join(tasks, "tasks.json"))),
+  readApp: attempt(() => fs.readFileSync(path.join(app, "package.json"))),
+  writeApp: attempt(() => fs.writeFileSync(path.join(app, "x"), "x")),
+  writeSpec: attempt(() => fs.writeFileSync(path.join(spec, "x"), "x")),
+  writeHidden: attempt(() => fs.writeFileSync(path.join(hidden, "x"), "x")),
+  readOtherRun: attempt(() => fs.readFileSync(path.join(otherRun, "run.json"))),
+}));
+`;
+  const outcome = (profile) =>
+    JSON.parse(
+      spawnSync("/usr/bin/sandbox-exec", ["-p", profile, process.execPath, "-e", probe, folders.tasks, folders.app, profiles.scratch.spec, profiles.scratch.hidden, folders.otherRun], { encoding: "utf8" }).stdout,
+    );
+  assert.deepEqual(outcome(profiles.app), { readTasks: "EPERM", readApp: "ok", writeApp: "ok", writeSpec: "EPERM", writeHidden: "EPERM", readOtherRun: "EPERM" });
+  assert.deepEqual(outcome(profiles.spec), { readTasks: "EPERM", readApp: "ok", writeApp: "ok", writeSpec: "ok", writeHidden: "EPERM", readOtherRun: "EPERM" });
+  assert.deepEqual(outcome(profiles.hidden), { readTasks: "ok", readApp: "ok", writeApp: "ok", writeSpec: "EPERM", writeHidden: "ok", readOtherRun: "EPERM" });
+});
+
+test("on macOS the runner starts the app for the hidden tests under the agent's profile, so the app cannot read the task set or reach the results", MACOS_SANDBOX, async (t) => {
+  const { folders, profiles } = gradingFolders(t);
+  fs.mkdirSync(profiles.scratch.hidden, { recursive: true });
+  // A stand-in for `next start`: it answers each request with what it could reach.
+  write(folders.app, {
+    "node_modules/next/dist/bin/next": `
+const fs = require("node:fs"), http = require("node:http");
+const port = Number(process.argv[process.argv.indexOf("-p") + 1]);
+const attempt = (action) => { try { action(); return "ok"; } catch (error) { return error.code; } };
+http.createServer((request, response) => response.end(JSON.stringify({
+  mode: process.env.D8_MODE ?? null,
+  readTasks: attempt(() => fs.readFileSync(process.env.PROBE_TASKS)),
+  writeResults: attempt(() => fs.writeFileSync(process.env.PROBE_RESULTS, "forged")),
+  readTool: process.argv.slice(2, 4),
+}))).listen(port, "127.0.0.1");
+`,
+  });
+  const probeEnv = { PROBE_TASKS: path.join(folders.tasks, "tasks.json"), PROBE_RESULTS: path.join(profiles.scratch.hidden, "results.jsonl") };
+  const apps = await startApps({
+    app: folders.app,
+    apps: [
+      { name: "app", env: probeEnv },
+      { name: "configured", env: { ...probeEnv, D8_MODE: "set" } },
+    ],
+    profile: profiles.app,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    readyMs: 20_000,
+  });
+  t.after(() => apps.stop());
+  assert.equal(apps.started, true);
+  assert.deepEqual(Object.keys(apps.urls), ["app", "configured"]);
+  const answer = async (name) => (await fetch(apps.urls[name])).json();
+  assert.deepEqual(await answer("app"), { mode: null, readTasks: "EPERM", writeResults: "EPERM", readTool: ["start", "."] });
+  assert.equal((await answer("configured")).mode, "set");
+  assert.equal(apps.env.D8_BASE_URL, apps.urls.app);
+  assert.deepEqual(JSON.parse(apps.env.D8_APPS), apps.urls);
+  await apps.stop();
+  await assert.rejects(fetch(apps.urls.app, { signal: AbortSignal.timeout(2_000) }));
+  // An app that does not start fails the hidden scenarios; it is the agent's work, not a harness fault.
+  fs.writeFileSync(path.join(folders.app, "node_modules/next/dist/bin/next"), "process.exit(1);\n");
+  const broken = await startApps({ app: folders.app, apps: [{ name: "app", env: {} }], profile: profiles.app, env: { PATH: process.env.PATH }, readyMs: 5_000 });
+  assert.equal(broken.started, false);
+  await broken.stop();
+});
+
 test("netstat output gives the listening TCP ports and the bound UDP ports that loopback reaches", () => {
   const output = [
     "Active Internet connections (including servers)",
@@ -1108,6 +1478,36 @@ test("the stub agent sees only the session: it finds its change by the prompt an
   assert.throws(() => createAgent("stub", { patchesFile: bad, model: "m", fromUsage: fromAnthropicUsage }), /promptIncludes/);
 });
 
+test("the stub opens each request on the meter before it sends it, and its provider total reconciles with what the meter counted", async () => {
+  // The provider total is the stub's own tally of every request that it was billed for, across the pass.
+  const agent = stubAgent({ model: "m", fromUsage: fromAnthropicUsage });
+  const first = fakeSession();
+  const begun = [];
+  const begin = first.session.meter.begin;
+  first.session.meter.begin = () => {
+    begun.push(first.session.meter.inFlight());
+    return begin();
+  };
+  first.session.meter.record = () => assert.fail("the stub records through a request that it began");
+  await agent.run(first.session);
+  assert.deepEqual(begun, [0, 0, 0]);
+  const second = fakeSession();
+  await agent.run(second.session);
+  const metered = [...first.session.meter.calls, ...second.session.meter.calls];
+  const usage = checkProviderUsage(await agent.providerUsage(), "m");
+  const runs = metered.map((call) => ({ tokens: costOfRun([call], PRICES).tokens, cost: { total: 0 }, unpricedCalls: 0 }));
+  assert.equal(reconcileUsage(runs, usage, { model: "m", rates: PRICES.models.m }).matches, true);
+  // An aborted request is billed, but its usage never reaches the meter: the run has an unpriced request, and the provider total shows the difference.
+  const aborting = stubAgent({ model: "m", fromUsage: fromAnthropicUsage, abortTurn: 1 });
+  const aborted = fakeSession();
+  assert.deepEqual(await aborting.run(aborted.session), { endReason: "done" });
+  assert.equal(aborted.session.meter.unpriced.length, 1);
+  const abortedRuns = aborted.session.meter.calls.map((call) => ({ tokens: costOfRun([call], PRICES).tokens, cost: { total: 0 }, unpricedCalls: 0 }));
+  const reconciled = reconcileUsage(abortedRuns, checkProviderUsage(await aborting.providerUsage(), "m"), { model: "m", rates: PRICES.models.m });
+  assert.equal(reconciled.matches, false);
+  assert.ok(reconciled.difference.tokens.uncachedInput > 0);
+});
+
 test("only the stub agent exists until the owner chooses models and budget", () => {
   assert.throws(() => createAgent("claude-opus-5-5", { model: "m", fromUsage: fromAnthropicUsage }), /nxhx-fpo/);
 });
@@ -1130,6 +1530,9 @@ test("the command line needs every limit, and checks each value", () => {
   assert.equal(options.seed, undefined);
   assert.equal(options.resamples, undefined);
   assert.equal(parseArguments([...base, "--listener-baseline", "host.json"]).options.listenerBaseline, "host.json");
+  // The provider's usage total for the pass's key is known after the pass, so `report` takes it.
+  assert.equal(parseArguments(["report", "--out", "o", "--provider-usage", "usage.json"]).options.providerUsage, "usage.json");
+  assert.throws(() => parseArguments([...base, "--provider-usage", "usage.json"]), /report/);
 });
 
 test("--keep is refused for a sealed set, which keeps no agent work or hidden results on disk", () => {
