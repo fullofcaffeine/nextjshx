@@ -702,8 +702,32 @@ Each built site is then served with `next start` and driven in system Chrome at
 1440 × 1000 and 390 × 844. The lane checks hydration, typed navigation,
 generated metadata, custom not-found views, horizontal overflow, console/page
 errors, failed requests, lazy images, the tide controls, blog navigation,
-commerce filtering, cart quantity and total, and product navigation. Cleanup
-removes only dedicated build roots and adapters listed in the validated
+commerce filtering, cart quantity and total, and product navigation.
+
+React reports a missing or repeated list `key` only in its development build,
+so the production browser cannot see these mistakes. After the browser pass,
+each site runs once under `nextjshx dev` with Turbopack. The lane requests
+every prerendered route and then loads it in Chrome. It fails if React's
+missing-key or repeated-key warning appears in the server log or the browser
+console. The server render reports a missing key. Only the browser reconciler
+reports a repeated key.
+
+The `content.blocks` lane renders portable content in React's development build
+and fails on the missing-key warning. React's server renderer never reports a
+repeated key, so the lane also walks the rendered element tree. Every element
+of a children array needs a key, and keys in one array must differ. The input
+repeats paragraph text and data labels.
+
+These checks have limits:
+
+- Field Ledger has no key check. Its lanes use `next start`, and the shared
+  Playwright spec is frozen. A dev-mode check is planned with the `todo.dev`
+  lane.
+- The showcase pass loads each route once and clicks nothing. A list that
+  appears only after an interaction, such as the commerce bag lines or the
+  Field Ledger form issues, is not checked.
+
+Cleanup removes only dedicated build roots and adapters listed in the validated
 ownership manifest. The detailed site/surface map and TSX ownership rationale
 are in [showcases.md](showcases.md).
 

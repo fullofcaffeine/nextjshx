@@ -107,7 +107,8 @@ class CreateTodoForm {
 			disabled: mutation.pending || mutation.state.retryable,
 			className: "intake-submit"
 		};
-		final issueRows = mutation.state.issues.map(issue -> <li data-code={issue.code} data-path={issue.path}><code>{issue.path}</code>{issue.message}</li>);
+		final issueRows = mutation.state.issues.map(issue ->
+			<li key={issue.path + ":" + issue.code} data-code={issue.code} data-path={issue.path}><code>{issue.path}</code>{issue.message}</li>);
 		final statusMessage = !mutation.online ? "Offline. Reconnect to file or retry this note." : mutation.pending ? "Filing an optimistic field note…" : mutation.state.message;
 		final failed = mutation.state.phase == TodoMutationPhase.Rejected || mutation.state.phase == TodoMutationPhase.TransportFailure;
 		final draftHidden = !draft.value.active;

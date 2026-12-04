@@ -1158,6 +1158,131 @@ async function browserSmoke(showcase) {
   }
 }
 
+// React reports list-key mistakes only in its development build, so the
+// production browser smoke above cannot see them. This pass serves the site
+// with `nextjshx dev`, requests each prerendered route, and then loads it in
+// Chrome (nxhx-s8y.1.46). The server render reports a missing key in the
+// server log. Only the browser reconciler reports a repeated key, in the
+// console. The pass fails on either warning in either place.
+//
+// Limit: it loads each route once and clicks nothing, so a list that appears
+// only after an interaction (the commerce bag lines) is not checked here.
+const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
+// next dev writes AGENTS.md when it detects an AI agent, and the dev session
+// keeps state in .genes. The pass removes only what this run created.
+const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
+
+async function waitForDevOutput(read, predicate, label, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate(read())) {
+    if (Date.now() > deadline) {
+      throw new ShowcaseFailure(`nextjshx dev did not ${label} within ${timeoutMs / 1000} s:\n${read()}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+async function devReactKeySmoke(showcase) {
+  const existedBefore = new Map(
+    await Promise.all(
+      DEV_LEFTOVERS.map(async (name) => [name, await pathExists(path.join(showcase.directory, name))]),
+    ),
+  );
+  const port = await reservePort();
+  // Turbopack matches the bundler of the production build in these lanes.
+  const child = spawn(
+    process.execPath,
+    [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)],
+    { cwd: showcase.directory, env: COMMAND_ENV, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  let lastOutputAt = Date.now();
+  const record = (chunk) => {
+    output += chunk;
+    lastOutputAt = Date.now();
+  };
+  child.stdout.on("data", record);
+  child.stderr.on("data", record);
+  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
+  const read = () => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new ShowcaseFailure(`${showcase.name}: nextjshx dev exited early:\n${output}`);
+    }
+    return output;
+  };
+  let browser = null;
+  let failure;
+  try {
+    await waitForDevOutput(read, (value) => /✓ Ready in/.test(value), "become ready", 300_000);
+    for (const route of showcase.prerendered) {
+      const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+        headers: { accept: "text/html" },
+        signal: AbortSignal.timeout(120_000),
+      });
+      assert.equal(response.status, 200, `${showcase.name}: next dev answered ${route} with HTTP ${response.status}`);
+      await response.text();
+    }
+    const executablePath = await browserExecutable();
+    browser = await launchBoundedBrowser({
+      label: `showcases ${showcase.name} dev`,
+      executablePath,
+      launch: () =>
+        chromium.launch({
+          executablePath,
+          headless: true,
+          args: ["--disable-dev-shm-usage", "--no-sandbox"],
+        }),
+    });
+    const context = await browser.newContext();
+    const consoleWarnings = [];
+    try {
+      const page = await browser.newContextPage(context);
+      page.on("console", (message) => {
+        if (REACT_KEY_WARNING.test(message.text())) {
+          consoleWarnings.push(message.text());
+        }
+      });
+      for (const route of showcase.prerendered) {
+        await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
+      }
+    } catch (error) {
+      await browser.closeContext(context, { cause: error });
+      throw error;
+    }
+    await browser.closeContext(context);
+    // Wait for two quiet seconds so every render has finished logging.
+    await waitForDevOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
+    const warnings = [
+      ...output.split(/\r?\n/).filter((line) => REACT_KEY_WARNING.test(line)),
+      ...consoleWarnings,
+    ];
+    assert.deepEqual(
+      warnings,
+      [],
+      `${showcase.name}: React reported a missing or repeated list key under next dev:\n${output}`,
+    );
+    console.log(
+      `[showcases] ${showcase.name}: next dev and Chrome rendered every prerendered route without a React key warning`,
+    );
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    try {
+      if (browser !== null) {
+        await browser.close({ cause: failure });
+      }
+    } finally {
+      await stopServer(child, exitPromise);
+      for (const [name, existed] of existedBefore) {
+        if (!existed) {
+          await fs.rm(path.join(showcase.directory, name), { recursive: true, force: true });
+        }
+      }
+    }
+  }
+}
+
 async function verifyAll(showcases = SHOWCASES) {
   await verifySourceContracts();
   run(process.execPath, ["scripts/testing/showcase-ui.mjs"]);
@@ -1167,12 +1292,13 @@ async function verifyAll(showcases = SHOWCASES) {
       await verifyDeterminism(showcase);
       await verifyBuild(showcase);
       await browserSmoke(showcase);
+      await devReactKeySmoke(showcase);
     } finally {
       await cleanShowcase(showcase);
     }
   }
   console.log(
-    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict builds, static routes, and desktop/mobile behavior",
+    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict builds, static routes, desktop/mobile behavior, and keyed lists under next dev",
   );
 }
 

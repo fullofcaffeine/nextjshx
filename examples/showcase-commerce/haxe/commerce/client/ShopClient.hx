@@ -137,7 +137,8 @@ class ShopClient {
 			onClick: _ -> cart.add(product.slug)
 		};
 		final icon:IconProps = {size: 17, strokeWidth: 1.7};
-		return <Card {...card}>
+		// The cards render as a list, so the product's unique slug is the React key.
+		return <Card key={product.slug} {...card}>
 			<div className="product-visual"><NextLink href={ProductPage.href({slug: product.slug})}><NextImage {...image} /></NextLink><Badge {...badge}>{product.category == CartProductCategory.Systems ? "Growing system" : "Seed tool"}</Badge></div>
 			<CardHeader><div><span>{product.edition}</span><strong>{product.price}</strong></div><NextLink href={ProductPage.href({slug: product.slug})}><h2>{product.name}</h2></NextLink></CardHeader>
 			<CardContent><p>{product.tagline}</p></CardContent>
@@ -164,7 +165,8 @@ class ShopClient {
 			onClick: _ -> cart.add(line.product.slug)
 		};
 		final icon:IconProps = {size: 14, strokeWidth: 1.8};
-		return <article className="cart-line">
+		// The bag holds one line per product, so the product slug is the React key.
+		return <article key={line.product.slug} className="cart-line">
 			<img src={line.product.image} alt="" /><div><span>{line.product.edition}</span><strong>{line.product.name}</strong><small>{line.product.price}</small></div>
 			<div className="line-quantity"><UiButton {...remove}><Minus {...icon} /></UiButton><b>{line.quantity}</b><UiButton {...add}><Plus {...icon} /></UiButton></div>
 		</article>;

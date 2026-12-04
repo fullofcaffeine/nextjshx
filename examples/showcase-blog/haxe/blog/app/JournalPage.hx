@@ -82,7 +82,8 @@ private function renderPostCard(post:Post):Element {
 	final card:CardProps = {className: "dispatch-card"};
 	final badge:BadgeProps = {variant: BadgeVariant.Outline};
 	final icon:IconProps = {size: 16, strokeWidth: 1.5};
-	return <Card {...card}>
+	// The cards render as a list, so the post's unique slug is the React key.
+	return <Card key={post.slug} {...card}>
 		<CardHeader><div><Badge {...badge}>{post.kind}</Badge><span>{post.issue}</span></div><h3>{post.title}</h3></CardHeader>
 		<CardContent><p>{post.excerpt}</p><NextLink href={ArticlePage.href({slug: post.slug})}>Continue reading <ArrowRight {...icon} /></NextLink></CardContent>
 	</Card>;

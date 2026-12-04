@@ -87,7 +87,8 @@ private function missing():Element {
  * Server Component rendering.
  */
 private function renderArticle(post:Post):Element {
-	final body = post.paragraphs.map(paragraph -> <p>{paragraph}</p>);
+	// Each paragraph of one authored post is distinct text, so it is the React key.
+	final body = post.paragraphs.map(paragraph -> <p key={paragraph}>{paragraph}</p>);
 	final next = nextAfter(post.slug);
 	final badge:BadgeProps = {variant: BadgeVariant.Outline, className: "issue-badge"};
 	final icon:IconProps = {size: 17, strokeWidth: 1.6};

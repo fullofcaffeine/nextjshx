@@ -1,43 +1,63 @@
 package nextjs.content;
 
 import genes.react.Element;
+import nextjs.codec.Decode;
 
-/** Default semantic HTML renderer for the complete portable block algebra. */
+/**
+ * Default semantic HTML renderer for the complete portable block algebra.
+ *
+ * React needs a stable `key` on every element of a rendered list. Portable
+ * blocks, paragraphs, and data points carry no id, and remote content may
+ * repeat the same text, so text is not a safe key. The decoded document is
+ * immutable and is never reordered in the browser, so each item's position in
+ * the source payload is its stable identity: blocks use their decoder path
+ * (`$[0]`, `$[1]`, ...) and nested items use their index inside the block.
+ */
 class ContentBlockRenderer {
 	public static function render(blocks:Array<ContentBlock>):Element {
-		final children = blocks.map(renderBlock);
+		final children = [
+			for (index in 0...blocks.length)
+				renderBlock(blocks[index], Decode.indexPath("$", index))
+		];
 		return <div className="portable-content">{children}</div>;
 	}
 
-	public static function renderBlock(block:ContentBlock):Element {
+	/**
+	 * Renders one block. `render` passes `key`, the block's React key in its
+	 * list; a block rendered on its own needs none.
+	 */
+	public static function renderBlock(block:ContentBlock, ?key:String):Element {
 		return switch block {
-			case Heading(value): renderHeading(value);
+			case Heading(value): renderHeading(value, key);
 			case Prose(value):
-				final paragraphs = value.paragraphs.map(paragraph -> <p>{paragraph}</p>);
-				<section className="content-prose">{paragraphs}</section>;
+				final paragraphs = [
+					for (index in 0...value.paragraphs.length)
+						<p key={index}>{value.paragraphs[index]}</p>
+				];
+				<section key={key} className="content-prose">{paragraphs}</section>;
 			case Callout(value):
-				<aside className="content-callout" data-tone={value.tone}>
+				<aside key={key} className="content-callout" data-tone={value.tone}>
 					<strong>{value.title}</strong>
 					<p>{value.body}</p>
 				</aside>;
 			case Quote(value):
-				<blockquote className="content-quote">
+				<blockquote key={key} className="content-quote">
 					<p>{value.text}</p>
 					{value.attribution == null ? null : <cite>{value.attribution}</cite>}
 				</blockquote>;
 			case Code(value):
-				<figure className="content-code">
+				<figure key={key} className="content-code">
 					{value.caption == null ? null : <figcaption>{value.caption}</figcaption>}
 					<pre><code data-language={value.language}>{value.source}</code></pre>
 				</figure>;
-			case DataSeries(value): renderDataSeries(value);
+			case DataSeries(value): renderDataSeries(value, key);
 			case Media(value):
-				<figure className="content-media">
+				<figure key={key} className="content-media">
 					<img src={value.src.value()} alt={value.alt} width={value.width} height={value.height}/>
 					{value.caption == null ? null : <figcaption>{value.caption}</figcaption>}
 				</figure>;
 			case Metric(value):
-				<figure className="content-metric">
+				<figure key={key} className="content-metric">
 					<figcaption>{value.label}</figcaption>
 					<strong>{value.value}</strong>
 					{value.detail == null ? null : <p>{value.detail}</p>}
@@ -45,15 +65,15 @@ class ContentBlockRenderer {
 		};
 	}
 
-	static function renderHeading(value:HeadingBlock):Element {
+	static function renderHeading(value:HeadingBlock, key:Null<String>):Element {
 		return switch value.level {
-			case HeadingLevel.Section: <h2>{value.text}</h2>;
-			case HeadingLevel.Subsection: <h3>{value.text}</h3>;
-			case HeadingLevel.Detail: <h4>{value.text}</h4>;
+			case HeadingLevel.Section: <h2 key={key}>{value.text}</h2>;
+			case HeadingLevel.Subsection: <h3 key={key}>{value.text}</h3>;
+			case HeadingLevel.Detail: <h4 key={key}>{value.text}</h4>;
 		};
 	}
 
-	static function renderDataSeries(value:DataSeriesBlock):Element {
+	static function renderDataSeries(value:DataSeriesBlock, key:Null<String>):Element {
 		var maximum = 0.0;
 		for (point in value.points) {
 			final magnitude = Math.abs(point.value);
@@ -61,15 +81,18 @@ class ContentBlockRenderer {
 				maximum = magnitude;
 			}
 		}
-		final rows = value.points.map(point -> {
-			final width = maximum == 0 ? "0%" : (Math.abs(point.value) / maximum * 100) + "%";
-			return <li>
-				<span className="content-data-label">{point.label}</span>
-				<span className="content-data-track"><span className="content-data-bar" style={{width: width}}></span></span>
-				<strong>{point.value + " " + value.unit}</strong>
-			</li>;
-		});
-		return <figure className="content-data-series">
+		final rows = [
+			for (index in 0...value.points.length) {
+				final point = value.points[index];
+				final width = maximum == 0 ? "0%" : (Math.abs(point.value) / maximum * 100) + "%";
+				<li key={index}>
+					<span className="content-data-label">{point.label}</span>
+					<span className="content-data-track"><span className="content-data-bar" style={{width: width}}></span></span>
+					<strong>{point.value + " " + value.unit}</strong>
+				</li>;
+			}
+		];
+		return <figure key={key} className="content-data-series">
 			<figcaption>{value.title}</figcaption>
 			<ul>{rows}</ul>
 		</figure>;
