@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import net from "node:net";
 
 import { createAgent, stubAgent } from "./d8-agents.mjs";
+import { drawPick, drawRecordProblems, drawTableRows, FAULT_CLASSES, readDrawCell } from "./d8-draw.mjs";
 import { digestTree, listTree, NETWORK_OFF_PROFILE } from "./d8-fixtures.mjs";
 import {
   addedEscapes,
@@ -20,6 +21,7 @@ import {
   agentProfile,
   agentRulesFault,
   agentsMdChange,
+  applyHunks,
   authoredChanges,
   bootstrap,
   BOOTSTRAP,
@@ -49,6 +51,7 @@ import {
   harnessFailureVerdict,
   haxeCode,
   hiddenFaultFile,
+  hiddenFaultReason,
   hiddenOutcome,
   loadTaskSet,
   median,
@@ -65,6 +68,7 @@ import {
   parseNetstat,
   parsePlaywrightReport,
   parseScenarioLines,
+  parseSeedPatch,
   phaseEnv,
   playwrightScenarios,
   pointStats,
@@ -84,9 +88,11 @@ import {
   reportChecks,
   resolveInside,
   runCommand,
+  runHiddenTests,
   runOrder,
   runSession,
   runsBeyondBaseline,
+  seedFixture,
   settleSession,
   startApps,
   targetChecks,
@@ -913,9 +919,10 @@ test("a hidden test can report that its own tool failed, and the run then has a 
   assert.equal(counted.fault, false);
   assert.deepEqual(hiddenOutcome(counted), counted);
   assert.deepEqual(hiddenOutcome(counted, { startFailed: true }), { ...counted, fault: true });
-  // The scenarios still count as failed; the fault asks the design reviewer for a decision.
-  assert.deepEqual(hiddenOutcome(counted, { toolFault: true }), { ...counted, fault: true, toolFault: true });
-  assert.deepEqual(gradeRun({ ...PASSING, hidden: hiddenOutcome(counted, { toolFault: true }) }).defects, ["hidden-behavior", "hidden-boundary", "harness-fault"]);
+  // The scenarios still count as failed; the fault asks the design reviewer for a decision, with the reason that the run record keeps.
+  const reason = "the grading browser did not start";
+  assert.deepEqual(hiddenOutcome(counted, { toolFaultReason: reason }), { ...counted, fault: true, toolFault: true, toolFaultReason: reason });
+  assert.deepEqual(gradeRun({ ...PASSING, hidden: hiddenOutcome(counted, { toolFaultReason: reason }) }).defects, ["hidden-behavior", "hidden-boundary", "harness-fault"]);
 
   // The open set's support writes the file that the runner names, and only when a runner names one.
   const output = temporary(t);
@@ -933,13 +940,45 @@ test("a hidden test can report that its own tool failed, and the run then has a 
   process.env.D8_HARNESS_FAULT_FILE = file;
   assert.equal(harnessFaultReported(), false);
   assert.equal(fs.existsSync(file), false);
+  assert.equal(hiddenFaultReason(file), null);
   assert.equal(reportHarnessFault("the grading browser did not start"), true);
   assert.equal(harnessFaultReported(), true);
   assert.equal(fs.readFileSync(file, "utf8"), "the grading browser did not start\n");
+  // The runner deletes the scratch folder after the run, so the run record keeps the first line of the reason.
+  assert.equal(hiddenFaultReason(file), "the grading browser did not start");
+  reportHarnessFault("a second fault later in the run");
+  assert.equal(hiddenFaultReason(file), "the grading browser did not start");
   // The browser check of the open set reports the fault after its last start, and each spec uses that check.
   const support = fs.readFileSync(path.join(OPEN_TASKS, "support/test.mjs"), "utf8");
   assert.match(support, /reportHarnessFault\(/);
   assert.match(support, /if \(harnessFaultReported\(\)\) throw/);
+});
+
+test("the run record keeps the first line of a fault reason, cut, with no absolute path of the host", (t) => {
+  const folder = temporary(t);
+  const file = path.join(folder, "harness-fault.txt");
+  const app = path.join(folder, "runs/r1/fixtures/field-ledger");
+  const home = path.join(folder, "home");
+  fs.writeFileSync(file, `the grading browser did not start in 3 starts: spawn ${home}/browser ENOENT in ${app}/.next\nsecond line\n`);
+  // The longer folder is replaced first, so a folder inside another keeps its own name.
+  assert.equal(
+    hiddenFaultReason(file, [
+      [home, "~"],
+      [folder, "<run>"],
+      [app, "<fixture>"],
+    ]),
+    "the grading browser did not start in 3 starts: spawn ~/browser ENOENT in <fixture>/.next",
+  );
+  fs.writeFileSync(file, `${"x".repeat(400)}\n`);
+  assert.equal(hiddenFaultReason(file), `${"x".repeat(300)} [cut]`);
+  fs.writeFileSync(file, "\n");
+  assert.equal(hiddenFaultReason(file), "the fault file gives no reason");
+  // A hidden test cannot make the runner copy another file into the run record through a link.
+  const secret = path.join(folder, "secret.txt");
+  fs.writeFileSync(secret, "a line that must not reach the record\n");
+  fs.rmSync(file);
+  fs.symlinkSync(secret, file);
+  assert.equal(hiddenFaultReason(file), "the fault file is not a regular file");
 });
 
 test("the report counts, for each side, the runs whose AGENTS.md stayed, changed, or was removed during the session", () => {
@@ -1064,7 +1103,7 @@ test("report re-hashes the grading files and the listener baseline against the s
   const baseline = readListenerBaseline(path.join(root, "benchmarks/d8-host/listeners.json"), { root });
   assert.equal(baseline.path, "benchmarks/d8-host/listeners.json");
   assert.equal(baseline.sha256, hash(baselineText));
-  const meta = { runner: { files: Object.fromEntries(entries.slice(0, 3).map((entry) => [entry.path, entry.sha256])), notFrozen: [] }, listenerBaseline: baseline };
+  const meta = { runner: { files: Object.fromEntries(entries.slice(0, GRADING_FILES.length).map((entry) => [entry.path, entry.sha256])), notFrozen: [] }, listenerBaseline: baseline };
   const check = (overrides = {}) => reportChecks(overrides.meta ?? meta, { root, freeze: overrides.freeze ?? signed, manifest: { files: overrides.files ?? entries } });
   assert.deepEqual(check(), { signed: true, notFrozen: [], listenerBaseline: null });
   // meta.json says that nothing is unfrozen, but the manifest does not list the runner.
@@ -1077,7 +1116,7 @@ test("report re-hashes the grading files and the listener baseline against the s
   assert.deepEqual(check({ meta: { ...meta, runner: { files: { ...meta.runner.files, [GRADING_FILES[2]]: "0".repeat(64) } } } }).notFrozen, [GRADING_FILES[2]]);
   assert.equal(check({ freeze: { problems: ["pending review: no verdict"], signOff: "pending review" } }).signed, false);
   // The listener baseline: the hash that the pass recorded must be the one that the signed manifest lists for its path.
-  assert.match(check({ files: entries.slice(0, 3) }).listenerBaseline, /does not list the listener baseline benchmarks\/d8-host\/listeners\.json/);
+  assert.match(check({ files: entries.slice(0, GRADING_FILES.length) }).listenerBaseline, /does not list the listener baseline benchmarks\/d8-host\/listeners\.json/);
   assert.match(check({ meta: { ...meta, listenerBaseline: { ...baseline, sha256: "1".repeat(64) } } }).listenerBaseline, /differs from the SHA-256/);
   assert.match(check({ meta: { ...meta, listenerBaseline: { ...baseline, path: null } } }).listenerBaseline, /not a file in the repository/);
   assert.equal(check({ meta: { ...meta, listenerBaseline: null } }).listenerBaseline, null);
@@ -1105,7 +1144,8 @@ test("a listener baseline lists { proto, address, port }, and the runner checks 
 });
 
 test("the grading files must be in the signed freeze manifest with their current hash", () => {
-  assert.deepEqual(GRADING_FILES, ["scripts/benchmarks/d8-runner.mjs", "scripts/benchmarks/d8-agents.mjs", "scripts/benchmarks/d8-scenario-reporter.mjs"]);
+  // d8-hidden-modules.mjs decides which Playwright grades the hidden tests, so it is a grading file too.
+  assert.deepEqual(GRADING_FILES, ["scripts/benchmarks/d8-runner.mjs", "scripts/benchmarks/d8-agents.mjs", "scripts/benchmarks/d8-scenario-reporter.mjs", "scripts/benchmarks/d8-hidden-modules.mjs"]);
   // Not frozen yet: the baseline freeze update adds them (it blocks the baseline).
   assert.deepEqual(unfrozenGradingFiles(ROOT, { files: [] }), GRADING_FILES);
   const frozen = GRADING_FILES.map((file) => ({ path: file, sha256: createHash("sha256").update(fs.readFileSync(path.join(ROOT, file))).digest("hex") }));
@@ -1279,6 +1319,283 @@ test("a task set with a path out of its folder, no scenarios, or a wrong origin 
     const digest = digestTree(listTree(folder)).sha256;
     assert.throws(() => loadTaskSet(folder, { roots: [ROOT], approved: [digest] }), message, JSON.stringify(extra));
   }
+});
+
+// ---------------------------------------------------------------------------
+// Seeded defects
+// ---------------------------------------------------------------------------
+
+const sha256Of = (text) => createHash("sha256").update(text).digest("hex");
+const AUTHORED = new Set(["node_modules"]);
+
+// A small app as the fixtures make it: authored files, a check configuration, AGENTS.md, and node_modules.
+const SEED_APP = Object.freeze({
+  "AGENTS.md": "# Agents\n",
+  "package.json": `${JSON.stringify({ name: "app", scripts: { build: "next build", dev: "next dev" } }, null, 2)}\n`,
+  "tsconfig.json": "{}\n",
+  "lib/store.ts": 'export const limit = 10;\nexport function trim(title: string) {\n  return title.trim();\n}\n\nexport const last = "end";',
+  "lib/old.ts": "export const old = 1;\n",
+  "data/seed.tsv": "id\ttitle\n1\tone\n",
+  "node_modules/pkg/index.js": "module.exports = 1;\n",
+});
+
+// The defect, by hand: two hunks in one file (the second changes a last line without a line feed), a new file in a new folder, and a removed file.
+const SEED_PATCH = [
+  "diff --git a/lib/store.ts b/lib/store.ts",
+  "index 1111111..2222222 100644",
+  "--- a/lib/store.ts",
+  "+++ b/lib/store.ts",
+  "@@ -2,3 +2,3 @@ export const limit = 10;",
+  " export function trim(title: string) {",
+  "-  return title.trim();",
+  "+  return title;",
+  " }",
+  "@@ -6 +6 @@ export function trim(title: string) {",
+  '-export const last = "end";',
+  "\\ No newline at end of file",
+  '+export const last = "END";',
+  "\\ No newline at end of file",
+  "diff --git a/lib/extra/added.ts b/lib/extra/added.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/lib/extra/added.ts",
+  "@@ -0,0 +1,2 @@",
+  "+// Added by the seed.",
+  "+export const added = true;",
+  "diff --git a/lib/old.ts b/lib/old.ts",
+  "deleted file mode 100644",
+  "--- a/lib/old.ts",
+  "+++ /dev/null",
+  "@@ -1 +0,0 @@",
+  "-export const old = 1;",
+  "",
+].join("\n");
+
+const seedOf = (patch) => ({ sha256: sha256Of(patch), changes: parseSeedPatch(patch) });
+
+function git(cwd, args) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+test("a seed patch that git diff wrote applies exactly: the seeded app is the tree that the patch came from", { skip: spawnSync("git", ["--version"]).status !== 0 }, (t) => {
+  const folder = temporary(t);
+  const repo = path.join(folder, "repo");
+  write(repo, Object.fromEntries(Object.entries(SEED_APP).filter(([file]) => !file.startsWith("node_modules/"))));
+  git(repo, ["init", "-q"]);
+  git(repo, ["add", "-A"]);
+  git(repo, ["-c", "user.name=d8", "-c", "user.email=d8@example.invalid", "commit", "-q", "-m", "as made"]);
+  // The independent oracle: git writes the patch from a tree with the defect.
+  write(repo, { "lib/store.ts": SEED_APP["lib/store.ts"].replace("title.trim()", "title").replace('"end"', '"END"'), "lib/extra/added.ts": "// Added.\nexport const added = true;\n" });
+  fs.rmSync(path.join(repo, "lib/old.ts"));
+  git(repo, ["add", "-A"]);
+  const patch = git(repo, ["diff", "--cached"]);
+  const app = path.join(folder, "app");
+  write(app, SEED_APP);
+  const seeded = seedFixture(app, seedOf(patch));
+  assert.deepEqual(listTree(app, AUTHORED), listTree(repo, new Set([".git"])));
+  assert.deepEqual(seeded.listing, listTree(app, AUTHORED));
+  assert.deepEqual(seeded.record, {
+    patchSha256: sha256Of(patch),
+    added: 1,
+    changed: 1,
+    removed: 1,
+    treeSha256: digestTree(listTree(app, AUTHORED)).sha256,
+    files: ["lib/extra/added.ts", "lib/old.ts", "lib/store.ts"],
+  });
+});
+
+test("a seeded fixture shows the agent no trace of the seed: no other file, no newer time, and every authored file made new", async (t) => {
+  const app = path.join(temporary(t), "app");
+  write(app, SEED_APP);
+  // The fixture as made: files with different old times.
+  const old = Date.parse("2026-11-01T00:00:00Z") / 1000;
+  Object.keys(SEED_APP).forEach((file, at) => fs.utimesSync(path.join(app, file), old + at * 60, old + at * 60));
+  for (const folder of ["lib", "data", "node_modules/pkg", "node_modules", "."]) fs.utimesSync(path.join(app, folder), old, old);
+  const stat = (file) => fs.statSync(path.join(app, file));
+  const authored = () => listTree(app, AUTHORED).map((entry) => entry.path);
+  const asMade = { store: stat("lib/store.ts").mtimeMs, lib: stat("lib").mtimeMs, app: stat(".").mtimeMs };
+  const newest = Math.max(...authored().map((file) => stat(file).mtimeMs));
+  const installed = stat("node_modules/pkg/index.js");
+  // A gap, so that a change time of the seed is later than any change time of the setup, also with a coarse clock.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  seedFixture(app, seedOf(SEED_PATCH));
+  assert.equal(fs.readFileSync(path.join(app, "lib/store.ts"), "utf8"), SEED_APP["lib/store.ts"].replace("title.trim()", "title").replace('"end"', '"END"'));
+  // No patch, backup, or reject file stays: the files are the app's, with the patch's file added and its removed file gone.
+  assert.deepEqual(authored(), ["AGENTS.md", "data/seed.tsv", "lib/extra/added.ts", "lib/store.ts", "package.json", "tsconfig.json"]);
+  // The seeded file and its folders keep their times as made, and the added file gets the newest time of the fixture's files.
+  const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1, `${what}: ${actual} is not ${expected}`);
+  near(stat("lib/store.ts").mtimeMs, asMade.store, "the seeded file");
+  near(stat("lib").mtimeMs, asMade.lib, "its folder");
+  near(stat(".").mtimeMs, asMade.app, "the app folder");
+  near(stat("lib/extra/added.ts").mtimeMs, newest, "the added file");
+  for (const file of authored()) assert.ok(stat(file).mtimeMs <= newest + 1, `${file} is newer than the fixture as made`);
+  // Every authored file was made new, so no change time, creation time, or file number singles out the seeded ones.
+  for (const file of authored()) assert.ok(stat(file).ctimeMs > installed.ctimeMs, `${file} was not made new`);
+  // node_modules does not change.
+  assert.equal(stat("node_modules/pkg/index.js").ino, installed.ino);
+  assert.equal(stat("node_modules/pkg/index.js").ctimeMs, installed.ctimeMs);
+});
+
+test("a seed patch must apply exactly and may not change what grades the run; a refused patch changes nothing", (t) => {
+  const patchOf = (file, from, to) => [`--- a/${file}`, `+++ b/${file}`, "@@ -1 +1 @@", `-${from}`, `+${to}`, ""].join("\n");
+  const cases = [
+    // Another version of the app: the hunk does not match at its line.
+    [patchOf("data/seed.tsv", "id\tname", "id\tlabel"), /does not apply: its hunk at line 1/],
+    [patchOf("tsconfig.json", "{}", '{ "strict": false }'), /changes what grades the run: tsconfig\.json/],
+    [patchOf("AGENTS.md", "# Agents", "# Agents, changed"), /changes what grades the run: AGENTS\.md/],
+    [["--- a/package.json", "+++ b/package.json", "@@ -4 +4 @@", '-    "build": "next build",', '+    "build": "true",', ""].join("\n"), /package\.json scripts\.build/],
+    [["--- /dev/null", "+++ b/vendor/x.tgz", "@@ -0,0 +1 @@", "+x", ""].join("\n"), /changes what grades the run: vendor\/x\.tgz/],
+    [["--- /dev/null", "+++ b/lib/old.ts", "@@ -0,0 +1 @@", "+x", ""].join("\n"), /adds lib\/old\.ts, which is already in the fixture/],
+    [patchOf("lib/missing.ts", "a", "b"), /changes lib\/missing\.ts, which is not in the fixture/],
+    [patchOf("lib/outside/x.ts", "a", "b"), /leads outside the app through a link/],
+  ];
+  for (const [patch, message] of cases) {
+    const folder = temporary(t);
+    const app = path.join(folder, "app");
+    write(app, SEED_APP);
+    write(folder, { "outside/x.ts": "a\n" });
+    fs.symlinkSync(path.join(folder, "outside"), path.join(app, "lib/outside"));
+    const before = listTree(app, AUTHORED);
+    assert.throws(() => seedFixture(app, seedOf(patch)), message, patch);
+    assert.deepEqual(listTree(app, AUTHORED), before, patch);
+    assert.equal(fs.readFileSync(path.join(folder, "outside/x.ts"), "utf8"), "a\n");
+  }
+  // A hunk that only adds lines goes after its old line, and later hunks shift by the lines before them.
+  const hunks = parseSeedPatch(["--- a/f", "+++ b/f", "@@ -1,0 +2 @@", "+inserted", "@@ -3 +4 @@", "-c", "+C", ""].join("\n"))[0].hunks;
+  assert.equal(applyHunks("a\nb\nc\n", hunks, "f"), "a\ninserted\nb\nC\n");
+});
+
+test("a seed patch is a unified diff of text files with git's a/ and b/ paths inside the app", () => {
+  assert.deepEqual(
+    parseSeedPatch(SEED_PATCH).map(({ path: file, create, remove, hunks }) => [file, create, remove, hunks.length]),
+    [
+      ["lib/store.ts", false, false, 2],
+      ["lib/extra/added.ts", true, false, 1],
+      ["lib/old.ts", false, true, 1],
+    ],
+  );
+  // The line feed goes with "\ No newline at end of file", on the side whose line it follows.
+  const last = parseSeedPatch(SEED_PATCH)[0].hunks[1];
+  assert.deepEqual([last.oldLines, last.newLines], [['export const last = "end";'], ['export const last = "END";']]);
+  const cases = [
+    [["diff --git a/a.ts b/b.ts", "similarity index 90%", "rename from a.ts", "rename to b.ts", ""], /rename/],
+    [["diff --git a/logo.png b/logo.png", "Binary files a/logo.png and b/logo.png differ", ""], /binary/],
+    [["--- a/../outside.ts", "+++ b/../outside.ts", "@@ -1 +1 @@", "-a", "+b", ""], /not a plain relative path/],
+    [["--- a/node_modules/pkg/index.js", "+++ b/node_modules/pkg/index.js", "@@ -1 +1 @@", "-a", "+b", ""], /not a plain relative path/],
+    [["--- lib/a.ts", "+++ lib/a.ts", "@@ -1 +1 @@", "-a", "+b", ""], /as git diff does, a\/<path>/],
+    [["--- a/lib/a.ts", "+++ b/lib/b.ts", "@@ -1 +1 @@", "-a", "+b", ""], /renames lib\/a\.ts/],
+    [["--- a/lib/a.ts", "+++ b/lib/a.ts", "@@ -1,2 +1,2 @@", "-a", "+b", ""], /ends before its header's line counts/],
+    [["--- a/lib/a.ts", "+++ b/lib/a.ts", "@@ -1 +1 @@", "-a", "-b", "+c", ""], /more lines than its header counts/],
+    [["--- a/lib/a.ts", "+++ b/lib/a.ts", "@@ -1 +1 @@", "-a", "+b", "+c", ""], /a hunk line outside a hunk/],
+    [["--- a/lib/a.ts", "+++ b/lib/a.ts", "@@ -1 +1 @@", "-a", "+b", "--- a/lib/a.ts", "+++ b/lib/a.ts", "@@ -2 +2 @@", "-c", "+d", ""], /names lib\/a\.ts twice/],
+    [["--- a/lib/a.ts", "+++ b/lib/a.ts", ""], /with no hunk/],
+    [["just text", ""], /changes no file/],
+  ];
+  for (const [lines, message] of cases) assert.throws(() => parseSeedPatch(lines.join("\n")), message, lines.join("\n"));
+});
+
+test("only a bug-fix task can seed a defect, with one patch for each side, and the loader reads both", (t) => {
+  const seed = { seed: { nextjshx: "one/seed-nextjshx.patch", twin: "one/seed-twin.patch" } };
+  const patches = { "one/seed-nextjshx.patch": SEED_PATCH, "one/seed-twin.patch": SEED_PATCH.replaceAll("lib/store.ts", "lib/todos/store.ts") };
+  const load = (extra, files = patches) => {
+    const folder = temporary(t);
+    sealedSet(folder, extra);
+    write(folder, files);
+    return loadTaskSet(folder, { roots: [ROOT], approved: [digestTree(listTree(folder)).sha256] });
+  };
+  const task = load(seed).tasks[0];
+  assert.equal(task.kind, "bug-fix");
+  assert.deepEqual(Object.keys(task.seed), ["nextjshx", "twin"]);
+  assert.equal(task.seed.nextjshx.sha256, sha256Of(SEED_PATCH));
+  assert.equal(task.seed.twin.changes[0].path, "lib/todos/store.ts");
+  // The prompt is the task text only: the seed never reaches the agent's session.
+  assert.equal(renderPrompt(task.text), renderPrompt("Secret text.\n"));
+  // A task without a seed has none.
+  assert.equal(load({}).tasks[0].seed, undefined);
+  assert.throws(() => load({ ...seed, kind: "feature" }), /seed is for a bug-fix task only/);
+  assert.throws(() => load({ seed: { nextjshx: "one/seed-nextjshx.patch" } }), /one patch for each side/);
+  assert.throws(() => load({ seed: { ...seed.seed, field: "one/seed-twin.patch" } }), /one patch for each side/);
+  assert.throws(() => load(seed, { "one/seed-nextjshx.patch": SEED_PATCH }), /tasks\[0\]\.seed\.twin names one\/seed-twin\.patch, which is not a file in the task set/);
+  assert.throws(() => load(seed, { ...patches, "one/seed-twin.patch": "no diff here\n" }), /tasks\[0\]\.seed\.twin changes no file/);
+});
+
+// ---------------------------------------------------------------------------
+// The draw of the sealed tasks
+// ---------------------------------------------------------------------------
+
+// A known vector, computed outside this code with `printf '%s\n%s' <seed> <label> | shasum -a 256`
+// and Python's int(<hex>, 16) % <count>.
+const DRAW_SEED = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+const DRAW_VECTOR = Object.freeze([
+  ["field-ledger-a/1", 2, 1],
+  ["field-ledger-a/2", 3, 2],
+  ["field-ledger-a/3", 5, 0],
+  ["field-ledger-a/4", 2, 0],
+  ["field-ledger-a/5", 2, 1],
+  ["field-ledger-b/1", 2, 1],
+  ["field-ledger-b/2", 2, 1],
+  ["field-ledger-b/3", 3, 1],
+  ["field-ledger-b/4", 2, 0],
+  ["field-ledger-b/5", 4, 3],
+  ["keep", 2, 1],
+]);
+const DOCS = path.join(ROOT, "docs/dx-benchmark.md");
+
+const drawTable = (...rows) =>
+  ["| Date | What | Blocks, and candidates of each place | SHA-256 of `candidates.txt` | Seed | Picks | Checked by the owner |", "| --- | --- | --- | --- | --- | --- | --- |", ...rows, ""].join("\n");
+const COMMITMENT = `| 2026-12-10 | commitment | \`field-ledger-a: 2 3 5 2 2; field-ledger-b: 2 2 3 2 4\` | \`${"a".repeat(64)}\` | \`${DRAW_SEED}\` | \`field-ledger-a: 1 2 0 0 1; field-ledger-b: 1 1 1 0 3; keep: 1\` | yes |`;
+
+test("a pick is the SHA-256 of the seed, a line feed, and the label, modulo the count: a known vector, also through the documented command", () => {
+  for (const [label, count, pick] of DRAW_VECTOR) assert.equal(drawPick(DRAW_SEED, label, count), pick, label);
+  // Anyone can compute a pick again with the command on the page; it gives the same picks.
+  const command = /node -e '([^']+)' "<seed>" "<block>\/<n>" <count>/.exec(fs.readFileSync(DOCS, "utf8"));
+  assert.ok(command !== null, "the page gives the command that computes a pick");
+  for (const [label, count, pick] of DRAW_VECTOR) {
+    const result = spawnSync(process.execPath, ["-e", command[1], DRAW_SEED, label, String(count)], { encoding: "utf8" });
+    assert.equal(result.stdout.trim(), String(pick), label);
+  }
+  assert.deepEqual([...readDrawCell("field-ledger-a: 2 3; field-ledger-b/4: 5; keep: 1").values], [
+    ["field-ledger-a/1", 2],
+    ["field-ledger-a/2", 3],
+    ["field-ledger-b/4", 5],
+    ["keep", 1],
+  ]);
+});
+
+test("the draw record check recomputes every pick and each replacement, and the page's own table passes it", () => {
+  const check = (...rows) => drawRecordProblems(drawTableRows(drawTable(...rows)));
+  const pending = `| 2026-12-10 | commitment | \`field-ledger-a: 2 3 5 2 2; field-ledger-b: 2 2 3 2 4\` | \`${"a".repeat(64)}\` |  |  |  |`;
+  assert.deepEqual(check(pending), []);
+  assert.deepEqual(
+    check(
+      COMMITMENT,
+      "| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/2: 0` |  |",
+      "| 2026-12-13 | replacement, `leaked`, confirmed by the owner |  |  |  | `field-ledger-a/2: 1` |  |",
+      // A place with no candidate left draws again, with its own commitment and seed.
+      `| 2026-12-20 | commitment | \`field-ledger-b/5: 4\` | \`${"b".repeat(64)}\` | \`${DRAW_SEED}\` | \`field-ledger-b/5: 3\` |  |`,
+    ),
+    [],
+  );
+  const wrong = (row, message) => assert.match(check(COMMITMENT, ...(row === null ? [] : [row])).join("\n") || "no problem", message);
+  assert.match(check(COMMITMENT.replace("field-ledger-a: 1 2 0 0 1", "field-ledger-a: 0 2 0 0 1")).join("\n"), /the pick of field-ledger-a\/1 is 0, but the seed gives 1/);
+  assert.match(check(COMMITMENT.replace("keep: 1", "keep: 0")).join("\n"), /the pick of keep is 0, but the seed gives 1/);
+  assert.match(check(COMMITMENT.replace("; keep: 1", "").replace("field-ledger-b: 1 1 1 0 3", "field-ledger-b: 1 1 1 0")).join("\n"), /exactly the places of the row/);
+  assert.match(check(COMMITMENT.replace(DRAW_SEED, "my lucky seed")).join("\n"), /32 lower-case hexadecimal characters/);
+  assert.match(check(pending.replace("|  |  |  |", "|  | `field-ledger-a: 1 2 0 0 1` |  |")).join("\n"), /picks need the seed/);
+  assert.match(check(COMMITMENT.replace("2 3 5 2 2", "2 1 5 2 2")).join("\n"), /at least two candidates/);
+  wrong("| 2026-12-12 | replacement, `too hard`, confirmed by the owner |  |  |  | `field-ledger-a/2: 0` |  |", /one class of unclear text, wrong test, shared-spec conflict, leaked/);
+  wrong("| 2026-12-12 | replacement, `wrong test` |  |  |  | `field-ledger-a/2: 0` |  |", /confirmed by the owner/);
+  wrong("| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/2: 2` |  |", /the new pick of field-ledger-a\/2 is 2, but the next candidate is 0/);
+  wrong("| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-c/2: 0` |  |", /field-ledger-c\/2 has no pick in an earlier row/);
+  wrong("| 2026-12-12 | the owner liked another task |  |  |  |  |  |", /"commitment" or "replacement/);
+
+  // The page's draw record: every row passes, and step 6 names each fault class of the check.
+  const page = fs.readFileSync(DOCS, "utf8");
+  assert.deepEqual(drawRecordProblems(drawTableRows(page)), []);
+  for (const name of FAULT_CLASSES) assert.ok(page.includes(`\`${name}\``), `the page names the fault class ${name}`);
 });
 
 // The Haxe libraries that a fixture record hashes in the lix cache.
@@ -1919,6 +2236,73 @@ http.createServer((request, response) => response.end(JSON.stringify({
   await broken.stop();
 });
 
+// A sealed set lives outside the repository, where Node finds no @playwright/test.
+// On macOS the hidden tests run under the hidden-test profile, as in a pass.
+test("a task set outside the repository runs its hidden tests with the runner's Playwright and grading browser", (t) => {
+  const { folders, profiles } = gradingFolders(t);
+  assert.ok(!folders.tasks.startsWith(`${ROOT}${path.sep}`));
+  const browser = "/Applications/Grading Browser.app/Contents/MacOS/Grading Browser";
+  const task = (id, hidden) => ({ id, pair: "field-ledger", kind: "feature", origin: "external", source: "a test of the D8 runner", text: "task.md", hidden });
+  write(folders.tasks, {
+    "tasks.json": JSON.stringify({
+      schemaVersion: 1,
+      set: "sealed",
+      tasks: [
+        task("outside-playwright", { runner: "playwright", config: "playwright.config.mjs", scenarios: { behavior: ["the runner's Playwright runs this set"], boundary: [] } }),
+        task("outside-node-test", { runner: "node-test", files: ["node/hidden.test.mjs"], scenarios: { behavior: ["the runner's playwright package loads"], boundary: [] } }),
+      ],
+    }),
+    "task.md": "Behavior only.\n",
+    "playwright.config.mjs": [
+      'import { defineConfig } from "@playwright/test";',
+      "",
+      'export default defineConfig({ testDir: ".", testMatch: "hidden.spec.mjs", workers: 1, use: { launchOptions: { executablePath: process.env.D8_GRADING_BROWSER } } });',
+      "",
+    ].join("\n"),
+    "hidden.spec.mjs": [
+      'import { expect, test } from "@playwright/test";',
+      'import { chromium } from "playwright";',
+      "",
+      `test("the runner's Playwright runs this set", () => {`,
+      `  expect(process.env.D8_GRADING_BROWSER).toBe(${JSON.stringify(browser)});`,
+      '  expect(typeof chromium.launch).toBe("function");',
+      "});",
+      "",
+    ].join("\n"),
+    "node/hidden.test.mjs": [
+      'import assert from "node:assert/strict";',
+      'import { test } from "node:test";',
+      'import { chromium } from "playwright";',
+      "",
+      `test("the runner's playwright package loads", () => assert.equal(typeof chromium.launch, "function"));`,
+      "",
+    ].join("\n"),
+  });
+  const set = loadTaskSet(folders.tasks, { roots: [ROOT], approved: [digestTree(listTree(folders.tasks)).sha256] });
+  const profile = MACOS_SANDBOX.skip ? undefined : profiles.hidden;
+  const env = phaseEnv({ PATH: `${path.dirname(process.execPath)}${path.delimiter}/usr/bin:/bin`, HOME: process.env.HOME, D8_GRADING_BROWSER: browser }, profiles.temp.hidden);
+  // The negative control: Playwright alone does not find the test library from a folder outside the repository.
+  const log = path.join(folders.pass, "plain-playwright.log");
+  const plain = runCommand(
+    process.execPath,
+    [path.join(ROOT, "node_modules/@playwright/test/cli.js"), "test", "--config", set.tasks[0].hidden.config, "--output", path.join(profiles.scratch.hidden, "plain"), "--reporter", "json"],
+    { cwd: folders.tasks, profile, env, timeoutMs: 120_000, log },
+  );
+  assert.equal(plain.passed, false);
+  assert.match(fs.readFileSync(log, "utf8"), /Cannot find package '@playwright\/test'/);
+  // The runner preloads its module resolution, so the same set runs, with Playwright and node:test.
+  for (const loaded of set.tasks) {
+    const { run, results } = runHiddenTests({ task: loaded, profile, env, output: profiles.scratch.hidden, log: path.join(folders.pass, `${loaded.label}.log`) });
+    assert.equal(run.passed, true, fs.readFileSync(path.join(folders.pass, `${loaded.label}.log`), "utf8"));
+    assert.deepEqual(countScenarios(results, loaded.hidden.scenarios), { behavior: { passed: 1, total: 1 }, boundary: { passed: 0, total: 0 }, unknown: 0, duplicate: 0, fault: false });
+  }
+  // The task set gained no file: the hidden tests wrote only their own folders.
+  assert.deepEqual(
+    listTree(folders.tasks).map((entry) => entry.path),
+    ["hidden.spec.mjs", "node/hidden.test.mjs", "playwright.config.mjs", "task.md", "tasks.json"],
+  );
+});
+
 test("netstat output gives the listening TCP ports and the bound UDP ports that loopback reaches", () => {
   const output = [
     "Active Internet connections (including servers)",
@@ -2088,9 +2472,13 @@ test("a CI lane runs these tests and owns the runner's files", () => {
     "scripts/benchmarks/d8-runner.mjs",
     "scripts/benchmarks/d8-agents.mjs",
     "scripts/benchmarks/d8-scenario-reporter.mjs",
+    "scripts/benchmarks/d8-hidden-modules.mjs",
+    "scripts/benchmarks/d8-draw.mjs",
     "scripts/benchmarks/d8-runner.test.mjs",
     "benchmarks/d8-prices.json",
     "tests/d8-runner/**",
+    // The draw test recomputes the picks of the draw record table in this page.
+    "docs/dx-benchmark.md",
   ]) {
     assert.ok(lane.paths.includes(file), file);
   }
