@@ -12,6 +12,11 @@
  * policy (`security:audit`): production dependencies, high severity and
  * above. `--full` is the release policy (`security:audit:full`): every
  * dependency, moderate severity and above.
+ * npm settings must not narrow the audit. Each run passes the dependency
+ * types, --no-offline, and the registry on the command line, which wins over
+ * every .npmrc file, and npm gets no npm_config_* variables. An offline
+ * `npm audit` prints the same empty report as a clean run, so a pass also
+ * needs npm's log line that shows the registry answering.
  * `npm audit` asks the registry about registry packages only, and it skips
  * other packages without a word. So each package from another source must be
  * the reviewed `@genes-ts/tooling` archive in `support_matrix.json`. The
@@ -32,10 +37,29 @@ const NPM_LOCKFILE = "package-lock.json";
 // that the lockfile cannot go unaudited without a word.
 const OTHER_LOCKFILES = new Set(["npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]);
 const REGISTRY = "https://registry.npmjs.org/";
+// At --loglevel=http, npm logs each request with its status. These lines show
+// that the pinned registry answered the advisory request (bulk, or the older
+// quick endpoint that npm falls back to).
+const REGISTRY_ANSWERS = [
+  `POST 200 ${REGISTRY}-/npm/v1/security/advisories/bulk`,
+  `POST 200 ${REGISTRY}-/npm/v1/security/audits/quick`,
+];
 const SEVERITIES = ["low", "moderate", "high", "critical"];
+// An --include flag wins over every omit setting, wherever that comes from:
+// NODE_ENV=production, omit=..., or optional=false in an .npmrc file. So the
+// CI policy audits all production dependencies, optional and peer ones
+// included, and --full audits every locked package.
 export const POLICIES = {
-  ci: { flags: ["--omit=dev", "--audit-level=high"], lowest: "high", scope: "production dependencies" },
-  full: { flags: ["--audit-level=moderate"], lowest: "moderate", scope: "all dependencies" },
+  ci: {
+    flags: ["--omit=dev", "--include=optional", "--include=peer", "--audit-level=high"],
+    lowest: "high",
+    scope: "production dependencies",
+  },
+  full: {
+    flags: ["--include=dev", "--include=optional", "--include=peer", "--audit-level=moderate"],
+    lowest: "moderate",
+    scope: "all dependencies",
+  },
 };
 
 /** Splits tracked paths into the npm lockfiles to audit and problems. */
@@ -138,32 +162,80 @@ function trackedPaths() {
 }
 
 /**
- * Runs npm audit on the lockfile in `folder`, relative to the repository or
- * absolute. --prefix makes npm read that lockfile even when a parent folder
- * is an npm workspace root.
+ * The npm audit arguments for the lockfile in `directory`. --prefix makes npm
+ * read that lockfile even when a parent folder is an npm workspace root.
+ * Command-line flags win over every .npmrc file: --no-offline and --registry
+ * keep a folder or user .npmrc from turning the audit off or sending it to
+ * another registry. --loglevel=http logs the request that auditProblems
+ * looks for.
  */
-export function runAudit(folder, policy) {
-  const directory = path.resolve(ROOT, folder);
-  const result = spawnSync(
-    "npm",
-    ["audit", "--package-lock-only", ...policy.flags, "--json", "--prefix", directory],
-    { cwd: directory, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+export function npmAuditArgs(directory, policy) {
+  return [
+    "audit",
+    "--package-lock-only",
+    ...policy.flags,
+    "--no-offline",
+    `--registry=${REGISTRY}`,
+    "--loglevel=http",
+    "--json",
+    "--prefix",
+    directory,
+  ];
+}
+
+/**
+ * The environment for npm, without npm_config_* variables. npm reads any
+ * setting from them, and `npm run` exports the settings of the calling npm.
+ * A workspace setting there would audit one workspace of the root lockfile,
+ * and no command-line flag undoes it.
+ */
+export function npmEnvironment(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^npm_config_/i.test(name)));
+}
+
+/**
+ * Whether npm audit has a locked package to ask the registry about under
+ * this policy. npm skips the root and packages without a version, and the CI
+ * policy skips development packages. When there is none, npm sends no
+ * request, and its empty report is right.
+ */
+export function auditsAnyPackage(lock, policy) {
+  const omitsDev = policy.flags.includes("--omit=dev");
+  return Object.entries(lock.packages).some(
+    ([key, entry]) => key !== "" && typeof entry.version === "string" && !(omitsDev && entry.dev === true),
   );
-  if (result.error !== undefined) {
-    return { problems: [`npm audit did not start: ${result.error.message}`] };
+}
+
+/**
+ * The problems in one npm audit run: `run` is what spawnSync returned. A run
+ * passes only when npm exits 0 with an audit report that has no advisory at
+ * or above the policy's severity. When the lockfile has a package to audit,
+ * npm's log must also show the pinned registry answering: an offline run
+ * prints the same empty report as a clean one.
+ */
+export function auditProblems(run, policy, auditsAnything) {
+  if (run.error !== undefined) {
+    return [`npm audit did not start: ${run.error.message}`];
   }
+  const log = run.stderr ?? "";
   let report;
   try {
-    report = JSON.parse(result.stdout);
+    report = JSON.parse(run.stdout);
   } catch {
-    return { problems: [`npm audit exited ${result.status} without a JSON report: ${result.stderr.trim()}`] };
+    return [`npm audit exited ${run.status} without a JSON report: ${log.trim()}`];
   }
-  if (report.error !== undefined) {
-    return { problems: [`npm audit failed: ${report.error.summary ?? JSON.stringify(report.error)}`] };
+  if (report?.error !== undefined) {
+    // npm puts a registry failure in message and leaves the summary empty.
+    const reason = [report.message, report.error?.summary, report.error?.detail, log]
+      .map((text) => (typeof text === "string" ? text.trim() : ""))
+      .find((text) => text !== "");
+    return [`npm audit failed: ${reason ?? JSON.stringify(report.error)}`];
   }
-  const found = report.metadata?.vulnerabilities ?? {};
+  if (report?.auditReportVersion !== 2 || typeof report.vulnerabilities !== "object" || report.vulnerabilities === null) {
+    return ["npm audit printed JSON that is not a version 2 audit report; check this script against the npm in use"];
+  }
   const blocking = SEVERITIES.slice(SEVERITIES.indexOf(policy.lowest));
-  const problems = Object.entries(report.vulnerabilities ?? {})
+  const findings = Object.entries(report.vulnerabilities)
     .filter(([, finding]) => blocking.includes(finding.severity))
     .map(([name, finding]) => {
       const advisories = (finding.via ?? [])
@@ -171,20 +243,67 @@ export function runAudit(folder, policy) {
         .join("; ");
       return `${finding.severity}: ${name} ${finding.range}: ${advisories}`;
     });
-  if (result.status !== 0 && problems.length === 0) {
-    problems.push(`npm audit exited ${result.status}: ${result.stderr.trim()}`);
+  if (findings.length > 0) {
+    return findings;
   }
+  if (run.status !== 0) {
+    return [`npm audit exited ${run.status}: ${log.trim()}`];
+  }
+  if (auditsAnything && !REGISTRY_ANSWERS.some((line) => log.includes(line))) {
+    return [
+      `npm audit printed an empty report, but its log does not show ${REGISTRY} answering the advisory request; ` +
+        "it may have run offline or against another registry",
+    ];
+  }
+  return [];
+}
+
+/**
+ * Runs npm audit on the lockfile in `folder`, relative to the repository or
+ * absolute. `auditsAnything` comes from auditsAnyPackage.
+ */
+export function runAudit(folder, policy, auditsAnything) {
+  const directory = path.resolve(ROOT, folder);
+  const run = spawnSync("npm", npmAuditArgs(directory, policy), {
+    cwd: directory,
+    encoding: "utf8",
+    env: npmEnvironment(process.env),
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const problems = auditProblems(run, policy, auditsAnything);
+  if (problems.length > 0) {
+    return { problems };
+  }
+  const { metadata } = JSON.parse(run.stdout);
+  const found = metadata?.vulnerabilities ?? {};
   const counts = [...SEVERITIES].reverse().map((severity) => `${found[severity] ?? 0} ${severity}`).join(", ");
-  const total = report.metadata?.dependencies?.total ?? "?";
+  const total = metadata?.dependencies?.total ?? "?";
   return { problems, summary: `${total} packages locked; in ${policy.scope}, npm audit found ${counts}` };
 }
 
-async function downloadArchive(record) {
-  const response = await fetch(record.archiveUrl, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) {
-    throw new Error(`${record.archiveUrl} answered HTTP ${response.status}`);
+/** Runs `action`, and once more after `delayMs` when it throws. */
+export async function withOneRetry(action, delayMs) {
+  try {
+    return await action();
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return action();
   }
-  return Buffer.from(await response.arrayBuffer());
+}
+
+/**
+ * Downloads the reviewed archive. One retry after a short pause rides out a
+ * brief network fault; the caller still compares every byte with the
+ * recorded hashes.
+ */
+function downloadArchive(record) {
+  return withOneRetry(async () => {
+    const response = await fetch(record.archiveUrl, { signal: AbortSignal.timeout(60_000) });
+    if (!response.ok) {
+      throw new Error(`${record.archiveUrl} answered HTTP ${response.status}`);
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }, 3_000);
 }
 
 async function main() {
@@ -212,7 +331,7 @@ async function main() {
       if (unaudited.length > 0 && local.length === 0) {
         archiveUsers.push(file);
       }
-      const audit = runAudit(folder, policy);
+      const audit = runAudit(folder, policy, auditsAnyPackage(lock, policy));
       local.push(...audit.problems.map((problem) => `${file}: ${problem}`));
       if (local.length === 0) {
         console.log(`security-audit: ${file}: OK: ${audit.summary}`);
@@ -229,7 +348,7 @@ async function main() {
     try {
       digest = archiveDigestProblems(await downloadArchive(record), record);
     } catch (error) {
-      digest = [`cannot download ${record.archiveUrl}: ${error.message}`];
+      digest = [`cannot download ${record.archiveUrl} (2 tries): ${error.message}`];
     }
     for (const problem of digest) {
       console.error(`security-audit: ${problem}`);

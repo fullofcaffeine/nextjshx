@@ -83,9 +83,22 @@ moderate or higher advisory in any dependency. Both audits also fail when:
 - a lockfile does not lock a dependency that its `package.json` declares,
   because npm audit would not check that dependency;
 - Git tracks a lockfile of another package manager, which npm audit cannot
-  read; or
+  read;
 - a locked package does not come from the npm registry and is not the
-  reviewed `@genes-ts/tooling` archive.
+  reviewed `@genes-ts/tooling` archive;
+- npm audit fails or does not print an audit report. The message gives
+  npm's reason, for example a registry that does not answer; or
+- the report is empty, but npm's log does not show
+  `https://registry.npmjs.org/` answering the advisory request. An offline
+  npm audit sends no request and prints the same empty report as a clean
+  run.
+
+The script gives npm no `npm_config_*` environment variables. On the command
+line, which wins over every `.npmrc` file, it passes `--no-offline`, the
+registry `https://registry.npmjs.org/`, and the dependency types. So these
+settings cannot make an audit check less. The CI audit omits development
+dependencies and includes optional and peer ones. The release audit includes
+every type, also when `NODE_ENV=production` or `omit=dev` is set.
 
 The tracked lockfiles are `package-lock.json` and the lockfiles of the two
 benchmark twins, `benchmarks/field-ledger-ts/` and `benchmarks/commerce-ts/`.
@@ -108,11 +121,20 @@ root `node_modules`, so the root lockfile holds what they run.
   ([Changing the Next.js version](docs/compatibility.md#changing-the-nextjs-version)).
   A high or critical advisory in a twin's production dependencies also fails
   CI's audit until the fix lands, so treat that review as urgent.
+- The release audit also checks each twin's development tools, such as
+  ESLint, TypeScript, and Tailwind, at moderate severity and above. So a
+  moderate advisory in one of them blocks a release until its fix lands
+  through the freeze flow. This cost is deliberate. The release gate owns
+  the whole tree, and the benchmark installs and runs these tools on
+  contributors' machines. A separate twin policy would add code and hide
+  those advisories. Run `npm run security:audit:full` well before a release,
+  so that a freeze review has time.
 
 `@genes-ts/tooling` comes from a GitHub Release archive, not from the npm
 registry, so npm audit cannot check it. `npm run security:audit` downloads
 the archive and compares its bytes with the SHA-256 and the npm integrity in
-`support_matrix.json`.
+`support_matrix.json`. When the download fails, it tries once more after a
+short pause. The audit fails when both tries fail or the bytes differ.
 [How the archive is checked](docs/genes-tooling-distribution.md#how-the-archive-is-checked)
 says how its integrity is pinned and how a vulnerability in it is found.
 

@@ -1,0 +1,443 @@
+{
+  "about": [
+    "Real npm audit runs, recorded with npm 10.8.2 on 2026-12-04 from scratch lockfiles outside the repository.",
+    "stdout is stored as parsed JSON; the test prints it again. stderr drops only npm's line that names its local debug log.",
+    "Each run except offline used the script's arguments: npmAuditArgs(folder, POLICIES[policy])."
+  ],
+  "runs": {
+    "vulnerable": {
+      "about": "lodash 4.17.15 and minimist 1.2.5 as production dependencies: high and critical advisories.",
+      "policy": "ci",
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "lodash": {
+            "name": "lodash",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1106913,
+                "name": "lodash",
+                "dependency": "lodash",
+                "title": "Command Injection in lodash",
+                "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+                "severity": "high",
+                "cwe": [
+                  "CWE-77",
+                  "CWE-94"
+                ],
+                "cvss": {
+                  "score": 7.2,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": "<4.17.21"
+              },
+              {
+                "source": 1106920,
+                "name": "lodash",
+                "dependency": "lodash",
+                "title": "Prototype Pollution in lodash",
+                "url": "https://github.com/advisories/GHSA-p6mc-m468-83gw",
+                "severity": "high",
+                "cwe": [
+                  "CWE-770",
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 7.4,
+                  "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H"
+                },
+                "range": ">=3.7.0 <4.17.19"
+              },
+              {
+                "source": 1108258,
+                "name": "lodash",
+                "dependency": "lodash",
+                "title": "Regular Expression Denial of Service (ReDoS) in lodash",
+                "url": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9",
+                "severity": "moderate",
+                "cwe": [
+                  "CWE-400",
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 5.3,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+                },
+                "range": ">=4.0.0 <4.17.21"
+              },
+              {
+                "source": 1115806,
+                "name": "lodash",
+                "dependency": "lodash",
+                "title": "lodash vulnerable to Code Injection via `_.template` imports key names",
+                "url": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+                "severity": "high",
+                "cwe": [
+                  "CWE-94"
+                ],
+                "cvss": {
+                  "score": 8.1,
+                  "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=4.0.0 <=4.17.23"
+              },
+              {
+                "source": 1244531,
+                "name": "lodash",
+                "dependency": "lodash",
+                "title": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions",
+                "url": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg",
+                "severity": "moderate",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 6.5,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L"
+                },
+                "range": ">=4.0.0 <=4.17.22"
+              }
+            ],
+            "effects": [],
+            "range": "<=4.17.23",
+            "nodes": [
+              "node_modules/lodash"
+            ],
+            "fixAvailable": {
+              "name": "lodash",
+              "version": "4.18.1",
+              "isSemVerMajor": false
+            }
+          },
+          "minimist": {
+            "name": "minimist",
+            "severity": "critical",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1097678,
+                "name": "minimist",
+                "dependency": "minimist",
+                "title": "Prototype Pollution in minimist",
+                "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+                "severity": "critical",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 9.8,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=1.0.0 <1.2.6"
+              }
+            ],
+            "effects": [],
+            "range": "1.0.0 - 1.2.5",
+            "nodes": [
+              "node_modules/minimist"
+            ],
+            "fixAvailable": {
+              "name": "minimist",
+              "version": "1.2.8",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 1,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 3,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 2
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 288ms\nnpm http fetch GET 200 https://registry.npmjs.org/lodash 35ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 43ms (cache hit)\n"
+    },
+    "low-and-moderate-ci": {
+      "about": "cookie 0.6.0 (a low advisory) and micromatch 4.0.7 (a moderate one), CI policy: both are below high.",
+      "policy": "ci",
+      "status": 0,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "cookie": {
+            "name": "cookie",
+            "severity": "low",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1103907,
+                "name": "cookie",
+                "dependency": "cookie",
+                "title": "cookie accepts cookie name, path, and domain with out of bounds characters",
+                "url": "https://github.com/advisories/GHSA-pxg6-pf52-xh8x",
+                "severity": "low",
+                "cwe": [
+                  "CWE-74"
+                ],
+                "cvss": {
+                  "score": 0,
+                  "vectorString": null
+                },
+                "range": "<0.7.0"
+              }
+            ],
+            "effects": [],
+            "range": "<0.7.0",
+            "nodes": [
+              "node_modules/cookie"
+            ],
+            "fixAvailable": {
+              "name": "cookie",
+              "version": "1.1.1",
+              "isSemVerMajor": true
+            }
+          },
+          "micromatch": {
+            "name": "micromatch",
+            "severity": "moderate",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1098681,
+                "name": "micromatch",
+                "dependency": "micromatch",
+                "title": "Regular Expression Denial of Service (ReDoS) in micromatch",
+                "url": "https://github.com/advisories/GHSA-952p-6rrq-rcjv",
+                "severity": "moderate",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 5.3,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+                },
+                "range": "<4.0.8"
+              }
+            ],
+            "effects": [],
+            "range": "<4.0.8",
+            "nodes": [
+              "node_modules/micromatch"
+            ],
+            "fixAvailable": {
+              "name": "micromatch",
+              "version": "4.0.8",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 1,
+            "moderate": 1,
+            "high": 0,
+            "critical": 0,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 8,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 7
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 285ms\nnpm http fetch GET 200 https://registry.npmjs.org/micromatch 12ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/cookie 16ms (cache hit)\n"
+    },
+    "low-and-moderate-full": {
+      "about": "The same lockfile, --full policy: the moderate advisory fails, the low one is below moderate.",
+      "policy": "full",
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "cookie": {
+            "name": "cookie",
+            "severity": "low",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1103907,
+                "name": "cookie",
+                "dependency": "cookie",
+                "title": "cookie accepts cookie name, path, and domain with out of bounds characters",
+                "url": "https://github.com/advisories/GHSA-pxg6-pf52-xh8x",
+                "severity": "low",
+                "cwe": [
+                  "CWE-74"
+                ],
+                "cvss": {
+                  "score": 0,
+                  "vectorString": null
+                },
+                "range": "<0.7.0"
+              }
+            ],
+            "effects": [],
+            "range": "<0.7.0",
+            "nodes": [
+              "node_modules/cookie"
+            ],
+            "fixAvailable": {
+              "name": "cookie",
+              "version": "1.1.1",
+              "isSemVerMajor": true
+            }
+          },
+          "micromatch": {
+            "name": "micromatch",
+            "severity": "moderate",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1098681,
+                "name": "micromatch",
+                "dependency": "micromatch",
+                "title": "Regular Expression Denial of Service (ReDoS) in micromatch",
+                "url": "https://github.com/advisories/GHSA-952p-6rrq-rcjv",
+                "severity": "moderate",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 5.3,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+                },
+                "range": "<4.0.8"
+              }
+            ],
+            "effects": [],
+            "range": "<4.0.8",
+            "nodes": [
+              "node_modules/micromatch"
+            ],
+            "fixAvailable": {
+              "name": "micromatch",
+              "version": "4.0.8",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 1,
+            "moderate": 1,
+            "high": 0,
+            "critical": 0,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 8,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 7
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 258ms\nnpm http fetch GET 200 https://registry.npmjs.org/cookie 12ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/micromatch 13ms (cache hit)\n"
+    },
+    "clean": {
+      "about": "benchmarks/field-ledger-ts, CI policy: npm asked the registry and found nothing.",
+      "policy": "ci",
+      "status": 0,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {},
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0,
+            "total": 0
+          },
+          "dependencies": {
+            "prod": 106,
+            "dev": 373,
+            "optional": 82,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 516
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 256ms\n"
+    },
+    "offline": {
+      "about": "The vulnerable lockfile with npm_config_offline=true and the old arguments (no --no-offline): npm sends no request and prints the same empty report as a clean run.",
+      "policy": "ci",
+      "status": 0,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {},
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0,
+            "total": 0
+          },
+          "dependencies": {
+            "prod": 3,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 2
+          }
+        }
+      },
+      "stderr": ""
+    },
+    "dead-registry": {
+      "about": "HTTPS_PROXY pointed at a closed port: npm prints its reason in message, and the summary is empty.",
+      "policy": "ci",
+      "status": 1,
+      "stdout": {
+        "message": "request to https://registry.npmjs.org/-/npm/v1/security/audits/quick failed, reason: connect ECONNREFUSED 127.0.0.1:9",
+        "error": {
+          "summary": "",
+          "detail": ""
+        }
+      },
+      "stderr": "npm warn audit request to https://registry.npmjs.org/-/npm/v1/security/audits/quick failed, reason: connect ECONNREFUSED 127.0.0.1:9\nnpm error audit endpoint returned an error\n"
+    },
+    "no-lockfile": {
+      "about": "A folder with a package.json and no lockfile: an npm error with a summary.",
+      "policy": "ci",
+      "status": 1,
+      "stdout": {
+        "error": {
+          "code": "ENOLOCK",
+          "summary": "This command requires an existing lockfile.",
+          "detail": "Try creating one first with: npm i --package-lock-only\nOriginal error: loadVirtual requires existing shrinkwrap file"
+        }
+      },
+      "stderr": "npm error code ENOLOCK\nnpm error audit This command requires an existing lockfile.\nnpm error audit Try creating one first with: npm i --package-lock-only\nnpm error audit Original error: loadVirtual requires existing shrinkwrap file\n"
+    }
+  }
+}
