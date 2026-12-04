@@ -1863,8 +1863,8 @@ A task set is a folder with a `tasks.json`:
 | `tasks[].pair` | the measured pair: `field-ledger` today |
 | `tasks[].kind` | `feature` or `bug-fix` |
 | `tasks[].origin` | `external`, `internal`, or `placeholder` (only in a placeholder set) |
-| `tasks[].source` | where the task comes from |
-| `tasks[].packages` | optional: the npm packages with no binding that the task needs |
+| `tasks[].source` | where the task comes from; for an `external` task, the URL of each source and the date on which it was read |
+| `tasks[].packages` | optional: the npm packages with no binding that the task needs, each as `name` or `name@version`; the host's npm cache must hold them |
 | `tasks[].text` | the task text file: behavior only |
 | `tasks[].hidden.runner` | `node-test` or `playwright` |
 | `tasks[].hidden.files` | `node-test`: the `node:test` files |
@@ -1887,8 +1887,10 @@ environment, such as `PATH` or `HOME`. So a task can check a missing
 configuration with one app that lacks a setting and one that has it. An app
 keeps its state in the fixture, as `next start` does without settings; a
 hidden test may write the fixture to set up state, but only in the apps' run
-state folders (`.data` and `.e2e`): the runner compares every other file
-after the grading with the escape scan ([One run](#one-run), step 7).
+state folders: `.data` and `.e2e`, and `.nextjshx/runs`, where Field Ledger
+keeps the notes of a run that has a `NEXTJSHX_TODO_RUN_ID`. The runner
+compares every authored file after the grading with the escape scan
+([One run](#one-run), step 7).
 Browser tests use the grading browser (`NEXTJSHX_CHROME` or the system
 Chrome, as `playwright.config.mjs` picks it): only its executable may check
 in with the Launch Services daemon, and Chrome stops at start without it.
@@ -1918,7 +1920,9 @@ and needs it in `benchmarks/d8-sealed-tasks.json`:
 ```
 
 That file does not exist yet, so the runner refuses every sealed set until
-nxhx-s8y.6.2 adds it. The **open** set is committed in the same format.
+nxhx-s8y.6.2 adds it. [The sealed task set](#the-sealed-task-set) says how
+the design reviewer chooses its tasks. The **open** set is committed in the
+same format: see [The open task set](#the-open-task-set).
 
 The **placeholder** set,
 [`tests/d8-runner/placeholder-tasks`](../tests/d8-runner/placeholder-tasks),
@@ -1927,6 +1931,290 @@ and an echo endpoint; `stub-patches.json` holds the stub's change for the
 health endpoint on each side, and the stub makes no change for the echo
 endpoint. Each entry has a text that the prompt must include, and files for
 the `nextjshx` and the `twin` side.
+
+### The open task set
+
+The D8 rules give three tasks that are open for development. They are in
+[`benchmarks/d8-open-tasks`](../benchmarks/d8-open-tasks), and the design
+reviewer wrote them (nxhx-s8y.6.2). The loop may read them, run agents on
+them, and use the results, for example to find the Haxe and HXX slips that
+the starter's `AGENTS.md` will list. A pass on them is never a D8
+measurement, so the freeze manifest does not list them. The design reviewer
+is their author: the loop reports a fault in a task or a test, and does not
+change one to make a run pass.
+
+| Task | What the agent adds | Origin | Scenarios |
+| --- | --- | --- | --- |
+| `edit-note` | An edit page for a note, with a link from the detail page, "Save changes", and "Cancel". | External: the official Next.js Learn course, the chapter that updates a record. | 4 behavior, 5 boundary (invalid input, bad params) |
+| `markdown-notes` | The detail page shows the note text as inline Markdown. Needs the npm package `marked`, which has no NextJsHx binding. | Internal. | 3 behavior, 2 boundary (invalid input) |
+| `clear-completed` | A "Clear completed" button, and an endpoint for a scheduled job that needs a secret from the environment. | External: the TodoMVC specification, and Vercel's guide for scheduled jobs. | 3 behavior, 3 boundary (invalid input, missing configuration) |
+
+Each task has one text for both sides, `task.md`. The text gives only what a
+user or a client of the app can observe: routes, names, labels, roles,
+status codes, and JSON bodies. It names no language, no library call, and no
+file. A task that needs a package names the package and its version, as a
+fact about the npm cache.
+
+The hidden tests follow these rules. The sealed set uses them too.
+
+- **Playwright with the grading browser.** Each task has its own
+  `playwright.config.mjs`, with one worker and one project.
+  `support/playwright.mjs` picks the browser as the repository's
+  `playwright.config.mjs` does; a test of the runner compares the two. No
+  test starts an app.
+- **A browser that answers.** The runner gives a hidden test no retry, so a
+  test must fail only for what the app does. On a busy host, Chrome sometimes
+  did not start, or started and did not answer (4 of about 100 starts on
+  2026-12-04), and the test ran into a time limit. So each spec takes `test`
+  from `support/test.mjs`: the worker gives each start 30 seconds, opens and
+  closes one context to check the new browser, and starts another browser
+  when a step fails, at most three in all. The app has no part in that
+  check. A check with a browser that hangs on its first start passed.
+- **Red before the task.** Every scenario fails on the fixture as made, on
+  both sides. A boundary scenario that only checks a refusal would pass on an
+  app without the feature. So each boundary scenario first needs something
+  that only the feature gives, such as the edit page or a `strong` element.
+- **A refusal has a positive control.** After a refused input, the same
+  scenario sends a valid value where the app can take one, and the app must
+  accept it. An app that refuses every request does not pass.
+- **Only what the text says.** A test finds new controls by the role, name,
+  or label that the task text gives. It accepts more fields in a JSON body
+  than the text names.
+- **A ledger of its own.** Each app of `hidden.apps` gets a run scope in its
+  `env` (`NEXTJSHX_TODO_RUN_ID` for Field Ledger, `FIELD_LEDGER_DATA_DIR` for
+  the twin), so notes that the agent left behind do not reach a test. Each
+  test files the notes that it needs, with unique titles.
+- **State through the API or the state file.** A test files a note with
+  `POST /api/todos`. To mark a note as complete or to remove one, it rewrites
+  the app's state file (`support/ledger.mjs`), then files one more note so
+  that the app reads the file again. It does not use the row buttons of the
+  ledger page: the two apps number those requests in different ways, and a
+  hidden test must not depend on that.
+- **Wait for the list, read the file.** Both apps keep the list of notes in
+  a cache. On a busy host, a request soon after a change sometimes still got
+  the list from before the change. So a test never decides from one read of
+  `GET /api/todos` or of the ledger page: it waits until the JSON list gives
+  the stored notes, and only then opens the page. To prove that the app
+  stored a value, or that it stored nothing, a test reads the state file,
+  where a wait cannot prove anything.
+
+  The wait has a limit of 10 seconds, and it sets what these tests can and
+  cannot see. They catch a list that never shows a change, for example an
+  endpoint that forgets to expire the cache. They do not catch a list that
+  is old for less than 10 seconds after a change, for example after the
+  scheduled-job endpoint of `clear-completed`. So "with no restart of the
+  server" in a task text means "within 10 seconds", not "at the next
+  request". A sealed task that must test the next request needs an app whose
+  list is right at the next request before the task, on both sides.
+- **No browser checks at a refusal.** Before a test sends a bad value from a
+  form, it turns the browser's own form validation off (`noValidate`) and
+  removes a `maxlength` that would cut the value. So an attribute such as
+  `required` or `pattern` cannot stop the request, and the test sees what
+  the server does with the value.
+- **Stated limits.** A test depends on two things that an agent could
+  change, so the task texts state them. The app keeps its notes in the same
+  file and table as before the task; the tests read and write that file.
+  And no file in the app, such as `.env.local`, sets a variable that a task
+  reads from the environment; the runner starts one app without the
+  variable, and Next.js would fill it from such a file.
+
+Run a trial pass with the stub agent, which changes nothing, to see every
+scenario fail:
+
+```sh
+node scripts/benchmarks/d8-runner.mjs run --agent stub --tasks benchmarks/d8-open-tasks \
+  --model claude-sonnet-5-5 --budget-usd 2 --context-tokens 200000 --trial \
+  --out <empty folder outside the repository>
+```
+
+Before an agent runs `markdown-notes`, put the package in the host's npm
+cache: `npm cache add marked@18.4.0`. That one command is enough for
+`npm install --offline marked@18.4.0` in a fixture (checked on 2026-12-04
+with a cache that held nothing else), because `marked` has no dependency and
+no peer.
+
+**Checked on 2026-12-04**, on fixtures of commit `f3c3905`, with the runner's
+task loader, app starter, and scenario count, and without its sandbox. On the
+fixtures as made, all 20 scenarios failed on both sides, each for the missing
+feature. The design reviewer then wrote one reference solution for each
+side, outside the repository, with all three tasks. On each side, all 20
+scenarios passed in four passes in a row, and so did the type check, the
+build, the shared spec, and, on the twin, the lint. The runner's escape scan
+found no escape in either reference. So each task can be done on both sides.
+
+The trial pass above then ran on the Field Ledger side (`--sides
+field-ledger`), under the runner's sandbox profiles. Each of the three runs
+had the defects `hidden-behavior` and `hidden-boundary` and no other: the
+build, the type check, and the shared spec passed, all 20 scenarios failed
+for the missing feature, and no run had a harness fault.
+
+After the review of `c56d81d`, the `edit-note` tests turn the browser's form
+validation off before a bad value. With that change, without the sandbox:
+all 20 scenarios passed again on both references, where the twin's reference
+now has a `pattern` attribute on its title field, and the 9 `edit-note`
+scenarios failed again on both fixtures as made. No reference has run under
+the sandbox yet.
+
+### The sealed task set
+
+D8 is measured on 10 sealed tasks. The design reviewer writes them, and the
+owner approves the list ([the D8 rules](vision.md#what-better-than-typescript-means)).
+This section says how the reviewer chooses them, so that the choice can be
+checked without the tasks. No sealed task text or test is in this
+repository.
+
+**The composition.** The set is two blocks of five tasks. One block runs on
+each measured pair, so each pair meets the rules alone and no pair carries
+every task of one kind. Each block holds all of these:
+
+| Rule of `docs/vision.md` | In each block of five | In the 10 |
+| --- | --- | --- |
+| At least half from external sources | at least 3 are `external` | at least 6 |
+| At least two need an npm package with no binding | exactly 1; the two packages differ in kind: one is a function library, and one gives a React component | 2 |
+| At least one is a bug fix | 1, where the pair has a shared defect (see below) | 1 or 2 |
+| Half on each measured pair | all five on one pair | 5 and 5 |
+| Task text describes behavior only | every task, with the rules of [the open task set](#the-open-task-set) | 10 |
+
+More rules keep the set balanced:
+
+- **Boundary classes.** Each task has at least 2 boundary scenarios and at
+  least 3 behavior scenarios, and at most 5 of each. In each block, the
+  three boundary classes all occur: invalid input, bad params, and missing
+  configuration. D8(b) counts failed boundary scenarios, so no task may
+  carry most of them.
+- **Areas.** In each block, the five tasks have different main areas, from:
+  forms and Server Actions, Route Handlers, routes and params, URL state,
+  client interaction, caching and revalidation, metadata, and configuration.
+- **Size.** In each block: two tasks in one area, two tasks that cross two
+  or three areas, and one full-stack task.
+- **Not in the app, not open.** No sealed task repeats a feature that an app
+  of the pair has, an open task, a placeholder task, or a mistake of the D4
+  catalogue.
+- **The shared spec.** The agent cannot see the shared spec, and it must
+  still pass. So no task needs a change to what the spec fixes, such as the
+  format of the state file. When a task comes near such a limit, its text
+  states the limit as behavior.
+
+**External sources.** A task is `external` when someone outside this project
+described the need, in public, before the reviewer wrote the task. For each
+external task, `tasks[].source` gives the URL of the source and the date on
+which the reviewer read it. A source gives no licence for its content. So
+the reviewer copies no text, no code, and no name from a source: the
+reviewer takes only the behavior, moves it to the pair's app, and writes it
+in the reviewer's own words.
+
+This page names only the classes of sources:
+
+1. public courses and tutorials for the framework;
+2. issues and pull requests of public apps that use the framework: a
+   feature that a user asked for, or a defect that a user reported;
+3. public specifications of an app's kind;
+4. vendor and security guides that describe a production practice. These
+   give most boundary scenarios.
+
+The source of each sealed task stays in the sealed set, with the task. The
+open tasks name their sources, and a sealed task does not repeat an open
+task, so the sources of the open tasks say nothing about the sealed set.
+
+**No choice by expected result.** The reviewer must not pick a task because
+one side will do well or badly on it. The reviewer writes the candidates, so
+the reviewer must not also control the draw. The steps below fix the list
+before the seed exists, and the owner gives the seed.
+
+1. **The list.** For each block, the reviewer lists at least two candidates
+   for each of the five places, one line each, from the source classes
+   above. The list also names the blocks, in name order, for example
+   `field-ledger-a` and `field-ledger-b`. The reviewer writes this list
+   before any reference solution, as one UTF-8 file, `candidates.txt`, which
+   later goes into the sealed set unchanged.
+2. **The commitment.** The loop commits the SHA-256 of `candidates.txt` to
+   the table below, with the number of candidates of each place. This
+   commit is on `main` before any seed exists. The numbers and the hash say
+   nothing about the tasks.
+3. **The seed.** After that commit, the owner gives a seed: a text of at
+   least 16 characters that the owner chooses. The owner's own Beads comment
+   on nxhx-s8y.6.2 records it. The reviewer and the loop do not choose it
+   and do not suggest it.
+4. **The draw.** For the place `<n>` of the block `<block>`, with `<count>`
+   candidates, the label is `<block>/<n>`, for example `field-ledger-a/3`.
+   The pick is the SHA-256 of the seed, one line feed, and the label, read
+   as one integer, modulo `<count>`. The result `0` is the first candidate
+   of that place in the list. Anyone can compute it again:
+
+   ```sh
+   node -e 'const [seed, label, count] = process.argv.slice(1); const hex = require("node:crypto").createHash("sha256").update(`${seed}\n${label}`).digest("hex"); console.log(String(BigInt(`0x${hex}`) % BigInt(count)));' "<seed>" "<block>/<n>" <count>
+   ```
+
+   The table below then gets the seed and each pick. The owner, and later
+   anyone who has the sealed set, checks that `shasum -a 256 candidates.txt`
+   gives the committed hash.
+5. **The work.** The reviewer then writes the text, the hidden tests, and a
+   reference solution for each side, outside the repository. Every scenario
+   must fail on the fixture as made and pass on both references, and both
+   references must be clean runs.
+6. **A replacement.** A task leaves the set only for a fault of its own: a
+   text that can be read in two ways, a test that the references show to be
+   wrong, or a conflict with the shared spec. The next candidate of the same
+   place in the list replaces it (after the last one, the first), and the
+   sealed record says why. When a place has no candidate left, steps 1 to 4
+   run again for that place, with a new commitment and a new seed. A task
+   that is hard, or not possible without an escape, on one side stays in the
+   set. The reviewer reports it to the owner with the list, because it is a
+   result.
+
+**The block draw.** When two blocks run on one pair and a later block of
+another pair replaces one of them, the same seed decides which block stays,
+before the first run of either block. The label is `keep`, and the count is
+2: the result `0` keeps the first block in name order, and `1` keeps the
+second. The committed list names the blocks and their candidates, so the
+blocks cannot change after the seed exists.
+
+**The draw record.** No list is committed yet. Each commitment gets a row:
+
+| Date | Blocks, and candidates of each place | SHA-256 of `candidates.txt` | Seed (from the owner, after the commit of this row) | Picks |
+| --- | --- | --- | --- | --- |
+
+**What the draw does not do.** It takes the choice among the candidates away
+from the reviewer. It does not make the list itself neutral: the reviewer
+still writes every candidate. The owner reads the whole list at the
+approval, with the counts by area and origin, and can refuse it.
+
+**The bug fix.** A bug-fix task needs one defect that both apps of a pair
+have before the run. The reviewer looks for a real one first. When a pair
+has none, the task needs a seeded defect: one change for each side that the
+runner applies to the fixture before the session. The runner cannot do that
+today; `tasks.json` has no such field. A defect that only one app has is not
+a task. It is a difference between the apps, and it goes to the loop as a
+bug.
+
+**Sealing.** The reviewer builds the set in a folder outside the repository
+and reports only its tree digest, the number of tasks of each kind and
+origin, and the number of scenarios of each class. The owner gets the list
+from the reviewer, not through the loop, and approves it. Then
+`benchmarks/d8-sealed-tasks.json` gets the digest, the date, and the owner's
+name. When a sealed text or test reaches the loop, for example in a log, the
+reviewer replaces that task, and the set gets a new digest.
+
+**Open points before the sealing.**
+
+- **The second pair.** The Learn dashboard port (nxhx-s8y.3.19) does not
+  exist, so today only the Field Ledger block can be written.
+  `docs/vision.md` asks for a baseline on today's Field Ledger before the
+  bet gate, and it puts the port after the gate. The owner decides how the
+  baseline and the gate handle that. If both blocks run on Field Ledger
+  until the port exists, each block still meets the rules above, and the
+  block draw above, made before the first run, says which block stays when a
+  Learn dashboard block replaces the other for the release.
+- **Playwright outside the repository.** A hidden test must use the grading
+  browser, so it is a Playwright test, and it imports `@playwright/test`.
+  Node resolves that import from the folder of the test. A sealed set is
+  outside the repository, so the import fails there (checked on 2026-12-04
+  with a copy of the open set). The runner needs a way to give a task set
+  the repository's Playwright.
+- **Where the sealed set is kept.** The loop's agents run as the same user as
+  the reviewer, so a folder on the development host does not keep the set
+  from them. The owner names the place, for example an encrypted archive
+  that only the measured host opens.
 
 ### Agents
 

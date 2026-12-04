@@ -92,6 +92,7 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PLACEHOLDERS = path.join(ROOT, "tests/d8-runner/placeholder-tasks");
+const OPEN_TASKS = path.join(ROOT, "benchmarks/d8-open-tasks");
 
 const PRICES = {
   schemaVersion: 1,
@@ -1115,6 +1116,48 @@ test("the placeholder set loads, and is marked as placeholders", () => {
       assert.ok(source.includes(`test(${JSON.stringify(name)}`) || source.includes(`test('${name}'`), `${task.id}: ${name}`);
     }
   }
+});
+
+test("the open set loads: three Field Ledger tasks with one neutral text, scenarios that are the test titles, and a ledger for each app", () => {
+  const set = loadTaskSet(OPEN_TASKS);
+  assert.equal(set.kind, "open");
+  assert.equal(set.sealed, false);
+  assert.deepEqual(
+    set.tasks.map((task) => [task.id, task.label, task.pair, task.kind, task.origin, task.packages]),
+    [
+      ["edit-note", "edit-note", "field-ledger", "feature", "external", []],
+      ["markdown-notes", "markdown-notes", "field-ledger", "feature", "internal", ["marked@18.4.0"]],
+      ["clear-completed", "clear-completed", "field-ledger", "feature", "external", []],
+    ],
+  );
+  const scopes = new Set();
+  for (const task of set.tasks) {
+    assert.equal(task.hidden.runner, "playwright", task.id);
+    // The runner matches results by title, so the declared scenarios are exactly the test titles, each once.
+    const source = fs.readFileSync(path.join(path.dirname(task.hidden.config), "hidden.spec.mjs"), "utf8");
+    const titles = [...source.matchAll(/^test\((".*"), async \(/gm)].map((match) => JSON.parse(match[1]));
+    const declared = [...task.hidden.scenarios.behavior, ...task.hidden.scenarios.boundary];
+    assert.deepEqual([...titles].sort(), [...declared].sort(), task.id);
+    // The runner gives a hidden test no retry, so each spec takes the `test` that checks a new browser before use.
+    assert.ok(source.includes('import { expect, test } from "../support/test.mjs";'), `${task.id}: test comes from support/test.mjs`);
+    assert.ok(task.hidden.scenarios.behavior.length >= 3 && task.hidden.scenarios.boundary.length >= 2, `${task.id}: at least 3 behavior and 2 boundary scenarios`);
+    // One text for both sides: behavior only, so it names no language and no library of one side.
+    assert.doesNotMatch(task.text, /\b(?:Haxe|HXX|NextJsHx|TypeScript|zod|next-safe-action|extern|codec)\b/i, task.id);
+    // A package task tells the agent which package the npm cache holds.
+    for (const name of task.packages) assert.ok(task.text.includes(name), `${task.id}: the text names ${name}`);
+    for (const app of task.hidden.apps) {
+      // Each app has a ledger of its own on both sides, so notes that the agent left behind do not reach a test.
+      assert.match(app.env.NEXTJSHX_TODO_RUN_ID ?? "", /^d8-[a-z0-9]+(?:-[a-z0-9]+)*$/, `${task.id}: ${app.name}`);
+      assert.equal(app.env.FIELD_LEDGER_DATA_DIR, `.e2e/${app.env.NEXTJSHX_TODO_RUN_ID}`, `${task.id}: ${app.name}`);
+      assert.ok(!scopes.has(app.env.NEXTJSHX_TODO_RUN_ID), `${task.id}: ${app.name} shares a ledger`);
+      scopes.add(app.env.NEXTJSHX_TODO_RUN_ID);
+    }
+  }
+  // The hidden tests start the grading browser: the open set's list of browsers is the list of playwright.config.mjs.
+  const browsers = (file) => [...fs.readFileSync(file, "utf8").matchAll(/^\s+"(\/[^"]+)",$/gm)].map((match) => match[1]);
+  const rootBrowsers = browsers(path.join(ROOT, "playwright.config.mjs"));
+  assert.ok(rootBrowsers.length > 0);
+  assert.deepEqual(browsers(path.join(OPEN_TASKS, "support/playwright.mjs")), rootBrowsers);
 });
 
 test("a sealed set must live outside the repository and match a committed hash, and its tasks get opaque labels", (t) => {

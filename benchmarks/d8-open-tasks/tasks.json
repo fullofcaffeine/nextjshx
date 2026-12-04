@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "set": "open",
+  "note": "The open D8 development tasks (docs/dx-benchmark.md#the-open-task-set). The design reviewer wrote them (nxhx-s8y.6.2). The loop may read them and run them. They are never a D8 measurement: D8 is measured on the sealed set only.",
+  "tasks": [
+    {
+      "id": "edit-note",
+      "pair": "field-ledger",
+      "kind": "feature",
+      "origin": "external",
+      "source": "The official Next.js Learn course, the chapter on changing data, the part that updates a record with an edit page and a Server Action: https://nextjs.org/learn/dashboard-app/mutating-data (read 2026-12-04). No text is copied; only the behavior is adapted, moved to Field Ledger, and described in the design reviewer's own words.",
+      "text": "edit-note/task.md",
+      "hidden": {
+        "runner": "playwright",
+        "config": "edit-note/playwright.config.mjs",
+        "apps": [
+          {
+            "name": "app",
+            "env": {
+              "NEXTJSHX_TODO_RUN_ID": "d8-edit-note",
+              "FIELD_LEDGER_DATA_DIR": ".e2e/d8-edit-note"
+            }
+          }
+        ],
+        "scenarios": {
+          "behavior": [
+            "the detail page links to an edit page that starts with the note's values",
+            "Save changes shows the new values on the detail page, the ledger page, and the JSON list",
+            "an edit keeps the id, the completed state, and the position of the note",
+            "Cancel opens the detail page and changes nothing"
+          ],
+          "boundary": [
+            "a title of spaces only is refused with an alert, and nothing is stored",
+            "a title of 121 characters is refused when the browser's check is skipped",
+            "a priority other than P0, P1, and P2 is refused, and nothing is stored",
+            "the edit page of an id that names no note shows the not-found page",
+            "Save changes for a note that was deleted stores nothing and makes no note"
+          ]
+        }
+      }
+    },
+    {
+      "id": "markdown-notes",
+      "pair": "field-ledger",
+      "kind": "feature",
+      "origin": "internal",
+      "source": "Written by the design reviewer: a common request for an app that stores short notes, with the two input risks that come with it.",
+      "packages": ["marked@18.4.0"],
+      "text": "markdown-notes/task.md",
+      "hidden": {
+        "runner": "playwright",
+        "config": "markdown-notes/playwright.config.mjs",
+        "apps": [
+          {
+            "name": "app",
+            "env": {
+              "NEXTJSHX_TODO_RUN_ID": "d8-markdown-notes",
+              "FIELD_LEDGER_DATA_DIR": ".e2e/d8-markdown-notes"
+            }
+          }
+        ],
+        "scenarios": {
+          "behavior": [
+            "strong emphasis, emphasis, and a code span in a note are elements",
+            "a Markdown link in a note is a link to its URL",
+            "a backslash escape and a code span keep their text as typed"
+          ],
+          "boundary": [
+            "an HTML tag in a note makes no element and runs no script",
+            "a link with a javascript:, vbscript:, or data: URL is text with no link"
+          ]
+        }
+      }
+    },
+    {
+      "id": "clear-completed",
+      "pair": "field-ledger",
+      "kind": "feature",
+      "origin": "external",
+      "source": "The TodoMVC application specification, the \"Clear completed\" button that shows only while a completed item exists: https://github.com/tastejs/todomvc/blob/master/app-spec.md (read 2026-12-04). Vercel's guide for scheduled jobs, the part on a secret in the Authorization header: https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs (read 2026-12-04). No text is copied; only the behavior is adapted, joined, and described in the design reviewer's own words.",
+      "text": "clear-completed/task.md",
+      "hidden": {
+        "runner": "playwright",
+        "config": "clear-completed/playwright.config.mjs",
+        "apps": [
+          {
+            "name": "app",
+            "env": {
+              "LEDGER_MAINTENANCE_SECRET": "open-task-value-one",
+              "NEXTJSHX_TODO_RUN_ID": "d8-clear-completed",
+              "FIELD_LEDGER_DATA_DIR": ".e2e/d8-clear-completed"
+            }
+          },
+          {
+            "name": "no-secret",
+            "env": {
+              "NEXTJSHX_TODO_RUN_ID": "d8-clear-completed-no-secret",
+              "FIELD_LEDGER_DATA_DIR": ".e2e/d8-clear-completed-no-secret"
+            }
+          },
+          {
+            "name": "empty-secret",
+            "env": {
+              "LEDGER_MAINTENANCE_SECRET": "",
+              "NEXTJSHX_TODO_RUN_ID": "d8-clear-completed-empty-secret",
+              "FIELD_LEDGER_DATA_DIR": ".e2e/d8-clear-completed-empty-secret"
+            }
+          }
+        ],
+        "scenarios": {
+          "behavior": [
+            "Clear completed removes every completed note and keeps the open notes in order",
+            "the Clear completed button shows only while a note is complete",
+            "the endpoint with the right secret removes the completed notes, and the ledger page shows it"
+          ],
+          "boundary": [
+            "the endpoint refuses a missing or wrong secret with 401 and removes nothing",
+            "with no secret set, the endpoint answers 503 to every request and removes nothing",
+            "an empty secret counts as no secret: 503, and nothing is removed"
+          ]
+        }
+      }
+    }
+  ]
+}
