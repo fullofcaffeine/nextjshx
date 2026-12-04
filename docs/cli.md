@@ -695,6 +695,13 @@ the same. A Next.js exit also starts cleanup. The command stops only the Haxe
 and Next.js processes that it created. It never kills unrelated processes by
 name.
 
+`next dev` stays in the process group of `nextjshx dev`. Thus a signal to the
+whole group also stops `next dev` and its child processes. Examples are
+Ctrl-C in a terminal and a `SIGKILL` from a job runner. When only the
+`nextjshx dev` process gets a `SIGKILL`, no cleanup code can run. A small
+watchdog process then stops `next dev` and its child processes within a few
+seconds. This frees the port.
+
 Positive example: edit a Haxe Server Component, make a syntax error, and fix
 it. The page Fast Refreshes after the first edit, remains on byte-identical
 last-good generated output during the error, and Fast Refreshes again after

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   accessSync,
   constants,
@@ -7,8 +7,10 @@ import {
   readFileSync,
   realpathSync,
 } from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { ToolCommand } from "./commands.js";
 
@@ -101,39 +103,164 @@ function exitCode(code: number | null, signal: NodeJS.Signals | null): number {
         : 1;
 }
 
-function killOwnedGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (
-    child.pid === undefined ||
-    child.exitCode !== null ||
-    child.signalCode !== null
-  ) {
-    return;
+/** One row of the process table. */
+export interface ProcessEntry {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly pgid: number;
+}
+
+/**
+ * The process table, or null where `ps` cannot run. macOS and Linux `ps`
+ * accept the same arguments.
+ */
+export function readProcessTable(): ReadonlyMap<number, ProcessEntry> | null {
+  if (process.platform === "win32") {
+    return null;
   }
-  try {
-    if (process.platform !== "win32") {
-      process.kill(-child.pid, signal);
-    } else {
-      child.kill(signal);
+  const result = spawnSync(
+    "ps",
+    ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="],
+    {
+      encoding: "utf8",
+      env: { PATH: "/bin:/usr/bin" },
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+    },
+  );
+  if (result.status !== 0 || typeof result.stdout !== "string") {
+    return null;
+  }
+  const table = new Map<number, ProcessEntry>();
+  for (const line of result.stdout.split("\n")) {
+    const [, pid, ppid, pgid] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line) ?? [];
+    if (pid !== undefined && ppid !== undefined && pgid !== undefined) {
+      table.set(
+        Number(pid),
+        Object.freeze({
+          pid: Number(pid),
+          ppid: Number(ppid),
+          pgid: Number(pgid),
+        }),
+      );
     }
+  }
+  return table;
+}
+
+/** Every process below `root` in `table`. */
+export function processDescendants(
+  root: number,
+  table: ReadonlyMap<number, ProcessEntry>,
+): ProcessEntry[] {
+  const children = new Map<number, ProcessEntry[]>();
+  for (const entry of table.values()) {
+    const siblings = children.get(entry.ppid);
+    if (siblings === undefined) {
+      children.set(entry.ppid, [entry]);
+    } else {
+      siblings.push(entry);
+    }
+  }
+  const found: ProcessEntry[] = [];
+  const seen = new Set([root]);
+  const pending = [root];
+  for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+    for (const child of children.get(pid) ?? []) {
+      if (!seen.has(child.pid)) {
+        seen.add(child.pid);
+        found.push(child);
+        pending.push(child.pid);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The entries of an earlier snapshot that still run. A process whose parent
+ * exited keeps its process group, and a new process that reuses a pid
+ * almost never has the same one.
+ */
+export function stillRunning(
+  entries: readonly ProcessEntry[],
+  table: ReadonlyMap<number, ProcessEntry>,
+): ProcessEntry[] {
+  return entries.filter((entry) => table.get(entry.pid)?.pgid === entry.pgid);
+}
+
+/** Signal a process that may have exited or may not be ours to signal. */
+export function signalQuietly(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal);
   } catch (error) {
     if (
       typeof error !== "object" ||
       error === null ||
       !("code" in error) ||
-      error.code !== "ESRCH"
+      (error.code !== "ESRCH" && error.code !== "EPERM")
     ) {
       throw error;
     }
   }
 }
 
+const WATCHDOG_ENTRY = fileURLToPath(
+  new URL("./dev-process-watchdog.js", import.meta.url),
+);
+
+/**
+ * Start the watchdog that ends the child's process tree if this process ends
+ * without cleanup, for example by SIGKILL. The caller kills it after the
+ * child exits. It is not started on Windows.
+ */
+function startWatchdog(
+  pid: number,
+  source: string,
+  emit: DevOutputEmitter,
+): ChildProcess | null {
+  if (process.platform === "win32") {
+    return null;
+  }
+  // The root folder: the watchdog holds no project folder open.
+  const watchdog = spawn(process.execPath, [WATCHDOG_ENTRY, String(pid)], {
+    cwd: "/",
+    shell: false,
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  watchdog.once("error", (error) => {
+    emit(
+      Object.freeze({
+        source: "nextjshx",
+        channel: "stderr",
+        line: `cannot watch ${source} for an abrupt end of nextjshx: ${error.message}`,
+      }),
+    );
+  });
+  // Neither the watchdog nor its pipe keeps this process running.
+  watchdog.unref();
+  if (watchdog.stdin instanceof net.Socket) {
+    watchdog.stdin.unref();
+  }
+  return watchdog;
+}
+
+/**
+ * Start a child process that this process owns.
+ *
+ * The child stays in this process's process group, so a signal to the whole
+ * group, such as Ctrl-C in a terminal or a SIGKILL from a job runner, also
+ * reaches it and its descendants. `stop` and `forceStop` signal the child and
+ * each of its descendants, because a group signal would also hit this
+ * process and its parents. A watchdog ends the child's tree when this process
+ * ends without cleanup.
+ */
 export function startManagedProcess(
   request: ManagedProcessRequest,
   emit: DevOutputEmitter,
 ): ManagedDevProcess {
   const child = spawn(request.command, [...request.args], {
     cwd: request.cwd,
-    detached: process.platform !== "win32",
     env: {
       ...process.env,
       ...request.env,
@@ -150,10 +277,12 @@ export function startManagedProcess(
     child.once("error", () => undefined);
     throw new Error(`cannot start ${request.source}: child process has no pid`);
   }
+  const pid = child.pid;
   const stdout = new LineEmitter(request.source, "stdout", emit);
   const stderr = new LineEmitter(request.source, "stderr", emit);
   child.stdout?.on("data", (chunk: Buffer) => stdout.write(chunk));
   child.stderr?.on("data", (chunk: Buffer) => stderr.write(chunk));
+  const watchdog = startWatchdog(pid, request.source, emit);
   let settled = false;
   const exit = new Promise<DevProcessExit>((resolve) => {
     const settle = (result: DevProcessExit): void => {
@@ -161,6 +290,9 @@ export function startManagedProcess(
         return;
       }
       settled = true;
+      // The child has exited, so its pid can be reused: the watchdog must
+      // not signal it any more.
+      watchdog?.kill("SIGKILL");
       stdout.end();
       stderr.end();
       resolve(Object.freeze(result));
@@ -179,16 +311,48 @@ export function startManagedProcess(
       settle({ code: exitCode(code, signal), signal });
     });
   });
+  const running = (): boolean =>
+    !settled && child.exitCode === null && child.signalCode === null;
+  // The child's descendants now, and those of an earlier snapshot that still
+  // run after the child has exited and left them to init.
+  const descendants = (earlier: readonly ProcessEntry[]): ProcessEntry[] => {
+    const table = readProcessTable();
+    if (table === null) {
+      return [];
+    }
+    const current = running() ? processDescendants(pid, table) : [];
+    const known = new Set(current.map((entry) => entry.pid));
+    return [
+      ...current,
+      ...stillRunning(earlier, table).filter((entry) => !known.has(entry.pid)),
+    ];
+  };
+  const signalTree = (
+    signal: NodeJS.Signals,
+    tree: readonly ProcessEntry[],
+  ): void => {
+    if (running()) {
+      if (process.platform === "win32") {
+        child.kill(signal);
+      } else {
+        signalQuietly(pid, signal);
+      }
+    }
+    for (const entry of tree) {
+      signalQuietly(entry.pid, signal);
+    }
+  };
   const cleanupMs = request.cleanupMs ?? 3_000;
   return Object.freeze({
-    pid: child.pid,
+    pid,
     exit,
     async stop(): Promise<void> {
-      if (settled || child.exitCode !== null || child.signalCode !== null) {
+      if (!running()) {
         await exit;
         return;
       }
-      killOwnedGroup(child, "SIGTERM");
+      const tree = descendants([]);
+      signalTree("SIGTERM", tree);
       let cleanupTimer: NodeJS.Timeout | null = null;
       const completed = await Promise.race([
         exit.then(() => true),
@@ -199,13 +363,14 @@ export function startManagedProcess(
       if (cleanupTimer !== null) {
         clearTimeout(cleanupTimer);
       }
-      if (!completed) {
-        killOwnedGroup(child, "SIGKILL");
+      const left = descendants(tree);
+      if (!completed || left.length > 0) {
+        signalTree("SIGKILL", left);
         await exit;
       }
     },
     forceStop(): void {
-      killOwnedGroup(child, "SIGKILL");
+      signalTree("SIGKILL", descendants([]));
     },
   });
 }
