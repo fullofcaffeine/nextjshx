@@ -303,8 +303,10 @@ nextjshx generate [--json] [--no-check] [--config <path>]
    `create`, `update`, `unchanged`, or `remove` against the verified manifest;
 6. stage forward and rollback bytes, journal the transaction, publish adapters,
    and replace the ownership manifest last; and
-7. run `next typegen .` followed by strict `tsc --project tsconfig.json
---noEmit`, committing only after both pass.
+7. run `next typegen .` followed by strict no-emit `tsc` on the production
+   files of `tsconfig.json` (see
+   [Route types from `next dev`](#route-types-from-next-dev)), committing only
+   after both pass.
 
 The normal result reports all four dispositions plus `blocked (0)`. A failed
 ownership preflight reports the specific blocked target in human output and in
@@ -350,7 +352,9 @@ nextjshx typecheck [--json] [--config <path>]
    `generate --no-check`.
 3. It runs `next typegen .`, resolves JSON/JSONC and extended TypeScript
    configuration, requires effective `strict: true` with no strict family
-   option explicitly disabled, and runs strict no-emit TypeScript.
+   option explicitly disabled, and runs strict no-emit TypeScript on the
+   production files (see
+   [Route types from `next dev`](#route-types-from-next-dev)).
 4. It reads the adapters, the genes-ts output, and the ownership manifest
    again, and fails if they changed during step 3.
 
@@ -451,6 +455,30 @@ adapter is created. A native file at the new page's path stops `typecheck`
 with `NXHX-OWNERSHIP-UNOWNED-0008`, and the file stays unchanged. While
 `nextjshx dev` runs in another terminal, `typecheck` stops with
 `NXHX-CLI-DEV-0010`, and the tree that dev serves stays byte for byte.
+
+### Route types from `next dev`
+
+Step 3 checks the files that `tsconfig.json` selects, except the route types
+of `next dev` in `.next/dev/types`. `generate`, `build`, and `routes --check`
+use the same files.
+
+Next 16 writes route types to two folders. `next typegen` and `next build`
+write `.next/types`, and `next dev` writes `.next/dev/types`. Next adds both
+folders to the `include` list of `tsconfig.json`, and it adds them again if
+you remove one. Both folders declare the same global types, for example
+`LayoutProps`. Thus, after one `next dev` run, a plain
+`tsc --project tsconfig.json` with `skipLibCheck: false` fails with
+duplicate declarations, such as `TS2300: Duplicate identifier 'LayoutProps'`.
+`next build` removes `.next/dev/types` from its own TypeScript check, and
+NextJsHx does the same.
+
+For the check, NextJsHx writes a temporary project in `.nextjshx/plans/`. The
+project extends `tsconfig.json`, so all compiler options, `skipLibCheck`
+included, stay yours. It lists the production files, and NextJsHx removes it
+after the check. An incremental cache stays where
+`tsc --project tsconfig.json` keeps it, for example `tsconfig.tsbuildinfo`.
+NextJsHx does not change `tsconfig.json` or delete `.next/dev/types`, so your
+editor still sees the current route types while `dev` runs.
 
 ## `routes`
 

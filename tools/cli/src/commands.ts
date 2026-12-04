@@ -114,6 +114,12 @@ const CACHE_COMPONENTS_DEFINE = "nextjshx.cache-components";
 const PRIVATE_CACHE_DEFINE = "nextjshx.experimental.cache-private";
 const REMOTE_CACHE_DEFINE = "nextjshx.experimental.cache-remote";
 const PLAN_DIRECTORY = ".nextjshx/plans";
+// Paths that a private TypeScript project in PLAN_DIRECTORY uses.
+const TSCONFIG_FROM_PLANS = "../../tsconfig.json";
+const NEXT_ENV_FROM_PLANS = "../../next-env.d.ts";
+// `next dev` writes its route types here. `next build` and `next typegen`
+// write theirs to `.next/types`.
+const NEXT_DEVELOPMENT_TYPES = ".next/dev/types";
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NEXT_BUILD_BOOLEAN_FLAGS = new Set([
@@ -1386,6 +1392,7 @@ function runRouteParityProbe(
   runtime: ReturnType<typeof runtimeValue>,
   typescript: ToolCommand,
   routes: readonly RouteReport[],
+  productionFiles: readonly string[],
 ): void {
   ensurePlanDirectory(context.discovery.packageRoot);
   const id = runtime.uuid();
@@ -1425,18 +1432,25 @@ function runRouteParityProbe(
         absoluteConfig,
         `${JSON.stringify(
           {
-            extends: "../../tsconfig.json",
+            extends: TSCONFIG_FROM_PLANS,
             compilerOptions: {
               composite: false,
               incremental: false,
               noEmit: true,
             },
-            // Add the private probe without replacing the application's
-            // inherited include set. React 19 projects may provide their
-            // reviewed global JSX namespace in an application declaration
-            // file, and Next's generated types depend on that ambient
-            // environment.
-            files: [sourceName, "../../next-env.d.ts"],
+            // Check the private probe with every production file of the
+            // application, as the strict TypeScript check does. React 19
+            // projects may provide their reviewed global JSX namespace in an
+            // application declaration file, and Next's generated types depend
+            // on that ambient environment. The empty `include` replaces the
+            // inherited one, which also selects Next's development route
+            // types; see productionTypeScriptFiles.
+            files: [
+              sourceName,
+              NEXT_ENV_FROM_PLANS,
+              ...productionFiles.filter((file) => file !== NEXT_ENV_FROM_PLANS),
+            ],
+            include: [],
           },
           null,
           2,
@@ -1519,34 +1533,160 @@ function validationCommands(
       "Initialize the Next TypeScript application before running typecheck.",
     );
   }
-  requireStrictTsconfig(tsconfig, "NXHX-CLI-TYPECHECK-0006");
+  const inspected = requireStrictTsconfig(tsconfig, "NXHX-CLI-TYPECHECK-0006");
+  const productionFiles = productionTypeScriptFiles(context, inspected);
   const typescript = tool(runtime, "typescriptCommand", () =>
     packageCommand(context, "typescript", ["tsc6", "tsc"]),
   );
-  const tscRequest: ProcessRequest = {
-    command: typescript.command,
-    args: [...typescript.argsPrefix, "--project", "tsconfig.json", "--noEmit"],
-    cwd: context.discovery.packageRoot,
-    source: "tsc",
-  };
-  const tscResult = runtime.processRunner(tscRequest);
-  if (tscResult.exitCode !== 0) {
-    commandResultFailure(
-      "NXHX-CLI-TYPECHECK-0006",
-      "strict TypeScript no-emit checking",
-      tscRequest,
-      tscResult,
+  const tscResult = runProductionTypeScript(
+    context,
+    runtime,
+    typescript,
+    inspected,
+    productionFiles,
+  );
+  if (routePatterns.length > 0) {
+    runRouteParityProbe(
+      context,
+      runtime,
+      typescript,
+      routePatterns,
+      productionFiles,
     );
   }
-  if (routePatterns.length > 0) {
-    runRouteParityProbe(context, runtime, typescript, routePatterns);
-  }
   return Object.freeze({ next: nextResult, typescript: tscResult });
+}
+
+/**
+ * The files that a production TypeScript check reads: each file that
+ * tsconfig.json selects, except Next's development route types. The paths are
+ * relative to `.nextjshx/plans/`, where the private projects that list them
+ * are written.
+ *
+ * Why: Next 16 adds both `.next/types/**\/*.ts` and `.next/dev/types/**\/*.ts`
+ * to the `include` of tsconfig.json, and adds them again if one is removed.
+ * Both folders declare the same global route types, such as `LayoutProps`.
+ * After any `next dev`, both folders exist, so with `skipLibCheck: false` a
+ * plain `tsc --project tsconfig.json` fails with duplicate declarations. Next
+ * removes `.next/dev/types` from the TypeScript program of `next build`
+ * (`next/dist/lib/typescript/runTypeCheck.js`); NextJsHx checks the same files.
+ */
+function productionTypeScriptFiles(
+  context: ProjectContext,
+  inspected: InspectedTsconfig,
+): readonly string[] {
+  const root = context.discovery.packageRoot;
+  const plans = path.join(root, ...PLAN_DIRECTORY.split("/"));
+  const developmentTypes = path.join(
+    root,
+    ...NEXT_DEVELOPMENT_TYPES.split("/"),
+  );
+  return Object.freeze(
+    inspected.fileNames
+      .map((file) => path.resolve(file))
+      .filter((file) => !containedBy(developmentTypes, file))
+      .map((file) => path.relative(plans, file).split(path.sep).join("/")),
+  );
+}
+
+/**
+ * Runs strict no-emit TypeScript on the production files of the application.
+ *
+ * `tsc` reads a private project in `.nextjshx/plans/` that extends
+ * tsconfig.json, so every compiler option stays the application's own. The
+ * project lists the files from productionTypeScriptFiles, and its empty
+ * `include` replaces the inherited one. An incremental project keeps its
+ * cache file where `tsc --project tsconfig.json` keeps it, so no cache file
+ * stays behind in `.nextjshx/plans/`.
+ */
+function runProductionTypeScript(
+  context: ProjectContext,
+  runtime: ReturnType<typeof runtimeValue>,
+  typescript: ToolCommand,
+  inspected: InspectedTsconfig,
+  productionFiles: readonly string[],
+): ProcessResult {
+  const root = context.discovery.packageRoot;
+  ensurePlanDirectory(root);
+  const id = runtime.uuid();
+  if (!UUID_V4.test(id)) {
+    cliFailure(
+      "NXHX-CLI-TYPECHECK-0006",
+      "The TypeScript check identity is invalid.",
+      "runtime.uuid",
+      "a lowercase UUID v4",
+      id,
+      "Use the default cryptographic UUID generator.",
+    );
+  }
+  const relativeConfig = `${PLAN_DIRECTORY}/${id}.typecheck.json`;
+  const absoluteConfig = path.join(root, ...relativeConfig.split("/"));
+  const buildInfo = ts.getTsBuildInfoEmitOutputFilePath(inspected.options);
+  try {
+    writeFileSync(
+      absoluteConfig,
+      `${JSON.stringify(
+        {
+          extends: TSCONFIG_FROM_PLANS,
+          ...(buildInfo === undefined
+            ? {}
+            : {
+                compilerOptions: {
+                  tsBuildInfoFile: path
+                    .relative(path.dirname(absoluteConfig), buildInfo)
+                    .split(path.sep)
+                    .join("/"),
+                },
+              }),
+          files: productionFiles,
+          include: [],
+        },
+        null,
+        2,
+      )}\n`,
+      { encoding: "utf8", flag: "wx", mode: 0o600 },
+    );
+  } catch (error) {
+    cliFailure(
+      "NXHX-CLI-TYPECHECK-0006",
+      "Cannot create the private TypeScript project.",
+      PLAN_DIRECTORY,
+      "a new owner-only regular project file",
+      error instanceof Error &&
+        "code" in error &&
+        typeof error.code === "string"
+        ? error.code
+        : "filesystem failure",
+      "Inspect stale control artifacts and private directory permissions before retrying.",
+    );
+  }
+  try {
+    const request: ProcessRequest = {
+      command: typescript.command,
+      args: [...typescript.argsPrefix, "--project", relativeConfig, "--noEmit"],
+      cwd: root,
+      source: "tsc",
+    };
+    const result = runtime.processRunner(request);
+    if (result.exitCode !== 0) {
+      commandResultFailure(
+        "NXHX-CLI-TYPECHECK-0006",
+        "strict TypeScript no-emit checking",
+        request,
+        result,
+      );
+    }
+    return result;
+  } finally {
+    cleanPlanFile(absoluteConfig);
+  }
 }
 
 interface InspectedTsconfig {
   readonly raw: Record<string, unknown>;
   readonly options: ts.CompilerOptions;
+  /** The files that tsconfig.json selects, as absolute paths. */
+  readonly fileNames: readonly string[];
 }
 
 function requireStrictTsconfig(
@@ -1623,6 +1763,7 @@ function requireStrictTsconfig(
   return Object.freeze({
     raw: source.config as Record<string, unknown>,
     options: parsed.options,
+    fileNames: Object.freeze([...parsed.fileNames]),
   });
 }
 
