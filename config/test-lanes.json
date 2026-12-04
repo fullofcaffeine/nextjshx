@@ -113,6 +113,28 @@
       "expansion": "none"
     },
     {
+      "id": "benchmark.d8-fixtures",
+      "description": "Prove the D8 fixture rules: both AGENTS.md copies follow the one template and its line limit, the Field Ledger standalone rewrites still match the example, the copied sources of both apps pass the isolation check, and the check rejects links, paths, and Git metadata that reach the repository or the other fixture. The heavy proof (pack, offline install, both builds, the shared spec from outside) is npm run benchmark:d8:prove, outside every lane.",
+      "npmScript": "test:d8-fixtures",
+      "owners": ["D8 agent-outcome fixtures"],
+      "paths": ["scripts/benchmarks/d8-fixtures.mjs", "scripts/benchmarks/d8-fixtures.test.mjs", "benchmarks/d8/**", "benchmarks/field-ledger-ts/**", "examples/todoapp-next/**", "examples/showcase-ui/**"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:d8-fixtures",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "docs.general",
       "description": "Keep ordinary prose on a declared fast path while executable and claim-bearing documents retain their specific owners.",
       "npmScript": "test:loop:validate",

@@ -1279,6 +1279,23 @@ The measurement itself, `npm run benchmark:dx-mistakes`, builds each app about
 forty times and takes hours. It is in no test lane. Run it by hand when the
 apps or the catalogue change.
 
+### D8 fixture evidence
+
+`npm run test:d8-fixtures` tests the rules of the standalone D8 fixtures in
+[the DX benchmark](dx-benchmark.md#d8-fixtures). It checks that both
+`AGENTS.md` copies follow the one template and its line limit, and that a
+changed fixed line, an unfilled slot, or a long copy fails. It checks that the
+Field Ledger standalone changes still match the example, that the starting
+lockfile keeps only what the app reaches, and that the copied sources of both
+apps stay inside their fixture. Negative controls prove that the isolation
+check rejects an outside link, an absolute repository path, a climbing `../`
+path, and Git metadata. CI runs it in the harness job.
+
+The proof, `npm run benchmark:d8:prove`, packs the artifacts, installs both
+fixtures offline, builds both, and runs the shared spec against each. It is
+in no test lane. Run it by hand when the apps, the packed packages, or the
+fixture script change.
+
 ### Compiler-upstream changes
 
 If a fixture exposes a genes-ts compiler gap, first reduce it to a generic,
