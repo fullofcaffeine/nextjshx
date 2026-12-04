@@ -1538,6 +1538,34 @@ const DEV_PAGES = Object.freeze(["/", "/todos/shape-first-release", "/todos/not-
 const DEV_ROUTE_ERROR = /Error: Route "|blocking-prerender|encountered (?:uncached|runtime) data|outside of `<Suspense>`|❌ Failed/;
 const DEV_CHECK_PASSED = /✅ All depths passed/g;
 const DEV_CHECK_RESULT = /✅ All depths passed|❌ Failed/g;
+// React reports a missing or repeated list key only in its development build,
+// so the production lanes cannot see these mistakes. The server render reports
+// a missing key in the server log. Only the browser reconciler reports a
+// repeated key, in the console. The proof fails on either warning in either
+// place (nxhx-s8y.1.50).
+const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
+// `next dev` writes its agent rules into AGENTS.md when a variable such as
+// CLAUDECODE or AI_AGENT names an AI coding agent. The dev server therefore
+// gets only these variables, as the D8 runner's dev server does, so a run from
+// an agent's shell behaves like a run in CI and writes no AGENTS.md
+// (nxhx-s8y.1.43).
+const DEV_ENV_NAMES = Object.freeze([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "TMPDIR",
+  "LANG",
+  "TERM",
+  "SHELL",
+  "HAXE_ROOT",
+  "HAXESHIM_ROOT",
+  "HAXE_LIBCACHE",
+  "HAXESHIM_LIBCACHE",
+]);
+// The dev session of genes-ts keeps its locks and recovery records in
+// .genes/tooling, a path that genes-ts fixes. Git ignores .genes/, and the
+// proof still removes it, and an AGENTS.md, when this run created them.
 const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
 
 function countMatches(value, pattern) {
@@ -1554,27 +1582,109 @@ async function waitForOutput(read, predicate, label, timeoutMs) {
   }
 }
 
+async function readOptional(file) {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+}
+
+// Chrome loads every page, then makes the clicks that render the lists that no
+// server render shows: the form issues after an invalid create, the two Board
+// lanes, and the command desk items. Returns the React key warnings of the
+// browser console.
+async function devBrowserProof(port) {
+  const executablePath = await browserExecutable();
+  const browser = await launchBoundedBrowser({
+    label: "todoapp-next dev",
+    executablePath,
+    launch: () =>
+      chromium.launch({
+        executablePath,
+        headless: true,
+        args: ["--disable-dev-shm-usage", "--no-sandbox"],
+      }),
+  });
+  const warnings = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    page.on("console", (message) => {
+      if (REACT_KEY_WARNING.test(message.text())) {
+        warnings.push(message.text());
+      }
+    });
+    for (const route of [...DEV_PAGES, "/"]) {
+      await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
+    }
+    await page.locator("#todo-list-page:visible").waitFor({ state: "visible", timeout: 30_000 });
+    // A blank title fails the typed form decoder, so the issue list appears.
+    await page.locator("#todo-title").fill("   ");
+    await page.locator("#todo-note").fill("This should remain outside the ledger.");
+    await page.locator("#create-todo-form button[type=submit]").click();
+    await page.locator('#create-todo-issues li[data-path="form.title"]').waitFor({
+      state: "visible",
+      timeout: 30_000,
+    });
+    // The seed has open and completed notes, so both Board lanes hold a list.
+    await page.getByRole("button", { name: "Board", exact: true }).click();
+    for (const lane of ["open", "completed"]) {
+      await page.locator(`[data-board-lane="${lane}"] .todo-row`).first().waitFor({
+        state: "visible",
+        timeout: 30_000,
+      });
+    }
+    await page.getByRole("button", { name: "Open command desk" }).click();
+    await page.getByRole("option", { name: /Open “Shape the first release”/ }).waitFor({
+      state: "visible",
+      timeout: 30_000,
+    });
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "Field Ledger command desk" }).waitFor({
+      state: "hidden",
+      timeout: 30_000,
+    });
+  } catch (error) {
+    await browser.close({ cause: error });
+    throw error;
+  }
+  await browser.close();
+  return warnings;
+}
+
 async function devProof() {
   await sourceProof({ exactNode: true });
-  // next dev writes AGENTS.md when it detects an AI agent, and the dev session
-  // keeps state in .genes. Remove only what this run created.
+  // Remove only the leftovers that this run created.
   const existedBefore = new Map(
     await Promise.all(DEV_LEFTOVERS.map(async (name) => [name, await exists(path.join(EXAMPLE, name))])),
   );
+  const agentsBefore = await readOptional(path.join(EXAMPLE, "AGENTS.md"));
   await removeGeneratedState();
   run(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "runtime"]);
   const createdLinks = await linkWorkspaceDependencies();
   const port = await reservePort();
   // Turbopack is chosen explicitly: the CLI defaults to webpack on macOS only.
   const args = [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)];
+  const allowedEnv = Object.entries(process.env).filter(([name]) => DEV_ENV_NAMES.includes(name));
   const child = spawn(process.execPath, args, {
     cwd: EXAMPLE,
-    env: { ...COMMAND_ENV, NO_COLOR: "1", NEXT_PRIVATE_DEBUG_VALIDATION: "1" },
+    env: {
+      ...Object.fromEntries(allowedEnv),
+      CI: "1",
+      NEXT_TELEMETRY_DISABLED: "1",
+      NO_COLOR: "1",
+      NEXT_PRIVATE_DEBUG_VALIDATION: "1",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
+  let lastOutputAt = Date.now();
   const record = (chunk) => {
     output += chunk;
+    lastOutputAt = Date.now();
   };
   child.stdout.on("data", record);
   child.stderr.on("data", record);
@@ -1618,6 +1728,27 @@ async function devProof() {
     assert.deepEqual(routeErrors, [], `next dev reported a blocking route:\n${output}`);
     assert.equal(countMatches(output, DEV_CHECK_PASSED), DEV_PAGES.length, `next dev did not pass every route check:\n${output}`);
     console.log(`[todoapp-next] dev: OK: next dev passed every navigation depth for ${DEV_PAGES.join(", ")}`);
+    assert.equal(
+      await readOptional(path.join(EXAMPLE, "AGENTS.md")),
+      agentsBefore,
+      `next dev changed AGENTS.md, so its environment named an AI agent; see DEV_ENV_NAMES:\n${output}`,
+    );
+
+    const consoleWarnings = await devBrowserProof(port);
+    // Wait for two quiet seconds so every render has finished logging.
+    await waitForOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
+    const keyWarnings = [
+      ...output.split(/\r?\n/).filter((line) => REACT_KEY_WARNING.test(line)),
+      ...consoleWarnings,
+    ];
+    assert.deepEqual(
+      keyWarnings,
+      [],
+      `React reported a missing or repeated list key under next dev:\n${keyWarnings.join("\n")}\nServer log:\n${output}`,
+    );
+    console.log(
+      "[todoapp-next] dev: OK: next dev and Chrome rendered every page, the form issues, the Board lanes, and the command desk without a React key warning",
+    );
   } finally {
     await stopServer(child, exitPromise);
     await removeGeneratedState();

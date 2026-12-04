@@ -707,10 +707,18 @@ commerce filtering, cart quantity and total, and product navigation.
 React reports a missing or repeated list `key` only in its development build,
 so the production browser cannot see these mistakes. After the browser pass,
 each site runs once under `nextjshx dev` with Turbopack. The lane requests
-every prerendered route and then loads it in Chrome. It fails if React's
-missing-key or repeated-key warning appears in the server log or the browser
-console. The server render reports a missing key. Only the browser reconciler
-reports a repeated key.
+every prerendered route and then loads it in Chrome. The commerce bag lines
+appear only after a click, so for commerce Chrome then adds two products to
+the bag and opens it. The lane fails if React's missing-key or repeated-key
+warning appears in the server log or the browser console. The server render
+reports a missing key. Only the browser reconciler reports a repeated key.
+
+`next dev` writes its agent rules into `AGENTS.md` when a variable such as
+`CLAUDECODE` or `AI_AGENT` names an AI coding agent. Thus the dev server gets
+only a short list of variables, such as `PATH`, `HOME`, and the Haxe paths, as
+in the D8 runner. A run from an agent's shell then behaves like a run in CI.
+The lane fails if `AGENTS.md` changes. The dev session keeps its locks in a
+`.genes` folder. Git ignores that folder, and the lane removes it.
 
 The `content.blocks` lane renders portable content in React's development build
 and fails on the missing-key warning. React's server renderer never reports a
@@ -720,12 +728,11 @@ repeats paragraph text and data labels.
 
 These checks have limits:
 
-- Field Ledger has no key check. Its lanes use `next start`, and the shared
-  Playwright spec is frozen. A dev-mode check is planned with the `todo.dev`
-  lane.
-- The showcase pass loads each route once and clicks nothing. A list that
-  appears only after an interaction, such as the commerce bag lines or the
-  Field Ledger form issues, is not checked.
+- The Field Ledger key check is in the `todo.dev` lane, because the shared
+  Playwright spec is frozen.
+- A list that appears only after an interaction is checked only when a lane
+  makes that interaction. The lanes open the commerce bag, and they show the
+  Field Ledger form issues, Board lanes, and command desk.
 
 Cleanup removes only dedicated build roots and adapters listed in the validated
 ownership manifest. The detailed site/surface map and TSX ownership rationale
@@ -1012,9 +1019,21 @@ each page (`All depths passed` or `Failed`), and fails unless every page
 passed and the log has no `blocking-prerender` or other `Error: Route` report.
 It is the runtime oracle for `NXHX-CACHE-SUSPENSE-0008`, and it also covers
 calls that the Haxe check does not follow, such as one made through a helper
-function. A Haxe error in the first generation fails the lane at once. It
-removes the generated state, `.genes`, and an `AGENTS.md` that `next dev`
-wrote.
+function. A Haxe error in the first generation fails the lane at once.
+
+The same lane is the Field Ledger check for React list keys. React reports a
+missing or repeated `key` only in its development build, so the production
+lanes cannot see these mistakes. After the route checks, system Chrome loads
+each page. Then it makes the clicks that show lists that no server render
+shows: it submits a blank title to get the form issues, it opens the Board
+view with its two lanes, and it opens the command desk. The lane fails if
+React's missing-key or repeated-key warning appears in the server log or the
+browser console.
+
+The dev server gets only a short list of environment variables, as in the
+showcase dev pass, so `next dev` writes no `AGENTS.md` when an AI agent starts
+the lane. The lane fails if `AGENTS.md` changes. It removes the generated
+state and the `.genes` folder of the dev session, which Git also ignores.
 
 `npm run test:example:todoapp:e2e` is the separate browser layer. Pinned
 `@playwright/test` 1.62.1 runs fourteen tests with `fullyParallel: false`, one

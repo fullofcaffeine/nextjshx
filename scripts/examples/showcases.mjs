@@ -1165,12 +1165,63 @@ async function browserSmoke(showcase) {
 // server log. Only the browser reconciler reports a repeated key, in the
 // console. The pass fails on either warning in either place.
 //
-// Limit: it loads each route once and clicks nothing, so a list that appears
-// only after an interaction (the commerce bag lines) is not checked here.
+// A list that appears only after a click never reaches a server render. For
+// commerce, Chrome therefore adds two products to the bag and opens it, so the
+// bag lines render (nxhx-s8y.1.50). The other sites have no such list.
 const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
-// next dev writes AGENTS.md when it detects an AI agent, and the dev session
-// keeps state in .genes. The pass removes only what this run created.
+// `next dev` writes its agent rules into AGENTS.md when a variable such as
+// CLAUDECODE or AI_AGENT names an AI coding agent. The dev server therefore
+// gets only these variables, as the D8 runner's dev server does, so a run from
+// an agent's shell behaves like a run in CI and writes no AGENTS.md
+// (nxhx-s8y.1.43).
+const DEV_ENV_NAMES = Object.freeze([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "TMPDIR",
+  "LANG",
+  "TERM",
+  "SHELL",
+  "HAXE_ROOT",
+  "HAXESHIM_ROOT",
+  "HAXE_LIBCACHE",
+  "HAXESHIM_LIBCACHE",
+]);
+// The dev session of genes-ts keeps its locks and recovery records in
+// .genes/tooling, a path that genes-ts fixes. Git ignores .genes/, and the
+// pass still removes it, and an AGENTS.md, when this run created them.
 const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
+
+async function readOptionalText(file) {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+}
+
+// Adds the first two products to the bag, opens the bag so its lines render,
+// and adds one more of the first product so the lines render again.
+async function fillCommerceBag(page, port) {
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "networkidle", timeout: 120_000 });
+  await waitForProductCount(page, 3);
+  const addButtons = page.getByRole("button", { name: /Add to bag/ });
+  await addButtons.nth(0).click();
+  await page.locator("#cart-count").filter({ hasText: "1" }).waitFor();
+  await addButtons.nth(1).click();
+  await page.locator("#cart-count").filter({ hasText: "2" }).waitFor();
+  await page.locator("[data-slot=sheet-trigger]").click();
+  await page.locator("[data-slot=sheet-content]").waitFor({ state: "visible" });
+  await page.locator(".cart-line").nth(1).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Add one Frame 01" }).click();
+  await page.locator("#cart-count").filter({ hasText: "3" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-slot=sheet-content]").waitFor({ state: "hidden" });
+}
 
 async function waitForDevOutput(read, predicate, label, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -1188,12 +1239,19 @@ async function devReactKeySmoke(showcase) {
       DEV_LEFTOVERS.map(async (name) => [name, await pathExists(path.join(showcase.directory, name))]),
     ),
   );
+  const agentsFile = path.join(showcase.directory, "AGENTS.md");
+  const agentsBefore = await readOptionalText(agentsFile);
   const port = await reservePort();
+  const allowedEnv = Object.entries(process.env).filter(([name]) => DEV_ENV_NAMES.includes(name));
   // Turbopack matches the bundler of the production build in these lanes.
   const child = spawn(
     process.execPath,
     [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)],
-    { cwd: showcase.directory, env: COMMAND_ENV, stdio: ["ignore", "pipe", "pipe"] },
+    {
+      cwd: showcase.directory,
+      env: { ...Object.fromEntries(allowedEnv), CI: "1", NO_COLOR: "1", NEXT_TELEMETRY_DISABLED: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
   );
   let output = "";
   let lastOutputAt = Date.now();
@@ -1222,6 +1280,11 @@ async function devReactKeySmoke(showcase) {
       assert.equal(response.status, 200, `${showcase.name}: next dev answered ${route} with HTTP ${response.status}`);
       await response.text();
     }
+    assert.equal(
+      await readOptionalText(agentsFile),
+      agentsBefore,
+      `${showcase.name}: next dev changed AGENTS.md, so its environment named an AI agent; see DEV_ENV_NAMES:\n${output}`,
+    );
     const executablePath = await browserExecutable();
     browser = await launchBoundedBrowser({
       label: `showcases ${showcase.name} dev`,
@@ -1245,6 +1308,9 @@ async function devReactKeySmoke(showcase) {
       for (const route of showcase.prerendered) {
         await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
       }
+      if (showcase.name === "commerce") {
+        await fillCommerceBag(page, port);
+      }
     } catch (error) {
       await browser.closeContext(context, { cause: error });
       throw error;
@@ -1262,7 +1328,7 @@ async function devReactKeySmoke(showcase) {
       `${showcase.name}: React reported a missing or repeated list key under next dev:\n${output}`,
     );
     console.log(
-      `[showcases] ${showcase.name}: next dev and Chrome rendered every prerendered route without a React key warning`,
+      `[showcases] ${showcase.name}: next dev and Chrome rendered every prerendered route${showcase.name === "commerce" ? " and the bag lines" : ""} without a React key warning`,
     );
   } catch (error) {
     failure = error;

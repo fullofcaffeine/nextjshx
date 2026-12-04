@@ -2,3 +2,5 @@
 .next/
 .nextjshx/
 src-gen/
+# Locks and recovery records of the genes-ts dev session
+.genes/

@@ -17,6 +17,7 @@ coverage/
 .cache/
 .turbo/
 .nextjshx/
+.genes/
 src-gen/
 examples/showcase-*/public/styles.css
 examples/mixed-adoption/public/styles.css
