@@ -1434,6 +1434,26 @@ The measurement itself, `npm run benchmark:dx-mistakes`, builds each app about
 forty times and takes hours. It is in no test lane. Run it by hand when the
 apps or the catalogue change.
 
+### DX benchmark editor-support evidence
+
+`npm run test:d7-editor` (lane `benchmark.d7-editor`) tests the rules of the
+D7 editor questions in
+[the DX benchmark](dx-benchmark.md#d7-editor-support) without Haxe. It checks
+that a cursor offset counts code points, as Haxe does, and that every
+question still finds its cursor text, its edit, and its expected definition
+in the current Field Ledger files. It checks that each question kind
+(completion, hover, definition) has a plain Haxe control and HXX questions
+about a tag, a prop, and an expression. It checks that an edited buffer goes
+in the request's `contents`. It also checks the verdicts: a completion list
+works only when it holds the expected item, a hover only when it names the
+expected type or field, a definition only at the expected file and line, and
+a compiler error is a failure. CI runs it in the harness job.
+
+The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
+compiler session that `nextjshx generate` writes, and it takes about a minute.
+It is in no test lane. Run it by hand when genes-ts, the HXX macros, or the
+questions change.
+
 ### DX benchmark freeze evidence
 
 `npm run test:dx-freeze` checks that the frozen inputs of
