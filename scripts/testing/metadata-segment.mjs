@@ -125,7 +125,7 @@ const NEGATIVE_CASES = [
     range: { kind: "characters", start: 74, end: 78 },
     code: "NXHX-SEGMENT-CONFIG-0001",
     message:
-      `Unsupported segment config field "experimentalOption"; supported stable Next ${NEXT_VERSION} fields are runtime, preferredRegion, dynamicParams, revalidate, maxDuration.`,
+      `Unsupported segment config field "experimentalOption"; supported stable Next ${NEXT_VERSION} fields are runtime, preferredRegion, dynamicParams, revalidate, maxDuration, instant.`,
   },
   {
     id: "runtime-config",

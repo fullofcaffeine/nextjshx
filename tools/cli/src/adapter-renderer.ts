@@ -566,11 +566,21 @@ function validatePageLayoutIntent(intent: AdapterIntent, nextVersion: string): v
           );
         }
         break;
+      case "instant":
+        if (config.value.kind !== "boolean") {
+          renderFailure(
+            intent,
+            "config.instant",
+            "a boolean literal",
+            JSON.stringify(config.value),
+          );
+        }
+        break;
       default:
         renderFailure(
           intent,
           "config",
-          "only runtime, preferredRegion, dynamicParams, revalidate, or maxDuration",
+          "only runtime, preferredRegion, dynamicParams, revalidate, maxDuration, or instant",
           config.name,
         );
     }

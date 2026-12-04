@@ -16,6 +16,8 @@ import nextjshx.adapter.AdapterImplementation;
 import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
+import nextjshx.app.SuspenseBoundaryCheck.installSuspenseBoundaryCheck;
+import nextjshx.app.SuspenseBoundaryCheck.registerSuspensePage;
 import nextjshx.cache.CacheDirectiveMacro;
 import nextjshx.cache.CacheDirectiveMacro.CacheDirectiveDeclaration;
 import nextjshx.route.RouteParameterValidator;
@@ -976,6 +978,7 @@ class PageLayoutMacro {
 			return;
 		}
 		installed = true;
+		installSuspenseBoundaryCheck();
 		Compiler.addGlobalMetadata("", "@:build(nextjshx.app.PageLayoutMacro.build())", true, true, false);
 	}
 
@@ -1112,6 +1115,18 @@ class PageLayoutMacro {
 			exports: exports,
 			config: named.config
 		});
+		// `instant: false` opts the page out of Next's navigation check, so the Haxe check follows it.
+		final blocksNavigation = named.config.exists(entry -> entry.name == "instant" && entry.value.match(BooleanValue(false)));
+		if (value.kind == Page && cache == null && !blocksNavigation && Context.defined(CacheDirectiveMacro.CACHE_COMPONENTS_DEFINE)) {
+			registerSuspensePage({
+				owner: localClass,
+				ownerName: ownerName(type),
+				renderField: render.field.name,
+				segmentPath: pattern.filesystemPath,
+				publicPath: pattern.publicPath,
+				appRoot: portableDefine(APP_ROOT_DEFINE, value.metadata.pos).join("/")
+			});
+		}
 		if (value.kind == Page) {
 			final marker = hrefPattern(type, pattern, value.metadata.pos);
 			named.fields.push(hrefField(type, pattern, render.paramsType, marker, value.metadata.pos));

@@ -877,6 +877,7 @@ test("renders reviewed metadata, static params, and direct Next segment literals
   ];
   intent.config = [
     { name: "dynamicParams", value: { kind: "boolean", value: false } },
+    { name: "instant", value: { kind: "boolean", value: false } },
     { name: "maxDuration", value: { kind: "integer", value: 10 } },
     {
       name: "preferredRegion",
@@ -895,6 +896,7 @@ test("renders reviewed metadata, static params, and direct Next segment literals
   assert(content.includes("export const generateMetadata:"));
   assert(content.includes("export const generateStaticParams:"));
   assert(content.includes("export const dynamicParams = false;"));
+  assert(content.includes("export const instant = false;"));
   assert(content.includes("export const maxDuration = 10;"));
   assert(content.includes('export const preferredRegion = ["iad1","sfo1"];'));
   assert(content.includes("export const revalidate = 60;"));
@@ -935,6 +937,10 @@ test("rejects corrupted metadata exports and version-gated segment config", () =
     {
       subject: "config.maxDuration",
       config: { name: "maxDuration", value: { kind: "integer", value: 0 } },
+    },
+    {
+      subject: "config.instant",
+      config: { name: "instant", value: { kind: "string", value: "warning" } },
     },
     {
       subject: "config.preferredRegion",

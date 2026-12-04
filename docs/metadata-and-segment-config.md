@@ -196,6 +196,11 @@ contract pinned in `support_matrix.json`:
 | `dynamicParams` | Literal `true` or `false` |
 | `revalidate` | Literal `false` or a non-negative integer number of seconds |
 | `maxDuration` | A positive integer number of seconds |
+| `instant` | Literal `true` or `false`; only with Cache Components |
+
+`instant: false` lets a page block navigations into it. Next then skips its
+instant-navigation check for that page, and NextJsHx skips
+`NXHX-CACHE-SUSPENSE-0008` (see [Cache Components](cache-components.md)).
 
 The semantic `SegmentRuntime` omits `experimental-edge`; the raw Next binding
 still reflects upstream separately. Accepting the stable `edge` spelling here

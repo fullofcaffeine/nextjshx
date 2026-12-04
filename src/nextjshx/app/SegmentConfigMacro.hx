@@ -11,7 +11,14 @@ using StringTools;
 
 /** Parses the compile-time-only `SegmentConfig.create({...})` declaration. */
 class SegmentConfigMacro {
-	static final SUPPORTED_FIELDS = ["runtime", "preferredRegion", "dynamicParams", "revalidate", "maxDuration"];
+	static final SUPPORTED_FIELDS = [
+		"runtime",
+		"preferredRegion",
+		"dynamicParams",
+		"revalidate",
+		"maxDuration",
+		"instant"
+	];
 
 	/** The Next release whose stable segment-config contract these diagnostics describe. */
 	static final REVIEWED_NEXT = "16.4.6";
@@ -159,6 +166,10 @@ class SegmentConfigMacro {
 			case "preferredRegion": regionValue(value);
 			case "dynamicParams": BooleanValue(booleanLiteral(value, "segment.dynamicParams"));
 			case "revalidate": revalidateValue(value);
+			case "instant" if (!Context.defined(CacheDirectiveMacro.CACHE_COMPONENTS_DEFINE)):
+				fail('segment.instant only works with Cache Components in Next $REVIEWED_NEXT. Set $.next.cacheComponents to true in nextjshx.config.json, or remove it.',
+					value.pos);
+			case "instant": BooleanValue(booleanLiteral(value, "segment.instant"));
 			case "maxDuration":
 				final seconds = integerLiteral(value, "segment.maxDuration");
 				if (seconds <= 0) {

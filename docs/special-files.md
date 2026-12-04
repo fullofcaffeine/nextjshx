@@ -54,6 +54,13 @@ Component, and default-exports a typed reference to the module's `render`.
 Returning `Promise<Element>` is also supported for server-owned loading and
 not-found components.
 
+With Cache Components, declare the loading fallback in the same folder as a
+page that calls `connection()`, `headers()`, or `cookies()` itself. Next checks
+navigations at every depth, including the one where the page's own segment
+stays mounted, and a fallback in a parent folder sits above that segment. See
+[Cache Components](cache-components.md) for the `NXHX-CACHE-SUSPENSE-0008`
+check.
+
 A segment-specific not-found view uses the Haxe-friendly camel-case annotation
 while retaining Next's hyphenated filename:
 

@@ -145,7 +145,7 @@ PINNED_SCRIPTS = (
     (
         "test:example:todoapp",
         "npm run test:example:todoapp:build && npm run test:example:todoapp:smoke && "
-        "npm run test:example:todoapp:e2e",
+        "npm run test:example:todoapp:e2e && npm run test:example:todoapp:dev",
     ),
     ("test:example:todoapp:build", "node scripts/examples/todoapp-next.mjs verify"),
     ("test:example:todoapp:smoke", "node scripts/examples/todoapp-next.mjs smoke"),
@@ -153,6 +153,7 @@ PINNED_SCRIPTS = (
         "test:example:todoapp:e2e",
         "playwright test tests/e2e/todoapp-next.spec.mjs --config playwright.config.mjs",
     ),
+    ("test:example:todoapp:dev", "node scripts/examples/todoapp-next.mjs dev"),
     (
         "test:fixture",
         "npm run test:fixture:next-stable && npm run test:fixture:next-stable:smoke",
