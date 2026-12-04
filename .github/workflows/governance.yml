@@ -58,13 +58,16 @@ jobs:
           node-version: 20.19.3
           cache: npm
 
+      # Lix and haxelib try a download only once. scripts/ci/retry.sh tries
+      # it up to three times, after waits of 10 and 30 seconds, so a network
+      # error does not fail the job. Every job that downloads Haxe uses it.
       - name: Resolve exact Lix and Haxe tools
         run: |
           npm ci --ignore-scripts
-          npx --no-install lix download
+          bash scripts/ci/retry.sh npx --no-install lix download
 
       - name: Install exact Haxe formatter
-        run: npx --no-install haxelib install formatter 1.18.0 --quiet
+        run: bash scripts/ci/retry.sh npx --no-install haxelib install formatter 1.18.0 --quiet
 
       - name: Check repository-owned Haxe formatting
         run: npm run format:haxe:check
@@ -125,7 +128,7 @@ jobs:
       - name: Install locked dependencies and Haxe libraries
         run: |
           npm ci --ignore-scripts
-          npx --no-install lix download
+          bash scripts/ci/retry.sh npx --no-install lix download
 
       - name: Compile, type-check, and build the stable fixture
         run: npm run ${{ matrix.bundler.script }}
@@ -210,7 +213,7 @@ jobs:
       - name: Install locked dependencies and Haxe libraries
         run: |
           npm ci --ignore-scripts
-          npx --no-install lix download
+          bash scripts/ci/retry.sh npx --no-install lix download
 
       - name: Run the reusable evidence harness
         env:
@@ -237,7 +240,7 @@ jobs:
       - name: Install locked dependencies and Haxe libraries
         run: |
           npm ci --ignore-scripts
-          npx --no-install lix download
+          bash scripts/ci/retry.sh npx --no-install lix download
 
       - name: Compile, build, and browser-test every maintained showcase
         run: npm run test:showcases
@@ -261,7 +264,7 @@ jobs:
       - name: Install locked dependencies and Haxe libraries
         run: |
           npm ci --ignore-scripts
-          npx --no-install lix download
+          bash scripts/ci/retry.sh npx --no-install lix download
 
       - name: Verify the runner-provided system browser
         run: command -v google-chrome
@@ -346,7 +349,7 @@ jobs:
         run: |
           npm ci --ignore-scripts
           (cd benchmarks/field-ledger-ts && npm ci --ignore-scripts)
-          npx --no-install lix download
+          bash scripts/ci/retry.sh npx --no-install lix download
 
       - name: Verify the runner-provided system browser
         run: command -v google-chrome

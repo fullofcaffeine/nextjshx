@@ -171,6 +171,35 @@ dependency audit, lane validation, and pins). Canary declaration drift is
 reported but does not block. A daily scheduled run is a cold full backstop.
 The final job fails unless every declared job succeeded.
 
+**CI tries a Haxe download again when it fails.** Each job that needs Haxe
+runs `npx --no-install lix download`. It fetches the pinned Haxe compiler from
+GitHub and the pinned Haxe libraries. The formatter job also runs
+`haxelib install`. Lix and haxelib try a download only once, so one network
+error can fail a job. For example, governance run 47282293964 failed with
+"socket hang up". So CI runs these commands through `scripts/ci/retry.sh`:
+
+- It makes at most 3 attempts. It waits 10 seconds after the first failure
+  and 30 seconds after the second.
+- It does not change the command's output, so the real error stays in the log.
+- Each retry also writes a warning to the run summary, so that frequent
+  retries stay visible.
+- When the last attempt fails, the step fails with the command's exit status.
+
+Lix moves a download into place only when it is complete, so a new attempt
+does not use a partial file. On your machine, run the commands without the
+script, and run them again when a download fails. The Gitleaks installer uses
+the retry option of curl, and npm has its own retries.
+`npm run test:security-tooling` runs `scripts/ci/retry.test.mjs`, which
+proves the policy with a fake download. It also fails when a workflow line
+runs a Lix or haxelib download without the script.
+
+CI does not cache the Haxe toolchain. Lix downloads Haxe and the libraries in
+3 to 5 seconds per job, so a cache would save little time. Also, Lix checks no
+checksum for these files. npm checks each package from its cache against the
+integrity hash in the lockfile, but nothing would check a Haxe toolchain from
+a cache. A bad cache entry, for example one that a compromised job on `main`
+saved, would then run in each later job until the cache key changed.
+
 **The full preflight runs at release.** `npm run public:preflight` combines
 Haxe formatting, whitespace, both history scans (the Beads scan in `--full`
 mode), the full dependency audit, and `npm test`.
