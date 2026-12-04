@@ -1,6 +1,8 @@
 // Offline tests for the lockfile audit. They prove the checks that keep an
-// audit from passing while it checks less than it should. The npm audit run
-// and the archive download need the network; security:audit runs them.
+// audit from passing while it checks less than it should. The decision on an
+// npm audit run is tested on real runs recorded in
+// fixtures/npm-audit-runs.json. The live npm audit and the archive download
+// need the network; security:audit runs them.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -11,16 +13,166 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  POLICIES,
   archiveDigestProblems,
+  auditProblems,
+  auditsAnyPackage,
   lockProblems,
+  npmAuditArgs,
+  npmEnvironment,
   reviewedArchiveProblems,
   selectLockfiles,
   unauditedPackages,
+  withOneRetry,
 } from "./audit-lockfiles.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const readJson = (relative) => JSON.parse(fs.readFileSync(path.join(ROOT, relative), "utf8"));
 const RECORD = readJson("support_matrix.json").toolchain.genesTooling;
+const RUNS = readJson("scripts/security/fixtures/npm-audit-runs.json").runs;
+
+/** A recorded run as spawnSync returned it, and the policy it ran with. */
+function recorded(name) {
+  const { policy, status, stdout, stderr } = RUNS[name];
+  return { run: { status, stdout: JSON.stringify(stdout, null, 2), stderr }, policy: POLICIES[policy] };
+}
+
+test("npm audit always runs online against the pinned registry, with its request log on", () => {
+  for (const policy of Object.values(POLICIES)) {
+    const args = npmAuditArgs("/repo/app", policy);
+    assert.deepEqual(args.slice(0, 2), ["audit", "--package-lock-only"]);
+    for (const flag of ["--no-offline", "--registry=https://registry.npmjs.org/", "--loglevel=http", "--json"]) {
+      assert.ok(args.includes(flag), `${policy.scope}: ${flag}`);
+    }
+    assert.deepEqual(args.slice(-2), ["--prefix", "/repo/app"]);
+    assert.ok(!args.some((arg) => arg.startsWith("--offline") || arg.startsWith("--prefer-offline")));
+  }
+});
+
+test("--full includes every dependency type, and the CI policy still omits development dependencies", () => {
+  const full = npmAuditArgs("app", POLICIES.full);
+  for (const flag of ["--include=dev", "--include=optional", "--include=peer", "--audit-level=moderate"]) {
+    assert.ok(full.includes(flag), flag);
+  }
+  assert.ok(!full.some((arg) => arg.startsWith("--omit")));
+  const ci = npmAuditArgs("app", POLICIES.ci);
+  for (const flag of ["--omit=dev", "--include=optional", "--include=peer", "--audit-level=high"]) {
+    assert.ok(ci.includes(flag), flag);
+  }
+  assert.ok(!ci.includes("--include=dev"));
+});
+
+test("npm_config_ variables in the environment do not reach npm", () => {
+  const env = npmEnvironment({
+    PATH: "/usr/bin",
+    HTTPS_PROXY: "http://proxy.example:8080",
+    NODE_ENV: "production",
+    npm_config_offline: "true",
+    NPM_CONFIG_REGISTRY: "https://mirror.example/",
+    npm_config_workspace: "tools/cli",
+    npm_config_optional: "false",
+    npm_lifecycle_event: "security:audit",
+  });
+  assert.deepEqual(env, {
+    PATH: "/usr/bin",
+    HTTPS_PROXY: "http://proxy.example:8080",
+    NODE_ENV: "production",
+    npm_lifecycle_event: "security:audit",
+  });
+});
+
+test("a recorded vulnerable lockfile fails at the policy threshold", () => {
+  const vulnerable = recorded("vulnerable");
+  const problems = auditProblems(vulnerable.run, vulnerable.policy, true);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^high: lodash <=4\.17\.23: Command Injection in lodash \(https:\/\/github\.com\/advisories\//);
+  assert.match(problems[1], /^critical: minimist 1\.0\.0 - 1\.2\.5: Prototype Pollution in minimist /);
+  const full = recorded("low-and-moderate-full");
+  const [moderate, ...rest] = auditProblems(full.run, full.policy, true);
+  assert.deepEqual(rest, []);
+  assert.match(moderate, /^moderate: micromatch <4\.0\.8: Regular Expression Denial of Service/);
+});
+
+test("a recorded advisory below the policy threshold passes", () => {
+  // The CI policy blocks high and above: a low and a moderate advisory pass.
+  const { run, policy } = recorded("low-and-moderate-ci");
+  assert.equal(run.status, 0);
+  assert.deepEqual(auditProblems(run, policy, true), []);
+});
+
+test("a recorded clean run passes because its log shows the registry answered", () => {
+  const { run, policy } = recorded("clean");
+  assert.deepEqual(auditProblems(run, policy, true), []);
+});
+
+test("an empty report from an offline run cannot pass", () => {
+  // An offline run prints the same report as the clean run, and exits 0.
+  const offline = recorded("offline");
+  assert.deepEqual(JSON.parse(offline.run.stdout).vulnerabilities, JSON.parse(recorded("clean").run.stdout).vulnerabilities);
+  assert.equal(offline.run.status, 0);
+  const [problem, ...rest] = auditProblems(offline.run, offline.policy, true);
+  assert.deepEqual(rest, []);
+  assert.match(problem, /does not show https:\/\/registry\.npmjs\.org\/ answering the advisory request/);
+  // A request to another registry is no evidence either.
+  const elsewhere = { ...offline.run, stderr: "npm http fetch POST 200 https://mirror.example/-/npm/v1/security/advisories/bulk 9ms\n" };
+  assert.equal(auditProblems(elsewhere, offline.policy, true).length, 1);
+});
+
+test("an empty report passes without a request only when the lockfile has nothing to audit", () => {
+  const lock = (packages) => ({ lockfileVersion: 3, packages: { "": { name: "app" }, ...packages } });
+  const devOnly = lock({ "node_modules/typescript": { version: "5.0.0", dev: true } });
+  assert.equal(auditsAnyPackage(devOnly, POLICIES.ci), false);
+  assert.equal(auditsAnyPackage(devOnly, POLICIES.full), true);
+  assert.equal(auditsAnyPackage(lock({}), POLICIES.full), false);
+  assert.equal(auditsAnyPackage(lock({ "node_modules/next": { version: "1.0.0" } }), POLICIES.ci), true);
+  assert.equal(auditsAnyPackage(lock({ "tools/cli": { version: "0.0.0" } }), POLICIES.ci), true);
+  const { run, policy } = recorded("offline");
+  assert.deepEqual(auditProblems(run, policy, false), []);
+});
+
+test("an npm error or unparsable output fails, with npm's message", () => {
+  const dead = recorded("dead-registry");
+  assert.deepEqual(auditProblems(dead.run, dead.policy, true), [
+    "npm audit failed: request to https://registry.npmjs.org/-/npm/v1/security/audits/quick failed, " +
+      "reason: connect ECONNREFUSED 127.0.0.1:9",
+  ]);
+  const noLock = recorded("no-lockfile");
+  assert.deepEqual(auditProblems(noLock.run, noLock.policy, true), ["npm audit failed: This command requires an existing lockfile."]);
+  const clean = recorded("clean");
+  const failures = [
+    [{ status: 1, stdout: "", stderr: "npm error code E500\n" }, /^npm audit exited 1 without a JSON report: npm error code E500$/],
+    [{ status: 0, stdout: '{"auditReportVersion": 2, "vulnerabilities": {', stderr: "" }, /^npm audit exited 0 without a JSON report/],
+    [{ status: 0, stdout: "null", stderr: "" }, /not a version 2 audit report/],
+    [{ status: 0, stdout: '{"auditReportVersion": 3, "vulnerabilities": {}}', stderr: "" }, /not a version 2 audit report/],
+    [{ ...clean.run, status: 1 }, /^npm audit exited 1: npm http fetch POST 200 /],
+    [{ status: null, stdout: "", stderr: "", error: new Error("spawnSync npm ENOENT") }, /^npm audit did not start: spawnSync npm ENOENT$/],
+  ];
+  for (const [run, expected] of failures) {
+    const problems = auditProblems(run, clean.policy, true);
+    assert.equal(problems.length, 1, JSON.stringify(run));
+    assert.match(problems[0], expected);
+  }
+});
+
+test("the archive download retries once after a pause, then gives up", async () => {
+  let calls = 0;
+  const flaky = async () => {
+    calls += 1;
+    if (calls === 1) {
+      throw new Error("socket hang up");
+    }
+    return "bytes";
+  };
+  assert.equal(await withOneRetry(flaky, 0), "bytes");
+  assert.equal(calls, 2);
+  calls = 0;
+  const down = async () => {
+    calls += 1;
+    throw new Error(`HTTP 503 on try ${calls}`);
+  };
+  await assert.rejects(withOneRetry(down, 0), /HTTP 503 on try 2/);
+  assert.equal(calls, 2);
+});
 
 test("every tracked package-lock.json is selected, and another lockfile is refused", () => {
   const { lockfiles, problems } = selectLockfiles([

@@ -977,14 +977,28 @@ def dependabot_npm_directories(source: str) -> set[str]:
 
 def validate_dependency_audit() -> int:
     """security:audit and security:audit:full audit every tracked lockfile
-    with the reviewed policy, and Dependabot watches each lockfile folder."""
+    with the reviewed policy, and Dependabot watches each lockfile folder.
+    npm settings cannot narrow the audit: the command line forces online mode,
+    the pinned registry, and the dependency types; npm gets no npm_config_*
+    variables; and an empty report passes only when npm's log shows the
+    registry answering."""
     audit = read_text(ROOT / "scripts/security/audit-lockfiles.mjs")
     for fragment in (
         'spawnSync("git", ["ls-files", "-z"]',
         'const NPM_LOCKFILE = "package-lock.json";',
-        '["audit", "--package-lock-only", ...policy.flags, "--json", "--prefix", directory]',
-        'ci: { flags: ["--omit=dev", "--audit-level=high"], lowest: "high"',
-        'full: { flags: ["--audit-level=moderate"], lowest: "moderate"',
+        'const REGISTRY = "https://registry.npmjs.org/";',
+        '    "--package-lock-only",\n    ...policy.flags,\n    "--no-offline",\n'
+        '    `--registry=${REGISTRY}`,\n    "--loglevel=http",\n    "--json",\n',
+        'ci: {\n    flags: ["--omit=dev", "--include=optional", "--include=peer", '
+        '"--audit-level=high"],\n    lowest: "high",',
+        'full: {\n    flags: ["--include=dev", "--include=optional", "--include=peer", '
+        '"--audit-level=moderate"],\n    lowest: "moderate",',
+        'spawnSync("npm", npmAuditArgs(directory, policy), {',
+        "env: npmEnvironment(process.env),",
+        "!/^npm_config_/i.test(name)",
+        "`POST 200 ${REGISTRY}-/npm/v1/security/advisories/bulk`,",
+        "auditsAnything && !REGISTRY_ANSWERS.some((line) => log.includes(line))",
+        "runAudit(folder, policy, auditsAnyPackage(lock, policy))",
         'const policy = args[0] === "--full" ? POLICIES.full : POLICIES.ci;',
         'readJson("support_matrix.json").toolchain.genesTooling',
         "archiveDigestProblems(await downloadArchive(record), record)",
@@ -1003,6 +1017,16 @@ def validate_dependency_audit() -> int:
         'test("only the exact reviewed archive may skip npm audit"',
         'test("archive bytes must match both the recorded SHA-256 and the npm integrity"',
         'test("in this repository, every tracked lockfile is complete and only the reviewed archive skips npm audit"',
+        'test("npm audit always runs online against the pinned registry, with its request log on"',
+        'test("--full includes every dependency type, and the CI policy still omits development dependencies"',
+        'test("npm_config_ variables in the environment do not reach npm"',
+        'test("a recorded vulnerable lockfile fails at the policy threshold"',
+        'test("a recorded advisory below the policy threshold passes"',
+        'test("a recorded clean run passes because its log shows the registry answered"',
+        'test("an empty report from an offline run cannot pass"',
+        'test("an empty report passes without a request only when the lockfile has nothing to audit"',
+        'test("an npm error or unparsable output fails, with npm\'s message"',
+        'test("the archive download retries once after a pause, then gives up"',
     ):
         if fragment not in audit_tests:
             raise SecurityToolingFailure(
