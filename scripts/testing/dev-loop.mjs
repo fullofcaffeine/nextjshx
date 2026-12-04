@@ -756,8 +756,54 @@ try {
   dev = null;
   devExit = null;
   devGroup = null;
+
+  // `clean` removes every adapter but keeps src-gen, and its empty manifest
+  // records none of it. dev then publishes the plan first, as typecheck
+  // does, and hands that tree to Genes. Before, this start stopped with
+  // NXHX-CLI-PROCESS-0002 until `generate` ran (nxhx-s8y.1.61).
+  const cleaned = await runCaptured(
+    process.execPath,
+    [CLI, "clean", "--json"],
+    FIXTURE,
+  );
+  assert.equal(
+    cleaned.code,
+    0,
+    `clean after dev failed:\n${cleaned.stdout}${cleaned.stderr}`,
+  );
+  assert.equal(
+    JSON.parse(cleaned.stdout).result.removed.length,
+    GENERATED_ADAPTERS.length,
+    "clean did not remove every adapter",
+  );
+  const cleanPort = await reservePort();
+  startDev(cleanPort);
+  await waitForDev("Next dev readiness after clean", cleanPort, 120_000);
+  assert.match(
+    output,
+    new RegExp(
+      `\\[nextjshx\\] published the current plan first, .*: ${GENERATED_ADAPTERS.length} created, 0 updated, 0 removed`,
+    ),
+    "dev after clean did not publish the plan first",
+  );
+  assert.match(
+    output,
+    /\[nextjshx\] verified existing generation \d+/,
+    "dev after clean did not hand the published tree to Genes",
+  );
+  assert.equal((await adapterDigests()).size, GENERATED_ADAPTERS.length);
+  const cleanProcesses = devProcesses(dev, output);
+  const cleanStopped = await stopDev(dev, devExit);
+  assert.equal(
+    cleanStopped.code,
+    143,
+    `SIGTERM should produce exit 143, received ${cleanStopped.code ?? cleanStopped.signal}`,
+  );
+  await assertDevProcessesGone("SIGTERM after clean", cleanProcesses, cleanPort);
+  dev = null;
+  devExit = null;
   console.log(
-    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, reused the accepted generation without rewriting it, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
+    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, reused the accepted generation without rewriting it, started again after clean, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);

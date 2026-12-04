@@ -1249,7 +1249,11 @@ second terminal that publishes during the checks makes typecheck,
 `routes --check`, and build fail instead of reporting bytes that are no longer
 live. While a dev session holds its project lease, typecheck and the other
 commands that write generated files stop before Haxe runs, and the dev loop
-proves the same refusal against a real `nextjshx dev`. The route matrix covers
+proves the same refusal against a real `nextjshx dev`. After `clean`, the
+startup step of dev publishes the plan through the same transaction, with one
+Haxe build, and hands Genes an exact claim of every recorded file; an unowned
+file at a planned path still stops it, and only the exact lease that dev holds
+lets it write. The route matrix covers
 root, dynamic, catch-all, and optional-catch-all cardinality. Doctor evidence
 checks healthy and interrupted transactions plus an optional Next source oracle
 at its exact version and commit. Separate tests reject unknown plan keys,
@@ -1323,7 +1327,9 @@ publish the repaired files and update the browser without restarting Next.js.
 Finally, the test stops and restarts `nextjshx dev`. The new process imports the
 exact accepted generation, serves the page, and does not rewrite any generated
 byte. Bounded signal cleanup then stops only the compiler and Next.js processes
-that the command created.
+that the command created. Last, the test runs `nextjshx clean` and starts dev
+again. dev must publish the plan first, hand that tree to Genes, and serve the
+page.
 
 ### Generated snapshots
 

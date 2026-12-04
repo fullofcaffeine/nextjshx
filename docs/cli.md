@@ -173,6 +173,12 @@ tests, assets, or any other sibling remains. The canonical empty ownership
 manifest is retained; it explicitly records zero owned outputs and makes a
 repeated clean idempotent.
 
+`clean` does not remove the genes-ts output in `src-gen/`, but the empty
+manifest no longer records it. You do not have to run `generate` before the
+next command. `typecheck` and `generate` publish the tree again, and so does
+`dev` before it starts its session; see
+[Start after `clean`](#start-after-clean).
+
 Positive example: one verified generated `src/app/todos/page.tsx` beside a
 native `src/app/todos/styles.css` is removed while the stylesheet and its
 directory remain.
@@ -703,8 +709,9 @@ every compiler file and every Next adapter with exact hashes. Startup checks
 that list again before it hands the files to Genes. Extra, missing, edited, or
 linked files are rejected.
 
-Older manifests do not contain the compiler-file list. Run `nextjshx generate`
-once to create version 3 before you use the new development session.
+When the ownership manifest lists no compiler file, for example after
+`clean`, dev first publishes the current plan itself; see
+[Start after `clean`](#start-after-clean).
 
 After startup, a Haxe syntax or type error keeps the exact last working files
 and the same Next process alive. Fixing the source publishes the next complete
@@ -767,6 +774,31 @@ Then `npm run dev -- -p 3100` uses the reviewed platform default. It forwards
 the port to Next.js without a second separator. You can also choose a bundler
 after that separator. `nextjshx setup` proposes this script only when it can
 preserve an existing package script and show the exact change.
+
+### Start after `clean`
+
+After `clean`, the manifest records no compiler file and no adapter, but the
+genes-ts output stays in `src-gen/`. A manifest older than version 3 also has
+no compiler-file list. In both cases, Genes cannot take over the tree, because
+no exact record lists its files.
+
+Thus `dev` first publishes the current plan itself, as `typecheck` does. It
+runs one Haxe build and the same transaction as `generate --no-check`. The dev
+terminal prints `published the current plan first` with the number of
+created, updated, and removed adapters. Then the new manifest lists every
+compiler file and adapter, and dev hands that tree to Genes as usual.
+
+This publication keeps every ownership guard. dev holds its project lease, so
+no other command writes in the meantime. A file that NextJsHx does not own at
+a planned path stops dev with `NXHX-OWNERSHIP-UNOWNED-0008`. Then dev writes
+no adapter and no manifest, but, as with `typecheck`, its Haxe build has
+already rewritten `src-gen/` in place. If this Haxe build fails, dev stops
+with the Haxe diagnostic, because no working tree exists yet. Fix the source,
+then start dev again.
+
+On a fresh checkout without a manifest, dev does not do this. There, the Genes
+session runs the first build itself, and dev waits for a source fix after a
+Haxe error.
 
 ### Other commands while `dev` runs
 
