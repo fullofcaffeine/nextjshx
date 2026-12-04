@@ -212,9 +212,9 @@ Why this rule:
   `showcase-ui` once but both twin copies, it would count the twin primitives
   twice and the Haxe primitives once. That gives Haxe a discount that comes
   from the repository layout, not from the language: combined code would be
-  1.64, not 1.73.
+  1.64, not 1.74.
 - Another fair rule counts shared code once on both sides: `showcase-ui` once,
-  and the four identical twin files once. It gives 27,624 against 16,067 code
+  and the four identical twin files once. It gives 27,649 against 16,067 code
   tokens, or 1.72. The sum rule gives almost the same ratio. It is simpler, it
   keeps each pair's table complete, and it needs no test for when two twin
   files are "the same".
@@ -285,6 +285,14 @@ record below.
   `AGENTS.md` when an AI agent runs it. The twins keep Next's default. Only
   area 9 moves: Field Ledger config 577 → 581 (1.34), all areas 30,089 →
   30,093; commerce config 551 → 555 (1.42). Code is unchanged.
+- nxhx-s8y.1.63: Field Ledger's mutation Hook built each `mutationId` from
+  the operation, React's `useId`, and a counter that starts at 1 again after
+  a page reload. So a change after a reload could repeat an earlier id, and
+  the server dropped it as a replay. The twin already used
+  `crypto.randomUUID()`. The fix adds a random UUID to each id, through a
+  small `crypto` extern (25 tokens and 4 lines). Only area 5 moves: Field
+  Ledger area 5 10,632 → 10,657 (1.47), code 21,369 → 21,394 (1.72), all
+  areas 30,093 → 30,118. Commerce is unchanged.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -292,15 +300,15 @@ record below.
 | 2 Server Actions and result states | 1,127 | 436 | 2.58 | at most 1.00 | 183 | 64 | 20 | 8 |
 | 3 Domain types, codecs, validation | 1,258 | 355 | 3.54 | at most 1.00 | 153 | 49 | 15 | 1 |
 | 4 Data store | 2,189 | 1,299 | 1.69 | at most 1.00 | 281 | 127 | 10 | 5 |
-| 5 Client components and Hooks | 10,632 | 7,239 | 1.47 | at most 1.00 | 1,233 | 1,156 | 134 | 58 |
+| 5 Client components and Hooks | 10,657 | 7,239 | 1.47 | at most 1.00 | 1,237 | 1,156 | 134 | 58 |
 | 6 API Route Handler | 739 | 483 | 1.53 | at most 1.00 | 108 | 56 | 18 | 6 |
 | 7a App-owned externs and bindings | 1,683 | 0 | - | counts in Code | 303 | 0 | 16 | 0 |
 | 7b shadcn primitives | 1,838 | 1,411 | 1.30 | counts in Code | 405 | 311 | 20 | 20 |
 | 8 Styles (CSS) | 8,143 | 7,896 | 1.03 | none | 258 | 250 | 0 | 0 |
 | 9 Config | 581 | 434 | 1.34 | none | 183 | 108 | 1 | 4 |
-| **Code: areas 1 to 7b** | **21,369** | **12,422** | **1.72** | **at most 0.90** | 2,910 | 1,964 | 294 | 123 |
+| **Code: areas 1 to 7b** | **21,394** | **12,422** | **1.72** | **at most 0.90** | 2,914 | 1,964 | 294 | 123 |
 | **Boundary: areas 2, 3, 6** | **3,124** | **1,274** | **2.45** | **at most 0.75** | 444 | 169 | 53 | 15 |
-| All: areas 1 to 9 | 30,093 | 20,752 | 1.45 | none | 3,351 | 2,322 | 295 | 127 |
+| All: areas 1 to 9 | 30,118 | 20,752 | 1.45 | none | 3,355 | 2,322 | 295 | 127 |
 
 The file with the most imports is `client/SortableTodoList.hx` in Haxe (38)
 and `components/todo-workbench.tsx` in the twin (15).
@@ -399,7 +407,7 @@ differences change the counts:
   That is 209 tokens, or 243 with the four `StorePage.hx` imports that only
   this code needs. Without it, area 1 would be about 1.44 to 1.46, not 1.54.
   Area 5 would be about 1.56, not 1.63. Commerce code would be about 1.72 to
-  1.73, not 1.77, and the informational combined code ratio 1.72, not 1.73.
+  1.73, not 1.77, and the informational combined code ratio 1.72, not 1.74.
   The saving is an upper bound, so these ratios are lower bounds: Haxe code
   that passes whole records would call `price.label()` where it now reads a
   ready string.
@@ -436,17 +444,17 @@ measure. It shows the size of both pairs together.
 | 2 Server Actions and result states | 1,127 | 436 | 2.58 | 183 | 64 | 20 | 8 |
 | 3 Domain types, codecs, validation | 1,439 | 449 | 3.20 | 184 | 68 | 15 | 1 |
 | 4 Data store | 2,458 | 1,537 | 1.60 | 341 | 182 | 12 | 7 |
-| 5 Client components and Hooks | 13,124 | 8,764 | 1.50 | 1,499 | 1,375 | 176 | 71 |
+| 5 Client components and Hooks | 13,149 | 8,764 | 1.50 | 1,503 | 1,375 | 176 | 71 |
 | 6 API Route Handler | 739 | 483 | 1.53 | 108 | 56 | 18 | 6 |
 | 7a App-owned externs and bindings | 3,294 | 0 | - | 607 | 0 | 25 | 0 |
 | 7b shadcn primitives | 3,245 | 2,756 | 1.18 | 720 | 606 | 36 | 36 |
 | 8 Styles (CSS) | 12,261 | 12,005 | 1.02 | 410 | 399 | 0 | 0 |
 | 9 Config | 1,136 | 824 | 1.38 | 358 | 205 | 2 | 8 |
-| **Code: areas 1 to 7b** | **29,195** | **16,837** | **1.73** | 4,048 | 2,751 | 410 | 172 |
+| **Code: areas 1 to 7b** | **29,220** | **16,837** | **1.74** | 4,052 | 2,751 | 410 | 172 |
 | **Boundary: areas 2, 3, 6** | **3,305** | **1,368** | **2.42** | 475 | 188 | 53 | 15 |
-| All: areas 1 to 9 | 42,592 | 29,666 | 1.44 | 4,816 | 3,355 | 412 | 180 |
+| All: areas 1 to 9 | 42,617 | 29,666 | 1.44 | 4,820 | 3,355 | 412 | 180 |
 
-Together, the Haxe apps need 1.73 times the twins' code tokens, and 2.42
+Together, the Haxe apps need 1.74 times the twins' code tokens, and 2.42
 times in the boundary areas.
 
 ## The D1 targets

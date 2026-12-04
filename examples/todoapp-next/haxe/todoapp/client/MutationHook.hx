@@ -31,6 +31,19 @@ private extern class OnlineNavigator {
 }
 
 /**
+ * The browser's Web Crypto object, `globalThis.crypto`, with only the one
+ * call that this Hook needs.
+ *
+ * `randomUUID()` returns a new random version-4 UUID, such as
+ * `"3b241101-e2bb-4255-8caf-4136c566a962"`. Browsers offer it on HTTPS pages
+ * and on `localhost`.
+ */
+@:native("crypto")
+private extern class WebCrypto {
+	static function randomUUID():String;
+}
+
+/**
  * Haxe-authored React 19 mutation state, optimistic replay, and retry policy.
  *
  * Refs close the pre-render double-submit window without scheduling extra
@@ -48,6 +61,14 @@ class MutationHook {
 	 * Refs close the double-submit window, cloned FormData keeps retries
 	 * repeatable, and all thrown/transport failures become a closed mutation
 	 * state. React 19 still owns `useActionState`, transitions, and rendering.
+	 *
+	 * Each new submission gets a new `mutationId`. The server keeps every id
+	 * that it applied and answers a repeated id as "Already committed", so the
+	 * id must never repeat for a different change. The random UUID at its end
+	 * makes it unique across page reloads, tabs, and visitors; the readable
+	 * start (operation, React id, submission number) only helps a person who
+	 * reads the receipt file. "Retry safely" sends the saved submission again
+	 * with its original id, so the server applies one change at most once.
 	 */
 	@:next.hook
 	public static function useTodoMutation(action:TodoServerMutation, operation:TodoMutationOperation, readyMessage:String,
@@ -85,7 +106,7 @@ class MutationHook {
 			active.current = true;
 			sequence.current += 1;
 			final submission = cloneFormData(formData);
-			submission.set("mutationId", '$operation:$instanceId:${sequence.current}');
+			submission.set("mutationId", '$operation:$instanceId:${sequence.current}:${WebCrypto.randomUUID()}');
 			lastSubmission.current = cloneFormData(submission);
 			optimistic(cloneFormData(submission));
 			dispatch(submission);

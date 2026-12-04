@@ -206,7 +206,7 @@ visual assertion already passed.
 | Next compatibility is real | `next typegen`, strict TypeScript with library checking, and the pinned-Next Turbopack production build. |
 | Runtime and hydration work | Raw HTTP smoke plus fourteen isolated, one-worker, zero-retry Playwright production journeys. |
 | State and cache isolation are deterministic | Every browser journey owns a mode-0700 run directory, mode-0600 TSV, unique run ID, cache key/tag, loopback port, and `next start` process. |
-| Failure handling is honest | Malformed HTTP/form data cannot mutate bytes; ambiguous post-commit failures roll back the projection and retry with the same operation identity. |
+| Failure handling is honest | Malformed HTTP/form data cannot mutate bytes; ambiguous post-commit failures roll back the projection and retry with the same operation identity; each new submission gets a new random identity, so a change after a page reload is never taken for a replay. |
 | Package boundaries are reviewed | Exact npm versions, lock integrity, license, public exports, declaration digest, source ownership, and executable evidence live in `config/package-integrations.json`. |
 | A packed consumer works | `npm run test:package-shape` packs, installs offline, strictly type-checks, and executes a clean consumer. |
 | Publication is leak checked | Formatter, whitespace, architecture, security-tooling, Gitleaks, npm audit, and decoded Beads-history scanning are all part of `public:preflight`. |
