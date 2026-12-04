@@ -860,3 +860,124 @@ says how.
 | --- | --- | --- | --- | --- |
 | 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | Changes requested 569ec6d by claude-fable-5-2. |
 | 2026-12-03 | `13d31a5f1a2c14aa2b99753d924f7bbed5cba1ef9e2ceaf3f9334a1cf3dae4d9` | `569ec6d` | `dx-tokens.mjs` now applies the excluded-primitive rule itself. 163 files. | Verdict: approved b245237253428cbb2eeabd6cab474a120a013ced by claude-fable-5-2 |
+
+## D8 fixtures
+
+D8 measures fresh AI agents that do feature tasks on each side of a pair (see
+[the D8 rules](vision.md#what-better-than-typescript-means)). Each agent works
+in a standalone copy of one app, outside this repository, with web access
+off. It must not be able to read the other app or the shared spec. This
+section explains how those copies, the **fixtures**, are made. The tasks
+(nxhx-s8y.6.2) and the runner (nxhx-s8y.6.3) are separate work.
+
+### Make the fixtures
+
+```sh
+npm run benchmark:d8:fixtures -- --out <empty folder outside the repository>
+```
+
+The command makes two folders in `--out`: `field-ledger` (the Haxe app,
+`examples/todoapp-next`) and `field-ledger-ts` (its TypeScript twin,
+`benchmarks/field-ledger-ts`). It also writes `d8-fixtures.json`, which
+records the source commit, the artifact hashes, and the hash of each
+`AGENTS.md`. Each fixture gets the app's tracked files, without `README.md`,
+because the READMEs describe the repository (workspace commands, links into
+`docs/`, the other app). The twin also loses `playwright.config.mjs`, which
+points into the repository to reach the spec.
+
+npm installs both fixtures with `--offline`, so every package comes from the
+npm cache or from a packed artifact. Install the root packages, the twin's
+packages (`npm ci` in `benchmarks/field-ledger-ts`), and the Haxe libraries
+(`npx --no-install lix download`) once first, to fill the npm and lix caches.
+
+Field Ledger gets three packed artifacts, made from the current tree. This is
+the route a release user will take, until nxhx-s8y.4.2 publishes the
+packages:
+
+- **The CLI.** The compiled `tools/cli` runtime, packed with `npm pack` and
+  installed from `vendor/` (`@nextjshx/cli-internal`, its current name). Its
+  manifest names its runtime packages, `@genes-ts/tooling` from the pinned
+  release archive and `typescript` as a peer.
+- **The Haxe library.** `src/` with a `haxelib.json`, in the archive shape
+  that a GitHub Release will carry for lix. lix cannot install a local
+  archive, so the archive is unpacked into `vendor/nextjshx-haxe`, and
+  `haxe_libraries/nextjshx.hxml` points there. genes-ts and helder.set come
+  from the lix cache, as in the repository.
+- **showcase-ui.** The shared shadcn/ui primitives, packed with `npm pack` and
+  unpacked into the app's own `showcase-ui` folder. The app depends on it with
+  `file:showcase-ui`. shadcn/ui components are source that the app owns: the
+  twin keeps the same primitives in `components/ui/`, and D1 counts
+  showcase-ui as Field Ledger code. So the agent can change them on both
+  sides.
+
+The example then needs four small changes, and each one checks the exact text
+that it replaces: the Haxe source root and the Tailwind `@source` path move
+to `showcase-ui`; the package manifest adds the CLI, lix, and the `@types`
+packages that only the workspace root declared; and the `dev` script becomes
+`npm run styles && nextjshx dev`. The repository's dev helper
+also watches the Tailwind input; the fixture builds the styles once. The
+example has no lockfile outside the workspace, so the starting lockfile comes
+from the root lockfile. It keeps only the packages that the app reaches,
+with the registry `typescript` in place of the root's `tsc6` alias, so the
+fixture gets the versions that the repository tests.
+
+### AGENTS.md
+
+Both fixtures get an `AGENTS.md` from one template,
+[`benchmarks/d8/AGENTS.template.md`](../benchmarks/d8/AGENTS.template.md).
+A copy keeps every fixed line and fills the slots: the app, its stack, its
+commands, its layout, and its rules. A copy has at most 40 lines. The filled
+copies are `benchmarks/d8/field-ledger.AGENTS.md` and
+`benchmarks/d8/field-ledger-ts.AGENTS.md`. The twin's copy describes the
+TypeScript app as its author would. Framework documentation is not made
+equal: each side gets what its packages ship. Next.js ships its docs in
+`node_modules/next/dist/docs/` on both sides. The NextJsHx packages do not
+ship docs yet, so the Field Ledger copy points at the Haxe library source.
+
+### Isolation checks
+
+The command fails if a fixture reaches outside itself. It checks every file,
+folder, and link in each fixture, `node_modules` included:
+
+- a symbolic link must resolve inside its fixture;
+- no file may name the repository folder, its main checkout, or the other
+  fixture by its absolute path (files over 32 MB, such as the native Next.js
+  compiler, are not read);
+- in the authored files (not `node_modules`, `.next`, or generated output), a
+  relative `../` path must not climb above the fixture;
+- no `.git` entry may remain. The command removes any that npm installs, and
+  the check runs after that.
+
+Child processes run with no `GIT_*` variables, no npm variables of a parent
+`npm run`, and no `PATH` entry inside the repository. So a fixture command
+cannot fall back to a repository binary.
+
+### Prove the fixtures
+
+```sh
+npm run benchmark:d8:prove                       # temporary folder, removed on success
+npm run benchmark:d8:prove -- --out <folder> --keep
+```
+
+The proof makes both fixtures, then runs `npm run build` in Field Ledger
+(Tailwind, then `nextjshx build`: Haxe, `next typegen`, `tsc`, and
+`next build`), and `npm run lint` and `npm run build` in the twin. Then it
+runs the shared spec, `tests/e2e/todoapp-next.spec.mjs`, from the repository
+against each fixture through `FIELD_LEDGER_APP_DIR`, so the spec stays outside
+the fixtures. It runs the isolation checks again at the end. It needs Chrome
+or Chromium, as the browser lanes do. The spec runs with no retries; on a
+heavily loaded host, where the browser can fail to start in time, add
+`--retries 2`.
+
+`npm run test:d8-fixtures` (lane `benchmark.d8-fixtures`, in the CI harness
+job) checks the template and both copies, the Field Ledger changes against
+the current example, the starting lockfile, and the isolation rules with
+negative controls. The proof itself is in no test lane, because it installs
+two apps, builds them, and runs the browser spec twice.
+
+First proof, on 2026-12-03 with the tree of commit `22ed1f9` and Node
+20.19.3, on a heavily loaded host: both fixtures installed offline and were
+isolated, both built, and each passed all 14 spec tests, before and after
+the isolation recheck. The whole proof took about 11 minutes. In an earlier
+run with no retries, the first Field Ledger test failed once because the
+browser did not start within 180 seconds; the other 13 passed.
