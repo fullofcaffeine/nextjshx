@@ -9,6 +9,7 @@ import {
   AREA_MAP,
   authoredLines,
   classifyFiles,
+  compileMapPattern,
   DxTokensFailure,
   formatReport,
   gitFiles,
@@ -18,6 +19,7 @@ import {
   lexJson,
   lexTs,
   measure,
+  referencesToExcludedCode,
 } from "./dx-tokens.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -124,6 +126,23 @@ test("the first matching rule decides, and exclusions come first", () => {
     { path: "app/store/Store.hx", area: "store" },
   ]);
   assert.deepEqual(result.excluded, [{ path: "app/README.md", reason: "Documentation, not code." }]);
+});
+
+test("the counter's own path matcher keeps the test-lane path syntax", () => {
+  const matches = (pattern, file) => compileMapPattern(pattern).test(file);
+  assert(matches("app/*.tsx", "app/page.tsx"));
+  assert(!matches("app/*.tsx", "app/todos/page.tsx"));
+  assert(matches("app/**", "app/todos/[id]/page.tsx"));
+  assert(matches("app/**/page.tsx", "app/page.tsx"));
+  assert(matches("app/**/page.tsx", "app/todos/[id]/page.tsx"));
+  assert(matches("app/todos/[id]/page.tsx", "app/todos/[id]/page.tsx"));
+  assert(!matches("app/todos/[id]/page.tsx", "app/todos/i/page.tsx"));
+  assert(matches("lib/?.ts", "lib/a.ts"));
+  assert(!matches("lib/?.ts", "lib/ab.ts"));
+  assert(!matches("a.b", "axb"));
+  for (const bad of ["", "/abs", "a\\b", "a/../b"]) {
+    assert.throws(() => compileMapPattern(bad), DxTokensFailure);
+  }
 });
 
 test("a file that no rule or exclusion covers fails the run and is named", () => {
@@ -314,65 +333,6 @@ test("the repository's area map covers every authored file of both pairs and giv
   assert.deepEqual(measure(), first);
 });
 
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-
-// The Haxe package of a module under a `haxe/` source root, such as `showcase.ui`.
-function haxePackage(file) {
-  const start = file.lastIndexOf("/haxe/");
-  return start === -1 ? null : file.slice(start + "/haxe/".length, file.lastIndexOf("/")).split("/").join(".");
-}
-
-// Returns a check for whether a source names an excluded code file: by its
-// Haxe module path, by its bare type name from a module that sees the package
-// (the same package, or a wildcard import of it), by its package export, or by
-// a relative import of its file name. The bare-name check reads identifier
-// tokens, so a comment or string that mentions the name does not count.
-function referenceCheck(file, root) {
-  const name = path.basename(file).replace(/\.[^.]+$/, "");
-  if (file.endsWith(".hx")) {
-    const pkg = haxePackage(file);
-    const modulePath = new RegExp(`\\b${escape(pkg === null ? name : `${pkg}.${name}`)}\\b`);
-    return (text, counted) => {
-      if (modulePath.test(text)) return true;
-      if (pkg === null || !counted.endsWith(".hx")) return false;
-      const tokens = lexHaxe(text);
-      const texts = tokens.map((token) => token.text);
-      const wildcard = texts.join(" ").includes(`import ${pkg.split(".").join(" . ")} . * ;`);
-      return (haxePackage(counted) === pkg || wildcard) && texts.includes(name);
-    };
-  }
-  const patterns = [new RegExp(`["']\\.\\.?/(?:[^"'\\n]*/)?${escape(name)}(?:\\.tsx?)?["']`)];
-  for (let dir = path.dirname(file); dir !== "."; dir = path.dirname(dir)) {
-    const manifest = path.join(root, dir, "package.json");
-    if (!fs.existsSync(manifest)) continue;
-    const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
-    for (const [key, target] of Object.entries(pkg.exports ?? {})) {
-      if (target === `./${path.relative(dir, file)}`) patterns.push(new RegExp(`["']${escape(pkg.name + key.slice(1))}["']`));
-    }
-    break;
-  }
-  return (text) => patterns.some((pattern) => pattern.test(text));
-}
-
-const CODE_FILE = /\.(?:hx|[cm]?[jt]sx?)$/;
-
-// Lists each counted code file that names a code file that the same pair
-// excludes. Exclusions are per pair: a primitive that one pair excludes can
-// count in another pair. A package.json export map declares files; it does not
-// use them.
-function referencesToExcludedCode(report, root) {
-  const findings = [];
-  for (const excludedFile of report.excluded.filter((entry) => CODE_FILE.test(entry.path))) {
-    const uses = referenceCheck(excludedFile.path, root);
-    const sameApp = (counted) => counted.pair === excludedFile.pair && counted.side === excludedFile.side;
-    for (const file of report.files.filter((counted) => sameApp(counted) && CODE_FILE.test(counted.path))) {
-      const text = fs.readFileSync(path.join(root, file.path), "utf8");
-      if (uses(text, file.path)) findings.push(`${excludedFile.pair}: ${file.path} -> ${excludedFile.path}`);
-    }
-  }
-  return findings;
-}
-
 test("no counted file uses a code file that its pair excludes", () => {
   assert.deepEqual(referencesToExcludedCode(measure(), ROOT), []);
 });
@@ -382,9 +342,13 @@ test("the excluded-code check is per pair: commerce uses the Sheet that Field Le
   const sheet = "examples/showcase-ui/haxe/showcase/ui/Sheet.hx";
   assert(map.pairs.find((pair) => pair.id === "field-ledger").haxe.exclude.some((entry) => entry.paths.includes(sheet)));
   map.pairs.find((pair) => pair.id === "commerce").haxe.exclude.push({ paths: [sheet], reason: "Negative control." });
-  assert.deepEqual(referencesToExcludedCode(measure({ map }), ROOT), [
-    `commerce: examples/showcase-commerce/haxe/commerce/client/ShopClient.hx -> ${sheet}`,
-  ]);
+  // measure() itself fails closed and names the file, so the rule lives in the frozen script.
+  assert.throws(
+    () => measure({ map }),
+    (error) =>
+      error instanceof DxTokensFailure &&
+      error.message.includes(`commerce: examples/showcase-commerce/haxe/commerce/client/ShopClient.hx -> ${sheet}`),
+  );
 });
 
 test("gitFiles ignores a GIT_DIR and GIT_INDEX_FILE that a Git hook sets", () => {

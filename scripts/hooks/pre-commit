@@ -85,6 +85,10 @@ bash "$ROOT_DIR/scripts/security/run-gitleaks.sh" --staged
 # lane. Hook lanes are the fast ones; pre-push runs the smoke lanes and CI runs
 # every lane.
 echo "[pre-commit] Running the fast lanes that own the staged paths..."
+# A commit that changes a frozen benchmark input may carry a "pending review"
+# sign-off until the design reviewer approves it (docs/dx-benchmark.md#freeze).
+# Pre-push and CI do not set this, so they need the verdict.
+export NEXTJSHX_FREEZE_ALLOW_PENDING=1
 node "$ROOT_DIR/scripts/testing/test-lanes.mjs" changed --staged --hook
 
 echo "[pre-commit] OK"
