@@ -14,9 +14,11 @@
  * dependency, moderate severity and above.
  * npm settings must not narrow the audit. Each run passes the dependency
  * types, --no-offline, and the registry on the command line, which wins over
- * every .npmrc file, and npm gets no npm_config_* variables. An offline
- * `npm audit` prints the same empty report as a clean run, so a pass also
- * needs npm's log line that shows the registry answering.
+ * every .npmrc file, and npm gets no npm_config_* variables. In a workspace
+ * root, the command line also names the root and every workspace, so that a
+ * workspace setting cannot drop part of the tree. An offline `npm audit`
+ * prints the same empty report as a clean run, so a pass also needs npm's log
+ * line that shows the registry answering.
  * `npm audit` asks the registry about registry packages only, and it skips
  * other packages without a word. So each package from another source must be
  * the reviewed `@genes-ts/tooling` archive in `support_matrix.json`. The
@@ -37,14 +39,25 @@ const NPM_LOCKFILE = "package-lock.json";
 // that the lockfile cannot go unaudited without a word.
 const OTHER_LOCKFILES = new Set(["npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]);
 const REGISTRY = "https://registry.npmjs.org/";
-// At --loglevel=http, npm logs each request with its status. These lines show
-// that the pinned registry answered the advisory request (bulk, or the older
-// quick endpoint that npm falls back to).
-const REGISTRY_ANSWERS = [
-  `POST 200 ${REGISTRY}-/npm/v1/security/advisories/bulk`,
-  `POST 200 ${REGISTRY}-/npm/v1/security/audits/quick`,
-];
+// At --loglevel=http, npm logs each request on a line of its own, with its
+// status and time. A whole line like this shows that the pinned registry
+// answered the advisory request (bulk, or the older quick endpoint that npm
+// falls back to). --color=false keeps color codes out of the line.
+const REGISTRY_ANSWER = new RegExp(
+  `^npm http fetch POST 200 ${REGISTRY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` +
+    "-/npm/v1/security/(?:advisories/bulk|audits/quick) \\d+ms$",
+  "m",
+);
 const SEVERITIES = ["low", "moderate", "high", "critical"];
+// The glob syntax of npm workspace patterns that workspaceNames does not
+// expand: negation, character classes, braces, extglobs, and backslashes.
+// A . or .. folder also counts, because npm's glob does not resolve it as a
+// path does. The script refuses such a pattern rather than guess which
+// folders npm picks.
+const UNEXPANDED_GLOB = /^!|[[\]{}()\\]/;
+const UNEXPANDED_FOLDERS = new Set([".", ".."]);
+// npm's glob matches names without regard to case on macOS and Windows.
+const NOCASE = process.platform === "darwin" || process.platform === "win32";
 // An --include flag wins over every omit setting, wherever that comes from:
 // NODE_ENV=production, omit=..., or optional=false in an .npmrc file. So the
 // CI policy audits all production dependencies, optional and peer ones
@@ -97,6 +110,127 @@ export function lockProblems(file, lock, manifest) {
     `${file}: does not lock ${unlocked.join(", ")}, which package.json declares, so npm audit cannot check them; ` +
       "run npm install in its folder",
   ];
+}
+
+/** The entries of a folder below `directory`, or none when it does not exist. */
+function folderEntries(directory, folder) {
+  try {
+    return fs.readdirSync(path.join(directory, folder), { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+      return [];
+    }
+    throw error;
+  }
+}
+
+function isFolder(file) {
+  return fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/**
+ * Every folder below `folder` that `**` reaches. Like npm's glob, it skips
+ * names that start with a dot. npm's `**` can follow a symbolic link, so a
+ * link to a folder is a problem: the script does not guess where it leads.
+ */
+function descendants(directory, folder, problems) {
+  return folderEntries(directory, folder).flatMap((entry) => {
+    const child = path.posix.join(folder, entry.name);
+    if (entry.name.startsWith(".") || entry.name === "node_modules") {
+      return [];
+    }
+    if (entry.isSymbolicLink() && isFolder(path.join(directory, child))) {
+      problems.push(`${child} is a symbolic link to a folder, and a ** workspace pattern reaches it; use a pattern without **`);
+      return [];
+    }
+    return entry.isDirectory() ? [child, ...descendants(directory, child, problems)] : [];
+  });
+}
+
+/** A regular expression for one folder name: `*` and `?` match within it, but not a leading dot. */
+function namePattern(segment) {
+  const source = segment.replace(/[.+^$|]/g, "\\$&").replaceAll("*", "[^/]*").replaceAll("?", "[^/]");
+  return new RegExp(`^${/^[*?]/.test(segment) ? "(?!\\.)" : ""}${source}$`, NOCASE ? "i" : "");
+}
+
+/** The folder names in a workspace pattern. npm strips a leading ./ or /, and skips empty names. */
+function patternSegments(pattern) {
+  return pattern.replace(/^\.?\/+/, "").split("/").filter((segment) => segment !== "");
+}
+
+/** The folders below `directory`, as relative paths, that match one workspace pattern. */
+function matchingFolders(directory, pattern, problems) {
+  let folders = [""];
+  for (const segment of patternSegments(pattern)) {
+    folders = folders.flatMap((folder) => {
+      if (segment === "**") {
+        return [folder, ...descendants(directory, folder, problems)];
+      }
+      const name = namePattern(segment);
+      // A link to a folder matches, as in npm's glob.
+      return folderEntries(directory, folder)
+        .map((entry) => path.posix.join(folder, entry.name))
+        .filter((child) => name.test(path.posix.basename(child)) && isFolder(path.join(directory, child)));
+    });
+  }
+  // The root is not its own workspace, and npm ignores every node_modules folder.
+  return folders.filter((folder) => folder !== "" && !folder.split("/").includes("node_modules"));
+}
+
+/**
+ * The names of the workspaces that npm finds for `manifest`, the package.json
+ * in `directory`, as npm's @npmcli/map-workspaces finds them. Each pattern in
+ * `workspaces`, or in `workspaces.packages`, matches folders below
+ * `directory`. A folder without a package.json is not a workspace. A
+ * workspace's name is its package.json name, or else its folder name, with
+ * the parent folder in front when that starts with @.
+ */
+export function workspaceNames(directory, manifest) {
+  const declared = manifest?.workspaces;
+  if (declared === undefined) {
+    return { names: [], problems: [] };
+  }
+  const patterns = Array.isArray(declared?.packages) ? declared.packages : declared;
+  if (!Array.isArray(patterns) || !patterns.every((pattern) => typeof pattern === "string")) {
+    return {
+      names: [],
+      problems: ["package.json workspaces must be an array of folder patterns, or an object with one in packages"],
+    };
+  }
+  const refused = patterns.filter(
+    (pattern) =>
+      UNEXPANDED_GLOB.test(pattern) || patternSegments(pattern).some((segment) => UNEXPANDED_FOLDERS.has(segment)),
+  );
+  if (refused.length > 0) {
+    return {
+      names: [],
+      problems: refused.map(
+        (pattern) =>
+          `workspace pattern ${JSON.stringify(pattern)} uses glob syntax that this script does not expand; ` +
+          "use folder names, *, ? and **, or teach workspaceNames the syntax",
+      ),
+    };
+  }
+  const problems = [];
+  const folders = new Set(patterns.flatMap((pattern) => matchingFolders(directory, pattern, problems)));
+  const names = new Set();
+  for (const folder of folders) {
+    const location = path.join(directory, folder);
+    let workspace;
+    try {
+      workspace = JSON.parse(fs.readFileSync(path.join(location, "package.json"), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+        continue;
+      }
+      problems.push(`${path.posix.join(folder, "package.json")}: ${error.message}`);
+      continue;
+    }
+    const parent = path.basename(path.dirname(location));
+    const folderName = parent.startsWith("@") ? `${parent}/${path.basename(location)}` : path.basename(location);
+    names.add(typeof workspace?.name === "string" && workspace.name !== "" ? workspace.name : folderName);
+  }
+  return problems.length > 0 ? { names: [], problems } : { names: [...names].sort(), problems };
 }
 
 /**
@@ -167,9 +301,20 @@ function trackedPaths() {
  * Command-line flags win over every .npmrc file: --no-offline and --registry
  * keep a folder or user .npmrc from turning the audit off or sending it to
  * another registry. --loglevel=http logs the request that auditProblems
- * looks for.
+ * looks for, and --color=false keeps that log plain.
+ *
+ * `workspaces` holds the workspace names of a workspace root, from
+ * workspaceNames. Then the command line names the root and each workspace,
+ * and turns workspaces on. Otherwise a workspace, workspaces, or
+ * include-workspace-root setting in an .npmrc file could make npm audit one
+ * workspace, only the workspaces, or only the root. In a folder without
+ * workspaces, such a setting makes npm fail, or changes nothing.
  */
-export function npmAuditArgs(directory, policy) {
+export function npmAuditArgs(directory, policy, workspaces = []) {
+  const workspaceFlags =
+    workspaces.length === 0
+      ? []
+      : ["--workspaces", ...workspaces.map((name) => `--workspace=${name}`), "--include-workspace-root"];
   return [
     "audit",
     "--package-lock-only",
@@ -177,7 +322,9 @@ export function npmAuditArgs(directory, policy) {
     "--no-offline",
     `--registry=${REGISTRY}`,
     "--loglevel=http",
+    "--color=false",
     "--json",
+    ...workspaceFlags,
     "--prefix",
     directory,
   ];
@@ -186,24 +333,22 @@ export function npmAuditArgs(directory, policy) {
 /**
  * The environment for npm, without npm_config_* variables. npm reads any
  * setting from them, and `npm run` exports the settings of the calling npm.
- * A workspace setting there would audit one workspace of the root lockfile,
- * and no command-line flag undoes it.
  */
 export function npmEnvironment(env) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !/^npm_config_/i.test(name)));
 }
 
 /**
- * Whether npm audit has a locked package to ask the registry about under
- * this policy. npm skips the root and packages without a version, and the CI
- * policy skips development packages. When there is none, npm sends no
- * request, and its empty report is right.
+ * The number of locked packages that npm audit asks the registry about under
+ * this policy. npm skips the root and entries without a version, such as
+ * links, and the CI policy skips development packages. When there is none,
+ * npm sends no request, and its empty report is right.
  */
-export function auditsAnyPackage(lock, policy) {
+export function packagesInScope(lock, policy) {
   const omitsDev = policy.flags.includes("--omit=dev");
-  return Object.entries(lock.packages).some(
+  return Object.entries(lock.packages).filter(
     ([key, entry]) => key !== "" && typeof entry.version === "string" && !(omitsDev && entry.dev === true),
-  );
+  ).length;
 }
 
 /**
@@ -249,7 +394,7 @@ export function auditProblems(run, policy, auditsAnything) {
   if (run.status !== 0) {
     return [`npm audit exited ${run.status}: ${log.trim()}`];
   }
-  if (auditsAnything && !REGISTRY_ANSWERS.some((line) => log.includes(line))) {
+  if (auditsAnything && !REGISTRY_ANSWER.test(log)) {
     return [
       `npm audit printed an empty report, but its log does not show ${REGISTRY} answering the advisory request; ` +
         "it may have run offline or against another registry",
@@ -259,26 +404,40 @@ export function auditProblems(run, policy, auditsAnything) {
 }
 
 /**
- * Runs npm audit on the lockfile in `folder`, relative to the repository or
- * absolute. `auditsAnything` comes from auditsAnyPackage.
+ * The OK line for a passing run. `report` is npm's JSON report, `packages`
+ * comes from packagesInScope, and `workspaces` from workspaceNames. npm's
+ * report does not say how many packages it checked, and its package total
+ * counts every locked package, whatever the policy. So the line gives the
+ * number of locked packages in the policy's scope.
  */
-export function runAudit(folder, policy, auditsAnything) {
+export function auditSummary(report, policy, packages, workspaces) {
+  const found = report.metadata?.vulnerabilities ?? {};
+  const counts = [...SEVERITIES].reverse().map((severity) => `${found[severity] ?? 0} ${severity}`).join(", ");
+  const owners =
+    workspaces.length === 0
+      ? ""
+      : ` of the root and its ${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`;
+  return `${packages} locked packages in ${policy.scope}${owners}; npm audit found ${counts}`;
+}
+
+/**
+ * Runs npm audit on the lockfile in `folder`, relative to the repository or
+ * absolute. `packages` comes from packagesInScope, and `workspaces` from
+ * workspaceNames.
+ */
+export function runAudit(folder, policy, packages, workspaces) {
   const directory = path.resolve(ROOT, folder);
-  const run = spawnSync("npm", npmAuditArgs(directory, policy), {
+  const run = spawnSync("npm", npmAuditArgs(directory, policy, workspaces), {
     cwd: directory,
     encoding: "utf8",
     env: npmEnvironment(process.env),
     maxBuffer: 64 * 1024 * 1024,
   });
-  const problems = auditProblems(run, policy, auditsAnything);
+  const problems = auditProblems(run, policy, packages > 0);
   if (problems.length > 0) {
     return { problems };
   }
-  const { metadata } = JSON.parse(run.stdout);
-  const found = metadata?.vulnerabilities ?? {};
-  const counts = [...SEVERITIES].reverse().map((severity) => `${found[severity] ?? 0} ${severity}`).join(", ");
-  const total = metadata?.dependencies?.total ?? "?";
-  return { problems, summary: `${total} packages locked; in ${policy.scope}, npm audit found ${counts}` };
+  return { problems, summary: auditSummary(JSON.parse(run.stdout), policy, packages, workspaces) };
 }
 
 /** Runs `action`, and once more after `delayMs` when it throws. */
@@ -331,10 +490,14 @@ async function main() {
       if (unaudited.length > 0 && local.length === 0) {
         archiveUsers.push(file);
       }
-      const audit = runAudit(folder, policy, auditsAnyPackage(lock, policy));
-      local.push(...audit.problems.map((problem) => `${file}: ${problem}`));
-      if (local.length === 0) {
-        console.log(`security-audit: ${file}: OK: ${audit.summary}`);
+      const workspaces = workspaceNames(path.join(ROOT, folder), manifest);
+      local.push(...workspaces.problems.map((problem) => `${file}: ${problem}`));
+      if (workspaces.problems.length === 0) {
+        const audit = runAudit(folder, policy, packagesInScope(lock, policy), workspaces.names);
+        local.push(...audit.problems.map((problem) => `${file}: ${problem}`));
+        if (local.length === 0) {
+          console.log(`security-audit: ${file}: OK: ${audit.summary}`);
+        }
       }
     }
     for (const problem of local) {

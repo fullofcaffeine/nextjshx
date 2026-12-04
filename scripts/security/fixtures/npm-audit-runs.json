@@ -2,7 +2,9 @@
   "about": [
     "Real npm audit runs, recorded with npm 10.8.2 on 2026-12-04 from scratch lockfiles outside the repository.",
     "stdout is stored as parsed JSON; the test prints it again. stderr drops only npm's line that names its local debug log.",
-    "Each run except offline used the script's arguments: npmAuditArgs(folder, POLICIES[policy])."
+    "Each run without an args field, except offline, used the script's arguments of that time: npmAuditArgs(folder, POLICIES[policy]) without --color=false. That flag changes nothing when stderr is not a terminal, and these folders are not workspace roots.",
+    "The workspace-root runs come from a scratch npm workspace root with the workspaces pattern packages/*. The root's own production dependency is minimist 1.2.5 (critical). Workspace packages/clean (ws-clean) has cookie 0.7.2 (no advisory). Workspace packages/vulnerable (ws-vulnerable) has semver 7.5.1 (high).",
+    "Each workspace-root run records its folder .npmrc line (npmrc) and its arguments (args). workspace-root and the runs that end in -old had no workspace flags; the others used npmAuditArgs(folder, POLICIES.ci, [\"ws-clean\", \"ws-vulnerable\"])."
   ],
   "runs": {
     "vulnerable": {
@@ -438,6 +440,773 @@
         }
       },
       "stderr": "npm error code ENOLOCK\nnpm error audit This command requires an existing lockfile.\nnpm error audit Try creating one first with: npm i --package-lock-only\nnpm error audit Original error: loadVirtual requires existing shrinkwrap file\n"
+    },
+    "workspace-root": {
+      "about": "No .npmrc and no workspace flags: npm's own full audit of the root and both workspaces, the oracle for the other workspace-root runs.",
+      "policy": "ci",
+      "npmrc": "",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--json",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "minimist": {
+            "name": "minimist",
+            "severity": "critical",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1097678,
+                "name": "minimist",
+                "dependency": "minimist",
+                "title": "Prototype Pollution in minimist",
+                "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+                "severity": "critical",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 9.8,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=1.0.0 <1.2.6"
+              }
+            ],
+            "effects": [],
+            "range": "1.0.0 - 1.2.5",
+            "nodes": [
+              "node_modules/minimist"
+            ],
+            "fixAvailable": {
+              "name": "minimist",
+              "version": "1.2.8",
+              "isSemVerMajor": false
+            }
+          },
+          "semver": {
+            "name": "semver",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1112921,
+                "name": "semver",
+                "dependency": "semver",
+                "title": "semver vulnerable to Regular Expression Denial of Service",
+                "url": "https://github.com/advisories/GHSA-c2qf-rxjj-qqgw",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 7.5,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+                },
+                "range": ">=7.0.0 <7.5.2"
+              }
+            ],
+            "effects": [],
+            "range": "7.0.0 - 7.5.1",
+            "nodes": [
+              "node_modules/semver"
+            ],
+            "fixAvailable": {
+              "name": "semver",
+              "version": "7.8.6",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 1,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 688ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 35ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 332ms (cache miss)\n"
+    },
+    "workspace-root-workspace-old": {
+      "about": "Folder .npmrc workspace=packages/clean, without workspace flags: npm audits the clean workspace only, and the run passes.",
+      "policy": "ci",
+      "npmrc": "workspace=packages/clean",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--json",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 0,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {},
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0,
+            "total": 0
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 630ms\n"
+    },
+    "workspace-root-workspace": {
+      "about": "The same .npmrc with the workspace flags: the full result.",
+      "policy": "ci",
+      "npmrc": "workspace=packages/clean",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--color=false",
+        "--json",
+        "--workspaces",
+        "--workspace=ws-clean",
+        "--workspace=ws-vulnerable",
+        "--include-workspace-root",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "minimist": {
+            "name": "minimist",
+            "severity": "critical",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1097678,
+                "name": "minimist",
+                "dependency": "minimist",
+                "title": "Prototype Pollution in minimist",
+                "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+                "severity": "critical",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 9.8,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=1.0.0 <1.2.6"
+              }
+            ],
+            "effects": [],
+            "range": "1.0.0 - 1.2.5",
+            "nodes": [
+              "node_modules/minimist"
+            ],
+            "fixAvailable": {
+              "name": "minimist",
+              "version": "1.2.8",
+              "isSemVerMajor": false
+            }
+          },
+          "semver": {
+            "name": "semver",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1112921,
+                "name": "semver",
+                "dependency": "semver",
+                "title": "semver vulnerable to Regular Expression Denial of Service",
+                "url": "https://github.com/advisories/GHSA-c2qf-rxjj-qqgw",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 7.5,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+                },
+                "range": ">=7.0.0 <7.5.2"
+              }
+            ],
+            "effects": [],
+            "range": "7.0.0 - 7.5.1",
+            "nodes": [
+              "node_modules/semver"
+            ],
+            "fixAvailable": {
+              "name": "semver",
+              "version": "7.8.6",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 1,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 539ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 53ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 58ms (cache hit)\n"
+    },
+    "workspace-root-workspaces-true-old": {
+      "about": "Folder .npmrc workspaces=true, without workspace flags: npm drops the root's own dependencies.",
+      "policy": "ci",
+      "npmrc": "workspaces=true",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--json",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "semver": {
+            "name": "semver",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1112921,
+                "name": "semver",
+                "dependency": "semver",
+                "title": "semver vulnerable to Regular Expression Denial of Service",
+                "url": "https://github.com/advisories/GHSA-c2qf-rxjj-qqgw",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 7.5,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+                },
+                "range": ">=7.0.0 <7.5.2"
+              }
+            ],
+            "effects": [],
+            "range": "7.0.0 - 7.5.1",
+            "nodes": [
+              "node_modules/semver"
+            ],
+            "fixAvailable": {
+              "name": "semver",
+              "version": "7.8.6",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 0,
+            "total": 1
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 431ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 145ms (cache hit)\n"
+    },
+    "workspace-root-workspaces-true": {
+      "about": "The same .npmrc with the workspace flags: the full result.",
+      "policy": "ci",
+      "npmrc": "workspaces=true",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--color=false",
+        "--json",
+        "--workspaces",
+        "--workspace=ws-clean",
+        "--workspace=ws-vulnerable",
+        "--include-workspace-root",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "minimist": {
+            "name": "minimist",
+            "severity": "critical",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1097678,
+                "name": "minimist",
+                "dependency": "minimist",
+                "title": "Prototype Pollution in minimist",
+                "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+                "severity": "critical",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 9.8,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=1.0.0 <1.2.6"
+              }
+            ],
+            "effects": [],
+            "range": "1.0.0 - 1.2.5",
+            "nodes": [
+              "node_modules/minimist"
+            ],
+            "fixAvailable": {
+              "name": "minimist",
+              "version": "1.2.8",
+              "isSemVerMajor": false
+            }
+          },
+          "semver": {
+            "name": "semver",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1112921,
+                "name": "semver",
+                "dependency": "semver",
+                "title": "semver vulnerable to Regular Expression Denial of Service",
+                "url": "https://github.com/advisories/GHSA-c2qf-rxjj-qqgw",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 7.5,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+                },
+                "range": ">=7.0.0 <7.5.2"
+              }
+            ],
+            "effects": [],
+            "range": "7.0.0 - 7.5.1",
+            "nodes": [
+              "node_modules/semver"
+            ],
+            "fixAvailable": {
+              "name": "semver",
+              "version": "7.8.6",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 1,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 502ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 152ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 157ms (cache hit)\n"
+    },
+    "workspace-root-workspaces-false-old": {
+      "about": "Folder .npmrc workspaces=false, without workspace flags: npm drops every workspace's dependencies.",
+      "policy": "ci",
+      "npmrc": "workspaces=false",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--json",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "minimist": {
+            "name": "minimist",
+            "severity": "critical",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1097678,
+                "name": "minimist",
+                "dependency": "minimist",
+                "title": "Prototype Pollution in minimist",
+                "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+                "severity": "critical",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 9.8,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=1.0.0 <1.2.6"
+              }
+            ],
+            "effects": [],
+            "range": "1.0.0 - 1.2.5",
+            "nodes": [
+              "node_modules/minimist"
+            ],
+            "fixAvailable": {
+              "name": "minimist",
+              "version": "1.2.8",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 1,
+            "total": 1
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 320ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 202ms (cache hit)\n"
+    },
+    "workspace-root-workspaces-false": {
+      "about": "The same .npmrc with the workspace flags: --workspaces wins, and the result is full.",
+      "policy": "ci",
+      "npmrc": "workspaces=false",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--color=false",
+        "--json",
+        "--workspaces",
+        "--workspace=ws-clean",
+        "--workspace=ws-vulnerable",
+        "--include-workspace-root",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "minimist": {
+            "name": "minimist",
+            "severity": "critical",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1097678,
+                "name": "minimist",
+                "dependency": "minimist",
+                "title": "Prototype Pollution in minimist",
+                "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+                "severity": "critical",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 9.8,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=1.0.0 <1.2.6"
+              }
+            ],
+            "effects": [],
+            "range": "1.0.0 - 1.2.5",
+            "nodes": [
+              "node_modules/minimist"
+            ],
+            "fixAvailable": {
+              "name": "minimist",
+              "version": "1.2.8",
+              "isSemVerMajor": false
+            }
+          },
+          "semver": {
+            "name": "semver",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1112921,
+                "name": "semver",
+                "dependency": "semver",
+                "title": "semver vulnerable to Regular Expression Denial of Service",
+                "url": "https://github.com/advisories/GHSA-c2qf-rxjj-qqgw",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 7.5,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+                },
+                "range": ">=7.0.0 <7.5.2"
+              }
+            ],
+            "effects": [],
+            "range": "7.0.0 - 7.5.1",
+            "nodes": [
+              "node_modules/semver"
+            ],
+            "fixAvailable": {
+              "name": "semver",
+              "version": "7.8.6",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 1,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 359ms\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 55ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/semver 61ms (cache hit)\n"
+    },
+    "workspace-root-color": {
+      "about": "Folder .npmrc color=always with the workspace flags: --color=false keeps npm's request log a plain line.",
+      "policy": "ci",
+      "npmrc": "color=always",
+      "args": [
+        "audit",
+        "--package-lock-only",
+        "--omit=dev",
+        "--include=optional",
+        "--include=peer",
+        "--audit-level=high",
+        "--no-offline",
+        "--registry=https://registry.npmjs.org/",
+        "--loglevel=http",
+        "--color=false",
+        "--json",
+        "--workspaces",
+        "--workspace=ws-clean",
+        "--workspace=ws-vulnerable",
+        "--include-workspace-root",
+        "--prefix",
+        "<scratch workspace root>"
+      ],
+      "status": 1,
+      "stdout": {
+        "auditReportVersion": 2,
+        "vulnerabilities": {
+          "minimist": {
+            "name": "minimist",
+            "severity": "critical",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1097678,
+                "name": "minimist",
+                "dependency": "minimist",
+                "title": "Prototype Pollution in minimist",
+                "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+                "severity": "critical",
+                "cwe": [
+                  "CWE-1321"
+                ],
+                "cvss": {
+                  "score": 9.8,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                },
+                "range": ">=1.0.0 <1.2.6"
+              }
+            ],
+            "effects": [],
+            "range": "1.0.0 - 1.2.5",
+            "nodes": [
+              "node_modules/minimist"
+            ],
+            "fixAvailable": {
+              "name": "minimist",
+              "version": "1.2.8",
+              "isSemVerMajor": false
+            }
+          },
+          "semver": {
+            "name": "semver",
+            "severity": "high",
+            "isDirect": true,
+            "via": [
+              {
+                "source": 1112921,
+                "name": "semver",
+                "dependency": "semver",
+                "title": "semver vulnerable to Regular Expression Denial of Service",
+                "url": "https://github.com/advisories/GHSA-c2qf-rxjj-qqgw",
+                "severity": "high",
+                "cwe": [
+                  "CWE-1333"
+                ],
+                "cvss": {
+                  "score": 7.5,
+                  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+                },
+                "range": ">=7.0.0 <7.5.2"
+              }
+            ],
+            "effects": [],
+            "range": "7.0.0 - 7.5.1",
+            "nodes": [
+              "node_modules/semver"
+            ],
+            "fixAvailable": {
+              "name": "semver",
+              "version": "7.8.6",
+              "isSemVerMajor": false
+            }
+          }
+        },
+        "metadata": {
+          "vulnerabilities": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 1,
+            "critical": 1,
+            "total": 2
+          },
+          "dependencies": {
+            "prod": 10,
+            "dev": 0,
+            "optional": 0,
+            "peer": 0,
+            "peerOptional": 0,
+            "total": 9
+          }
+        }
+      },
+      "stderr": "npm http fetch POST 200 https://registry.npmjs.org/-/npm/v1/security/advisories/bulk 671ms\nnpm http fetch GET 200 https://registry.npmjs.org/semver 41ms (cache hit)\nnpm http fetch GET 200 https://registry.npmjs.org/minimist 61ms (cache hit)\n"
     }
   }
 }
