@@ -151,6 +151,24 @@ root `node_modules`, so the root lockfile holds what they run.
   those advisories. Run `npm run security:audit:full` well before a release,
   so that a freeze review has time.
 
+Each entry also sets `rebase-strategy: disabled`, and the same check fails
+when an entry does not. With automatic rebases, a push to `main` made
+Dependabot rebase its open pull requests. Each rebase started a full
+Governance run, and those runs held the runners that the run for `main`
+waited for. The setting stops only the automatic rebases. Dependabot still
+opens version updates and security updates as before.
+
+- To rebase one Dependabot pull request, add a comment that contains only
+  `@dependabot rebase`. Do this before you merge an older pull request, so
+  that CI tests it on the current `main`.
+- `@dependabot recreate` makes the pull request again and drops any edits
+  that were pushed to it.
+- GitHub's documentation says that pull requests opened before the setting
+  keep automatic rebases until 30 days after they were opened.
+- Each pull request has its own Governance concurrency group. So a newer push
+  to a pull request, such as a requested rebase, cancels the older run of that
+  pull request. A run for `main` that has started is never cancelled.
+
 `@genes-ts/tooling` comes from a GitHub Release archive, not from the npm
 registry, so npm audit cannot check it. `npm run security:audit` downloads
 the archive and compares its bytes with the SHA-256 and the npm integrity in

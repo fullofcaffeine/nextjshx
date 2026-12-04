@@ -1035,7 +1035,19 @@ function gitignoreReport(
 ): InitFileReport {
   const relative = ".gitignore";
   const absolute = path.join(root, relative);
-  const required = [".next/", ".nextjshx/", `${generatedRoot}/`];
+  // Each group gets its comment when setup adds one of its entries. genes-ts
+  // fixes the `.genes/tooling` path of its dev-session locks, so the first
+  // `nextjshx dev` creates `.genes/` in every app.
+  const groups = [
+    {
+      comment: "# NextJsHx generated and transactional output",
+      entries: [".next/", ".nextjshx/", `${generatedRoot}/`],
+    },
+    {
+      comment: "# Locks and recovery records of the genes-ts dev session",
+      entries: [".genes/"],
+    },
+  ];
   if (existsSync(absolute)) {
     const stats = lstatSync(absolute);
     if (stats.isSymbolicLink() || !stats.isFile()) {
@@ -1053,17 +1065,25 @@ function gitignoreReport(
     ? lstatSync(absolute).mode & 0o777
     : 0o644;
   const present = new Set(previous.split(/\r?\n/).map((line) => line.trim()));
-  const missing = required.filter((entry) => !present.has(entry));
+  const additions = groups
+    .map((group) => ({
+      comment: group.comment,
+      missing: group.entries.filter((entry) => !present.has(entry)),
+    }))
+    .filter((group) => group.missing.length > 0);
+  const missing = additions.flatMap((group) => group.missing);
   if (missing.length === 0) {
     return Object.freeze({
       path: relative,
       action: "unchanged",
-      reason: "all generated roots are ignored",
+      reason: "all generated and dev-session folders are ignored",
     });
   }
   const separator =
     previous.length === 0 ? "" : previous.endsWith("\n") ? "\n" : "\n\n";
-  const block = `${separator}# NextJsHx generated and transactional output\n${missing.join("\n")}\n`;
+  const block = `${separator}${additions
+    .map((group) => `${group.comment}\n${group.missing.join("\n")}\n`)
+    .join("")}`;
   const temporary = `${absolute}.nextjshx-${uuid()}.tmp`;
   let temporaryCreated = false;
   try {

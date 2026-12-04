@@ -336,6 +336,15 @@ test("shared styled-example development tooling selects every consumer", () => {
   ]);
 });
 
+test("the shared dev-server environment allowlist selects every consumer", () => {
+  requireIds("scripts/testing/dev-server-env.mjs", [
+    "benchmark.d8-fixtures",
+    "benchmark.d8-runner",
+    "todo.dev",
+    "showcases.all",
+  ]);
+});
+
 test("workflow, selector, support, and lock changes fail safe to full validation", () => {
   for (const changedPath of [
     ".github/workflows/governance.yml",

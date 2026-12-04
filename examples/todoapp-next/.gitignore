@@ -2,3 +2,22 @@
 .next/
 .nextjshx/
 src-gen/
+# Locks and recovery records of the genes-ts dev session
+.genes/
+# Adapters that NextJsHx generates beside the native routes. Each line
+# names one generated file, so no line can hide a handwritten file. The
+# example test keeps this list equal to the ownership manifest.
+/app/_nextjshx/cache/todos/list.ts
+/app/_nextjshx/client/45c189dd56d6/TodoRowActions.tsx
+/app/_nextjshx/client/59f0e8dccc14/SortableTodoList.tsx
+/app/_nextjshx/client/7bfeb2f12e2a/SortableTodoRow.tsx
+/app/_nextjshx/client/af0bcfc585a9/FailureRecoveryProbe.tsx
+/app/_nextjshx/client/ec33c886dc20/CreateTodoForm.tsx
+/app/actions/todos.ts
+/app/api/todos/route.ts
+/app/layout.tsx
+/app/page.tsx
+/app/todos/\[id\]/loading.tsx
+/app/todos/\[id\]/page.tsx
+/app/todos/error.tsx
+/app/todos/not-found.tsx

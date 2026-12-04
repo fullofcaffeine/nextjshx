@@ -26,7 +26,8 @@ npm run test:showcases
 `npm test`. It:
 
 1. validates exact toolchain and package pins, source policy, and local-path
-   safety;
+   safety, and checks that each site's `.gitignore` names exactly its owned
+   adapters, one path per line (see [`setup`](cli.md#setup));
 2. compiles each site twice from a clean tree and compares every emitted Haxe
    module, owned adapter, and ownership-manifest digest;
 3. runs strict TypeScript and the pinned-Next production build through the
@@ -156,17 +157,25 @@ drift back to noisier TSX.
 | Responsive production-browser proof | ✓ | ✓ | ✓ | ✓ |  |
 | No missing or repeated React list key under `next dev` | ✓ | ✓ | ✓ | ✓ |  |
 | Every route answers under webpack `next dev` |  |  |  | ✓ |  |
+| Production build with `nextjshx build -- --webpack` | ✓ |  |  |  |  |
 
 The `next dev` key check covers the first render of each prerendered route,
-on the server and in Chrome. It clicks nothing, so a list that appears only
-after an interaction, such as the commerce bag lines, is not checked. Field
-Ledger is not a showcase, and it has no key check yet.
+on the server and in Chrome. The commerce bag lines appear only after a click,
+so for commerce Chrome also adds two products to the bag and opens it. Field
+Ledger is not a showcase. Its key check is in the `todo.dev` lane (see
+[testing.md](testing.md)).
 
 Field Atlas also runs once under webpack `next dev`, because `@next/mdx`
 compiles MDX through a webpack rule that Turbopack does not use. The pass
-requests each prerendered route and needs HTTP 200, with no browser. It
-guards the metadata of the MDX page, which must live in a Haxe layout (see
+requests each prerendered route and needs HTTP 200, with no browser. It also
+needs the dispatch page's `<title>`, which comes from the metadata of a Haxe
+layout because the MDX page cannot hold it (see
 [MDX and portable content](mdx-and-content.md#metadata-for-an-mdx-page)).
+
+The landing site, the cheapest to build, is built a second time with
+`nextjshx build -- --webpack`, so the CLI's build gate is tested with both
+bundlers. A bare `nextjshx build` or `nextjshx dev` uses Next's default,
+Turbopack, and the lane checks the bundler that Next names when it starts.
 
 ## JSX-safe Next component names
 

@@ -135,6 +135,20 @@ test("init creates a byte-stable new-app baseline without changing the lockfile"
       "nextjshx.config.json",
       "package.json",
     ];
+    // The same block that the maintained examples commit. `.genes/` holds
+    // the locks of the genes-ts dev session, which the first `dev` creates.
+    assert.equal(
+      readFileSync(path.join(root, ".gitignore"), "utf8"),
+      [
+        "# NextJsHx generated and transactional output",
+        ".next/",
+        ".nextjshx/",
+        "src-gen/",
+        "# Locks and recovery records of the genes-ts dev session",
+        ".genes/",
+        "",
+      ].join("\n"),
+    );
     const beforeRepeat = projectBytes(root, created);
     const second = runInitCommand({ start: root, runtime: runtime(requests) });
     assert.equal(second.action, "unchanged");
@@ -202,6 +216,49 @@ test("init creates a byte-stable new-app baseline without changing the lockfile"
         .filter((request) => request.args.includes("-lib"))
         .map((request) => request.args[request.args.indexOf("-lib") + 1]),
       ["genes-ts", "nextjshx", "genes-ts", "nextjshx"],
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("setup adds .genes/ once to an existing .gitignore and keeps its content", () => {
+  const root = fixtureRoot();
+  try {
+    // An app that an earlier setup prepared: it ignores the NextJsHx folders
+    // but not the folder of the genes-ts dev session.
+    const authored = [
+      "node_modules/",
+      "# Local notes",
+      "*.log",
+      "# NextJsHx generated and transactional output",
+      ".next/",
+      ".nextjshx/",
+      "src-gen/",
+      "",
+    ].join("\n");
+    const gitignore = path.join(root, ".gitignore");
+    writeFileSync(gitignore, authored, "utf8");
+    chmodSync(gitignore, 0o640);
+
+    const first = runInitCommand({ start: root, runtime: runtime([]) });
+    assert.deepEqual(
+      first.files.find((file) => file.path === ".gitignore"),
+      { path: ".gitignore", action: "updated", reason: "added .genes/" },
+    );
+    const updated = `${authored}\n# Locks and recovery records of the genes-ts dev session\n.genes/\n`;
+    assert.equal(readFileSync(gitignore, "utf8"), updated);
+    assert.equal(statSync(gitignore).mode & 0o777, 0o640);
+
+    const second = runInitCommand({ start: root, runtime: runtime([]) });
+    assert.equal(
+      second.files.find((file) => file.path === ".gitignore")?.action,
+      "unchanged",
+    );
+    assert.equal(readFileSync(gitignore, "utf8"), updated);
+    assert.equal(
+      updated.split("\n").filter((line) => line === ".genes/").length,
+      1,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

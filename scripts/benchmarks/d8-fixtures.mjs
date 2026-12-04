@@ -26,6 +26,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { hashFrozenFiles, MANIFEST as FREEZE_MANIFEST } from "./freeze.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -306,32 +307,12 @@ export function cleanEnv(env = process.env, roots = repositoryRoots(), extra = {
 // The variables of the proof's development server. `next dev` adds its agent
 // rules block to AGENTS.md when a variable such as CLAUDECODE or AI_AGENT
 // names an AI agent, so the server gets an allowlist, as the D8 runner's agent
-// does, and the fixture's AGENTS.md stays as the freeze made it.
-const DEV_ENV_NAMES = Object.freeze([
-  "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "TMPDIR",
-  "LANG",
-  "TERM",
-  "SHELL",
-  "HAXE_ROOT",
-  "HAXESHIM_ROOT",
-  "HAXE_LIBCACHE",
-  "HAXESHIM_LIBCACHE",
-  "CI",
-  "NEXT_TELEMETRY_DISABLED",
-  "npm_config_cache",
-  "npm_config_userconfig",
-  "npm_config_audit",
-  "npm_config_fund",
-  "npm_config_update_notifier",
-]);
+// does, and the fixture's AGENTS.md stays as the freeze made it. The repository
+// lanes that start `next dev` share the allowlist (DEV_SERVER_ENV_NAMES).
 
-/** The environment of the proof's development server: cleanEnv without any variable outside DEV_ENV_NAMES. */
+/** The environment of the proof's development server: cleanEnv without any variable outside DEV_SERVER_ENV_NAMES. */
 export function devEnv(env = process.env, roots = repositoryRoots(), nodeBin = path.dirname(process.execPath)) {
-  return Object.fromEntries(Object.entries(cleanEnv(env, roots, {}, nodeBin)).filter(([name]) => DEV_ENV_NAMES.includes(name)));
+  return pickDevServerEnv(cleanEnv(env, roots, {}, nodeBin));
 }
 
 // A macOS sandbox profile that denies the network: no connection to another
@@ -775,6 +756,8 @@ function replaceExact(file, from, to) {
 // Packages that the example uses but only the workspace root declares: lix
 // provides `haxe`, and Next's TypeScript setup needs the type packages.
 const ROOT_SUPPLIED = Object.freeze(["@types/node", "@types/react", "@types/react-dom", "lix"]);
+// The two lines of examples/todoapp-next/next.config.mjs that the fixture drops.
+const AGENT_RULES_LINES = "  // Keep dev runs clean: no AGENTS.md when an AI agent runs `next dev`.\n  agentRules: false,\n";
 
 /**
  * Turns the copied workspace example into a standalone app. Each step checks
@@ -786,6 +769,10 @@ export function makeFieldLedgerStandalone(app, { cliTarball, showcaseVersion, ro
   if (missing.length > 0) fail(`the root package.json no longer pins ${missing.join(", ")}`);
   replaceExact(path.join(app, "nextjshx.config.json"), '"../showcase-ui/haxe"', '"showcase-ui/haxe"');
   replaceExact(path.join(app, "styles/app.css"), '@source "../../showcase-ui/src";', '@source "../showcase-ui/src";');
+  // The example sets agentRules: false so that repository dev runs write no
+  // AGENTS.md. The D8 dev server gets an allowlisted environment instead, and
+  // the frozen twin keeps Next's default, so both fixtures keep the default.
+  replaceExact(path.join(app, "next.config.mjs"), AGENT_RULES_LINES, "");
   const manifestPath = path.join(app, "package.json");
   const manifest = readJson(manifestPath);
   if (manifest.scripts.dev !== "node ../../scripts/examples/dev-with-styles.mjs") {
