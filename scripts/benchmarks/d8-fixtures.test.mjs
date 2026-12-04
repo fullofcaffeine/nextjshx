@@ -15,18 +15,25 @@ import {
   cleanEnv,
   climbingPath,
   copyTracked,
+  copyTrackedFolder,
+  devEnv,
   digestTree,
   FIXTURES,
   fixtureAgentsText,
   frozenInputProblems,
+  haxeLibraryRecords,
+  ignoredFiles,
   isolationProblems,
   LEFT_OUT_DOCS,
   listTree,
+  lixLibraryCache,
   makeFieldLedgerStandalone,
+  makeShowcaseUiStandalone,
   NETWORK_OFF_PROFILE,
   networkOffCommand,
   packedCliManifest,
   parseArguments,
+  parseCwdLsof,
   parseStatus,
   parseTemplate,
   pinnedNode,
@@ -36,6 +43,8 @@ import {
   SHIPPED_DOCS,
   SHIPPED_DOCS_DIR,
   sourceRecord,
+  stageHaxeLibrary,
+  stageShowcaseUi,
   summarizeSpecReport,
   ROOT,
   TEMPLATE_PATH,
@@ -50,6 +59,13 @@ function scratch(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-d8-test-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   return fs.realpathSync(directory);
+}
+
+function write(root, files) {
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  }
 }
 
 test("both committed AGENTS.md copies follow the template and its line and column limits", () => {
@@ -169,6 +185,128 @@ function standaloneFieldLedgerManifest(t) {
 const ROOT_LOCK = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"));
 const CLI = Object.freeze({ manifest: packedCliManifest(), integrity: `sha512-${Buffer.alloc(64, 7).toString("base64")}` });
 
+// Git with no GIT_* variable, so it never sees this worktree's index.
+function gitIn(repo, args) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const result = spawnSync("git", args, { cwd: repo, env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+// The dirty-tree check reads `git status`, which shows no ignored file, so a
+// folder copied whole could carry ignored files into a fixture (review of 148652c).
+test("a packed folder gets only its tracked files, never an ignored or untracked one", (t) => {
+  const repo = scratch(t);
+  gitIn(repo, ["init", "-q"]);
+  write(repo, {
+    ".gitignore": "*.cache\nbuild/\n",
+    "src/nextjs/Page.hx": "class Page {}\n",
+    "src/nextjs/Page.hx.cache": "ignored\n",
+    "src/build/Out.hx": "ignored folder\n",
+    "src/Untracked.hx": "not added\n",
+    "other/Elsewhere.hx": "another folder\n",
+  });
+  gitIn(repo, ["add", ".gitignore", "src/nextjs/Page.hx", "other/Elsewhere.hx"]);
+  fs.chmodSync(path.join(repo, "src/nextjs/Page.hx"), 0o640);
+  const destination = path.join(scratch(t), "src");
+  copyTrackedFolder("src", destination, { root: repo });
+  assert.deepEqual(listTree(destination).map((entry) => entry.path), ["nextjs/Page.hx"]);
+  assert.equal(fs.statSync(path.join(destination, "nextjs/Page.hx")).mode & 0o777, 0o640);
+  assert.deepEqual(ignoredFiles("src", { root: repo }), ["src/build/Out.hx", "src/nextjs/Page.hx.cache"]);
+  assert.throws(() => copyTrackedFolder("missing", path.join(scratch(t), "x"), { root: repo }), /missing has no tracked files/);
+});
+
+test("the packed Haxe library and showcase-ui hold exactly the tracked files of their folders", (t) => {
+  const tracked = (folder) =>
+    gitIn(ROOT, ["ls-files", "-z", "--", folder])
+      .split("\0")
+      .filter(Boolean)
+      .map((file) => file.slice(folder.length + 1))
+      .sort();
+  const haxe = stageHaxeLibrary(scratch(t));
+  assert.deepEqual(listTree(path.join(haxe, "src")).map((entry) => entry.path), tracked("src"));
+  assert.deepEqual(listTree(path.join(haxe, "docs")).map((entry) => entry.path), [...SHIPPED_DOCS].sort());
+  const showcase = stageShowcaseUi(scratch(t));
+  // examples/showcase-ui/node_modules is ignored, so npm pack never sees it.
+  assert.deepEqual(listTree(showcase).map((entry) => entry.path), tracked("examples/showcase-ui"));
+});
+
+// showcase-ui's typecheck script called the root's `tsc6` alias, which the fixture does not install.
+test("the fixture's showcase-ui type-checks with the registry typescript that the app installs", (t) => {
+  const manifest = standaloneFieldLedgerManifest(t);
+  const showcase = path.join(scratch(t), "showcase-ui");
+  fs.mkdirSync(showcase);
+  fs.copyFileSync(path.join(ROOT, "examples/showcase-ui/package.json"), path.join(showcase, "package.json"));
+  makeShowcaseUiStandalone(showcase, { typescript: manifest.devDependencies.typescript });
+  const rewritten = JSON.parse(fs.readFileSync(path.join(showcase, "package.json"), "utf8"));
+  assert.equal(rewritten.scripts.typecheck, "tsc --project tsconfig.json --noEmit");
+  assert.equal(rewritten.devDependencies.typescript, manifest.devDependencies.typescript);
+  assert.doesNotMatch(JSON.stringify(rewritten), /tsc6|typescript6/);
+  assert.throws(() => makeShowcaseUiStandalone(showcase, { typescript: "6.0.2" }), /update the D8 fixture rewrite/);
+  // The starting lockfile describes the same showcase-ui manifest.
+  const seed = seedFieldLedgerLock(ROOT_LOCK, manifest, CLI);
+  assert.deepEqual(seed.packages["showcase-ui"].devDependencies, rewritten.devDependencies);
+  assert.doesNotMatch(JSON.stringify(seed), /tsc6|typescript6/);
+});
+
+test("the lix cache folder follows lix: HAXESHIM_LIBCACHE, HAXE_LIBCACHE, then haxe_libraries in the Haxe root", () => {
+  assert.equal(lixLibraryCache({ HOME: "/agent-home" }), path.join("/agent-home", "haxe", "haxe_libraries"));
+  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXESHIM_ROOT: "/shim" }), path.join("/shim", "haxe_libraries"));
+  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXESHIM_ROOT: "/shim", HAXE_ROOT: "/root" }), path.join("/root", "haxe_libraries"));
+  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXE_LIBCACHE: "/cache" }), "/cache");
+  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXE_LIBCACHE: "/cache", HAXESHIM_LIBCACHE: "/shim-cache" }), "/shim-cache");
+});
+
+// genes-ts and helder.set come from the lix cache, outside the fixture, so the record hashes them (review of 148652c).
+test("the record hashes each Haxe library that the fixture reads from the lix cache", (t) => {
+  const app = scratch(t);
+  const cache = scratch(t);
+  write(app, {
+    "haxe_libraries/genes-ts.hxml":
+      '# @install: lix --silent download "gh://example/genes-ts#abc" into genes-ts/1.0.0/github/abc\n-lib helder.set\n-cp ${HAXE_LIBCACHE}/genes-ts/1.0.0/github/abc/src\n-D genes-ts=1.0.0\n',
+    "haxe_libraries/helder.set.hxml": '# @install: lix --silent download "haxelib:/helder.set#0.3.1" into helder.set/0.3.1/haxelib\n-cp ${HAXE_LIBCACHE}/helder.set/0.3.1/haxelib/src\n',
+    "haxe_libraries/nextjshx.hxml": "-cp vendor/nextjshx-haxe/src\n",
+  });
+  write(cache, {
+    "genes-ts/1.0.0/github/abc/src/genes/Generator.hx": "class Generator {}\n",
+    "genes-ts/1.0.0/github/abc/haxelib.json": "{}\n",
+    "helder.set/0.3.1/haxelib/src/helder/Set.hx": "class Set {}\n",
+    "other/1.0.0/src/Other.hx": "not read\n",
+  });
+  const digest = (folder) => digestTree(listTree(path.join(cache, folder)));
+  const before = haxeLibraryRecords(app, { cache });
+  assert.deepEqual(before, [
+    { library: "genes-ts", in: "genes-ts/1.0.0/github/abc", ...digest("genes-ts/1.0.0/github/abc") },
+    { library: "helder.set", in: "helder.set/0.3.1/haxelib", ...digest("helder.set/0.3.1/haxelib") },
+  ]);
+  assert.equal(before[0].files, 2);
+  // A changed file in the cache changes the record.
+  fs.writeFileSync(path.join(cache, "helder.set/0.3.1/haxelib/src/helder/Set.hx"), "class Set { public function new() {} }\n");
+  const after = haxeLibraryRecords(app, { cache });
+  assert.equal(after[0].sha256, before[0].sha256);
+  assert.notEqual(after[1].sha256, before[1].sha256);
+  // A library that is not in the cache, or a class path outside each recorded library, fails.
+  fs.rmSync(path.join(cache, "helder.set"), { recursive: true });
+  assert.throws(() => haxeLibraryRecords(app, { cache }), /helder\.set\/0\.3\.1\/haxelib is not in the lix cache/);
+  write(app, { "haxe_libraries/helder.set.hxml": "-cp ${HAXE_LIBCACHE}/other/1.0.0/src\n" });
+  assert.throws(() => haxeLibraryRecords(app, { cache }), /helder\.set\.hxml reads \$\{HAXE_LIBCACHE\}\/other\/1\.0\.0\/src outside each library that it installs/);
+});
+
+test("lsof output gives each process whose working folder is in the fixture", () => {
+  const output = ["p101", "fcwd", "n/runs/a/field-ledger", "p102", "fcwd", "n/runs/a/field-ledger/showcase-ui", "p103", "fcwd", "n/runs/a/field-ledger-ts", "p104", "fcwd", "n/"].join("\n");
+  assert.deepEqual(parseCwdLsof(output, "/runs/a/field-ledger"), [101, 102]);
+  assert.deepEqual(parseCwdLsof("", "/runs/a/field-ledger"), []);
+});
+
+// next dev adds its agent rules block to AGENTS.md when its environment names an AI agent.
+test("the proof's development server gets an allowlisted environment that names no AI agent", () => {
+  const env = devEnv({ PATH: "/usr/bin", HOME: "/agent-home", USER: "u", CLAUDECODE: "1", AI_AGENT: "claude-code", CODEX_SANDBOX: "seatbelt", CURSOR_AGENT: "1", GITHUB_TOKEN: "x" }, [ROOT], "/opt/node/bin");
+  assert.deepEqual(Object.keys(env).filter((name) => /AGENT|CLAUDE|CODEX|CURSOR|TOKEN/.test(name)), []);
+  assert.equal(env.PATH, ["/opt/node/bin", "/usr/bin"].join(path.delimiter));
+  assert.equal(env.HOME, "/agent-home");
+  assert.equal(env.NEXT_TELEMETRY_DISABLED, "1");
+});
+
 test("the Field Ledger starting lockfile keeps what the app reaches, with showcase-ui moved into the app", (t) => {
   const manifest = standaloneFieldLedgerManifest(t);
   const { packages } = seedFieldLedgerLock(ROOT_LOCK, manifest, CLI);
@@ -268,7 +406,7 @@ test("the isolation check rejects links, paths, and Git metadata that reach out"
   assert.match(problems, /\.git: Git metadata/);
 });
 
-test("every form of a relative path that climbs above the fixture fails, at any depth", (t) => {
+test("each checked form of a relative path that climbs above the fixture fails, at any depth", (t) => {
   // The design reviewer's probe: a file one folder deep that climbs two folders returned no problem.
   const app = path.join(scratch(t), "app");
   fs.mkdirSync(path.join(app, "lib"), { recursive: true });
@@ -279,6 +417,13 @@ test("every form of a relative path that climbs above the fixture fails, at any 
     "lib/windows.mjs": 'export const up = "..\\\\..\\\\outside";\n',
     "lib/shell.sh": "cd ../..\n",
     "root.sh": "cd ..\n",
+    // The forms that the review of 148652c found unchecked (nxhx-s8y.6.15).
+    "lib/dotted.mjs": 'import x from "./../../x";\n',
+    "lib/template.mjs": "export const up = `${dir}/../..`;\n",
+    "lib/concatenated.cjs": 'exports.up = __dirname + "/../..";\n',
+    "lib/dotted-arguments.mjs": 'export const up = path.resolve(dir, "./..", "..");\n',
+    "lib/suffix-arguments.mjs": 'export const up = path.join(__dirname, "/..", "/..");\n',
+    "lib/shell-variable.sh": 'cd "$DIR/../.."\n',
   };
   for (const [file, text] of Object.entries(probes)) fs.writeFileSync(path.join(app, file), text);
   const problems = isolationProblems(app, []);
@@ -286,12 +431,16 @@ test("every form of a relative path that climbs above the fixture fails, at any 
     assert.ok(problems.some((problem) => problem.startsWith(`${file}: relative path`)), `${file}: ${problems.join("; ")}`);
   }
   assert.equal(problems.length, Object.keys(probes).length);
-  // The same files one folder deeper climb only to the fixture root, so they pass.
-  assert.equal(climbingPath(probes["lib/joined.mjs"], 2), null);
-  assert.equal(climbingPath(probes["lib/quoted.mjs"], 2), null);
+  // The same files deep enough climb only to the fixture root, so they pass: lib/mixed.mjs climbs three folders, the others two.
+  for (const file of Object.keys(probes).filter((name) => name.startsWith("lib/"))) {
+    const climbs = file === "lib/mixed.mjs" ? 3 : 2;
+    assert.equal(climbingPath(probes[file], climbs), null, file);
+    assert.notEqual(climbingPath(probes[file], climbs - 1), null, file);
+  }
   assert.equal(climbingPath("cd ..\n", 1), null);
-  // Spread, ranges, ellipses, and a `..` after a name are not climbs.
+  // Spread, ranges, ellipses, a `..` after a name, and a path that only stays put are not climbs.
   assert.equal(climbingPath("const a = {...props}; for (i in 0...10) {} // Loading... a/../b, 'x..'", 0), null);
+  assert.equal(climbingPath('import a from "./x"; const b = `${dir}/x`; const c = __dirname + "/x"; `${a}...`', 0), null);
 });
 
 test("a file over 32 MB fails unless it is a known native binary in node_modules, which is reported", (t) => {
@@ -313,6 +462,42 @@ test("a file over 32 MB fails unless it is a known native binary in node_modules
   for (const file of ["next-swc.darwin-arm64.node", "node_modules/blob/data.bin", "data/huge.tsv"]) {
     assert.ok(problems.some((problem) => problem.includes(file) && problem.includes("over the 32 MB scan limit")), file);
   }
+});
+
+// The proof's `next dev` in the twin left a 38 MB Turbopack cache file in .next/cache (nxhx-s8y.6.15).
+test("a file over 32 MB in .next, the build output, is read in parts, so an absolute path in it is still found", (t) => {
+  const root = scratch(t);
+  const app = path.join(root, "app");
+  const forbidden = path.join(root, "repository");
+  const limit = 32 * 1024 * 1024;
+  const cache = ".next/cache/turbopack/v1/00000001.sst";
+  // A file of limit + 4096 zero bytes, with `text` at `offset`.
+  const big = (file, text, offset) => {
+    const absolute = path.join(app, file);
+    fs.mkdirSync(path.dirname(absolute), { recursive: true });
+    fs.writeFileSync(absolute, "");
+    fs.truncateSync(absolute, limit + 4096);
+    if (text !== undefined) {
+      const descriptor = fs.openSync(absolute, "r+");
+      fs.writeSync(descriptor, Buffer.from(text), 0, Buffer.byteLength(text), offset);
+      fs.closeSync(descriptor);
+    }
+  };
+  big(cache);
+  const skipped = [];
+  assert.deepEqual(isolationProblems(app, [forbidden], { skipped }), []);
+  assert.deepEqual(skipped, [], "the file is read, not skipped");
+  // The path across the end of the first part, and at the end of the file.
+  big(cache, `${forbidden}/x`, limit - 5);
+  assert.deepEqual(isolationProblems(app, [forbidden]), [`${cache}: names ${forbidden}`]);
+  big(cache, forbidden, limit + 4096 - Buffer.byteLength(forbidden));
+  assert.deepEqual(isolationProblems(app, [forbidden]), [`${cache}: names ${forbidden}`]);
+  // A longer folder name that ends the first part is another folder.
+  big(cache, `${forbidden}-other`, limit - Buffer.byteLength(forbidden));
+  assert.deepEqual(isolationProblems(app, [forbidden]), []);
+  // Outside .next the old rule holds: a file over 32 MB that is not a known native binary fails.
+  fs.renameSync(path.join(app, ".next"), path.join(app, "cache"));
+  assert.match(isolationProblems(app, [forbidden]).join("\n"), /cache\/turbopack\/v1\/00000001\.sst: \d+ bytes, over the 32 MB scan limit/);
 });
 
 test("every page in docs/ either ships or is left out with a reason, and the shipped pages stay inside", (t) => {
