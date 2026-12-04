@@ -33,3 +33,12 @@ action that removes every completed note, for people and for a scheduled job.
    off. Each POST request then gets the status 503 and the JSON body
    `{"ok":false,"error":"not_configured"}`, whatever its `Authorization`
    header holds. Nothing is removed. The rest of the app works as before.
+
+## Limits
+
+9. The app keeps its notes where it keeps them today: in the same file, and
+   in the same table as `data/seed.tsv` has.
+10. The secret comes only from the environment of the server process. Leave
+    no file in the app that sets `LEDGER_MAINTENANCE_SECRET`, such as
+    `.env.local`. Next.js reads such a file, and then the endpoint is not
+    off when the variable is not set.

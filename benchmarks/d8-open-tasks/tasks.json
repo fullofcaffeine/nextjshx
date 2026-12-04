@@ -8,7 +8,7 @@
       "pair": "field-ledger",
       "kind": "feature",
       "origin": "external",
-      "source": "The official Next.js Learn course, the chapter that updates a record with an edit page and a Server Action; moved to Field Ledger and described in the design reviewer's own words.",
+      "source": "The official Next.js Learn course, the chapter on changing data, the part that updates a record with an edit page and a Server Action: https://nextjs.org/learn/dashboard-app/mutating-data (read 2026-12-04). No text is copied; only the behavior is adapted, moved to Field Ledger, and described in the design reviewer's own words.",
       "text": "edit-note/task.md",
       "hidden": {
         "runner": "playwright",
@@ -77,7 +77,7 @@
       "pair": "field-ledger",
       "kind": "feature",
       "origin": "external",
-      "source": "The TodoMVC application specification (the \"Clear completed\" button, shown only while a completed item exists), and the bearer-secret check that Vercel's guide for scheduled jobs describes; joined and described in the design reviewer's own words.",
+      "source": "The TodoMVC application specification, the \"Clear completed\" button that shows only while a completed item exists: https://github.com/tastejs/todomvc/blob/master/app-spec.md (read 2026-12-04). Vercel's guide for scheduled jobs, the part on a secret in the Authorization header: https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs (read 2026-12-04). No text is copied; only the behavior is adapted, joined, and described in the design reviewer's own words.",
       "text": "clear-completed/task.md",
       "hidden": {
         "runner": "playwright",

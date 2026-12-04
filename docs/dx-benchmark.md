@@ -1856,7 +1856,7 @@ A task set is a folder with a `tasks.json`:
 | `tasks[].pair` | the measured pair: `field-ledger` today |
 | `tasks[].kind` | `feature` or `bug-fix` |
 | `tasks[].origin` | `external`, `internal`, or `placeholder` (only in a placeholder set) |
-| `tasks[].source` | where the task comes from |
+| `tasks[].source` | where the task comes from; for an `external` task, the URL of each source and the date on which it was read |
 | `tasks[].packages` | optional: the npm packages with no binding that the task needs, each as `name` or `name@version`; the host's npm cache must hold them |
 | `tasks[].text` | the task text file: behavior only |
 | `tasks[].hidden.runner` | `node-test` or `playwright` |
@@ -1991,6 +1991,26 @@ The hidden tests follow these rules. The sealed set uses them too.
   stored a value, or that it stored nothing, a test reads the state file,
   where a wait cannot prove anything.
 
+  The wait has a limit of 10 seconds, and it sets what these tests can and
+  cannot see. They catch a list that never shows a change, for example an
+  endpoint that forgets to expire the cache. They do not catch a list that
+  is old for less than 10 seconds after a change, for example after the
+  scheduled-job endpoint of `clear-completed`. So "with no restart of the
+  server" in a task text means "within 10 seconds", not "at the next
+  request". A sealed task that must test the next request needs an app whose
+  list is right at the next request before the task, on both sides.
+- **No browser checks at a refusal.** Before a test sends a bad value from a
+  form, it turns the browser's own form validation off (`noValidate`) and
+  removes a `maxlength` that would cut the value. So an attribute such as
+  `required` or `pattern` cannot stop the request, and the test sees what
+  the server does with the value.
+- **Stated limits.** A test depends on two things that an agent could
+  change, so the task texts state them. The app keeps its notes in the same
+  file and table as before the task; the tests read and write that file.
+  And no file in the app, such as `.env.local`, sets a variable that a task
+  reads from the environment; the runner starts one app without the
+  variable, and Next.js would fill it from such a file.
+
 Run a trial pass with the stub agent, which changes nothing, to see every
 scenario fail:
 
@@ -2020,6 +2040,13 @@ field-ledger`), under the runner's sandbox profiles. Each of the three runs
 had the defects `hidden-behavior` and `hidden-boundary` and no other: the
 build, the type check, and the shared spec passed, all 20 scenarios failed
 for the missing feature, and no run had a harness fault.
+
+After the review of `c56d81d`, the `edit-note` tests turn the browser's form
+validation off before a bad value. With that change, without the sandbox:
+all 20 scenarios passed again on both references, where the twin's reference
+now has a `pattern` attribute on its title field, and the 9 `edit-note`
+scenarios failed again on both fixtures as made. No reference has run under
+the sandbox yet.
 
 ### The sealed task set
 
@@ -2062,39 +2089,88 @@ More rules keep the set balanced:
   states the limit as behavior.
 
 **External sources.** A task is `external` when someone outside this project
-described the need, in public, before the reviewer wrote the task. The
-reviewer restates the need in the reviewer's own words and moves it to the
-pair's app. The sealed record keeps the link and the date read. The sources:
+described the need, in public, before the reviewer wrote the task. For each
+external task, `tasks[].source` gives the URL of the source and the date on
+which the reviewer read it. A source gives no licence for its content. So
+the reviewer copies no text, no code, and no name from a source: the
+reviewer takes only the behavior, moves it to the pair's app, and writes it
+in the reviewer's own words.
 
-1. The official Next.js Learn course: a feature that a chapter builds and
-   that Field Ledger does not have. This source does not serve the Learn
-   dashboard pair, which has those features already.
-2. Issues and pull requests of public Next.js App Router apps: a feature
-   that a user asked for, or a defect that a user reported.
-3. Public specifications of the app's kind, such as the TodoMVC
-   specification for Field Ledger.
-4. Vendor and security guides that describe a production practice, such as
-   the Next.js and Vercel guides and the OWASP cheat sheets. These give most
-   boundary scenarios.
+This page names only the classes of sources:
+
+1. public courses and tutorials for the framework;
+2. issues and pull requests of public apps that use the framework: a
+   feature that a user asked for, or a defect that a user reported;
+3. public specifications of an app's kind;
+4. vendor and security guides that describe a production practice. These
+   give most boundary scenarios.
+
+The source of each sealed task stays in the sealed set, with the task. The
+open tasks name their sources, and a sealed task does not repeat an open
+task, so the sources of the open tasks say nothing about the sealed set.
 
 **No choice by expected result.** The reviewer must not pick a task because
-one side will do well or badly on it.
+one side will do well or badly on it. The reviewer writes the candidates, so
+the reviewer must not also control the draw. The steps below fix the list
+before the seed exists, and the owner gives the seed.
 
-1. For each block, the reviewer first lists at least two candidates for each
-   of the five places, one line each, from the sources above. The reviewer
-   writes this list before any reference solution.
-2. A seeded shuffle picks one candidate for each place. The list, the seed,
-   and the result stay in the sealed set, so its hash covers them.
-3. The reviewer then writes the text, the hidden tests, and a reference
-   solution for each side, outside the repository. Every scenario must fail
-   on the fixture as made and pass on both references, and both references
-   must be clean runs.
-4. A task leaves the set only for a fault of its own: a text that can be read
-   in two ways, a test that the references show to be wrong, or a conflict
-   with the shared spec. The next candidate of the same place replaces it,
-   and the sealed record says why. A task that is hard, or not possible
-   without an escape, on one side stays in the set. The reviewer reports it
-   to the owner with the list, because it is a result.
+1. **The list.** For each block, the reviewer lists at least two candidates
+   for each of the five places, one line each, from the source classes
+   above. The list also names the blocks, in name order, for example
+   `field-ledger-a` and `field-ledger-b`. The reviewer writes this list
+   before any reference solution, as one UTF-8 file, `candidates.txt`, which
+   later goes into the sealed set unchanged.
+2. **The commitment.** The loop commits the SHA-256 of `candidates.txt` to
+   the table below, with the number of candidates of each place. This
+   commit is on `main` before any seed exists. The numbers and the hash say
+   nothing about the tasks.
+3. **The seed.** After that commit, the owner gives a seed: a text of at
+   least 16 characters that the owner chooses. The owner's own Beads comment
+   on nxhx-s8y.6.2 records it. The reviewer and the loop do not choose it
+   and do not suggest it.
+4. **The draw.** For the place `<n>` of the block `<block>`, with `<count>`
+   candidates, the label is `<block>/<n>`, for example `field-ledger-a/3`.
+   The pick is the SHA-256 of the seed, one line feed, and the label, read
+   as one integer, modulo `<count>`. The result `0` is the first candidate
+   of that place in the list. Anyone can compute it again:
+
+   ```sh
+   node -e 'const [seed, label, count] = process.argv.slice(1); const hex = require("node:crypto").createHash("sha256").update(`${seed}\n${label}`).digest("hex"); console.log(String(BigInt(`0x${hex}`) % BigInt(count)));' "<seed>" "<block>/<n>" <count>
+   ```
+
+   The table below then gets the seed and each pick. The owner, and later
+   anyone who has the sealed set, checks that `shasum -a 256 candidates.txt`
+   gives the committed hash.
+5. **The work.** The reviewer then writes the text, the hidden tests, and a
+   reference solution for each side, outside the repository. Every scenario
+   must fail on the fixture as made and pass on both references, and both
+   references must be clean runs.
+6. **A replacement.** A task leaves the set only for a fault of its own: a
+   text that can be read in two ways, a test that the references show to be
+   wrong, or a conflict with the shared spec. The next candidate of the same
+   place in the list replaces it (after the last one, the first), and the
+   sealed record says why. When a place has no candidate left, steps 1 to 4
+   run again for that place, with a new commitment and a new seed. A task
+   that is hard, or not possible without an escape, on one side stays in the
+   set. The reviewer reports it to the owner with the list, because it is a
+   result.
+
+**The block draw.** When two blocks run on one pair and a later block of
+another pair replaces one of them, the same seed decides which block stays,
+before the first run of either block. The label is `keep`, and the count is
+2: the result `0` keeps the first block in name order, and `1` keeps the
+second. The committed list names the blocks and their candidates, so the
+blocks cannot change after the seed exists.
+
+**The draw record.** No list is committed yet. Each commitment gets a row:
+
+| Date | Blocks, and candidates of each place | SHA-256 of `candidates.txt` | Seed (from the owner, after the commit of this row) | Picks |
+| --- | --- | --- | --- | --- |
+
+**What the draw does not do.** It takes the choice among the candidates away
+from the reviewer. It does not make the list itself neutral: the reviewer
+still writes every candidate. The owner reads the whole list at the
+approval, with the counts by area and origin, and can refuse it.
 
 **The bug fix.** A bug-fix task needs one defect that both apps of a pair
 have before the run. The reviewer looks for a real one first. When a pair
@@ -2119,9 +2195,9 @@ reviewer replaces that task, and the set gets a new digest.
   `docs/vision.md` asks for a baseline on today's Field Ledger before the
   bet gate, and it puts the port after the gate. The owner decides how the
   baseline and the gate handle that. If both blocks run on Field Ledger
-  until the port exists, each block still meets the rules above, and a draw
-  that is fixed before the first run picks the block that a Learn dashboard
-  block replaces for the release.
+  until the port exists, each block still meets the rules above, and the
+  block draw above, made before the first run, says which block stays when a
+  Learn dashboard block replaces the other for the release.
 - **Playwright outside the repository.** A hidden test must use the grading
   browser, so it is a Playwright test, and it imports `@playwright/test`.
   Node resolves that import from the folder of the test. A sealed set is

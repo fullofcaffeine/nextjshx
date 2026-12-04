@@ -15,7 +15,8 @@ Show it as Markdown.
 3. Text in a code span stays as typed. Markdown and HTML in it have no
    effect.
 4. Only the detail page changes. The ledger page (`/`) and `GET /api/todos`
-   give the note text as typed.
+   give the note text as typed. The app stores the note text as typed, in
+   the same file and the same table as today.
 
 ## Unsafe input
 

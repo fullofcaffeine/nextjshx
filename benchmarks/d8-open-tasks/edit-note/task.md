@@ -32,3 +32,9 @@ People cannot correct a note after they file it. Add an edit page.
 9. A note can be deleted while its edit page is open. "Save changes" then
    stores nothing and makes no new note. The page shows the problem in an
    element with the role `alert`, or it shows the "No note lives here." page.
+
+## Limits
+
+10. The app keeps its notes where it keeps them today: in the same file, and
+    in the same table as `data/seed.tsv` has. An edit changes values in that
+    table. It does not change the table or the place of the file.

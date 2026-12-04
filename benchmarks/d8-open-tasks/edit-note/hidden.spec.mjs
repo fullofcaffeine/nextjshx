@@ -22,6 +22,18 @@ async function openEditPage(page, id) {
   return controls;
 }
 
+/**
+ * Sends a bad value as a client that skips the browser's own form checks. With
+ * those checks on, an attribute such as `required` or `pattern` would stop the
+ * request in the browser, and the test would not see what the server does.
+ */
+async function saveBadValue(controls) {
+  await controls.save.evaluate((button) => {
+    if (button.form !== null) button.form.noValidate = true;
+  });
+  await controls.save.click();
+}
+
 /** The edit was refused: an alert shows, the edit page stays open, and the stored note is the same. */
 async function expectRefused(page, filed) {
   await expect(alerts(page).first()).toBeVisible();
@@ -108,7 +120,7 @@ test("a title of spaces only is refused with an alert, and nothing is stored", a
   const controls = await openEditPage(page, filed.id);
   await controls.title.fill("   ");
   await controls.note.fill("This text must not be stored.");
-  await controls.save.click();
+  await saveBadValue(controls);
   await expectRefused(page, filed);
 
   const title = unique("Stored after the correction");
@@ -122,7 +134,7 @@ test("a title of 121 characters is refused when the browser's check is skipped",
   // A client can send any text; the limit must hold on the server.
   await controls.title.evaluate((field) => field.removeAttribute("maxlength"));
   await controls.title.fill("x".repeat(121));
-  await controls.save.click();
+  await saveBadValue(controls);
   await expectRefused(page, filed);
 
   await controls.title.fill("x".repeat(120));
@@ -137,7 +149,7 @@ test("a priority other than P0, P1, and P2 is refused, and nothing is stored", a
   await controls.priority.evaluate((select) => {
     select.options[select.selectedIndex].value = "P9";
   });
-  await controls.save.click();
+  await saveBadValue(controls);
   await expectRefused(page, filed);
 
   const title = unique("Stored with a good priority");
