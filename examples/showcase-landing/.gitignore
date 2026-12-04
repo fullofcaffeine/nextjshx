@@ -4,3 +4,9 @@
 src-gen/
 # Locks and recovery records of the genes-ts dev session
 .genes/
+# Adapters that NextJsHx generates beside the native routes. Each line
+# names one generated file, so no line can hide a handwritten file. The
+# example test keeps this list equal to the ownership manifest.
+/app/_nextjshx/client/6846cd673a8e/TideDial.tsx
+/app/layout.tsx
+/app/page.tsx

@@ -15,12 +15,15 @@ import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { checkAdapterIgnores } from "./adapter-ignores.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const APP = path.join(ROOT, "examples/mixed-adoption");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const NEXT = path.join(ROOT, "node_modules/next/dist/bin/next");
 const PORT = 3417;
+// The ownership manifest must list exactly these adapters, and the example's
+// .gitignore must end with the same list (see adapter-ignores.mjs).
 const EXPECTED_OUTPUTS = Object.freeze([
   "app/_nextjshx/client/c7daa5458af6/HaxePatchConsole.tsx",
   "app/_nextjshx/hook/4aa28d4a55e4/useBridgeChannel.ts",
@@ -149,6 +152,9 @@ async function verifySource() {
     assert(bridge.includes(fragment), `native bridge lost ${fragment}`);
   }
   assert(!bridge.includes("REPLACE_"), "native bridge retains an adapter placeholder");
+  // A manual `nextjshx dev` leaves the adapters on disk; Git ignores each one
+  // by its exact path, and never the native app/page.tsx or app/layout.tsx.
+  checkAdapterIgnores(APP, EXPECTED_OUTPUTS);
 }
 
 function runCli(args, options = {}) {

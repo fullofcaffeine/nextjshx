@@ -15,6 +15,7 @@ import ts from "typescript";
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { checkAdapterIgnores } from "./adapter-ignores.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLI_BIN = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
@@ -44,6 +45,9 @@ const BASE_SHOWCASE_DEPENDENCIES = Object.freeze({
   "react-dom": "19.2.8",
 });
 
+// Each ownership manifest must list exactly the `adapters` of its showcase,
+// and the showcase's .gitignore must end with the same list (see
+// adapter-ignores.mjs).
 const SHOWCASES = Object.freeze([
   Object.freeze({
     name: "landing",
@@ -458,6 +462,8 @@ async function verifySourceContracts() {
       `${showcase.name} Haxe source roots drifted`,
     );
     assert.equal(config.haxe.generatedRoot, "src-gen", `${showcase.name} generated root drifted`);
+    // A manual `nextjshx dev` leaves the adapters on disk; Git ignores each one by its exact path.
+    checkAdapterIgnores(showcase.directory, showcase.adapters);
     assert.equal(
       "hxml" in config.haxe,
       false,

@@ -26,7 +26,8 @@ npm run test:showcases
 `npm test`. It:
 
 1. validates exact toolchain and package pins, source policy, and local-path
-   safety;
+   safety, and checks that each site's `.gitignore` names exactly its owned
+   adapters, one path per line (see [`setup`](cli.md#setup));
 2. compiles each site twice from a clean tree and compares every emitted Haxe
    module, owned adapter, and ownership-manifest digest;
 3. runs strict TypeScript and the pinned-Next production build through the

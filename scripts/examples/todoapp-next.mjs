@@ -19,6 +19,7 @@ import ts from "typescript";
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { checkAdapterIgnores } from "./adapter-ignores.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXAMPLE = path.join(ROOT, "examples/todoapp-next");
@@ -33,6 +34,8 @@ const E2E = path.join(ROOT, "tests/e2e/todoapp-next.spec.mjs");
 const CLI_BIN = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
 const TAILWIND_BIN = path.join(ROOT, "node_modules/@tailwindcss/cli/dist/index.mjs");
+// The ownership manifest must list exactly these adapters, and the example's
+// .gitignore must end with the same list (see adapter-ignores.mjs).
 const GENERATED_ADAPTERS = [
   "app/_nextjshx/cache/todos/list.ts",
   "app/_nextjshx/client/45c189dd56d6/TodoRowActions.tsx",
@@ -296,6 +299,8 @@ async function sourceProof({ exactNode = false } = {}) {
     "todo app Haxe source roots drifted",
   );
   assert.equal(config.haxe.generatedRoot, "src-gen", "todo app generated root drifted");
+  // A manual `nextjshx dev` leaves the adapters on disk; Git ignores each one by its exact path.
+  checkAdapterIgnores(EXAMPLE, GENERATED_ADAPTERS);
   assert.equal("hxml" in config.haxe, false, "todo app config exposes compiler-owned HXML");
   assert.equal("defines" in config.haxe, false, "todo app config exposes compiler-owned defines");
   for (const relative of [
