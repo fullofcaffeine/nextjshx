@@ -135,7 +135,7 @@ PINNED_SCRIPTS = (
         "test:security-tooling",
         "python3 scripts/ci/check_security_tooling.py && "
         "node --test scripts/security/run-beads-gitleaks.test.mjs "
-        "scripts/security/audit-lockfiles.test.mjs",
+        "scripts/security/audit-lockfiles.test.mjs scripts/ci/retry.test.mjs",
     ),
     ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
     ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
@@ -442,7 +442,10 @@ def validate_workflows() -> int:
         "group: governance-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}\n",
         "bash scripts/ci/install-gitleaks.sh --install-dir",
         "bash scripts/security/run-gitleaks.sh",
-        f"npx --no-install haxelib install formatter {EXPECTED_FORMATTER_VERSION} --quiet",
+        (
+            "bash scripts/ci/retry.sh npx --no-install haxelib install formatter "
+            f"{EXPECTED_FORMATTER_VERSION} --quiet"
+        ),
         "npm run security:audit\n",
         "npm run test:security-tooling",
         "npm run test:support-matrix",
@@ -496,6 +499,48 @@ def validate_workflows() -> int:
         if ecosystem not in dependabot:
             raise SecurityToolingFailure(f"Dependabot lost {ecosystem}")
     return action_count
+
+
+def validate_download_retries() -> int:
+    """Each Lix or haxelib download in the governance workflow runs through
+    scripts/ci/retry.sh. Lix and haxelib try a download only once, so one
+    network error failed a whole job (governance run 47282293964). This is a
+    reliability rule, not a security gate: a failed download still fails the
+    job after the last attempt."""
+    downloads = 0
+    for line_number, line in enumerate(read_text(WORKFLOW).splitlines(), start=1):
+        command = line.strip()
+        if command.startswith("run:"):
+            command = command[len("run:"):].strip()
+        if command.startswith("#") or re.search(
+            r"\b(?:lix|haxelib)\s+(?:download|install)\b", command
+        ) is None:
+            continue
+        if not command.startswith("bash scripts/ci/retry.sh npx --no-install "):
+            raise SecurityToolingFailure(
+                f"{WORKFLOW.name}:{line_number} downloads without scripts/ci/retry.sh: {command}"
+            )
+        downloads += 1
+    if downloads == 0:
+        raise SecurityToolingFailure(
+            f"{WORKFLOW.name} has no Lix download through scripts/ci/retry.sh"
+        )
+
+    # node --test passes a file with no tests, so require the cases that prove
+    # the retry policy and that the last failure still fails.
+    retry_tests = read_text(ROOT / "scripts/ci/retry.test.mjs")
+    for fragment in (
+        'test("a command that succeeds at once runs once and never waits"',
+        'test("a command that fails twice and then succeeds passes after the 10 s and 30 s waits"',
+        'test("a command that always fails exits with its own status after three attempts and keeps its error in the log"',
+        'test("on GitHub Actions each retry writes a warning for the run summary"',
+        'test("no command is a usage error, not a pass"',
+    ):
+        if fragment not in retry_tests:
+            raise SecurityToolingFailure(
+                f"download retry tests lost a required case: {fragment}"
+            )
+    return downloads
 
 
 def validate_gitleaks_config() -> None:
@@ -574,6 +619,7 @@ def validate_hook_wiring() -> None:
         "scripts/ci/check_architecture_docs.py",
         "scripts/ci/install-gitleaks.sh",
         "scripts/ci/install-beads.sh",
+        "scripts/ci/retry.sh",
         "scripts/lint/hx_format_guard.sh",
         "scripts/lint/local_path_guard_staged.sh",
         "scripts/lint/whitespace_guard.sh",
@@ -1081,6 +1127,7 @@ def main() -> int:
         validate_beads_installer()
         validate_beads_toolchain_pin()
         action_count = validate_workflows()
+        download_count = validate_download_retries()
         validate_gitleaks_config()
         validate_hook_wiring()
         validate_haxe_format_scope()
@@ -1092,6 +1139,7 @@ def main() -> int:
         print(
             "security-tooling: OK: "
             f"Gitleaks {version} ({digest}), {action_count} commit-pinned Action uses, "
+            f"{download_count} Haxe toolchain downloads with retries, "
             f"{scanned_files} tracked text files checked for path leaks, "
             f"formatter {EXPECTED_FORMATTER_VERSION}, Git/Dolt/decoded-Beads gates, "
             "the repository Beads client pin, credential ignores, "
