@@ -154,6 +154,7 @@ drift back to noisier TSX.
 | Closed portable remote-content decoder and exhaustive renderer |  |  |  | ✓ | executable/malformed data negatives |
 | Reviewed remark/rehype plugins |  |  |  | GFM, slugs, code | package drift controls |
 | Responsive production-browser proof | ✓ | ✓ | ✓ | ✓ |  |
+| No React list-key warning under `next dev` | ✓ | ✓ | ✓ | ✓ |  |
 
 ## JSX-safe Next component names
 

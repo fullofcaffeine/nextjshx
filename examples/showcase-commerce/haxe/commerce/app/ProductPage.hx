@@ -88,7 +88,8 @@ class ProductPage {
 		};
 		final badge:BadgeProps = {variant: BadgeVariant.Outline, className: "detail-badge"};
 		final icon:IconProps = {size: 17, strokeWidth: 1.7};
-		final includes = product.includes.map(item -> <li><Check {...icon} />{item}</li>);
+		// Each included item is named once per product, so its name is the React key.
+		final includes = product.includes.map(item -> <li key={item}><Check {...icon} />{item}</li>);
 		return <main className="product-detail">
 			<header className="detail-header"><NextLink className="detail-mark" href={StorePage.href()}>Common Ground</NextLink><SlottedButton variant={ButtonVariant.Outline} className="detail-back" asChild><NextLink href={StorePage.href()}>Back to objects</NextLink></SlottedButton></header>
 			<section className="detail-grid">

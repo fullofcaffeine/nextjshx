@@ -279,8 +279,14 @@ class SortableTodoList {
 		</div>;
 	}
 
+	/**
+	 * Renders one priority row of the planning table.
+	 *
+	 * The rows are rendered as a list, so React needs a stable `key`. The
+	 * priority (`P0`, `P1`, `P2`) names each row once, so it is the key.
+	 */
 	static function planningRow(row:StackedBarDatum):Element {
-		return <tr data-planning-priority={row.category}>
+		return <tr key={row.category} data-planning-priority={row.category}>
 			<th scope="row">{row.category}</th>
 			<td>{"" + row.primary}</td>
 			<td>{"" + row.secondary}</td>
@@ -288,8 +294,13 @@ class SortableTodoList {
 		</tr>;
 	}
 
+	/**
+	 * Renders one lens button. Each button group is a list, so React needs a
+	 * stable `key`; a label is unique within its group, so it is the key.
+	 */
 	static function choice(label:String, active:Bool, select:Void->Void):Element {
 		return <UiButton
+			key={label}
 			type={ButtonType.Button}
 			variant={active ? ButtonVariant.Default : ButtonVariant.Ghost}
 			size={ButtonSize.Small}

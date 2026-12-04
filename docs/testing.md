@@ -702,8 +702,17 @@ Each built site is then served with `next start` and driven in system Chrome at
 1440 × 1000 and 390 × 844. The lane checks hydration, typed navigation,
 generated metadata, custom not-found views, horizontal overflow, console/page
 errors, failed requests, lazy images, the tide controls, blog navigation,
-commerce filtering, cart quantity and total, and product navigation. Cleanup
-removes only dedicated build roots and adapters listed in the validated
+commerce filtering, cart quantity and total, and product navigation.
+
+React warns about a list child without a stable `key` only in its development
+build, so the production browser cannot see that mistake. After the browser
+pass, each site runs once under `nextjshx dev` with Turbopack. The lane loads
+every prerendered route and fails if React prints the key warning to the server
+log. Server Components and the server render of Client Components report it
+there. The `content.blocks` lane runs its portable-content render in React's
+development build and fails on the same warning.
+
+Cleanup removes only dedicated build roots and adapters listed in the validated
 ownership manifest. The detailed site/surface map and TSX ownership rationale
 are in [showcases.md](showcases.md).
 

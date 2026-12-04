@@ -111,6 +111,12 @@ Applications can write a brand-specific renderer, but Haxe requires its
 therefore breaks every incomplete renderer at compile time instead of silently
 dropping content.
 
+React needs a stable `key` on each element of a rendered list. Portable blocks
+have no ids, and remote content can repeat the same text. The default renderer
+therefore keys each block by its decoder path (`$[0]`, `$[1]`, ...) and each
+paragraph or data point by its index in the block. A custom renderer needs the
+same keys.
+
 This separation keeps local authorship expressive while making remote content
 portable to WordPressHx and other backends without granting those systems code
 execution inside the Next.js application.

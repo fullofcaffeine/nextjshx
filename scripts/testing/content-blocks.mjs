@@ -14,10 +14,11 @@ const TEMP = path.join(FIXTURE, ".tmp");
 const TYPESCRIPT = path.join(TEMP, "typescript");
 const RUNTIME = path.join(TEMP, "runtime");
 
-function run(command, args) {
+function run(command, args, env = process.env) {
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: "utf8",
+    env,
   });
   if (result.status !== 0) {
     throw new Error(
@@ -110,13 +111,19 @@ function main() {
     '{"type":"commonjs"}\n',
     "utf8",
   );
+  // React reports a list child without a stable `key` only in its development
+  // build, so the runtime proof forces that build and fails on the warning.
   const output = run(process.execPath, [
     path.join(RUNTIME, "index.js"),
-  ]);
+  ], { ...process.env, NODE_ENV: "development" });
   assert(output.includes("content-blocks-runtime: OK"));
+  assert(
+    !/unique "key" prop/.test(output),
+    `the semantic renderer rendered a list without stable React keys\n${output}`,
+  );
   fs.rmSync(TEMP, { recursive: true, force: true });
   process.stdout.write(
-    "content-blocks: OK: deterministic strict output, 8 closed variants, exhaustive-switch failure, escaped executable text, and 7 malformed controls\n",
+    "content-blocks: OK: deterministic strict output, 8 closed variants, keyed lists, exhaustive-switch failure, escaped executable text, and 7 malformed controls\n",
   );
 }
 

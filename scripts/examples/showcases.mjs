@@ -1158,6 +1158,85 @@ async function browserSmoke(showcase) {
   }
 }
 
+// React reports a list child without a stable `key` only in its development
+// build, so the production browser smoke above cannot see the warning. This
+// pass renders each prerendered route once under `nextjshx dev` and fails when
+// React prints the warning to the server log (nxhx-s8y.1.46). Server Components
+// and the server render of Client Components both report it there.
+const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop/;
+// next dev writes AGENTS.md when it detects an AI agent, and the dev session
+// keeps state in .genes. The pass removes only what this run created.
+const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
+
+async function waitForDevOutput(read, predicate, label, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate(read())) {
+    if (Date.now() > deadline) {
+      throw new ShowcaseFailure(`nextjshx dev did not ${label} within ${timeoutMs / 1000} s:\n${read()}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+async function devReactKeySmoke(showcase) {
+  const existedBefore = new Map(
+    await Promise.all(
+      DEV_LEFTOVERS.map(async (name) => [name, await pathExists(path.join(showcase.directory, name))]),
+    ),
+  );
+  const port = await reservePort();
+  // Turbopack matches the bundler of the production build in these lanes.
+  const child = spawn(
+    process.execPath,
+    [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)],
+    { cwd: showcase.directory, env: COMMAND_ENV, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  let lastOutputAt = Date.now();
+  const record = (chunk) => {
+    output += chunk;
+    lastOutputAt = Date.now();
+  };
+  child.stdout.on("data", record);
+  child.stderr.on("data", record);
+  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
+  const read = () => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new ShowcaseFailure(`${showcase.name}: nextjshx dev exited early:\n${output}`);
+    }
+    return output;
+  };
+  try {
+    await waitForDevOutput(read, (value) => /✓ Ready in/.test(value), "become ready", 300_000);
+    for (const route of showcase.prerendered) {
+      const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+        headers: { accept: "text/html" },
+        signal: AbortSignal.timeout(120_000),
+      });
+      assert.equal(response.status, 200, `${showcase.name}: next dev answered ${route} with HTTP ${response.status}`);
+      await response.text();
+    }
+    // Wait for two quiet seconds so every render has finished logging.
+    await waitForDevOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
+    const warnings = output.split(/\r?\n/).filter((line) => REACT_KEY_WARNING.test(line));
+    assert.deepEqual(
+      warnings,
+      [],
+      `${showcase.name}: React rendered a list child without a stable key under next dev:\n${output}`,
+    );
+    console.log(
+      `[showcases] ${showcase.name}: next dev rendered every prerendered route without a React key warning`,
+    );
+  } finally {
+    await stopServer(child, exitPromise);
+    for (const [name, existed] of existedBefore) {
+      if (!existed) {
+        await fs.rm(path.join(showcase.directory, name), { recursive: true, force: true });
+      }
+    }
+  }
+}
+
 async function verifyAll(showcases = SHOWCASES) {
   await verifySourceContracts();
   run(process.execPath, ["scripts/testing/showcase-ui.mjs"]);
@@ -1167,12 +1246,13 @@ async function verifyAll(showcases = SHOWCASES) {
       await verifyDeterminism(showcase);
       await verifyBuild(showcase);
       await browserSmoke(showcase);
+      await devReactKeySmoke(showcase);
     } finally {
       await cleanShowcase(showcase);
     }
   }
   console.log(
-    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict builds, static routes, and desktop/mobile behavior",
+    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict builds, static routes, desktop/mobile behavior, and keyed lists under next dev",
   );
 }
 
