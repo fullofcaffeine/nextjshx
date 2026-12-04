@@ -52,6 +52,7 @@ Usage:
   nextjshx generate [--json] [--no-check] [--config <path>]
   nextjshx clean [--json] [--config <path>]
   nextjshx adopt <path> [--json] [--config <path>]
+  nextjshx adopt --all [--json] [--config <path>]
   nextjshx release <path> [--json] [--config <path>]
   nextjshx repair <path> [--json] [--config <path>]
   nextjshx typecheck [--json] [--config <path>]
@@ -70,7 +71,8 @@ Commands:
   init       Deprecated alias for setup.
   generate   Compile Haxe and transactionally publish owned adapters.
   clean      Transactionally remove only the complete verified ownership set.
-  adopt      Claim one byte-identical native adapter requested by the Haxe plan.
+  adopt      Claim one byte-identical native adapter requested by the Haxe plan;
+             --all claims every one, e.g. committed adapters in a fresh clone.
   release    Leave one verified adapter in place while dropping its ownership.
   repair     Restore one missing or modified owned adapter from the Haxe plan.
   typecheck  Compile Haxe, run Next route typegen, then strict TypeScript.
@@ -119,6 +121,7 @@ interface ParsedArguments {
   readonly profileTarget?: ProfileSelection;
   readonly nextArgs: readonly string[];
   readonly path?: string;
+  readonly all: boolean;
 }
 
 function usageFailure(message: string, actual: string): never {
@@ -132,7 +135,13 @@ function usageFailure(message: string, actual: string): never {
   );
 }
 
-function requiredTransferPath(value: string | undefined): string {
+function requiredTransferPath(
+  value: string | undefined,
+  all: boolean,
+): string | null {
+  if (all) {
+    return null;
+  }
   if (value === undefined) {
     usageFailure("An ownership-transfer path is required.", "missing");
   }
@@ -184,6 +193,7 @@ function parseArguments(
   let noCheck = false;
   let check = false;
   let typedRoutes = false;
+  let all = false;
   let configPath: string | undefined;
   const nextArgs: string[] = [];
   let transferPath: string | undefined;
@@ -240,6 +250,15 @@ function parseArguments(
         }
         typedRoutes = true;
         break;
+      case "--all":
+        if (command !== "adopt" || all || transferPath !== undefined) {
+          usageFailure(
+            "--all is accepted once, only by adopt, and never with a path.",
+            argument,
+          );
+        }
+        all = true;
+        break;
       case "--config": {
         if (command === "setup" || command === "init") {
           usageFailure(
@@ -295,6 +314,7 @@ function parseArguments(
             command === "release" ||
             command === "repair") &&
           transferPath === undefined &&
+          !all &&
           !argument.startsWith("-")
         ) {
           transferPath = argument;
@@ -316,9 +336,15 @@ function parseArguments(
     (command === "adopt" ||
       command === "release" ||
       command === "repair") &&
-    transferPath === undefined
+    transferPath === undefined &&
+    !all
   ) {
-    usageFailure(`${command} requires one generated adapter path.`, "missing");
+    usageFailure(
+      command === "adopt"
+        ? "adopt requires one generated adapter path or --all."
+        : `${command} requires one generated adapter path.`,
+      "missing",
+    );
   }
   if (command === "profile" && profileOperation === undefined) {
     usageFailure(
@@ -347,6 +373,7 @@ function parseArguments(
     ...(profileTarget === undefined ? {} : { profileTarget }),
     nextArgs: Object.freeze(nextArgs),
     ...(transferPath === undefined ? {} : { path: transferPath }),
+    all,
   });
 }
 
@@ -420,6 +447,22 @@ function humanClean(result: CleanCommandResult): string {
 }
 
 function humanOwnershipTransfer(result: OwnershipTransferCommandResult): string {
+  if (result.path === null) {
+    return [
+      `${result.command} --all: ${result.publication.action}`,
+      `project: ${result.projectRoot}`,
+      `recovery: ${result.recovery.action}`,
+      `adopted (${result.publication.adopted.length})`,
+      ...result.publication.adopted.map((file) => `  ${file}`),
+      ...linesForChanges({
+        create: result.publication.created,
+        update: result.publication.updated,
+        unchanged: result.publication.unchanged,
+        remove: result.publication.removed,
+      }),
+      `validation: ${result.validation}`,
+    ].join("\n");
+  }
   return [
     `${result.command}: ${result.publication.action}`,
     `project: ${result.projectRoot}`,
@@ -744,7 +787,7 @@ export async function runCli(
         result = await runOwnershipTransferCommand({
           ...base,
           operation: parsed.command,
-          path: requiredTransferPath(parsed.path),
+          path: requiredTransferPath(parsed.path, parsed.all),
         });
         break;
       case "typecheck":

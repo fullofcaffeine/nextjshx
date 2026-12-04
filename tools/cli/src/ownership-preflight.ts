@@ -724,8 +724,15 @@ export function preflightOwnershipTransfer(
   });
 }
 
+/**
+ * Plan a complete publication. With `adoptMatchingUnowned` (only the explicit
+ * `nextjshx adopt --all`), an existing unowned target whose bytes equal its
+ * planned adapter is adopted in place instead of refused. Any other existing
+ * unowned target still blocks the whole publication.
+ */
 export function preflightGeneratedOutputs(
   options: OwnershipPreflightOptions,
+  adoptMatchingUnowned = false,
 ): OwnershipPreflightResult {
   const root = projectRoot(options.projectRoot);
   const allowedRoots = canonicalAllowedRoots(root, options.allowedOutputRoots);
@@ -790,17 +797,48 @@ export function preflightGeneratedOutputs(
     const target = targetPath(root, allowedRoots, allowedFiles, intended.path);
     const previous = previousByPath.get(intended.path);
     if (target.stats !== null && previous === undefined) {
-      ownershipFailure(
-        "NXHX-OWNERSHIP-UNOWNED-0008",
-        "The planned target already exists without verified NextJsHx " +
-          `ownership. Source ${intended.source} cannot claim it.`,
-        intended.path,
-        "a missing target or an exact record in the verified previous manifest",
-        "existing unowned native file",
-        "Rename or move the Haxe route, keep the native route, explicitly " +
-          "adopt ownership, or remove one source.",
-        intended.source,
+      if (!adoptMatchingUnowned) {
+        ownershipFailure(
+          "NXHX-OWNERSHIP-UNOWNED-0008",
+          "The planned target already exists without verified NextJsHx " +
+            `ownership. Source ${intended.source} cannot claim it.`,
+          intended.path,
+          "a missing target or an exact record in the verified previous manifest",
+          "existing unowned native file",
+          "Rename or move the Haxe route, keep the native route, explicitly " +
+            "adopt ownership, or remove one source. In a fresh clone of a " +
+            "repository that commits its adapters, run nextjshx adopt --all.",
+          intended.source,
+        );
+      }
+      const actual = fileSha256(target.absolute);
+      if (actual !== intended.sha256) {
+        ownershipFailure(
+          "NXHX-OWNERSHIP-UNOWNED-0008",
+          "The planned target already exists without verified NextJsHx " +
+            "ownership, and its bytes differ from the planned adapter. " +
+            `Source ${intended.source} cannot claim it.`,
+          intended.path,
+          intended.sha256,
+          actual,
+          "Review the difference. If the file is a stale copy of the " +
+            "adapter, delete it and run nextjshx adopt --all again; " +
+            "otherwise rename the Haxe route or keep the native route.",
+          intended.source,
+        );
+      }
+      // The ownership is new; the live bytes stay exactly as they are.
+      changes.push(
+        outputChange(
+          intended,
+          "unchanged",
+          null,
+          intended.sha256,
+          actual,
+          actual,
+        ),
       );
+      continue;
     }
     const disposition: OutputDisposition =
       previous === undefined

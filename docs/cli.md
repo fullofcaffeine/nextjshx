@@ -14,6 +14,7 @@ npm run nextjshx -- setup
 npm run nextjshx -- generate
 npm run nextjshx -- clean
 npm run nextjshx -- adopt src/app/catalog/page.tsx
+npm run nextjshx -- adopt --all
 npm run nextjshx -- release src/app/catalog/page.tsx
 npm run nextjshx -- repair src/app/catalog/page.tsx
 npm run nextjshx -- profile show
@@ -47,6 +48,14 @@ NextJsHx Haxe-library capabilities, then creates or validates:
   `.ts`, or `.tsx` exists;
 - missing `.next/`, `.nextjshx/`, and `src-gen/` ignore entries; and
 - missing `dev`, `generate`, and `typecheck` package scripts.
+
+Setup does not ignore the generated adapters. They sit beside native routes
+in the App Router directory, and their paths change when the Haxe plan
+changes, so no fixed ignore entry can cover them. They do not have to be in
+Git: like `src-gen/`, which they import, they are made again from Haxe, and
+the first `typecheck` on a fresh checkout creates them. The examples in this
+repository do not commit them. If your repository commits them, read
+[Committed adapters](#committed-adapters).
 
 Application config contains source roots, Next capabilities, and output policy;
 it cannot override compiler-owned Genes defines, planner installation, output
@@ -177,11 +186,13 @@ symlink likewise preserves the complete tree.
 
 ```sh
 nextjshx adopt <path> [--json] [--config <path>]
+nextjshx adopt --all [--json] [--config <path>]
 nextjshx release <path> [--json] [--config <path>]
 nextjshx repair <path> [--json] [--config <path>]
 ```
 
-These commands transfer or repair exactly one adapter. Each compiles a fresh
+These commands transfer or repair exactly one adapter; `adopt --all` is
+described in [Committed adapters](#committed-adapters). Each compiles a fresh
 Haxe plan, proves every other manifest entry and live file is unchanged,
 journals ownership and live-byte state separately, publishes atomically, and
 runs Next route type generation plus strict TypeScript.
@@ -204,6 +215,46 @@ Positive example: after removing a Haxe route declaration,
 ordinary native Next.js source. Negative control: `adopt` rejects a native file
 that differs by one byte from the freshly formatted adapter and leaves the
 manifest untouched.
+
+### Committed adapters
+
+Some teams commit the adapters, for example to review them in pull requests.
+Git still ignores `.nextjshx/`, so a fresh clone has the adapters but no
+ownership manifest. NextJsHx then owns none of them. `typecheck`, `generate`,
+and `build` refuse each one with `NXHX-OWNERSHIP-UNOWNED-0008`, because
+NextJsHx never claims a file only because it looks generated.
+
+Run `nextjshx adopt --all` once in the clone. It compiles Haxe and publishes
+the complete plan through the same transaction as `generate`, with one
+difference: an existing file that NextJsHx does not own becomes owned when
+its bytes are identical to its planned adapter. Its bytes, inode, and mode do
+not change. A missing adapter is created. Then the command runs the Next and
+strict TypeScript checks. If a check fails, the clone is restored exactly.
+After that, `typecheck`, `build`, and `generate` work as usual.
+
+If one existing file differs from its planned adapter, even by one byte, the
+command stops with `NXHX-OWNERSHIP-UNOWNED-0008`. The diagnostic names the
+file and gives the planned and current digests, and nothing is written. If
+the file is a stale copy of the adapter, delete it and run the command again.
+If it is a real native route, keep it and move the Haxe route.
+
+`--all` is accepted only by `adopt`, and never together with a path. The JSON
+result has `path: null`. Its `publication.adopted` list names the files that
+became owned; they also appear under `unchanged`, because their bytes did not
+change. A second run adopts nothing and checks the same tree.
+
+`adopt --all` recovers a fresh clone. It does not make the local manifest
+follow later pulls. If a pull changes or deletes a committed adapter, the
+manifest no longer matches it, and `generate` stops with
+`NXHX-OWNERSHIP-MODIFIED-0009` or `NXHX-OWNERSHIP-MISSING-0010`. Thus the
+simplest policy is still not to commit adapters.
+
+Positive example: a clone with committed `alpha` and `beta` adapters and a
+new Haxe `gamma` page reports `adopted (2)` and `create (1)`, and a later
+`typecheck` reports all three `unchanged`. Negative control: when the
+committed `beta` adapter has one extra space, the command stops before
+running Next or TypeScript, writes no manifest, and leaves both files
+unchanged.
 
 ## `generate`
 
@@ -291,6 +342,11 @@ If a check then fails, the published tree stays, because the compiler errors
 name lines in its adapters. The next `typecheck` finds the manifest and checks
 that tree again in the usual way. After `clean`, an empty manifest remains, so
 `typecheck` refuses the missing adapters until you run `generate`.
+
+The fresh-checkout case above assumes that the repository does not commit
+its adapters. If it commits them, they are existing files at planned paths,
+and `typecheck` refuses them. Run `nextjshx adopt --all` once first; see
+[Committed adapters](#committed-adapters).
 
 Positive example: on a fresh Field Ledger checkout, `npm run typecheck`
 compiles Haxe, creates the adapters and the manifest, and passes both checks.

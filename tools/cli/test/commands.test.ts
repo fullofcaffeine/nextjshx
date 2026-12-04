@@ -1100,6 +1100,279 @@ test("release, adopt, and repair transfer exactly one planned adapter", async ()
   }
 });
 
+async function cliRun(
+  root: string,
+  args: readonly string[],
+  runtime: CommandRuntime,
+): Promise<{
+  readonly exit: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}> {
+  let stdout = "";
+  let stderr = "";
+  const exit = await runCli(
+    args,
+    {
+      cwd: root,
+      stdout: (value) => {
+        stdout += value;
+      },
+      stderr: (value) => {
+        stderr += value;
+      },
+    },
+    runtime,
+  );
+  return { exit, stdout, stderr };
+}
+
+// A team that commits its adapters, cloned fresh: Git ignores `.nextjshx/`
+// and `src-gen/`, so the clone has the adapters but no ownership manifest.
+function pageIntent(name: string): Record<string, unknown> {
+  return intentValue({
+    targetPath: `${name.toLowerCase()}/page.tsx`,
+    segmentPath: name.toLowerCase(),
+    typeName: `fixture.${name}`,
+  });
+}
+
+function simulateFreshClone(root: string): void {
+  rmSync(path.join(root, ".nextjshx"), { recursive: true, force: true });
+  rmSync(path.join(root, "src-gen"), { recursive: true, force: true });
+}
+
+test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
+  await t.test("adopts matching adapters in place and creates missing ones", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const committed = ["src/app/alpha/page.tsx", "src/app/beta/page.tsx"];
+      const bytes = new Map(committed.map((file) => [file, read(root, file)]));
+      const inodes = new Map(
+        committed.map((file) => [file, statSync(path.join(root, file)).ino]),
+      );
+      simulateFreshClone(root);
+      // A teammate later adds a Haxe page whose adapter was never committed.
+      state.plan = plan(
+        pageIntent("Alpha"),
+        pageIntent("Beta"),
+        pageIntent("Gamma"),
+      );
+
+      // The reported failure: every command refuses the committed adapters.
+      for (const command of [
+        () => runTypecheckCommand({ start: root, runtime }),
+        () => runBuildCommand({ start: root, runtime }),
+      ]) {
+        await assert.rejects(command(), (error) => {
+          assert(error instanceof OwnershipDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-UNOWNED-0008");
+          assert.equal(error.diagnostic.target, "src/app/alpha/page.tsx");
+          assert.match(error.diagnostic.resolution, /nextjshx adopt --all/);
+          return true;
+        });
+      }
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/manifest.json")),
+        false,
+      );
+
+      state.requests.length = 0;
+      const adopted = await cliRun(root, ["adopt", "--all", "--json"], runtime);
+      assert.equal(adopted.stderr, "");
+      assert.equal(adopted.exit, 0);
+      const result = (
+        JSON.parse(adopted.stdout) as {
+          readonly result: {
+            readonly command: string;
+            readonly path: string | null;
+            readonly validation: string;
+            readonly publication: {
+              readonly adopted: readonly string[];
+              readonly created: readonly string[];
+              readonly unchanged: readonly string[];
+            };
+          };
+        }
+      ).result;
+      assert.equal(result.command, "adopt");
+      assert.equal(result.path, null);
+      assert.equal(result.validation, "passed");
+      assert.deepEqual(result.publication.adopted, committed);
+      assert.deepEqual(result.publication.unchanged, committed);
+      assert.deepEqual(result.publication.created, ["src/app/gamma/page.tsx"]);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+      for (const file of committed) {
+        assert.equal(read(root, file), bytes.get(file));
+        assert.equal(statSync(path.join(root, file)).ino, inodes.get(file));
+      }
+
+      // Oracle: the ordinary commands now see one current, owned tree.
+      const typecheck = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(typecheck.firstGeneration, "not-needed");
+      assert.deepEqual(typecheck.planned.unchanged, [
+        ...committed,
+        "src/app/gamma/page.tsx",
+      ]);
+      const generated = await runGenerateCommand({
+        start: root,
+        runtime,
+        validate: false,
+      });
+      assert.equal(generated.publication.action, "unchanged");
+      const built = await runBuildCommand({ start: root, runtime });
+      assert.equal(built.nextBuild, "passed");
+      assert.equal(built.generation.publication.action, "unchanged");
+
+      // Running it again adopts nothing and checks the same tree.
+      const again = await cliRun(root, ["adopt", "--all"], runtime);
+      assert.equal(again.exit, 0);
+      assert.match(again.stdout, /^adopt --all: unchanged$/m);
+      assert.match(again.stdout, /^adopted \(0\)$/m);
+      assert.match(again.stdout, /^validation: passed$/m);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a failed check restores the clone exactly as it was", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      simulateFreshClone(root);
+      rmSync(path.join(root, "src/app/beta"), { recursive: true });
+      const alpha = read(root, "src/app/alpha/page.tsx");
+      state.typescriptExit = 1;
+      await assert.rejects(
+        runOwnershipTransferCommand({
+          start: root,
+          runtime,
+          operation: "adopt",
+          path: null,
+        }),
+        (error) => {
+          assert(error instanceof PublicationDiagnosticError);
+          assert.equal(
+            error.diagnostic.code,
+            "NXHX-TRANSACTION-VALIDATION-0008",
+          );
+          return true;
+        },
+      );
+      assert.equal(read(root, "src/app/alpha/page.tsx"), alpha);
+      assert.equal(existsSync(path.join(root, "src/app/beta/page.tsx")), false);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/manifest.json")),
+        false,
+      );
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a committed adapter that differs by one byte blocks every write", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      simulateFreshClone(root);
+      const alpha = read(root, "src/app/alpha/page.tsx");
+      const stale = read(root, "src/app/beta/page.tsx").replace(
+        "export default",
+        "export  default",
+      );
+      writeFileSync(path.join(root, "src/app/beta/page.tsx"), stale, "utf8");
+
+      state.requests.length = 0;
+      const blocked = await cliRun(root, ["adopt", "--all", "--json"], runtime);
+      assert.equal(blocked.exit, 1);
+      assert.equal(blocked.stdout, "");
+      const failure = JSON.parse(blocked.stderr) as {
+        readonly error: {
+          readonly code: string;
+          readonly expected: string;
+          readonly actual: string;
+        };
+        readonly blocked: readonly string[];
+      };
+      assert.equal(failure.error.code, "NXHX-OWNERSHIP-UNOWNED-0008");
+      assert.deepEqual(failure.blocked, ["src/app/beta/page.tsx"]);
+      assert.equal(
+        failure.error.actual,
+        createHash("sha256").update(stale).digest("hex"),
+      );
+      assert.match(failure.error.expected, /^[0-9a-f]{64}$/);
+      assert.notEqual(failure.error.expected, failure.error.actual);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+      assert.equal(read(root, "src/app/alpha/page.tsx"), alpha);
+      assert.equal(read(root, "src/app/beta/page.tsx"), stale);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/manifest.json")),
+        false,
+      );
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("--all is accepted only by adopt and never with a path", async () => {
+    const root = fixtureRoot();
+    const runtime = runtimeFor(stateFor(plan(pageIntent("Alpha"))));
+    try {
+      await assert.rejects(
+        runOwnershipTransferCommand({
+          start: root,
+          runtime,
+          operation: "release",
+          path: null,
+        }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-USAGE-0001");
+          return true;
+        },
+      );
+      for (const args of [
+        ["adopt", "--json"],
+        ["adopt", "--all", "src/app/alpha/page.tsx", "--json"],
+        ["adopt", "src/app/alpha/page.tsx", "--all", "--json"],
+        ["adopt", "--all", "--all", "--json"],
+        ["release", "--all", "--json"],
+        ["generate", "--all", "--json"],
+      ]) {
+        const usage = await cliRun(root, args, runtime);
+        assert.equal(usage.exit, 1, args.join(" "));
+        const failure = JSON.parse(usage.stderr) as {
+          readonly error: { readonly code: string };
+        };
+        assert.equal(failure.error.code, "NXHX-CLI-USAGE-0001");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 test("clean transactionally removes verified outputs and retains native siblings", async () => {
   const root = fixtureRoot();
   try {

@@ -100,6 +100,11 @@ export interface PublishGeneratedOutputsOptions extends OwnershipPreflightOption
   readonly faultInjector?: (point: PublicationFaultPoint) => void;
   /** Exact single-path transfer; unrelated ownership must remain unchanged. */
   readonly transfer?: OwnershipTransferRequest;
+  /**
+   * Adopt, without rewriting, each existing unowned target whose bytes equal
+   * its planned adapter (`nextjshx adopt --all`). Never with `transfer`.
+   */
+  readonly adoptMatchingUnowned?: boolean;
 }
 
 export interface RecoverGeneratedOutputsOptions {
@@ -116,6 +121,8 @@ export interface PublicationResult {
   readonly updated: readonly string[];
   readonly unchanged: readonly string[];
   readonly removed: readonly string[];
+  /** Paths that became owned without a rewrite; also listed as unchanged. */
+  readonly adopted: readonly string[];
 }
 
 export interface RecoveryResult {
@@ -1271,6 +1278,15 @@ function categorizedResult(
     updated: paths("update"),
     unchanged: paths("unchanged"),
     removed: paths("remove"),
+    adopted: Object.freeze(
+      preflight.changes
+        .filter(
+          (change) =>
+            change.disposition === "unchanged" &&
+            change.previousOwnershipSha256 === null,
+        )
+        .map((change) => change.path),
+    ),
   });
 }
 
@@ -1566,6 +1582,9 @@ function wrapFilesystemFailure(error: unknown): never {
 export async function publishGeneratedOutputs(
   options: PublishGeneratedOutputsOptions,
 ): Promise<PublicationResult> {
+  if (options.transfer !== undefined && options.adoptMatchingUnowned === true) {
+    throw new Error("adoptMatchingUnowned cannot be combined with transfer");
+  }
   const root = canonicalProjectRoot(options.projectRoot);
   const transactionId = randomUUID();
   const lock = acquireLock(root, transactionId);
@@ -1603,7 +1622,10 @@ export async function publishGeneratedOutputs(
     };
     preflight =
       options.transfer === undefined
-        ? preflightGeneratedOutputs(preflightOptions)
+        ? preflightGeneratedOutputs(
+            preflightOptions,
+            options.adoptMatchingUnowned ?? false,
+          )
         : preflightOwnershipTransfer(preflightOptions, options.transfer);
     const intendedManifestBytes = encodeGeneratedOutputManifest(
       preflight.intendedManifest,

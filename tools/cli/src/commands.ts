@@ -217,7 +217,12 @@ export interface CleanCommandOptions extends CommandBaseOptions {
 
 export interface OwnershipTransferCommandOptions extends CommandBaseOptions {
   readonly operation: OwnershipTransferOperation;
-  readonly path: string;
+  /**
+   * One adapter path. `null` is `adopt --all`: publish the complete plan as
+   * `generate` does, and adopt each existing unowned adapter whose bytes
+   * equal the planned adapter. Only `adopt` accepts `null`.
+   */
+  readonly path: string | null;
   /** @internal Deterministic crash injection for the recovery corpus. */
   readonly faultInjector?: (point: PublicationFaultPoint) => void;
 }
@@ -225,7 +230,8 @@ export interface OwnershipTransferCommandOptions extends CommandBaseOptions {
 export interface OwnershipTransferCommandResult {
   readonly command: OwnershipTransferOperation;
   readonly projectRoot: string;
-  readonly path: string;
+  /** `null` for `adopt --all`. */
+  readonly path: string | null;
   readonly recovery: RecoveryResult;
   readonly publication: PublicationResult;
   readonly validation: "passed";
@@ -2130,10 +2136,24 @@ export async function runCleanCommand(
  * Change ownership of exactly one adapter path. The fresh Haxe plan supplies
  * intended identity and bytes; the publisher proves every non-target path is
  * unchanged before journaling either ownership or live-file state.
+ *
+ * `adopt --all` (a `null` path) is the explicit recovery for a fresh clone of
+ * a repository that commits its adapters: Git ignores the ownership manifest,
+ * so the clone has adapters that NextJsHx does not own yet.
  */
 export async function runOwnershipTransferCommand(
   options: OwnershipTransferCommandOptions,
 ): Promise<OwnershipTransferCommandResult> {
+  if (options.path === null && options.operation !== "adopt") {
+    cliFailure(
+      "NXHX-CLI-USAGE-0001",
+      "Only adopt accepts --all.",
+      "command line",
+      "adopt --all, or one generated adapter path",
+      `${options.operation} --all`,
+      "Run nextjshx --help and correct the invocation.",
+    );
+  }
   const context = projectContext(options);
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
@@ -2150,10 +2170,14 @@ export async function runOwnershipTransferCommand(
     outputProfile: effectiveOutputProfile(context.config),
     compilerOutputs: currentCompilerOutputRecords(context),
     outputs,
-    transfer: Object.freeze({
-      operation: options.operation,
-      path: options.path,
-    }),
+    ...(options.path === null
+      ? { adoptMatchingUnowned: true }
+      : {
+          transfer: Object.freeze({
+            operation: options.operation,
+            path: options.path,
+          }),
+        }),
     postValidate: () => {
       validationCommands(context, options.runtime);
     },
