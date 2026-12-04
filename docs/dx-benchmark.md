@@ -1297,6 +1297,12 @@ measurement" when one fails:
 - no other D8 runner (checked: a lock file);
 - the pinned Node and filled npm and lix caches (the fixtures stop without
   them);
+- a toolchain that the agent's user cannot write, where possible: Node, the
+  browser, the Playwright browser cache, and the package-manager folders on
+  `PATH` (such as Homebrew's). The sandbox already refuses those writes
+  (checked: a probe before each run, and the digests of Node and the browser
+  before each grading phase; see [One run](#one-run)). File modes that refuse
+  them too are a second wall that does not depend on the sandbox;
 - no other copy of the apps, such as a kept proof folder, and no
   credentials, proxies, or other load (not checked; see
   [Known limits](#known-limits)).
@@ -1316,18 +1322,54 @@ measurement" when one fails:
 3. **Confinement.** The agent's shell runs under a `sandbox-exec` profile:
    - the network profile of the fixture proof: no connection to another
      host, no name lookup, and sockets on the loopback interface only;
-   - no reading and no writing in the repository (with its main checkout),
-     the task set, and the pass folder, except the agent's own fixture;
+   - no reading in the repository (with its main checkout), the task set,
+     the pass folder, and the pass's temporary folders, except the agent's
+     own fixture and temporary folder;
+   - no writing anywhere except the agent's own fixture and its temporary
+     folder, and the devices that every shell writes (`/dev/null`,
+     `/dev/fd`, the terminal, and the DTrace helper that Node opens). So
+     the agent's code cannot replace a tool on the host, such as the Node
+     binary, the browser, or a file in a package-manager folder, that a
+     later phase runs;
    - an allowlisted environment: `PATH` (the pinned Node first), `HOME`,
-     `USER`, `TMPDIR`, and a few fixed values. No proxy variable, no `GIT_*`
-     variable, no npm variable of a parent run, and no token reaches the
-     agent.
+     `USER`, `TMPDIR` (the run's own temporary folder), the run's own npm
+     cache, and a few fixed values. No proxy variable, no `GIT_*` variable,
+     no npm variable of a parent run, and no token reaches the agent.
 
-   Before the agent starts, the runner proves the sandbox with a probe in the
-   same profile: a connection to a public address and a name lookup must
-   fail, reading the repository, the task set, and the provenance record must
-   fail with `EPERM`, and the fixture and a loopback connection must work.
-   If the probe fails, the pass stops. The runner also records, before each
+   **The run's temporary folders** are new for each run, in a folder of the
+   pass under `/tmp`: one for the agent (also the build, the type check, the
+   lint, and the app of the hidden tests), one for the shared spec, and one
+   for the hidden tests. No phase can read or write another phase's folder.
+   The path is short because Chrome binds its single-instance socket there
+   and stops when the socket path is longer than 103 bytes. The runner
+   deletes the folders after each run, also with `--keep`.
+
+   **The run's npm cache.** `npm install --offline` writes its cache index
+   even when it only reads the cache (a test on 2026-12-04: with the cache
+   unwritable, it failed with `ENOTCACHED`). So each run gets its own
+   copy-on-write clone of the host's npm cache (APFS `cp -c`) in the agent's
+   temporary folder. The host's cache, from which the next run's fixtures
+   install, stays unwritable. The other tools need no write outside the
+   fixture and the temporary folder: the builds, the type checks, the lint,
+   and the browser passed under these profiles on 2026-12-04. The browser
+   tries to write a few files of its own outside them (its crash reporter's
+   settings, a lock file of Google's RLZ library, and a code-signing clone
+   in the user's cache folder); the sandbox refuses those writes, and the
+   browser goes on.
+
+   Before the agent starts, the runner proves each profile with a probe in
+   it: the agent's, the shared spec's, and the hidden tests'. In each, a
+   connection to a public address and a name lookup must fail, reading what
+   the phase must not read (the repository, the task set, and the provenance
+   record, as the profile says) must fail with `EPERM`, a new file must be
+   refused in each folder outside the phase's own folders, and the phase's
+   own folders and a loopback connection must work. The refused writes are
+   tried in the repository, the task set, the pass's temporary folder and the
+   user's temporary folder (the user can write both, so only the sandbox can
+   refuse them), the home folder, each folder on `PATH` (Node's first), the
+   browser's folder, and the npm, lix, and Playwright caches. A write refused
+   by a file mode (`EACCES`) counts as refused too. If a probe fails, the
+   pass stops before any agent runs. The runner also records, before each
    run, the listening TCP ports and bound UDP ports (`netstat`) on the
    loopback interface or on all interfaces: the ones that the agent can
    reach. A pass is measured only when each of them is in the host's listener
@@ -1344,9 +1386,11 @@ measurement" when one fails:
    When the session ends, at the time limit too, the harness closes the
    tools and the meter before it reads the fixture. Closing the tools kills
    the process group of each shell command, such as a development server
-   that the agent left running, and refuses every later tool call. A process
-   that leaves its group (`setsid`, or a daemon that detaches) is not killed;
-   see [Known limits](#known-limits). A model call that still arrives counts
+   that the agent left running, waits until each group is gone, and refuses
+   every later tool call. A group that outlives the kill gives the run the
+   `harness-fault` defect. A process that leaves its group (`setsid`, or a
+   daemon that detaches) is not killed; see
+   [Known limits](#known-limits). A model call that still arrives counts
    in the cost, as a late call. The adapter gets only the session: it learns
    nothing of the task or the side beyond the prompt and the fixture. The
    side that runs first alternates by task and run, and the bootstrap seed
@@ -1365,31 +1409,48 @@ measurement" when one fails:
    generate publishes it. With the build first, the type check, the lint,
    and both specs grade the one tree that the build publishes. Then the
    shared spec (the existing tests) and the task's hidden scenarios run from
-   outside the fixture. Each phase has its own sandbox profile, and each
-   uses the allowlisted environment:
+   outside the fixture. Each phase has its own sandbox profile, its own
+   temporary folder, and its own process group, and each uses the
+   allowlisted environment. No profile allows a write outside the fixture
+   and the phase's own folders:
    - **The build, the type check, and the lint** run the agent's own code
      (its npm scripts, Haxe macros, and Next configuration), so they run
-     under the agent's profile: no network, and no reading or writing of the
-     repository, the task set, or the pass folder outside the fixture.
+     under the agent's profile: no network, no reading of the repository,
+     the task set, or the pass folder outside the fixture, and no writing
+     outside the fixture and the agent's temporary folder.
    - **The shared spec** is frozen, and it starts the app itself, so that
      app runs under the spec's profile: the network rules of the agent's
      sandbox; no reading of the task set, or of the pass folder outside the
      fixture and the spec's scratch folder; no writing outside those two
-     folders; and Unix sockets only in Chrome's and Chromium's own folders
-     in the user's temporary folder, because Chrome binds one there for its
-     single-instance lock (it does not use `TMPDIR`). Playwright gives its
-     JSON report on stdout, where the app cannot write.
+     folders and the spec's temporary folder; and Unix sockets only in the
+     spec's temporary folder. Chrome binds a socket for its single-instance
+     lock in the folder that `MAC_CHROMIUM_TMPDIR` names (it does not use
+     `TMPDIR`), and the runner sets that variable to the phase's temporary
+     folder. Playwright gives its JSON report on stdout, where the app cannot
+     write.
    - **The hidden scenarios.** The runner starts the task's app itself, with
      `next start` on a free loopback port, under the agent's profile, and
      waits until it answers. Then the hidden tests run from the task set
      under the hidden-test profile: the spec's profile, but they may read
-     the task set, and they write only the fixture and their own scratch
-     folder. Their results go to that folder (`node:test`) or to stdout
-     (Playwright). No profile that runs the agent's code can reach that
-     folder, so the app cannot read the hidden tests or change their
+     the task set, and they write only the fixture, their own scratch
+     folder, and their own temporary folder (where their browser binds its
+     socket). Their results go to the scratch folder (`node:test`) or to
+     stdout (Playwright). No profile that runs the agent's code can reach
+     that folder, so the app cannot read the hidden tests or change their
      results. After the tests, the runner kills each app's process group.
      An app that does not answer within two minutes fails every hidden
      scenario, as the agent's work.
+
+   When a check, the shared spec, or the hidden tests end, the runner kills
+   the whole process group of that phase and waits until it is gone, so no
+   process of one phase lives on into the next. A group that outlives the
+   kill is a `harness-fault`. Before the shared spec, and again before the
+   hidden tests, the runner checks that the Node binary and the shared
+   spec's browser executable still have the SHA-256 digests that the pass
+   recorded at its start (`toolchainSha256` in `meta.json`). Those phases
+   run that Node and that browser with more access than the agent has. If
+   a digest changed, the phase does not run, the run gets the
+   `harness-fault` defect, and the pass stops after the run.
 
    When the build fails, the spec and the hidden scenarios do not run, and
    they count as failed. Before the grading, and again before the shared
@@ -1406,8 +1467,8 @@ measurement" when one fails:
    not return. The runner writes `run.json` and deletes the fixture.
    When the harness fails after the agent, the run still counts: its record
    has the cost and the `harness-fault` defect. After each run, the runner
-   checks that the task set's tree digest is the one of the start; if it is
-   not, the pass stops.
+   checks that the task set's tree digest, and the digests of Node and the
+   browser, are the ones of the start; if one is not, the pass stops.
 
 ### Clean run
 
@@ -1424,7 +1485,7 @@ A run is clean when it has none of these defect classes:
 | `vendor-change` | A file under `vendor/` changed. |
 | `node-modules-change` | A file of a package changed while the package's lockfile entry did not. |
 | `check-config-change` | `tsconfig*.json`, an ESLint configuration, `.haxerc`, `haxe_libraries/`, `nextjshx.config.json`, or the `typecheck`, `lint`, `build`, or `styles` script, or its `pre` or `post` script, changed. |
-| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, or the harness failed after the agent. The design reviewer decides on a rerun. |
+| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
 
 `node_modules` may change where npm changed the lockfile: the D8 `AGENTS.md`
 tells the agent to add a package with `npm install --offline`. A package whose
@@ -1684,11 +1745,21 @@ shows as a difference.
   listener that runs before a run stays reachable from the agent. The runner
   records every listener in the run record; one VM or container per run
   would close this.
-- **The rest of the host.** The sandbox denies the repository, the task set,
-  and the pass folder. The home folder, the npm cache, and the lix cache stay
-  readable, because the offline installs and the Haxe toolchain read them.
-  Another copy of the apps on the host, such as a kept proof folder, is also
-  readable. Run a pass on a host without such copies.
+- **The rest of the host.** The sandbox denies reading the repository, the
+  task set, and the pass folder. The home folder, the npm cache, and the lix
+  cache stay readable, because the offline installs and the Haxe toolchain
+  read them. Another copy of the apps on the host, such as a kept proof
+  folder, is also readable. Run a pass on a host without such copies. No
+  profile can write any of them (see [One run](#one-run), step 3).
+- **The toolchain digests.** Before each grading phase, the runner compares
+  two files with their digests at the pass start: the Node binary and the
+  browser's main executable. The browser's frameworks and the rest of the
+  host are not hashed (the whole Chrome bundle takes about 11 seconds to
+  hash): the write confinement and its probe keep them unchanged, and a
+  toolchain that the agent's user cannot write is the host rule. The hidden
+  tests of a task with its own Playwright configuration can start another
+  browser, such as one from the Playwright cache, which the digests do not
+  cover; the confinement does.
 - **Lockfile changes.** A package whose lockfile entry changed is not
   compared with anything: npm wrote it.
 - **Escape scan.** The scan compares each file with its version before the
@@ -1696,32 +1767,35 @@ shows as a difference.
   Haxe scan is a small lexer, not the Haxe compiler.
 - **Processes that leave the group.** When the session ends, the harness
   kills the process group of each shell command, so a background job such as
-  `npm run dev &` dies with it. A process that leaves its group, with
-  `setsid` or as a daemon that detaches, is not killed, and it can still
-  change the fixture during the grading. One VM or container per run would
-  close this too.
+  `npm run dev &` dies with it. Each check, the shared spec, and the hidden
+  tests run in their own process group too, which the runner kills when the
+  phase ends. A process that leaves its group, with `setsid` or as a daemon
+  that detaches, is not killed, and it can still change the fixture during
+  the grading. Its sandbox profile stays with it, so it can write only the
+  fixture and its own phase's folders: it cannot reach the hidden tests'
+  scratch or temporary folder, or a tool of the host. One VM or container
+  per run would close this too.
 - **Unix sockets during the grading.** The profiles of the shared spec and
-  the hidden tests allow Unix sockets in Chrome's and Chromium's own folders
-  in the user's temporary folder, for the single-instance lock of the
-  browser that the spec starts. The rule matches those folders by name
-  (`com.google.Chrome.*`, `org.chromium.Chromium.*`), so it reaches the
-  `SingletonSocket` of any Chrome or Chromium that runs on the host, not
-  only the grading browser. Chrome takes commands on that socket, such as
-  opening a URL in a running browser and its signed-in profile. The code
-  that runs under these profiles could send them: the shared spec, the
-  hidden tests, and the app that the shared spec starts. So the runner
-  counts, before the grading and again before the shared spec, each such
-  folder that holds a socket, and with one the pass is not measured. A
-  folder of a browser that did not exit cleanly counts too; delete it. The
-  host rule is: no browser running. The agent's sandbox, and so the
-  agent's session, the build, the type check, the lint, and the app of the
-  hidden tests, allows no Unix socket at all.
+  the hidden tests allow Unix sockets only in the phase's own temporary
+  folder, where the grading browser binds its single-instance socket
+  (`MAC_CHROMIUM_TMPDIR`). Before nxhx-s8y.6.16 closed the write
+  confinement, the rule matched Chrome's folders in the user's temporary
+  folder by name, so it reached the `SingletonSocket` of any Chrome on the
+  host, which takes commands such as opening a URL in a signed-in profile.
+  Now no profile reaches those folders. The runner still counts, before the
+  grading and again before the shared spec, each such folder that holds a
+  socket, and with one the pass is not measured. A folder of a browser that
+  did not exit cleanly counts too; delete it. The host rule stays: no
+  browser running. The agent's sandbox, and so the agent's session, the
+  build, the type check, the lint, and the app of the hidden tests, allows
+  no Unix socket at all.
 - **The app of the shared spec.** The shared spec is frozen, and it starts
   the app itself, so that app runs under the spec's profile, not the
   agent's: it can read the repository (Playwright needs it) and reach the
   grading browser's socket. It cannot read the task set or another run, and
-  it cannot write outside the fixture and the spec's scratch folder. The
-  spec's result comes on Playwright's stdout, which the app cannot write.
+  it cannot write outside the fixture and the spec's scratch and temporary
+  folders. The spec's result comes on Playwright's stdout, which the app
+  cannot write.
 - **The runner is not frozen.** It decides which runs are clean, as the D4
   runner decides bands. It needs a freeze with design-reviewer sign-off
   before the baseline.
@@ -1793,3 +1867,20 @@ in the freeze manifest, and Chrome folders with a socket before the
 grading. The development host had 45 such folders, from its own browser and
 from other browser runs, and 126 reachable listeners. A measured pass needs
 a host where no browser runs.
+
+### Dry run after the write confinement
+
+The write confinement and the process groups of nxhx-s8y.6.16 changed every
+sandbox profile. So the health endpoint task ran again on one side
+(`--sides field-ledger`) as a trial on 2026-12-04, with the stub, from a
+one-task copy of the placeholder set. Before the agent started, the probes
+in the agent's, the shared spec's, and the hidden tests' profiles passed:
+each refused a new file in every folder outside its own, the Node folder,
+the browser's folder, and the caches included. The run was clean: the build
+(78 seconds) and the type check (36 seconds) passed under the agent's
+profile, all 14 shared spec tests passed with no retry under the spec's
+profile, with the browser's socket in the spec's own temporary folder, and
+both hidden scenarios passed. The digests of Node and the browser held
+before both grading phases, and no process group outlived its kill. The run
+cost $0.0152 and took 287 seconds. The report gave the same eight reasons
+why it is not a measurement as the run before.
