@@ -870,7 +870,8 @@ says how.
 | --- | --- | --- | --- | --- |
 | 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | Changes requested 569ec6d by claude-fable-5-2. |
 | 2026-12-03 | `13d31a5f1a2c14aa2b99753d924f7bbed5cba1ef9e2ceaf3f9334a1cf3dae4d9` | `569ec6d` | `dx-tokens.mjs` now applies the excluded-primitive rule itself. 163 files. | Verdict: approved b245237253428cbb2eeabd6cab474a120a013ced by claude-fable-5-2 |
-| 2026-12-04 | `368a68f24ccb5a63ac01a7298b4361cb7a3c374ce91ff6023890af83ec7c32bc` | `0beafd1` | Adds D8: `benchmarks/d8/` (the `AGENTS.md` template and both copies, as nxhx-s8y.6.13 changed them: a column limit, an author line for the twin's copy, and a decode rule and docs pointer for Field Ledger), and the Field Ledger twin, already frozen. Fixes the manifest description, which said "in the same commit" (nxhx-s8y.6.11 item 5). No other frozen file changed. 166 files. | pending review |
+| 2026-12-04 | `368a68f24ccb5a63ac01a7298b4361cb7a3c374ce91ff6023890af83ec7c32bc` | `0beafd1` | Adds D8: `benchmarks/d8/` (the `AGENTS.md` template and both copies, as nxhx-s8y.6.13 changed them: a column limit, an author line for the twin's copy, and a decode rule and docs pointer for Field Ledger), and the Field Ledger twin, already frozen. Fixes the manifest description, which said "in the same commit" (nxhx-s8y.6.11 item 5). No other frozen file changed. 166 files. | Changes requested 148652c by claude-fable-5-2. |
+| 2026-12-04 | `aca7ff6a2de2b4d5125356c0a166f447c08025dbdd5d9a316e332fcc9afa7329` | `148652c` | The twin's `AGENTS.md` copy names its true author, the D8 fixture worker, working from the twin's README. 166 files. | pending review |
 
 ## D8 fixtures
 
@@ -1017,9 +1018,11 @@ line has at most 80 columns. The filled copies are
 [frozen](#freeze), so a change needs design-reviewer sign-off.
 
 The twin's copy describes the TypeScript app as its author would. Its first
-line, `<!-- Author: ... -->`, names that author, the twin worker
-claude-nextjshx:worker-twin-field-ledger. The fixture's `AGENTS.md` leaves
-that line out, and the line limit does not count it.
+line, `<!-- Author: ... -->`, names who wrote the copy: the D8 fixture worker,
+claude-nextjshx:worker-d8-fixtures, working from the twin author's README
+(`benchmarks/field-ledger-ts/README.md`). The design reviewer checked the
+copy against that README. The fixture's `AGENTS.md` leaves the author line
+out, and the line limit does not count it.
 
 The two copies give the same guidance where the apps allow it. Each says to
 check every input at its boundary: with zod in the twin, and with

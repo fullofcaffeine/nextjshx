@@ -1,4 +1,4 @@
-<!-- Author: claude-nextjshx:worker-twin-field-ledger, the twin's author -->
+<!-- Author: claude-nextjshx:worker-d8-fixtures, from the twin's README -->
 # Field Ledger
 
 Field Ledger is a todo app on the Next.js App Router, written in TypeScript.

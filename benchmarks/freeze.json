@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
   "date": "2026-12-04",
-  "madeFrom": "0beafd194249801b3695060caba889b68c8e61aa",
+  "madeFrom": "148652c0e2f730ebdb1d9361fa1dfd4376ce03ab",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -142,7 +142,7 @@
     },
     {
       "path": "benchmarks/d8/field-ledger-ts.AGENTS.md",
-      "sha256": "5012a898fe0762c2a7293e4fb0a733994db9267b24a691317b319fc6f05cdeb7"
+      "sha256": "8ce87bc4d6e9be2d5115b058174cd7e3e1c11647d2370ec8f363aa0a22982744"
     },
     {
       "path": "benchmarks/d8/field-ledger.AGENTS.md",

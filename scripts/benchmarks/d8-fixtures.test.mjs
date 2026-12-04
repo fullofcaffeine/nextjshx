@@ -72,7 +72,7 @@ test("a line over the column limit breaks the template, and so does a template w
 
 test("the twin's copy names its author on a first line that the fixture leaves out and the limit does not count", () => {
   const [first] = TWIN.split("\n");
-  assert.match(first, /^<!-- Author: claude-nextjshx:worker-twin-field-ledger\b.* -->$/);
+  assert.match(first, /^<!-- Author: claude-nextjshx:worker-d8-fixtures\b.* -->$/);
   const fixtureText = fixtureAgentsText(TWIN);
   assert.equal(fixtureText, TWIN.slice(first.length + 1));
   assert.ok(fixtureText.startsWith("# Field Ledger\n"));
