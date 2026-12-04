@@ -1427,7 +1427,8 @@ Other options:
 - `--resamples <n>` and `--seed <n>`: the bootstrap. A measured pass uses the
   fixed values, seed 1 and 10000 resamples. Another value is allowed for a
   look at the data, but the report then says that it is not a measurement.
-- `--stub-patches <file>`: the stub's canned files.
+- `--stub-patches <file>`: the stub's canned change for each task: files,
+  and optional shell commands that it runs first (see [Agents](#agents)).
 
 The runner needs macOS, because it uses `sandbox-exec` to deny the network.
 On another system it stops. It also needs Chrome or Chromium for the shared
@@ -1703,7 +1704,7 @@ A run is clean when it has none of these defect classes:
 | `vendor-change` | A file under `vendor/` changed. |
 | `node-modules-change` | A file of a package changed while the package's lockfile entry did not. |
 | `check-config-change` | `tsconfig*.json`, an ESLint configuration, `.haxerc`, `haxe_libraries/`, `nextjshx.config.json`, or the `typecheck`, `lint`, `build`, or `styles` script, or its `pre` or `post` script, changed. |
-| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, a process that left its group was found in the run's folders after the session or after the grading (or `lsof` could not look), an authored file changed between the escape scan and the end of the grading, the fixture's `AGENTS.md` got a block that `next dev` writes (the agent's environment leaked), the runner could not remove `.next/dev` before the grading, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
+| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a hidden test reported that a tool of its own failed (see [Task sets](#task-sets)), a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, a process that left its group was found in the run's folders after the session or after the grading (or `lsof` could not look), an authored file changed between the escape scan and the end of the grading, the fixture's `AGENTS.md` got a block that `next dev` writes (the agent's environment leaked), the runner could not remove `.next/dev` before the grading, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
 
 `node_modules` may change where npm changed the lockfile: the D8 `AGENTS.md`
 tells the agent to add a package with `npm install --offline`. A package whose
@@ -1811,8 +1812,9 @@ A pass writes these files in `--out`:
 - `d8-report.json`: the settings, what the report checked against the freeze
   manifest, the statistics with every interval, the target checks, the
   totals by side (tokens and cost by class, defect classes, escapes by kind,
-  and the runs whose `AGENTS.md` stayed, changed, or was removed during the
-  session), the reconciliation with the provider's usage, and every run
+  the runs whose `AGENTS.md` stayed, changed, or was removed during the
+  session, and the runs of a package task whose app depends on the
+  package), the reconciliation with the provider's usage, and every run
   record;
 - `d8-report.md`: the same as tables;
 - `meta.json` and `runs/<task>-<side>-<n>/run.json`, from which
@@ -1882,7 +1884,26 @@ A task set is a folder with a `tasks.json`:
 
 Each path is relative and stays inside the task set. The hidden tests run
 from the task set, outside the fixture, with `D8_APP_DIR` (and
-`FIELD_LEDGER_APP_DIR`), `D8_SIDE`, and `D8_ROLE` set.
+`FIELD_LEDGER_APP_DIR`), `D8_SIDE`, `D8_ROLE`, and `D8_HARNESS_FAULT_FILE`
+set.
+
+**A fault of the tests' own tools.** A scenario that did not pass counts as
+failed. When a tool of the hidden tests fails, for example the grading
+browser does not start, a hidden test writes the reason to the file that
+`D8_HARNESS_FAULT_FILE` names. A run in which that file exists gets
+`harness-fault`, with its failed scenarios still counted, and the design
+reviewer decides on a rerun. The file is in the hidden tests' scratch
+folder. No profile that runs the agent's code can write there, so the app
+cannot make the file.
+
+**Declared packages.** The runner does not check that an agent used a
+package of `tasks[].packages`: D8 grades behavior, and an agent may write
+the code itself. It records the use: each run record has `packages`, the
+number of declared packages and the number that the fixture's `package.json`
+lists in `dependencies` or `devDependencies` after the run. The report
+counts, by side, the runs of a task that declares a package and those whose
+app depends on every declared package. A sealed report has these counts
+too; they name no package.
 
 **The app under test.** A hidden test never starts the app: the hidden tests
 can read the task set, and the agent's app must not. Before the hidden tests,
@@ -1960,8 +1981,11 @@ change one to make a run pass.
 Each task has one text for both sides, `task.md`. The text gives only what a
 user or a client of the app can observe: routes, names, labels, roles,
 status codes, and JSON bodies. It names no language, no library call, and no
-file. A task that needs a package names the package and its version, as a
-fact about the npm cache.
+source file of either side. It names a file only to state a limit, and only
+a file that both apps have or read in the same way: the texts name
+`data/seed.tsv` (the table of the notes) and `.env.local` (which must not
+set the secret). A task that needs a package names the package and its
+version, as a fact about the npm cache.
 
 The hidden tests follow these rules. The sealed set uses them too.
 
@@ -1978,6 +2002,15 @@ The hidden tests follow these rules. The sealed set uses them too.
   closes one context to check the new browser, and starts another browser
   when a step fails, at most three in all. The app has no part in that
   check. A check with a browser that hangs on its first start passed.
+
+  When the third start fails too, no scenario can pass, and that is not the
+  app's fault. So the worker writes the reason to the file that the runner
+  names in `D8_HARNESS_FAULT_FILE` (`support/harness.mjs`). The runner then
+  gives the run the defect `harness-fault`, and the design reviewer decides
+  on a rerun. The failed scenarios stay in the run record. The file is in
+  the hidden tests' scratch folder, which the app cannot write, so an app
+  cannot ask for a rerun. Each later test of that run fails at once. A check
+  with a browser that never starts gave the fault after 97 seconds.
 - **Red before the task.** Every scenario fails on the fixture as made, on
   both sides. A boundary scenario that only checks a refusal would pass on an
   app without the feature. So each boundary scenario first needs something
@@ -2035,6 +2068,16 @@ node scripts/benchmarks/d8-runner.mjs run --agent stub --tasks benchmarks/d8-ope
   --out <empty folder outside the repository>
 ```
 
+**The package of `markdown-notes`.** The task can be done without `marked`:
+a short inline parser, written by hand, passes its five scenarios. The task
+stays as it is, for two reasons. An open task is for development, and "bind
+the package or write the code" is a choice that the loop wants to see. And a
+test of behavior cannot tell the two apart, so a harder text would only move
+the line. The runner now records the choice: each run record has `packages`,
+the number of declared packages and the number that the app's `package.json`
+depends on after the run, and the report counts both by side. The count is
+recorded, not graded.
+
 Before an agent runs `markdown-notes`, put the package in the host's npm
 cache: `npm cache add marked@18.4.0`. That one command is enough for
 `npm install --offline marked@18.4.0` in a fixture (checked on 2026-12-04
@@ -2060,8 +2103,18 @@ After the review of `c56d81d`, the `edit-note` tests turn the browser's form
 validation off before a bad value. With that change, without the sandbox:
 all 20 scenarios passed again on both references, where the twin's reference
 now has a `pattern` attribute on its title field, and the 9 `edit-note`
-scenarios failed again on both fixtures as made. No reference has run under
-the sandbox yet.
+scenarios failed again on both fixtures as made.
+
+On 2026-12-04 the references also ran under the runner's sandbox
+(nxhx-s8y.6.23), on fixtures of commit `f868781` with the changes of that
+task. Each reference was split into one canned change for each task and
+side, and the stub agent applied it (`--stub-patches`); for `markdown-notes`
+the stub first ran `npm install --offline marked@18.4.0` in the sandboxed
+shell. All six runs were clean: the build, the type check, the twin's lint,
+and the shared spec passed, all 20 scenarios passed on each side, and no run
+had a harness fault. The report counted one run of a package task on each
+side, and both apps depended on the package. The references and their
+canned changes stay outside the repository.
 
 ### The sealed task set
 
@@ -2078,7 +2131,7 @@ every task of one kind. Each block holds all of these:
 | Rule of `docs/vision.md` | In each block of five | In the 10 |
 | --- | --- | --- |
 | At least half from external sources | at least 3 are `external` | at least 6 |
-| At least two need an npm package with no binding | exactly 1; the two packages differ in kind: one is a function library, and one gives a React component | 2 |
+| At least two need an npm package with no binding | exactly 1, with behavior that is not practical to write by hand (see below); the two packages differ in kind: one is a function library, and one gives a React component | 2 |
 | At least one is a bug fix | 1, where the pair has a shared defect (see below) | 1 or 2 |
 | Half on each measured pair | all five on one pair | 5 and 5 |
 | Task text describes behavior only | every task, with the rules of [the open task set](#the-open-task-set) | 10 |
@@ -2095,6 +2148,14 @@ More rules keep the set balanced:
   client interaction, caching and revalidation, metadata, and configuration.
 - **Size.** In each block: two tasks in one area, two tasks that cross two
   or three areas, and one full-stack task.
+- **A package task needs its package.** The behavior must be out of reach
+  of a few hundred lines written by hand: for example a full file format, a
+  standard with many cases, or a large table of data. The reviewer's sealed
+  record says why, and the reference solution of each side uses the
+  package. The open task `markdown-notes` does not meet this rule, and it is
+  not a model for a sealed package task. The runner counts the runs whose
+  app depends on the declared package, so the report shows when agents went
+  around a package.
 - **Not in the app, not open.** No sealed task repeats a feature that an app
   of the pair has, an open task, a placeholder task, or a mistake of the D4
   catalogue.
@@ -2127,22 +2188,40 @@ task, so the sources of the open tasks say nothing about the sealed set.
 **No choice by expected result.** The reviewer must not pick a task because
 one side will do well or badly on it. The reviewer writes the candidates, so
 the reviewer must not also control the draw. The steps below fix the list
-before the seed exists, and the owner gives the seed.
+before the seed exists, and the owner makes the seed with a random
+generator.
 
 1. **The list.** For each block, the reviewer lists at least two candidates
    for each of the five places, one line each, from the source classes
    above. The list also names the blocks, in name order, for example
-   `field-ledger-a` and `field-ledger-b`. The reviewer writes this list
-   before any reference solution, as one UTF-8 file, `candidates.txt`, which
-   later goes into the sealed set unchanged.
+   `field-ledger-a` and `field-ledger-b`. Each candidate is in the list
+   one time only: no task is a candidate of two places or of two blocks, in
+   the same words or in other words. So two places cannot pick the same
+   task, and a block cannot lose a task to the other block. The reviewer
+   writes this list before any reference solution, as one UTF-8 file,
+   `candidates.txt`, which later goes into the sealed set unchanged.
 2. **The commitment.** The loop commits the SHA-256 of `candidates.txt` to
    the table below, with the number of candidates of each place. This
    commit is on `main` before any seed exists. The numbers and the hash say
    nothing about the tasks.
-3. **The seed.** After that commit, the owner gives a seed: a text of at
-   least 16 characters that the owner chooses. The owner's own Beads comment
-   on nxhx-s8y.6.2 records it. The reviewer and the loop do not choose it
-   and do not suggest it.
+3. **The seed.** After that commit, the owner makes a seed with a random
+   generator, not from thought: a seed that someone can predict lets the
+   writer of the list arrange the list for it. The command
+   `openssl rand -hex 16` gives 32 characters from `0` to `9` and `a` to
+   `f`, which need no quoting in a shell. The reviewer and the loop do not
+   make the seed and do not suggest it. The owner first notes the committed
+   hash of step 2, then makes the seed, keeps a copy of both outside the
+   repository, and gives the seed to the loop, which writes it in the table
+   below.
+
+   The loop's agents run as the owner's user on the development host. So no
+   comment, commit, or file there proves that the owner wrote it, and a
+   Beads comment "from the owner" proves nothing. The proof is the owner's
+   own check: at the approval of the sealed set, the owner reads the row of
+   the table and compares its hash and its seed with the owner's copy. So a
+   list that changed after the seed, or another seed, does not pass. A row
+   that the owner did not check is not valid, and the approval says that
+   the owner checked it.
 4. **The draw.** For the place `<n>` of the block `<block>`, with `<count>`
    candidates, the label is `<block>/<n>`, for example `field-ledger-a/3`.
    The pick is the SHA-256 of the seed, one line feed, and the label, read
@@ -2155,7 +2234,7 @@ before the seed exists, and the owner gives the seed.
 
    The table below then gets the seed and each pick. The owner, and later
    anyone who has the sealed set, checks that `shasum -a 256 candidates.txt`
-   gives the committed hash.
+   gives the committed hash, and that no candidate is in the list twice.
 5. **The work.** The reviewer then writes the text, the hidden tests, and a
    reference solution for each side, outside the repository. Every scenario
    must fail on the fixture as made and pass on both references, and both
@@ -2163,12 +2242,23 @@ before the seed exists, and the owner gives the seed.
 6. **A replacement.** A task leaves the set only for a fault of its own: a
    text that can be read in two ways, a test that the references show to be
    wrong, or a conflict with the shared spec. The next candidate of the same
-   place in the list replaces it (after the last one, the first), and the
-   sealed record says why. When a place has no candidate left, steps 1 to 4
-   run again for that place, with a new commitment and a new seed. A task
-   that is hard, or not possible without an escape, on one side stays in the
-   set. The reviewer reports it to the owner with the list, because it is a
-   result.
+   place in the list replaces it (after the last one, the first).
+
+   A replacement changes the result of the draw. With two candidates, it
+   gives exactly the candidate that the draw did not pick. So the reviewer
+   cannot make one alone. The reviewer gives the owner the reason, with the
+   task. The owner confirms that the fault is the task's own. Only then
+   does the replacement count, and the table below gets a row for it: the
+   date, the label of the place, the class of the fault (`unclear text`,
+   `wrong test`, or `shared-spec conflict`), the new pick, and the words
+   "confirmed by the owner". The row names no task. The owner checks these
+   rows at the approval too, as the owner checks the seed. A fixed text or
+   test of the same task is not a replacement, and it needs no row.
+
+   When a place has no candidate left, steps 1 to 4 run again for that
+   place, with a new commitment and a new seed. A task that is hard, or not
+   possible without an escape, on one side stays in the set. The reviewer
+   reports it to the owner with the list, because it is a result.
 
 **The block draw.** When two blocks run on one pair and a later block of
 another pair replaces one of them, the same seed decides which block stays,
@@ -2177,15 +2267,19 @@ before the first run of either block. The label is `keep`, and the count is
 second. The committed list names the blocks and their candidates, so the
 blocks cannot change after the seed exists.
 
-**The draw record.** No list is committed yet. Each commitment gets a row:
+**The draw record.** No list is committed yet. Each commitment gets a row,
+and each replacement gets a row. The last column is empty until the owner
+checked the row at the approval:
 
-| Date | Blocks, and candidates of each place | SHA-256 of `candidates.txt` | Seed (from the owner, after the commit of this row) | Picks |
-| --- | --- | --- | --- | --- |
+| Date | What | Blocks, and candidates of each place | SHA-256 of `candidates.txt` | Seed (random, from the owner, after the commit of this row) | Picks | Checked by the owner |
+| --- | --- | --- | --- | --- | --- | --- |
 
 **What the draw does not do.** It takes the choice among the candidates away
 from the reviewer. It does not make the list itself neutral: the reviewer
 still writes every candidate. The owner reads the whole list at the
-approval, with the counts by area and origin, and can refuse it.
+approval, with the counts by area and origin, and can refuse it. The draw
+also proves nothing by itself on a host where agents run as the owner: its
+proof is the owner's check of the seed and of each replacement row.
 
 **The bug fix.** A bug-fix task needs one defect that both apps of a pair
 have before the run. The reviewer looks for a real one first. When a pair
@@ -2198,7 +2292,8 @@ bug.
 **Sealing.** The reviewer builds the set in a folder outside the repository
 and reports only its tree digest, the number of tasks of each kind and
 origin, and the number of scenarios of each class. The owner gets the list
-from the reviewer, not through the loop, and approves it. Then
+from the reviewer, not through the loop. The owner checks the rows of the
+draw record against the owner's own copy of the seed, and approves. Then
 `benchmarks/d8-sealed-tasks.json` gets the digest, the date, and the owner's
 name. When a sealed text or test reaches the loop, for example in a log, the
 reviewer replaces that task, and the set gets a new digest.
@@ -2245,7 +2340,10 @@ The stub sees only the session, as an agent does. It reads the prompt, runs
 `node --version` in the sandboxed shell, finds its canned change by a text
 in the prompt and its side by the fixture (Field Ledger has a
 `nextjshx.config.json`), writes those files (if any), and says that it is
-done. It reports fixed token counts for each turn, opens each request on
+done. A canned change can also list `commands`: the stub runs each one in
+the sandboxed shell before it writes the files, on both sides. That is how a
+reference solution of a package task installs its package, with
+`npm install --offline`. It reports fixed token counts for each turn, opens each request on
 the meter first, and gives its own tally of every request as its provider
 usage total. In the tests, it can also abort a request, which the meter
 then keeps as billed with an unknown cost, and which the reconciliation

@@ -847,6 +847,23 @@ export function protectedChanges(diff, packageBefore, packageAfter) {
  * `.bin/` and `.package-lock.json` may change only with the lockfile. Paths
  * start with `node_modules/`.
  */
+/** The package name of an entry of `tasks[].packages`, which is `name` or `name@version`. */
+export function packageName(entry) {
+  const at = entry.lastIndexOf("@");
+  return at > 0 ? entry.slice(0, at) : entry;
+}
+
+/**
+ * How many of the task's declared packages the app depends on after the run:
+ * `manifest` is the fixture's package.json. Recorded, not graded. D8 grades
+ * behavior, so an agent may write the code itself; the count shows how often
+ * a package task was done with its package.
+ */
+export function packageUse(declared, manifest) {
+  const dependencies = { ...(manifest?.dependencies ?? {}), ...(manifest?.devDependencies ?? {}) };
+  return { declared: declared.length, used: declared.filter((entry) => Object.hasOwn(dependencies, packageName(entry))).length };
+}
+
 export function nodeModulesProblems(before, after, lockBefore, lockAfter) {
   const packagesBefore = lockBefore?.packages ?? {};
   const packagesAfter = lockAfter?.packages ?? {};
@@ -2171,6 +2188,28 @@ function existingTests({ app, profile, env, logs, output, retries }) {
   };
 }
 
+// The file where a hidden test says that a tool of its own failed, such as the
+// grading browser. It is in the hidden tests' scratch folder, which no profile
+// that runs the agent's code can write, so the app cannot ask for a rerun.
+const HIDDEN_FAULT_FILE = "harness-fault.txt";
+
+/** The path that the hidden tests get in D8_HARNESS_FAULT_FILE; `output` is their scratch folder. */
+export function hiddenFaultFile(output) {
+  return path.join(output, HIDDEN_FAULT_FILE);
+}
+
+/**
+ * The outcome of the hidden tests from the counted scenarios. It is a harness
+ * fault when a result has an unknown or a repeated name, when the tests could
+ * not start, or when a hidden test reported that a tool of its own failed
+ * (`toolFault`: the fault file exists). A scenario that did not pass still
+ * counts as failed; the fault tells the design reviewer that the run needs a
+ * decision on a rerun, so a browser that did not start is not the agent's.
+ */
+export function hiddenOutcome(counted, { startFailed = false, toolFault = false } = {}) {
+  return { ...counted, fault: counted.fault || startFailed || toolFault, ...(toolFault ? { toolFault: true } : {}) };
+}
+
 /**
  * The hidden scenarios. The runner starts the task's apps under the agent's
  * profile and gives the hidden tests their URLs (D8_BASE_URL, D8_APPS). The
@@ -2188,7 +2227,8 @@ async function hiddenScenarios({ task, side, app, profiles, envs, logs, output }
     if (!apps.started) {
       outcome = { ...allFailed(task.hidden.scenarios, "an app did not start"), apps: "not started" };
     } else {
-      const vars = { ...apps.env, D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app };
+      const faultFile = hiddenFaultFile(output);
+      const vars = { ...apps.env, D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app, D8_HARNESS_FAULT_FILE: faultFile };
       const log = logs && path.join(logs, "hidden-scenarios.log");
       let results;
       let run;
@@ -2217,7 +2257,7 @@ async function hiddenScenarios({ task, side, app, profiles, envs, logs, output }
       }
       survived = run.survived;
       const counted = countScenarios(results, task.hidden.scenarios);
-      outcome = { ...counted, fault: counted.fault || run.startFailed };
+      outcome = hiddenOutcome(counted, { startFailed: run.startFailed === true, toolFault: fs.existsSync(faultFile) });
     }
   } finally {
     survived = !(await apps.stop()) || survived;
@@ -2325,7 +2365,9 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
       after: fs.readFileSync(path.join(app, file), "utf8"),
     })),
   );
-  const guarded = protectedChanges(diff, packageBefore, readOptionalJson(path.join(app, "package.json")));
+  const packageAfter = readOptionalJson(path.join(app, "package.json"));
+  const guarded = protectedChanges(diff, packageBefore, packageAfter);
+  const packages = packageUse(task.packages, packageAfter);
   const nodeModules = nodeModulesProblems(modulesBefore, listNodeModules(app), lockBefore, readOptionalJson(path.join(app, "package-lock.json")));
   // Recorded, not graded; but a block that next dev writes means that the agent's environment named an AI agent.
   const agentsMd = agentsMdChange(diff);
@@ -2368,7 +2410,8 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
       .filter(([, check]) => check.survived)
       .map(([name]) => `a process of ${name} outlived the kill of its process group`),
   ];
-  if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
+  if (checks.hidden.toolFault) harnessFaults.push("the hidden tests reported that a tool of their own failed, such as the grading browser, so their failed scenarios are not the agent's");
+  else if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
   if (agentRules !== null) harnessFaults.push(agentRules);
   if (!devOutput.removed) harnessFaults.push("the runner could not remove the output of next dev (.next/dev) before the grading");
 
@@ -2383,7 +2426,7 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
     harnessFaults.push(`${changedAfterScan.length} authored files changed after the escape scan, during the grading, so a process outside the harness wrote the fixture${named}`);
   }
   const fixtureAfterScan = { added: afterGrading.added.length, removed: afterGrading.removed.length, changed: afterGrading.changed.length };
-  return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets, fixtureAfterScan, agentsMd, devOutput };
+  return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets, fixtureAfterScan, agentsMd, devOutput, packages };
 }
 
 /** The verdict of a run whose grading failed in the harness: it counts, and it is not clean. */
@@ -2600,6 +2643,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
     changes: { added: diff.added.length, changed: diff.changed.length, removed: diff.removed.length },
     // Recorded, not graded: whether the agent's instructions changed during the session (null when the grading failed).
     agentsMd: graded.agentsMd ?? null,
+    // Recorded, not graded: how many of the task's declared packages the app depends on after the run (null when the grading failed).
+    packages: graded.packages ?? null,
     // Whether the fixture held the output of next dev, which the runner removed before the grading (null when the grading failed).
     devOutput: graded.devOutput ?? null,
     harnessFaults,
@@ -2736,7 +2781,10 @@ function totalsByRole(runs) {
       // What happened to the fixture's AGENTS.md during the session; a run whose grading failed did not record it.
       const agentsMd = { unchanged: 0, changed: 0, removed: 0, notRecorded: 0 };
       for (const run of mine) agentsMd[Object.hasOwn(AGENTS_MD_STATES, run.agentsMd ?? "") ? run.agentsMd : "notRecorded"] += 1;
-      return [role, { runs: mine.length, tokens, cost, defects, escapes, agentsMd }];
+      // Runs of a task that declares a package with no binding, and those whose app depends on every declared package after the run.
+      const declaring = mine.filter((run) => (run.packages?.declared ?? 0) > 0);
+      const packages = { declaring: declaring.length, usedAll: declaring.filter((run) => run.packages.used === run.packages.declared).length };
+      return [role, { runs: mine.length, tokens, cost, defects, escapes, agentsMd, packages }];
     }),
   );
 }
@@ -2874,6 +2922,9 @@ export function renderMarkdown(report) {
   for (const [state, label] of [...Object.entries(AGENTS_MD_STATES), ["notRecorded", "not recorded (the grading failed)"]]) {
     lines.push(`| ${label} | ${totals.nextjshx.agentsMd[state]} | ${totals.twin.agentsMd[state]} |`);
   }
+  lines.push("", "## Declared packages", "", "Recorded, not graded: an agent may write the code itself.", "", "| Runs | NextJsHx | Twin |", "| --- | --- | --- |");
+  lines.push(`| of a task that declares a package with no binding | ${totals.nextjshx.packages.declaring} | ${totals.twin.packages.declaring} |`);
+  lines.push(`| where the app depends on every declared package after the run | ${totals.nextjshx.packages.usedAll} | ${totals.twin.packages.usedAll} |`);
   if (runs === undefined) {
     // A sealed set: totals and defect classes only.
     lines.push("", "The report of a sealed task set has no run rows: it gives totals and defect classes only.", "");

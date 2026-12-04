@@ -99,8 +99,11 @@ function stubUsage(turn, inputText, outputText) {
  * `abortTurn`, the request of that turn is aborted: billed, but its usage
  * never reaches the meter, as a real aborted request. The tests use it.
  *
- * `patches` lists `{ task, promptIncludes, files: { nextjshx: {...}, twin: {...} } }`,
- * where each side maps a path in the fixture to its text.
+ * `patches` lists `{ task, promptIncludes, commands, files: { nextjshx: {...}, twin: {...} } }`,
+ * where each side maps a path in the fixture to its text. `commands` is
+ * optional: shell commands that the stub runs in the sandboxed shell before
+ * it writes the files, on both sides, for example an offline `npm install`
+ * of a package that the task needs.
  */
 export function stubAgent({ patches = [], model, fromUsage, abortTurn = null }) {
   const billed = { uncachedInput: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 };
@@ -133,7 +136,11 @@ export function stubAgent({ patches = [], model, fromUsage, abortTurn = null }) 
         () => "twin",
       );
       const patch = patches.find((entry) => session.prompt.includes(entry.promptIncludes));
-      for (const [file, text] of Object.entries(patch?.files[role] ?? {})) {
+      for (const command of patch?.commands ?? []) {
+        const ran = await session.tools.shell(command);
+        if (step(command + ran.stdout + ran.stderr, "Next step.").stop) return { endReason: "budget-cap" };
+      }
+      for (const [file, text] of Object.entries(patch?.files?.[role] ?? {})) {
         await session.tools.writeFile(file, text);
         if (step(file, text).stop) return { endReason: "budget-cap" };
       }
@@ -155,9 +162,10 @@ function readPatches(file) {
         typeof entry?.task === "string" &&
         typeof entry.promptIncludes === "string" &&
         entry.promptIncludes !== "" &&
+        (entry.commands === undefined || (Array.isArray(entry.commands) && entry.commands.every((command) => typeof command === "string" && command !== ""))) &&
         ["nextjshx", "twin"].every((role) => entry.files?.[role] === undefined || files(entry.files[role])),
     );
-  if (!ok) throw new Error(`${file} must list { task, promptIncludes, files: { nextjshx: { "<path>": "<text>" }, twin: { ... } } }`);
+  if (!ok) throw new Error(`${file} must list { task, promptIncludes, commands: ["<shell command>"], files: { nextjshx: { "<path>": "<text>" }, twin: { ... } } }, where commands is optional`);
   return patches;
 }
 
