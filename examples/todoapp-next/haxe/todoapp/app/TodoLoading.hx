@@ -8,11 +8,12 @@ import genes.react.Element;
  * component and generated-file ownership. A module function is enough because
  * this fallback has no runtime class identity.
  *
- * The fallback sits in the page's own segment because the detail page calls
- * `connection()` at its top level. A loading file in the parent `todos`
- * segment covers a direct page load, but not a client navigation from one
- * note to another. Cache Components needs both, so NextJsHx reports a
- * parent-only fallback as `NXHX-CACHE-SUSPENSE-0008`.
+ * The fallback sits in the page's own folder because the detail page calls
+ * `connection()` at its top level. With Cache Components, Next checks a
+ * navigation at every depth, including the one where the note's segment stays
+ * mounted and only the page renders again (for example, a new query string).
+ * A loading file in the parent `todos` folder sits above that segment, so
+ * NextJsHx reports it as `NXHX-CACHE-SUSPENSE-0008`.
  */
 @:next.loading("todos/[id]")
 function render():Element {

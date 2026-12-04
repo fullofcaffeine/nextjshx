@@ -54,9 +54,10 @@ Component, and default-exports a typed reference to the module's `render`.
 Returning `Promise<Element>` is also supported for server-owned loading and
 not-found components.
 
-With Cache Components, declare the loading fallback in the same segment as the
-page that does request-time work. A fallback in a parent segment covers a
-direct page load but not a navigation between pages of that segment. See
+With Cache Components, declare the loading fallback in the same folder as a
+page that calls `connection()`, `headers()`, or `cookies()` itself. Next checks
+navigations at every depth, including the one where the page's own segment
+stays mounted, and a fallback in a parent folder sits above that segment. See
 [Cache Components](cache-components.md) for the `NXHX-CACHE-SUSPENSE-0008`
 check.
 

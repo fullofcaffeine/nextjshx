@@ -30,6 +30,12 @@ class Fixture {
 			case "segment-revalidate": "CacheRevalidate";
 			case "raw-implementation": "RawImplementation";
 			case "suspense-parent-loading": "ParentLoadingPage";
+			case "suspense-own-layout": "OwnLayoutPage";
+			case "suspense-stale-loading": "StaleLoadingPage";
+			case "suspense-slot-segment": "SlotSegmentPage";
+			case "accepted-suspense-slot": "SlotLoadingPage";
+			case "accepted-suspense-native": "NativeLoadingPage";
+			case "accepted-suspense-blocking" | "segment-instant-capability": "InstantOptOutPage";
 			case _:
 				Context.fatalError('Unknown cache boundary case "$name".', Context.currentPos());
 		};

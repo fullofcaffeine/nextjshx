@@ -18,11 +18,18 @@ build failures for explicit `dynamicParams` and `revalidate` exports. The Haxe
 surface moves both to `NXHX-SEGMENT-CACHE-COMPONENTS-0002` source diagnostics,
 before publication, strict TypeScript, or Turbopack.
 
-A Suspense negative declares a loading file for `invalid-suspense` and a page
-at `invalid-suspense/[id]` that awaits `connection()` in its own render. Next's
-production build accepts that shape and only `next dev` reports the blocking
-navigation, so the Haxe surface must fail first with `NXHX-CACHE-SUSPENSE-0008`
-at the call.
+Four Suspense negatives await `connection()` in a page render without a
+loading file in the page's own folder: one has the loading file in the parent
+folder, one has a `<Suspense>` layout in its own folder, one has only a stale
+generated loading adapter on disk, and one is a URL segment inside a slot with
+the loading file of the folder that holds the slot. Next's production build
+accepts these shapes and only `next dev` reports them, so the Haxe surface must
+fail first with `NXHX-CACHE-SUSPENSE-0008` at the call. Three accepted shapes
+must compile: a page directly in a slot folder covered by the loading file of
+the folder that holds the slot, a page with a handwritten loading file, and a
+page that sets `instant: false`, whose adapter keeps Next's `instant = false`
+export. The same page must fail with `NXHX-SEGMENT-CONFIG-0001` when Cache
+Components are off, because `instant` only works with them.
 
 Run the complete proof with:
 

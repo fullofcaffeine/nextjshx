@@ -11,7 +11,7 @@ typedef ParentLoadingParams = {
 	final id:String;
 }
 
-/** The fallback covers a direct load of a note, not a navigation between notes. */
+/** A parent fallback does not cover the depth where the page's own segment stays mounted. */
 @:next.loading("invalid-suspense")
 function render():Element {
 	return <main>loading</main>;

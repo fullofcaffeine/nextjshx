@@ -979,15 +979,18 @@ Handler's immediate `revalidateTag`; subsequent action-driven list changes prove
 `updateTag`. This preserves Next's runtime behavior while proving the Haxe layer
 improves route, codec, cache, and mutation authoring without a parallel runtime.
 
-`npm run test:example:todoapp:dev` (lane `todo.dev`) starts `nextjshx dev` on
-a clean tree and loads `/`, a known note, and an unknown note once. With Cache
-Components, `next dev` checks that each page's request-time work sits below a
-Suspense boundary that also covers client navigations; `next build` does not
-run this check. The lane fails when the server log has a
-`blocking-prerender` or other `Error: Route` report. It is the runtime oracle
-for `NXHX-CACHE-SUSPENSE-0008`, and it also covers calls that the Haxe check
-does not follow, such as one made through a helper function. It removes the
-generated state, `.genes`, and an `AGENTS.md` that `next dev` wrote.
+`npm run test:example:todoapp:dev` (lane `todo.dev`) starts `nextjshx dev`
+with Turbopack on a clean tree and loads `/`, a known note, and an unknown note
+once. With Cache Components, `next dev` validates a client navigation into each
+page at every depth of the route; `next build` does not run this check. The
+lane sets `NEXT_PRIVATE_DEBUG_VALIDATION=1`, waits for Next's result line for
+each page (`All depths passed` or `Failed`), and fails unless every page
+passed and the log has no `blocking-prerender` or other `Error: Route` report.
+It is the runtime oracle for `NXHX-CACHE-SUSPENSE-0008`, and it also covers
+calls that the Haxe check does not follow, such as one made through a helper
+function. A Haxe error in the first generation fails the lane at once. It
+removes the generated state, `.genes`, and an `AGENTS.md` that `next dev`
+wrote.
 
 `npm run test:example:todoapp:e2e` is the separate browser layer. Pinned
 `@playwright/test` 1.62.1 runs fourteen tests with `fullyParallel: false`, one

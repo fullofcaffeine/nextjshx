@@ -116,13 +116,34 @@ the direct typed `nextjs.raw.react.Suspense` component and put the request-time
 work in its child component; do not suppress Next's blocking-route diagnostic
 or move request data into a shared cache merely to make prerendering pass.
 
-A `@:next.loading` file is also a Suspense boundary, but only for its own
-segment and the segments below it. Put it in the page's own segment. A loading
-file in a parent segment covers a direct page load, so `next build` passes, but
-it does not cover a client navigation between two pages of that segment. Next
-reports that case only in `next dev`, as `blocking-prerender-dynamic`. The
-Field Ledger detail page awaits `connection()` at its top level, so its
-fallback is declared for the page's own segment:
+### Keep request-time work inside the page's own segment
+
+A page that reads `Server.connection()`, `Headers.headers()`, or
+`Headers.cookies()` needs a loading file in its own folder, or a Suspense
+boundary inside the page. The reason is how Next checks navigations. In
+`next dev`, Next validates a client navigation into the page at every depth of
+the route. Next's docs say that client navigations "only re-render below the
+layout the current and destination routes share", and that `instant` "triggers
+validation at every shared layout boundary in the route"
+([Ensuring instant navigations](https://nextjs.org/docs/app/guides/instant-navigation),
+[`instant`](https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config/instant)).
+At the deepest depth, the page's own segment stays mounted, for example when
+only the search params change, and only the page renders again.
+
+A loading file wraps the page in `<Suspense>` inside its segment, and it "does
+**not** wrap the `layout.js`, `template.js`, or `error.js` in the same segment"
+([`loading.js`](https://nextjs.org/docs/app/api-reference/file-conventions/loading)).
+So:
+
+- a loading file in the page's own folder covers every depth;
+- a loading file in a parent folder covers the shallower depths only, so Next
+  reports `blocking-prerender-dynamic` for the deepest one;
+- a `<Suspense>` in a layout or template of the page's own folder does not
+  help either, because that file renders as part of the mounted segment.
+
+`next build` does not run this check; only `next dev` reports it. The Field
+Ledger detail page awaits `connection()` at its top level, so its fallback is
+declared for the page's own folder:
 
 ```haxe
 @:next.loading("todos/[id]")
@@ -131,25 +152,46 @@ function render():Element {
 }
 ```
 
-NextJsHx reports the parent-only shape at the call, before Next runs:
+The other fix is the one `TodoListPage` uses: return `<Suspense>` from the page
+and do the request-time work in its child component.
+
+NextJsHx reports a page without either boundary at the call, before Next runs:
 
 ```text
 TodoDetailPage.hx:57: characters 9-28 : [NXHX-CACHE-SUSPENSE-0008]
-todoapp.app.TodoDetailPage.render calls nextjs.raw.Server.connection with no
-Suspense boundary in the segment of route "/todos/[id]". ...
+todoapp.app.TodoDetailPage.render calls nextjs.raw.Server.connection outside a
+Suspense boundary of its own segment (route "/todos/[id]"). ...
 Add @:next.loading("todos/[id]"), or return <Suspense> and call
-nextjs.raw.Server.connection in its child component.
+nextjs.raw.Server.connection in its child component, or set instant: false in
+the page segment config to let this page block.
 ```
 
-The check applies when Cache Components are on. It reads only calls to
-`Server.connection()`, `Headers.headers()`, `Headers.cookies()`, and
-`Headers.mutableCookies()` that the page's `render` function makes itself, not
-calls inside a nested function or a helper. A `@:next.loading` or
-`@:next.layout` for the same path, or a `loading`, `layout`, or `template` file
-already in the page's App Router folder, turns it off, because those can hold
-the boundary. `npm run test:example:todoapp:dev` loads every Field Ledger page
-in `next dev` and fails on any blocking-route report, which also covers the
-calls this check does not follow.
+The check applies when Cache Components are on. It follows these rules:
+
+- It reads only calls to `Server.connection()`, `Headers.headers()`,
+  `Headers.cookies()`, and `Headers.mutableCookies()` that the page's `render`
+  function makes itself. It does not follow calls inside a nested function or
+  a helper.
+- A `@:next.loading` for the page's path in the same compilation counts. A
+  handwritten loading file in the page's folder (a mixed project) also counts.
+  A loading adapter that NextJsHx generated earlier does not, because
+  publication removes it when no declaration owns it any more.
+- A page directly inside a parallel-route slot folder, such as `g/@panel`, may
+  use the loading file of `g/@panel` or of `g`: Next validates such a page with
+  `g` as its deepest mounted segment. A URL segment inside a slot, such as
+  `g/@panel/[id]`, needs its own. A route group is a segment, so a page in
+  `h/(group)` needs the loading file of `h/(group)`.
+- A page that sets `segment = SegmentConfig.create({instant: false})` is
+  allowed to block. Next then skips its navigation check, and so does this
+  check. `instant` on a layout does not change the result for the page.
+- NextJsHx does not read `next.config.mjs`. With
+  `experimental.instantInsights.validationLevel: "manual-warning"`, Next checks
+  only segments that export `instant`, but this check still applies to every
+  page; set `instant: false` on a page that should block.
+
+`npm run test:example:todoapp:dev` loads every Field Ledger page in `next dev`
+and fails unless Next passes every navigation depth. It also covers the calls
+this check does not follow.
 
 ## Reusable cached function
 
@@ -371,10 +413,12 @@ npm run test:cache-boundaries
 ```
 
 The fixture compiles every cache variant twice, validates the adapter plan,
-checks exact module/function directive placement, and requires ten focused
-Haxe failures for missing capabilities, request access, a raw implementation
-edge, sync boundaries, unsupported values, incompatible segment exports, and
-request-time work under a parent-only loading file.
+checks exact module/function directive placement, and requires fourteen
+focused Haxe failures for missing capabilities, request access, a raw
+implementation edge, sync boundaries, unsupported values, incompatible segment
+exports, `instant` without Cache Components, and four page shapes without a
+loading file in the page's own folder. Three accepted Suspense shapes (a slot page, a handwritten loading
+file, and `instant: false`) must compile.
 It then publishes with the real
 CLI, runs strict TypeScript and a pinned-Next Turbopack production build,
 starts the production

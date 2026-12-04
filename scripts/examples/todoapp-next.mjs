@@ -1529,12 +1529,20 @@ async function smoke() {
 }
 
 // Next checks for blocking routes (Cache Components "instant" validation) only
-// in `next dev`. A production build accepts a page whose request-time work is
-// covered only by a loading file in a parent segment, so this proof loads each
-// page once in dev and reads Next's own report (nxhx-s8y.1.42).
+// in `next dev`, at every navigation depth of a page. A production build does
+// not run this check, so this proof loads each page once in dev and reads
+// Next's own result. NEXT_PRIVATE_DEBUG_VALIDATION=1 makes Next print one
+// result line per page check, so the proof waits for each result instead of
+// guessing from a quiet log (nxhx-s8y.1.42).
 const DEV_PAGES = Object.freeze(["/", "/todos/shape-first-release", "/todos/not-seeded"]);
-const DEV_ROUTE_ERROR = /Error: Route "|blocking-prerender|encountered (?:uncached|runtime) data|outside of `<Suspense>`/;
+const DEV_ROUTE_ERROR = /Error: Route "|blocking-prerender|encountered (?:uncached|runtime) data|outside of `<Suspense>`|❌ Failed/;
+const DEV_CHECK_PASSED = /✅ All depths passed/g;
+const DEV_CHECK_RESULT = /✅ All depths passed|❌ Failed/g;
 const DEV_LEFTOVERS = Object.freeze(["AGENTS.md", ".genes"]);
+
+function countMatches(value, pattern) {
+  return (value.match(pattern) ?? []).length;
+}
 
 async function waitForOutput(read, predicate, label, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -1557,16 +1565,16 @@ async function devProof() {
   run(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "runtime"]);
   const createdLinks = await linkWorkspaceDependencies();
   const port = await reservePort();
-  const child = spawn(process.execPath, [CLI_BIN, "dev", "--", "-H", "127.0.0.1", "-p", String(port)], {
+  // Turbopack is chosen explicitly: the CLI defaults to webpack on macOS only.
+  const args = [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)];
+  const child = spawn(process.execPath, args, {
     cwd: EXAMPLE,
-    env: { ...COMMAND_ENV, NO_COLOR: "1" },
+    env: { ...COMMAND_ENV, NO_COLOR: "1", NEXT_PRIVATE_DEBUG_VALIDATION: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
-  let lastOutputAt = Date.now();
   const record = (chunk) => {
     output += chunk;
-    lastOutputAt = Date.now();
   };
   child.stdout.on("data", record);
   child.stderr.on("data", record);
@@ -1579,8 +1587,19 @@ async function devProof() {
   };
 
   try {
-    await waitForOutput(read, (value) => /✓ Ready in/.test(value), "become ready", 300_000);
-    for (const page of DEV_PAGES) {
+    await waitForOutput(
+      read,
+      (value) => {
+        // On a clean tree, a rejected first generation leaves next dev waiting for a fix.
+        if (/^\[haxe\] .*\[NXHX-[A-Z0-9-]+\]/m.test(value)) {
+          throw new TodoAppFailure(`the first Haxe generation failed:\n${value}`);
+        }
+        return /✓ Ready in/.test(value);
+      },
+      "become ready",
+      300_000,
+    );
+    for (const [index, page] of DEV_PAGES.entries()) {
       const response = await fetch(`http://127.0.0.1:${port}${page}`, {
         headers: { accept: "text/html" },
         signal: AbortSignal.timeout(120_000),
@@ -1588,18 +1607,17 @@ async function devProof() {
       // An unknown note keeps HTTP 200: its not-found view streams after the loading fallback.
       assert.equal(response.status, 200, `next dev answered ${page} with HTTP ${response.status}`);
       await response.text();
+      await waitForOutput(
+        read,
+        (value) => countMatches(value, DEV_CHECK_RESULT) > index,
+        `print its route check result for ${page}`,
+        120_000,
+      );
     }
-    await waitForOutput(
-      read,
-      (value) => DEV_PAGES.every((page) => value.includes(` GET ${page} 200 `)),
-      "log every page request",
-      30_000,
-    );
-    // Next prints the route check after the request line; wait for two quiet seconds.
-    await waitForOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
     const routeErrors = output.split(/\r?\n/).filter((line) => DEV_ROUTE_ERROR.test(line));
     assert.deepEqual(routeErrors, [], `next dev reported a blocking route:\n${output}`);
-    console.log(`[todoapp-next] dev: OK: next dev reported no blocking route for ${DEV_PAGES.join(", ")}`);
+    assert.equal(countMatches(output, DEV_CHECK_PASSED), DEV_PAGES.length, `next dev did not pass every route check:\n${output}`);
+    console.log(`[todoapp-next] dev: OK: next dev passed every navigation depth for ${DEV_PAGES.join(", ")}`);
   } finally {
     await stopServer(child, exitPromise);
     await removeGeneratedState();
