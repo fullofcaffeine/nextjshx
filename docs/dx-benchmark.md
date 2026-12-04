@@ -1133,7 +1133,7 @@ replaces the block when it differs from the one that this release writes.
 Next.js finds an agent through environment variables, such as `CLAUDECODE`,
 `AI_AGENT`, `CODEX_SANDBOX`, or `CURSOR_AGENT`, or through the file
 `/opt/.devin`. Neither copy has the block. On 2026-12-04, `npm run dev` ran
-in both fixtures from one commit, with Next.js 16.4.6:
+in both fixtures from one commit, with the pinned Next release:
 
 - With the runner's environment (`agentEnv`), `AGENTS.md` stayed the same in
   both fixtures.
