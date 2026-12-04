@@ -679,12 +679,26 @@ complete candidate before any public file changes. Genes then publishes the
 compiler output, Next adapters, and ownership records together. A rejected
 revision cannot leave a mixture of old and new generated files.
 
-On macOS with the reviewed Next pin, a bare `nextjshx dev` selects
-Next's supported Webpack backend. A Next-only test found that Turbopack missed
-a change to `app/page.tsx` on this exact setup. Webpack detected the same
-native and Haxe edits. This fallback applies only to this Next version on
-macOS. An explicit `--turbopack`, `--turbo`, or `--webpack` always wins. Other
-platforms keep Next's default backend.
+`nextjshx dev` adds no bundler flag, and `nextjshx build` adds none either.
+Next then uses its own default bundler, Turbopack, on every platform. This
+matches the [support matrix](compatibility.md#runtime-and-bundler-scope):
+Turbopack is the primary bundler, and webpack is a tested compatibility
+bundler. To use webpack, pass its flag after `--`, for example
+`nextjshx dev -- --webpack` or `nextjshx build -- --webpack`. An explicit
+`--turbopack`, `--turbo`, or `--webpack` goes to Next unchanged. Next names
+the bundler when it starts, for example
+`[next] ▲ Next.js <version> (Turbopack)`.
+
+Before nxhx-s8y.1.55, a bare `nextjshx dev` on macOS used webpack. With an
+older Next pin, a Next-only test on macOS found that Turbopack missed an
+in-place edit to `app/page.tsx` (nxhx-f34.6.10). With the pinned Next release,
+the same kind of test saw each of 60 edits to a page, an imported module, and a
+generated module, both in place and by atomic rename, and `npm run test:dev`
+passed its Haxe edit, failure, and recovery steps under Turbopack on macOS.
+macOS now uses the same default as the other platforms. Webpack has a known
+difference for MDX: `@next/mdx` makes webpack check an App Router `page.mdx` as
+a Client Component (see
+[MDX and portable content](mdx-and-content.md#metadata-for-an-mdx-page)).
 
 The watch list comes from the real HXML and project configuration. It includes
 source roots, resources, libraries, package files, the lockfile, `.haxerc`, and

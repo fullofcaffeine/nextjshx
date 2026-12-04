@@ -24,7 +24,7 @@ import type {
 import {
   CliDiagnosticError,
   acquireDevelopmentSessionLease,
-  nextDevProcessArguments,
+  nextDevProcessRequest,
   runCli,
   runDevCommand,
   validatedNextDevArguments,
@@ -524,22 +524,34 @@ test("Next dev flags are allowlisted and preserved byte-for-byte", () => {
   assert(usageDiagnostic(["--future-next-flag"]));
 });
 
-test("the reviewed macOS pin defaults to webpack without rewriting explicit choices", () => {
-  assert.deepEqual(nextDevProcessArguments([], "darwin", NEXT_VERSION), [
-    "--webpack",
+test("a bare dev adds no bundler flag, so Next's Turbopack default applies on every platform", () => {
+  const nextCommand = Object.freeze({
+    command: "/fixture/node",
+    argsPrefix: Object.freeze(["/fixture/next/dist/bin/next"]),
+  });
+  const project = Object.freeze({ nextCommand, projectRoot: "/fixture/app" });
+  // The request has no platform input: dev and build both leave the bundler to
+  // Next unless the user passes one.
+  assert.deepEqual(nextDevProcessRequest(project, []), {
+    command: "/fixture/node",
+    args: ["/fixture/next/dist/bin/next", "dev", "."],
+    cwd: "/fixture/app",
+    source: "next",
+  });
+  assert.deepEqual(nextDevProcessRequest(project, ["-p", "3100"]).args, [
+    "/fixture/next/dist/bin/next",
+    "dev",
+    ".",
+    "-p",
+    "3100",
   ]);
-  assert.deepEqual(
-    nextDevProcessArguments(["-p", "3100"], "darwin", NEXT_VERSION),
-    ["--webpack", "-p", "3100"],
-  );
+  // An explicit bundler, including webpack, reaches Next unchanged.
   for (const bundler of ["--turbo", "--turbopack", "--webpack"]) {
     assert.deepEqual(
-      nextDevProcessArguments([bundler, "-p", "3100"], "darwin", NEXT_VERSION),
-      [bundler, "-p", "3100"],
+      nextDevProcessRequest(project, [bundler, "-p", "3100"]).args.slice(1),
+      ["dev", ".", bundler, "-p", "3100"],
     );
   }
-  assert.deepEqual(nextDevProcessArguments([], "linux", NEXT_VERSION), []);
-  assert.deepEqual(nextDevProcessArguments([], "darwin", "16.2.11"), []);
 });
 
 test("the CLI requires the separator and prefixes output by its source", async () => {

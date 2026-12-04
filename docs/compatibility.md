@@ -75,8 +75,8 @@ Pinned upstream drift follow-ups:
 | --- | --- | --- | --- |
 | Runtime | Node.js | primary | The first supported App Router vertical slices target the standard Next.js Node runtime. |
 | Runtime | Edge Runtime | excluded | Edge compatibility requires a separate API and runtime audit and is not part of the initial support claim. |
-| Bundler | Turbopack | primary | The pinned stable Next.js release uses the framework's current default bundler path, verified on both supported Node versions. |
-| Bundler | webpack | compatibility | The same stable production fixture and smoke contract run as a blocking compatibility lane on both supported Node versions. |
+| Bundler | Turbopack | primary | The pinned stable Next.js release uses the framework's current default bundler path, verified on both supported Node versions. A bare `nextjshx dev` or `nextjshx build` adds no bundler flag, so Turbopack applies on every platform. |
+| Bundler | webpack | compatibility | The same stable production fixture and smoke contract run as a blocking compatibility lane on both supported Node versions. Choose it with `nextjshx dev -- --webpack` or `nextjshx build -- --webpack`. |
 
 Included in the initial product boundary:
 

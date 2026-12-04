@@ -15,15 +15,12 @@ import {
 import {
   type DevOutputEmitter,
   type ManagedDevProcess,
+  type ManagedProcessRequest,
   startManagedProcess,
 } from "./dev-process.js";
 import type { DevelopmentSessionLease } from "./dev-session-lease.js";
 import { createNextJsHxDevelopmentSession } from "./development-session.js";
-import {
-  NEXT_VERSION,
-  REVIEWED_NEXT_CAPABILITIES,
-  reviewedNextSupports,
-} from "./toolchain-identities.js";
+import { NEXT_VERSION } from "./toolchain-identities.js";
 
 const NEXT_DEV_BOOLEAN_FLAGS = new Map<string, string>([
   ["--disable-source-maps", "disable-source-maps"],
@@ -206,29 +203,25 @@ export function validatedNextDevArguments(
 }
 
 /**
- * Use webpack for the affected macOS/Next version unless the user explicitly
- * selects a bundler. This keeps Fast Refresh reliable while preserving every
- * explicit Next.js choice.
+ * The `next dev` process for validated Next arguments. NextJsHx adds no
+ * bundler flag, on any platform, so Next's own default (Turbopack) applies, as
+ * it does for `nextjshx build`. Pass `-- --webpack` to choose webpack.
  */
-export function nextDevProcessArguments(
+export function nextDevProcessRequest(
+  project: Pick<DevelopmentProject, "nextCommand" | "projectRoot">,
   args: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-  nextVersion: string = REVIEWED_NEXT_CAPABILITIES.macosWebpackDevDefault,
-): readonly string[] {
-  const explicitBundler = args.some(
-    (argument) =>
-      argument === "--turbo" ||
-      argument === "--turbopack" ||
-      argument === "--webpack",
-  );
-  if (
-    platform === "darwin" &&
-    reviewedNextSupports("macosWebpackDevDefault", nextVersion) &&
-    !explicitBundler
-  ) {
-    return Object.freeze(["--webpack", ...args]);
-  }
-  return Object.freeze([...args]);
+): ManagedProcessRequest {
+  return Object.freeze({
+    command: project.nextCommand.command,
+    args: Object.freeze([
+      ...project.nextCommand.argsPrefix,
+      "dev",
+      ".",
+      ...args,
+    ]),
+    cwd: project.projectRoot,
+    source: "next",
+  });
 }
 
 function outputLines(
@@ -290,31 +283,7 @@ function defaultRuntime(
       args: readonly string[],
       emit: DevOutputEmitter,
     ): ManagedDevProcess {
-      const processArguments = nextDevProcessArguments(
-        args,
-        process.platform,
-        project.discovery.nextPackage.installedVersion,
-      );
-      if (processArguments[0] === "--webpack" && args[0] !== "--webpack") {
-        friendly(
-          emit,
-          `Next ${REVIEWED_NEXT_CAPABILITIES.macosWebpackDevDefault} on macOS uses webpack by default here because its file updates are reliable. Pass --turbopack to choose Turbopack.`,
-        );
-      }
-      return startManagedProcess(
-        {
-          command: project.nextCommand.command,
-          args: [
-            ...project.nextCommand.argsPrefix,
-            "dev",
-            ".",
-            ...processArguments,
-          ],
-          cwd: project.projectRoot,
-          source: "next",
-        },
-        emit,
-      );
+      return startManagedProcess(nextDevProcessRequest(project, args), emit);
     },
     signals: defaultSignalSource(),
   });

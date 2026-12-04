@@ -754,10 +754,17 @@ reports a repeated key.
 
 Field Atlas then runs once more under `nextjshx dev` with webpack. `@next/mdx`
 compiles MDX through its own webpack rule, so a page that works with Turbopack
-can fail with webpack, and on macOS a bare `nextjshx dev` uses webpack. This
-pass requests every prerendered route and fails unless each one answers HTTP
-200. It uses no browser, so only the MDX showcase pays for one more dev server
-start.
+can fail with webpack. This pass requests every prerendered route and fails
+unless each one answers HTTP 200 and the MDX dispatch page has the title from
+its Haxe layout. It uses no browser, so only the MDX showcase pays for one more
+dev server start.
+
+The landing site, the cheapest to build, is then built once more with
+`nextjshx build -- --webpack`. The stable fixture matrix calls
+`next build --webpack` directly, so this is the only lane that sends webpack
+through the CLI's complete build gate. Each build and dev pass also reads the
+line where Next names its bundler, for example `▲ Next.js <version> (webpack)`,
+and fails if Next used a different bundler. A bare build must use Turbopack.
 
 The `content.blocks` lane renders portable content in React's development build
 and fails on the missing-key warning. React's server renderer never reports a
@@ -1277,9 +1284,11 @@ restart Next. A fatal startup failure and a stop signal close only work started
 by the command. Argument tests keep the supported Next.js flags unchanged.
 
 `npm run test:dev` then starts the pinned Haxe, Genes, and Next.js tools against
-the stable fixture. It uses system Chrome with zero retries. A valid Haxe
-Server Component edit must first appear in generated TSX. The browser must then
-receive the update through Next.js Fast Refresh.
+the stable fixture. It uses system Chrome with zero retries. It runs a bare
+`nextjshx dev` and fails unless Next starts with its default bundler,
+Turbopack, on every platform. A valid Haxe Server Component edit must first
+appear in generated TSX. The browser must then receive the update through
+Next.js Fast Refresh.
 
 The test also edits a stylesheet requested by the Haxe root layout. The browser
 must show the new computed style through Next.js. There is no CSS copy and no

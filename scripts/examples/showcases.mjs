@@ -56,6 +56,8 @@ const SHOWCASES = Object.freeze([
       "app/page.tsx",
     ]),
     prerendered: Object.freeze(["/"]),
+    // Also built once with `nextjshx build -- --webpack`; see verifyBuild.
+    webpackBuild: true,
   }),
   Object.freeze({
     name: "blog",
@@ -123,8 +125,11 @@ const SHOWCASES = Object.freeze([
     ]),
     rootAdapters: Object.freeze(["mdx-components.tsx"]),
     prerendered: Object.freeze(["/", "/briefing", "/dispatches/soil-signals"]),
-    // MDX pages also run under webpack `next dev`; see devWebpackSmoke.
-    webpackDev: true,
+    // MDX pages also run under webpack `next dev`; see devWebpackSmoke. The
+    // MDX page gets its title from the metadata of its Haxe layout.
+    webpackDevTitles: Object.freeze({
+      "/dispatches/soil-signals": "The soil keeps a second weather | Field Atlas",
+    }),
   }),
 ]);
 
@@ -762,8 +767,31 @@ async function verifyDeterminism(showcase) {
   console.log(`[showcases] ${showcase.name}: deterministic across ${first.length} generated files`);
 }
 
-async function verifyBuild(showcase) {
-  run("npm", ["run", "build", "--workspace", showcase.workspace]);
+// Next names its bundler in the line that starts a build or a dev server:
+// `▲ Next.js <version> (Turbopack)` or `(webpack)`. The passes below check that
+// line, so a lost bundler flag or a changed default fails the lane.
+const BUNDLERS = Object.freeze({ "--turbopack": "Turbopack", "--webpack": "webpack" });
+
+function assertBundler(output, bundlerFlag, label) {
+  const name = BUNDLERS[bundlerFlag];
+  assert(name !== undefined, `unknown bundler flag ${bundlerFlag}`);
+  if (!new RegExp(`Next\\.js \\S+ \\(${name}\\)`).test(output)) {
+    throw new ShowcaseFailure(`${label} did not use ${name}:\n${output}`);
+  }
+}
+
+// Without a flag, `npm run build` runs a bare `nextjshx build`, so Next's
+// default bundler, Turbopack, applies. With a flag, the CLI gets it after `--`,
+// the way docs/cli.md tells a user to choose webpack. The stable fixture matrix
+// calls `next build --webpack` directly, so only this pass sends webpack
+// through the CLI's build gate.
+async function verifyBuild(showcase, bundlerFlag = undefined) {
+  const output =
+    bundlerFlag === undefined
+      ? run("npm", ["run", "build", "--workspace", showcase.workspace])
+      : run(process.execPath, [CLI_BIN, "build", "--", bundlerFlag], { cwd: showcase.directory });
+  const command = bundlerFlag === undefined ? "nextjshx build" : `nextjshx build -- ${bundlerFlag}`;
+  assertBundler(output, bundlerFlag ?? "--turbopack", `${showcase.name}: ${command}`);
   await fs.access(path.join(showcase.directory, ".next/BUILD_ID"));
   const prerender = await readJson(path.join(showcase.directory, ".next/prerender-manifest.json"));
   const routes = new Set(Object.keys(prerender.routes));
@@ -772,7 +800,7 @@ async function verifyBuild(showcase) {
   }
   await verifyGeneratedSource(showcase);
   console.log(
-    `[showcases] ${showcase.name}: strict TypeScript and Next production build prerendered ${showcase.prerendered.length} routes`,
+    `[showcases] ${showcase.name}: ${command} passed strict TypeScript and prerendered ${showcase.prerendered.length} routes`,
   );
 }
 
@@ -1188,9 +1216,9 @@ async function waitForDevOutput(read, predicate, label, timeoutMs) {
 }
 
 // Serves the showcase with `nextjshx dev` and the given bundler flag, waits
-// until Next is ready, and runs `body`. `read()` returns the server output so
-// far and fails if the server has exited; `waitForQuiet()` waits until the
-// server has written nothing for two seconds. The server always stops after
+// until Next is ready with that bundler, and runs `body`. `read()` returns the
+// server output so far and fails if the server has exited; `waitForQuiet()`
+// waits until the server has written nothing for two seconds. The server always stops after
 // `body`, and the run's leftovers are removed.
 async function withDevServer(showcase, bundlerFlag, body) {
   const existedBefore = new Map(
@@ -1222,6 +1250,7 @@ async function withDevServer(showcase, bundlerFlag, body) {
   const waitForQuiet = () => waitForDevOutput(read, () => Date.now() - lastOutputAt >= 2_000, "go quiet", 30_000);
   try {
     await waitForDevOutput(read, (value) => /✓ Ready in/.test(value), "become ready", 300_000);
+    assertBundler(read(), bundlerFlag, `${showcase.name}: nextjshx dev -- ${bundlerFlag}`);
     return await body({ port, read, waitForQuiet });
   } finally {
     await stopServer(child, exitPromise);
@@ -1233,19 +1262,23 @@ async function withDevServer(showcase, bundlerFlag, body) {
   }
 }
 
+// Requests each prerendered route and returns the HTML of each, by route.
 async function requestDevRoutes(showcase, port, read, bundler) {
+  const pages = new Map();
   for (const route of showcase.prerendered) {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, {
       headers: { accept: "text/html" },
       signal: AbortSignal.timeout(120_000),
     });
-    await response.text();
+    const html = await response.text();
     if (response.status !== 200) {
       throw new ShowcaseFailure(
         `${showcase.name}: next dev with ${bundler} answered ${route} with HTTP ${response.status}:\n${read()}`,
       );
     }
+    pages.set(route, html);
   }
+  return pages;
 }
 
 async function devReactKeySmoke(showcase) {
@@ -1309,16 +1342,26 @@ async function devReactKeySmoke(showcase) {
 // `@next/mdx` compiles `.mdx` files with its own webpack rule. Under that rule
 // the pinned Next release checks every App Router `page.mdx` as a Client
 // Component, so a page that exports `metadata` fails with webpack and still
-// passes every Turbopack check above (nxhx-s8y.1.49). On macOS a bare
-// `nextjshx dev` uses webpack, so users meet such a failure first. This pass
-// serves an MDX showcase once with webpack and requests each prerendered
-// route. It uses no browser, so it adds only one dev server start and the
-// webpack compiles.
+// passes every Turbopack check above (nxhx-s8y.1.49). A user who chooses
+// webpack with `nextjshx dev -- --webpack` meets such a failure. This pass
+// serves an MDX showcase once with webpack, requests each prerendered route,
+// and checks the title that each listed page gets from its Haxe layout. It
+// uses no browser, so it adds only one dev server start and the webpack
+// compiles.
 async function devWebpackSmoke(showcase) {
-  await withDevServer(showcase, "--webpack", ({ port, read }) =>
-    requestDevRoutes(showcase, port, read, "webpack"),
+  await withDevServer(showcase, "--webpack", async ({ port, read }) => {
+    const pages = await requestDevRoutes(showcase, port, read, "webpack");
+    for (const [route, title] of Object.entries(showcase.webpackDevTitles)) {
+      const html = pages.get(route);
+      assert(html !== undefined, `${showcase.name}: ${route} is not a prerendered route`);
+      if (!html.includes(`<title>${title}</title>`)) {
+        throw new ShowcaseFailure(`${showcase.name}: next dev with webpack did not title ${route} "${title}":\n${html}`);
+      }
+    }
+  });
+  console.log(
+    `[showcases] ${showcase.name}: next dev with webpack rendered every prerendered route and its Haxe layout title`,
   );
-  console.log(`[showcases] ${showcase.name}: next dev with webpack rendered every prerendered route`);
 }
 
 async function verifyAll(showcases = SHOWCASES) {
@@ -1331,15 +1374,18 @@ async function verifyAll(showcases = SHOWCASES) {
       await verifyBuild(showcase);
       await browserSmoke(showcase);
       await devReactKeySmoke(showcase);
-      if (showcase.webpackDev === true) {
+      if (showcase.webpackDevTitles !== undefined) {
         await devWebpackSmoke(showcase);
+      }
+      if (showcase.webpackBuild === true) {
+        await verifyBuild(showcase, "--webpack");
       }
     } finally {
       await cleanShowcase(showcase);
     }
   }
   console.log(
-    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict builds, static routes, desktop/mobile behavior, keyed lists under next dev, and MDX pages under webpack next dev",
+    "[showcases] OK: shared UI, deterministic Haxe/adapter output, strict Turbopack builds, static routes, desktop/mobile behavior, keyed lists under next dev, MDX pages and titles under webpack next dev, and a webpack nextjshx build",
   );
 }
 
