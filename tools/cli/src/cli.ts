@@ -76,7 +76,8 @@ Commands:
              and accepts pulled adapter changes that equal the Haxe plan.
   release    Leave one verified adapter in place while dropping its ownership.
   repair     Restore one missing or modified owned adapter from the Haxe plan.
-  typecheck  Compile Haxe, run Next route typegen, then strict TypeScript.
+  typecheck  Compile Haxe, publish the current adapters as generate --no-check
+             does, then run Next route typegen and strict TypeScript.
   routes     Report Haxe/native routes, ownership, parameters, and optional parity.
   boundaries Explain Haxe-known boundaries and available Next client artifacts.
   profile    Report configured output policy, maturity, and capability gaps.
@@ -478,9 +479,11 @@ function humanTypecheck(result: TypecheckCommandResult): string {
     "typecheck: passed",
     `project: ${result.projectRoot}`,
     `recovery: ${result.recovery.action}`,
-    ...(result.firstGeneration === "created"
-      ? ["first generation: created (no ownership manifest existed)"]
-      : []),
+    `publication: ${
+      result.publication === "published"
+        ? "published (as generate --no-check), then checked"
+        : "unchanged"
+    }`,
     ...linesForChanges(result.planned),
     `next typegen: ${result.nextTypegen}`,
     `strict TypeScript: ${result.typescript}`,

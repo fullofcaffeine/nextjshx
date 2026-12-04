@@ -1832,13 +1832,10 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
   // Any Chrome that runs on the host is reachable through the grading profile's socket rule.
   let chromeSockets = chromeSocketFolders(tempDir).length;
 
-  // The build still runs first. Since nxhx-s8y.1.28, `nextjshx typecheck`
-  // generates on a fresh fixture by itself. But when the agent's session left
-  // an ownership manifest (any build, generate, or typecheck writes one) and a
-  // later Haxe edit adds or removes a route, `nextjshx typecheck` refuses the
-  // tree with NXHX-CLI-TYPECHECK-0006 until a build or a generate publishes
-  // it. With the build first, the type check, the lint, and both specs grade
-  // the one tree that the build publishes.
+  // The build still runs first. Since nxhx-s8y.1.28 and nxhx-s8y.1.37,
+  // `nextjshx typecheck` publishes the current Haxe plan by itself, on a fresh
+  // fixture and after any Haxe edit. With the build first, the type check, the
+  // lint, and both specs grade the one tree that the build publishes.
   const grading = { profile: profiles.checks, env };
   const sideChecks = SIDES[side];
   const checks = { build: npmCheck(sideChecks.build, { app, grading, logs, name: "build" }) };

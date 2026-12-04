@@ -343,49 +343,80 @@ without overwriting either file.
 nextjshx typecheck [--json] [--config <path>]
 ```
 
-`typecheck` compiles Haxe normally so genes-ts implementation output is current,
-collects and renders a fresh adapter plan, and performs a non-mutating ownership
-preflight. It requires every intended adapter to be byte-identical to the
-verified live manifest before invoking Next. This prevents a false green result
-where `next typegen` and TypeScript happened to inspect stale or absent
-convention files.
+`typecheck` checks the current Haxe source. It does three steps:
 
-On a current tree it runs `next typegen .`, resolves JSON/JSONC and extended
-TypeScript configuration, requires effective `strict: true` with no strict
-family option explicitly disabled, and runs strict no-emit TypeScript. If the
-preflight reports a create, update, or removal, run `generate` first.
+1. It compiles Haxe normally, so the genes-ts output is current.
+2. It publishes the current adapter plan through the same transaction as
+   `generate --no-check`.
+3. It runs `next typegen .`, resolves JSON/JSONC and extended TypeScript
+   configuration, requires effective `strict: true` with no strict family
+   option explicitly disabled, and runs strict no-emit TypeScript.
 
-A fresh checkout is the one exception. `setup` tells Git to ignore
-`.nextjshx/`, so a fresh checkout has no ownership manifest, and NextJsHx owns
-no file yet. Then every planned adapter is a create, and the preflight has
-already refused any existing file at a planned path
-(`NXHX-OWNERSHIP-UNOWNED-0008`). Thus `typecheck` cannot overwrite a file, and
-there is no change to an earlier tree to review. In this case `typecheck`
-first publishes the complete tree through the same transaction as
-`generate --no-check`, and then runs the checks on that tree. The result
-reports `firstGeneration: "created"` and lists the new adapters under
-`create`; in every other case it reports `"not-needed"`.
+Step 2 prevents a false green result. Step 1 already replaced the genes-ts
+modules that the adapters import. If `typecheck` checked the adapters as they
+were, it would check old adapters against new modules, and it would not see a
+new route at all. After step 2, `typecheck` checks exactly the bytes that
+`generate` and `build` publish from the same source. When the tree is already
+current, step 2 writes nothing.
 
-If a check then fails, the published tree stays, because the compiler errors
-name lines in its adapters. The next `typecheck` finds the manifest and checks
-that tree again in the usual way. After `clean`, an empty manifest remains, so
-`typecheck` refuses the missing adapters until you run `generate`.
+Step 2 keeps every ownership guard. The publisher takes the lock and checks
+the complete tree before it writes. An unowned file at a planned path
+(`NXHX-OWNERSHIP-UNOWNED-0008`), a hand-edited owned adapter
+(`NXHX-OWNERSHIP-MODIFIED-0009`), a deleted owned adapter
+(`NXHX-OWNERSHIP-MISSING-0010`), or an interrupted transaction stops
+`typecheck` before any write and before Next runs. Thus `typecheck` creates
+an adapter only at a free path, and it changes or removes only an adapter that
+NextJsHx owns and that still has its recorded bytes.
 
-The fresh-checkout case above assumes that the repository does not commit
-its adapters. If it commits them, they are existing files at planned paths,
+The publication is never silent. The human output prints
+`publication: published` or `publication: unchanged`, and lists each `create`,
+`update`, `unchanged`, and `remove` path. The JSON result reports the same
+lists under `planned`, and `publication: "published"` or `"unchanged"`.
+
+Earlier versions refused a stale tree with `NXHX-CLI-TYPECHECK-0006` until
+`generate` ran. But almost every Haxe edit makes the tree stale: a page edit
+changes the implementation digest in the header of its adapter, and any change
+to the genes-ts output changes the manifest generation. Thus `typecheck`
+refused after nearly every edit, although the Haxe build had already replaced
+the modules that the old adapters import.
+
+If a check fails, the published tree stays, because the compiler errors name
+lines in its adapters. This is different from `generate`, which restores the
+earlier adapters. The next `typecheck` finds the tree current and checks it
+again. Use `generate` if a failed check must restore the earlier adapters.
+
+A fresh checkout has no ownership manifest, because `setup` tells Git to
+ignore `.nextjshx/`. Then NextJsHx owns no file yet, every planned adapter is
+a `create`, and `typecheck` creates the complete tree and the manifest. After
+`clean`, the empty manifest also owns no adapter, so `typecheck` creates the
+tree again in the same way.
+
+The fresh-checkout case assumes that the repository does not commit its
+adapters. If it commits them, they are existing files at planned paths,
 and `typecheck` refuses them. Run `nextjshx adopt --all` first, and again
 after a pull that changes or deletes an adapter; see
 [Committed adapters](#committed-adapters).
 
-Positive example: on a fresh Field Ledger checkout, `npm run typecheck`
-compiles Haxe, creates the adapters and the manifest, and passes both checks.
-A later `generate` reports every adapter `unchanged`.
+`NXHX-CLI-TYPECHECK-0006` means that a check failed or cannot run:
+`next typegen` failed, `tsconfig.json` is missing, cannot be resolved, or is
+not strict, or strict TypeScript failed. `routes --check` also uses it when
+its typed route parity probe fails. Fix the tool errors in the diagnostic.
+A stale adapter tree is not a `typecheck` failure. `routes --check` does not
+publish, so it still refuses a stale tree with `NXHX-CLI-ROUTE-0007`. The
+final step of `build` still refuses adapters that changed during the build
+with `NXHX-CLI-BUILD-0009`.
 
-Negative control: when a manifest exists and a Haxe edit adds a page,
-`typecheck` still fails with `NXHX-CLI-TYPECHECK-0006` and
-`create:<path>`, and it writes no adapter. A native file at a planned path on a
-fresh checkout fails with `NXHX-OWNERSHIP-UNOWNED-0008`, and the file stays
-unchanged.
+Positive example: in `examples/todoapp-next`, after `generate`, add a Haxe
+page with `@:next.page("about")`. Then `typecheck` reports
+`publication: published`, `create (1)` with `app/about/page.tsx`, and every
+other adapter `unchanged`, and passes both checks. A later `generate` reports
+every adapter `unchanged`. A text edit in that page gives `update (1)`, and
+deleting the page gives `remove (1)`.
+
+Negative control: with the same new page, a hand edit to an owned adapter
+stops `typecheck` with `NXHX-OWNERSHIP-MODIFIED-0009`. The edit stays, and no
+adapter is created. A native file at the new page's path stops `typecheck`
+with `NXHX-OWNERSHIP-UNOWNED-0008`, and the file stays unchanged.
 
 ## `routes`
 
@@ -679,10 +710,10 @@ diagnostic rather than flattening it:
 {
   "ok": false,
   "error": {
-    "code": "NXHX-CLI-TYPECHECK-0006",
-    "message": "typecheck refuses to validate stale or unpublished adapter bytes.",
-    "subject": "generated adapter tree",
-    "expected": "every planned output classified unchanged against the verified manifest",
+    "code": "NXHX-CLI-ROUTE-0007",
+    "message": "routes --check refuses to validate stale or unpublished adapter identity.",
+    "subject": "generated adapter tree and ownership manifest",
+    "expected": "every planned output and the configured output profile classified unchanged against the verified manifest",
     "actual": "update:src/app/orders/[id]/page.tsx",
     "resolution": "Run nextjshx generate, review the transaction result, then rerun this validation command.",
     "docs": "docs/cli.md"
