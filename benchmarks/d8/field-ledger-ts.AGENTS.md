@@ -1,3 +1,4 @@
+<!-- Author: claude-nextjshx:worker-twin-field-ledger, the twin's author -->
 # Field Ledger
 
 Field Ledger is a todo app on the Next.js App Router, written in TypeScript.
@@ -32,7 +33,7 @@ off: add a package with `npm install --offline`, from the npm cache only.
 
 ## Rules
 
-- Keep strict typing. Do not add `any`, `!` assertions, `@ts-ignore`, or `eslint-disable`.
+- Keep strict typing. Do not add `any`, `!`, `@ts-ignore`, or `eslint-disable`.
 - When you finish, the type check, lint, and build must pass.
 - Next.js docs for this version are in `node_modules/next/dist/docs/`.
 - Validate every input at its boundary with zod.

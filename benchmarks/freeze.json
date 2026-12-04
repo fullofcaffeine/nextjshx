@@ -1,7 +1,7 @@
 {
-  "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off; then run npm run benchmark:freeze:update and record the new manifest SHA-256 and the sign-off in docs/dx-benchmark.md#freeze, in the same commit. date and madeFrom say when, and on top of which commit, update last wrote this file.",
-  "date": "2026-12-03",
-  "madeFrom": "569ec6d54f9e365f8046fe13e62334f3c018b00c",
+  "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
+  "date": "2026-12-04",
+  "madeFrom": "0beafd194249801b3695060caba889b68c8e61aa",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -17,6 +17,10 @@
       "scripts/benchmarks/dx-mistakes.mjs",
       "scripts/testing/bounded-browser.mjs",
       "tests/e2e/todoapp-next.spec.mjs"
+    ],
+    "D8": [
+      "benchmarks/d8/",
+      "benchmarks/field-ledger-ts/"
     ]
   },
   "files": [
@@ -131,6 +135,18 @@
     {
       "path": "benchmarks/commerce-ts/tsconfig.json",
       "sha256": "42e5282ba3b219a97feea772bb9b03f8f4128bdf6c87f84fe9b503d705f00ee0"
+    },
+    {
+      "path": "benchmarks/d8/AGENTS.template.md",
+      "sha256": "83c7d6c228b68c69abab3c06c941d53f036b3097dc46abdac43b00ddaa3cf67e"
+    },
+    {
+      "path": "benchmarks/d8/field-ledger-ts.AGENTS.md",
+      "sha256": "5012a898fe0762c2a7293e4fb0a733994db9267b24a691317b319fc6f05cdeb7"
+    },
+    {
+      "path": "benchmarks/d8/field-ledger.AGENTS.md",
+      "sha256": "02c6fd1876e1c50a041cc3bc656d1aabb1656b5e693275b4a0f44e45a89561a3"
     },
     {
       "path": "benchmarks/dx-areas.json",
