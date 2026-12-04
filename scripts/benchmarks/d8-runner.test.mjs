@@ -22,6 +22,7 @@ import {
   checkPrices,
   checkProviderUsage,
   checkSealedOptions,
+  checkToolchain,
   chromeSocketFolders,
   costOfCall,
   costOfRun,
@@ -38,7 +39,6 @@ import {
   generatedRouteFiles,
   GRADING_FILES,
   gradeRun,
-  gradingProfile,
   gradingProfiles,
   harnessFailureVerdict,
   haxeCode,
@@ -52,6 +52,7 @@ import {
   parseNetstat,
   parsePlaywrightReport,
   parseScenarioLines,
+  phaseEnv,
   playwrightScenarios,
   pointStats,
   PRICES_PATH,
@@ -62,16 +63,19 @@ import {
   quantile,
   readListenerBaseline,
   reconcileUsage,
+  refusedWriteTargets,
   renderMarkdown,
   renderPrompt,
   reportChecks,
   resolveInside,
+  runCommand,
   runOrder,
   runSession,
   runsBeyondBaseline,
   settleSession,
   startApps,
   targetChecks,
+  toolchainDigests,
   unfrozenGradingFiles,
 } from "./d8-runner.mjs";
 
@@ -100,6 +104,8 @@ function write(root, files) {
     fs.writeFileSync(path.join(root, file), text);
   }
 }
+
+const MACOS_SANDBOX = { skip: process.platform !== "darwin" || !fs.existsSync("/usr/bin/sandbox-exec") };
 
 // ---------------------------------------------------------------------------
 // Cost
@@ -908,7 +914,7 @@ test("a pass fails closed: one run of 60, one side, unknown listeners, an unfini
 test("a pass is not measured when a Chrome socket was reachable before the grading, or no run looked", () => {
   const withSocket = FULL_PASS.map((entry, at) => (at === 0 ? { ...entry, chromeSocketsBeforeGrading: 1 } : entry));
   assert.deepEqual(notMeasuredBecause(META, withSocket, { checks: CHECKS }), [
-    "1 runs found a Chrome or Chromium folder with a socket in the user's temporary folder before the grading (or did not look); grading code could send that browser commands, such as opening a URL",
+    "1 runs found a Chrome or Chromium folder with a socket in the user's temporary folder before the grading (or did not look); the host rule is that no browser runs during a pass",
   ]);
   const unchecked = FULL_PASS.map(({ chromeSocketsBeforeGrading, ...entry }) => entry);
   assert.equal(notMeasuredBecause(META, unchecked, { checks: CHECKS }).length, 1);
@@ -1165,6 +1171,7 @@ test("the agent's environment is an allowlist: no proxy, Git, npm-run, or token 
     PATH: `${ROOT}/node_modules/.bin:/usr/bin`,
     HOME: AGENT_HOME,
     USER: "agent",
+    TMPDIR: "/host/tmp",
     GIT_DIR: "/repo/.git",
     ANTHROPIC_API_KEY: "secret",
     GITHUB_TOKEN: "secret",
@@ -1172,22 +1179,58 @@ test("the agent's environment is an allowlist: no proxy, Git, npm-run, or token 
     npm_config_cache: "/cache/npm",
     ...Object.fromEntries(PROXY_VARIABLES.map((name) => [name, "http://127.0.0.1:3128"])),
   };
-  const env = agentEnv(parent, { roots: [ROOT], nodeBin: "/opt/node/bin", exists: () => true });
+  const env = agentEnv(parent, { roots: [ROOT], nodeBin: "/opt/node/bin", exists: () => true, tempDir: "/run-temp/agent/tmp", npmCache: "/run-temp/agent/npm" });
   assert.equal(env.PATH.split(path.delimiter)[0], "/opt/node/bin");
   assert.ok(!env.PATH.includes(ROOT));
-  assert.equal(env.npm_config_cache, "/cache/npm");
+  // The run's own temporary folder and its own copy of the npm cache, never the host's: the agent cannot write those.
+  assert.equal(env.TMPDIR, "/run-temp/agent/tmp");
+  assert.equal(env.npm_config_cache, "/run-temp/agent/npm");
   assert.equal(env.HOME, AGENT_HOME);
   for (const name of ["GIT_DIR", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "npm_lifecycle_event", ...PROXY_VARIABLES]) assert.ok(!(name in env), name);
   assert.ok(PROXY_VARIABLES.includes("https_proxy") && PROXY_VARIABLES.includes("NO_PROXY"));
+  // A grading phase gets its own temporary folder, and the browser puts its single-instance socket there.
+  assert.deepEqual(phaseEnv(env, "/run-temp/spec"), { ...env, TMPDIR: "/run-temp/spec", MAC_CHROMIUM_TMPDIR: "/run-temp/spec" });
 });
 
-test("the sandbox profile denies the network and the denied folders, and allows the agent's fixture last", () => {
-  const profile = agentProfile({ appDir: "/runs/r1/fixtures/field-ledger", denied: ["/repo", "/tasks", "/runs"] });
+// The top-level forms of a sandbox profile, such as `(deny file-write*)`.
+function profileForms(profile) {
+  const forms = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < profile.length; index += 1) {
+    if (profile[index] === "(") {
+      if (depth === 0) start = index;
+      depth += 1;
+    } else if (profile[index] === ")") {
+      depth -= 1;
+      if (depth === 0) forms.push(profile.slice(start, index + 1));
+    }
+  }
+  return forms;
+}
+
+// What a profile lets its code write, in order: each form that names file-write.
+const writeForms = (profile) => profileForms(profile).filter((form) => form.includes("file-write"));
+// The folders and files that a profile allows writing.
+const writablePaths = (profile) =>
+  writeForms(profile)
+    .filter((form) => form.startsWith("(allow"))
+    .flatMap((form) => [...form.matchAll(/\((?:subpath|literal) "([^"]+)"\)/g)].map((match) => match[1]));
+// The folders where a profile allows Unix sockets.
+const socketFolders = (profile) => [...new Set([...profile.matchAll(/unix-socket \(subpath "([^"]+)"\)/g)].map((match) => match[1]))];
+const DEVICES = ["/dev/null", "/dev/tty", "/dev/dtracehelper", "/dev/fd"];
+
+test("the agent's profile refuses every write outside its fixture and its temporary folder, so no tool on the host can be replaced", () => {
+  const profile = agentProfile({ appDir: "/runs/r1/fixtures/field-ledger", tempDir: "/run-temp/agent", denied: ["/repo", "/tasks", "/runs", "/run-temp"] });
   assert.ok(profile.startsWith(NETWORK_OFF_PROFILE));
   assert.ok(profile.includes('(deny file-read-data (subpath "/repo"))'));
-  assert.ok(profile.includes('(deny file-write* (subpath "/runs"))'));
-  assert.ok(profile.endsWith('(allow file-read-data (subpath "/runs/r1/fixtures/field-ledger"))(allow file-write* (subpath "/runs/r1/fixtures/field-ledger"))'));
-  assert.throws(() => agentProfile({ appDir: '/a"b', denied: [] }), /quote/);
+  assert.ok(profile.includes('(deny file-read-data (subpath "/run-temp"))'));
+  // Writes are refused everywhere first; only the fixture, the temporary folder, and the devices that every shell writes are allowed after.
+  assert.equal(writeForms(profile)[0], "(deny file-write*)");
+  assert.deepEqual(writablePaths(profile).sort(), [...DEVICES, "/run-temp/agent", "/runs/r1/fixtures/field-ledger"].sort());
+  assert.ok(profile.endsWith('(allow file-read-data (subpath "/run-temp/agent"))(allow file-write* (subpath "/run-temp/agent"))'));
+  assert.deepEqual(socketFolders(profile), [], "the agent's sandbox allows no Unix socket");
+  assert.throws(() => agentProfile({ appDir: '/a"b', tempDir: "/t", denied: [] }), /quote/);
 });
 
 test("the file tools refuse absolute paths, climbing paths, and links that leave the fixture", (t) => {
@@ -1206,8 +1249,16 @@ test("the file tools refuse absolute paths, climbing paths, and links that leave
 test("a sandbox probe fails on each way the sandbox could leak", () => {
   const holds = {
     deniedReads: [{ label: "repository", outcome: "EPERM" }],
+    // The sandbox refuses a write with EPERM; a folder that the user cannot write refuses it with EACCES. Both are refused.
+    refusedWrites: [
+      { label: "the user's temporary folder", outcome: "EPERM" },
+      { label: "Node's folder", outcome: "EACCES" },
+    ],
+    allowedWrites: [
+      { label: "the fixture", outcome: "ok" },
+      { label: "the temporary folder", outcome: "ok" },
+    ],
     appRead: "ok",
-    appWrite: "ok",
     publicTcp: "EPERM",
     nameLookup: "ENOTFOUND",
     loopbackTcp: "ok",
@@ -1218,36 +1269,85 @@ test("a sandbox probe fails on each way the sandbox could leak", () => {
   assert.equal(probeProblems({ ...holds, publicTcp: "timeout" }).length, 1);
   assert.equal(probeProblems({ ...holds, nameLookup: "resolved" }).length, 1);
   assert.equal(probeProblems({ ...holds, loopbackTcp: "EPERM" }).length, 1);
-  assert.equal(probeProblems({ ...holds, appWrite: "EPERM" }).length, 1);
+  assert.deepEqual(probeProblems({ ...holds, refusedWrites: [{ label: "Node's folder", outcome: "ok" }] }), ["writing in Node's folder gave ok, not EPERM or EACCES"]);
+  assert.equal(probeProblems({ ...holds, refusedWrites: [{ label: "Node's folder", outcome: "ENOENT" }] }).length, 1);
+  assert.equal(probeProblems({ ...holds, refusedWrites: [] }).length, 1);
+  assert.equal(probeProblems({ ...holds, allowedWrites: [{ label: "the fixture", outcome: "EPERM" }] }).length, 1);
+  assert.equal(probeProblems({ ...holds, allowedWrites: [] }).length, 1);
 });
 
-test("on macOS the real sandbox holds, and the probe catches a profile without the read denial", { skip: process.platform !== "darwin" || !fs.existsSync("/usr/bin/sandbox-exec") }, (t) => {
+test("the write probe targets the toolchain that a grading phase runs: Node's folder, every PATH folder, the browser, and the caches", (t) => {
+  const base = temporary(t);
+  const folder = (name) => {
+    fs.mkdirSync(path.join(base, name), { recursive: true });
+    return path.join(base, name);
+  };
+  const targets = refusedWriteTargets({
+    env: { PATH: [folder("node/bin"), folder("homebrew/bin"), path.join(base, "missing/bin")].join(path.delimiter), HOME: folder("home") },
+    roots: [folder("repo")],
+    taskSetDir: folder("tasks"),
+    passTemp: folder("pass-temp"),
+    userTemp: folder("user-temp"),
+    browser: path.join(folder("Chrome.app/Contents/MacOS"), "Chrome"),
+    caches: { npm: folder("npm-cache"), playwright: path.join(base, "no-playwright-cache") },
+  });
+  assert.deepEqual(targets, [
+    ["the repository", path.join(base, "repo")],
+    ["the task set", path.join(base, "tasks")],
+    ["the pass's temporary folder", path.join(base, "pass-temp")],
+    ["the user's temporary folder", path.join(base, "user-temp")],
+    ["the home folder", path.join(base, "home")],
+    ["Node's folder", path.join(base, "node/bin")],
+    [`the PATH folder ${path.join(base, "homebrew/bin")}`, path.join(base, "homebrew/bin")],
+    ["the browser's folder", path.join(base, "Chrome.app/Contents/MacOS")],
+    ["the npm cache", path.join(base, "npm-cache")],
+  ]);
+});
+
+test("on macOS the real sandbox holds, and the probe catches a profile without the read denial or the write confinement", MACOS_SANDBOX, (t) => {
   const base = temporary(t);
   const app = path.join(base, "runs/r1/fixtures/app");
+  const temp = path.join(base, "temp/agent");
   const secret = path.join(base, "repo");
+  // A stand-in for Node's folder: the user can write it, so only the sandbox can refuse the write.
+  const tool = path.join(base, "toolchain/bin");
   write(app, { "package.json": "{}" });
   write(secret, { "package.json": "{}" });
+  for (const folder of [temp, tool]) fs.mkdirSync(folder, { recursive: true });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME };
   const denied = [["repository", path.join(secret, "package.json")]];
-  const profile = agentProfile({ appDir: app, denied: [secret, path.join(base, "runs")] });
-  const result = probeSandbox({ profile, appDir: app, env, denied });
+  const writes = { refusedWrites: [["the toolchain folder", tool]], allowedWrites: [["the fixture", app], ["the temporary folder", temp]] };
+  const profile = agentProfile({ appDir: app, tempDir: temp, denied: [secret, path.join(base, "runs"), path.join(base, "temp")] });
+  const result = probeSandbox({ name: "agent", profile, appDir: app, env, denied, ...writes });
   assert.equal(result.publicTcp, "EPERM");
   assert.equal(result.loopbackTcp, "ok");
-  assert.throws(() => probeSandbox({ profile: NETWORK_OFF_PROFILE, appDir: app, env, denied }), /reading the repository gave ok/);
+  assert.deepEqual(result.refusedWrites, [{ label: "the toolchain folder", outcome: "EPERM" }]);
+  assert.deepEqual(fs.readdirSync(tool), [], "the probe leaves nothing behind");
+  assert.throws(() => probeSandbox({ name: "agent", profile: NETWORK_OFF_PROFILE, appDir: app, env, denied, ...writes }), /the agent sandbox does not hold: reading the repository gave ok/);
+  // The profile of before nxhx-s8y.6.16: it denied writes in a list of folders only, so the toolchain stayed writable.
+  const denyList = `${NETWORK_OFF_PROFILE}(deny file-read-data (subpath "${secret}"))(deny file-write* (subpath "${secret}"))`;
+  assert.throws(() => probeSandbox({ name: "agent", profile: denyList, appDir: app, env, denied, ...writes }), /writing in the toolchain folder gave ok/);
+  assert.deepEqual(fs.readdirSync(tool), [], "a probe write that the sandbox allowed is removed");
 });
-
-const MACOS_SANDBOX = { skip: process.platform !== "darwin" || !fs.existsSync("/usr/bin/sandbox-exec") };
 
 test("on macOS the agent's shell runs in the sandbox, and closing the session kills its process groups and refuses every tool", MACOS_SANDBOX, async (t) => {
   const base = temporary(t);
   const app = path.join(base, "app");
+  const temp = path.join(base, "temp");
   const secret = path.join(base, "repo");
+  const tool = path.join(base, "toolchain/bin");
   write(app, { "package.json": "{}" });
   write(secret, { "package.json": "{}" });
-  const tools = createTools({ appDir: app, profile: agentProfile({ appDir: app, denied: [secret] }), env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  for (const folder of [temp, tool]) fs.mkdirSync(folder, { recursive: true });
+  const tools = createTools({ appDir: app, profile: agentProfile({ appDir: app, tempDir: temp, denied: [secret] }), env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: temp } });
   const read = await tools.shell(`cat package.json && cat ${secret}/package.json`);
   assert.equal(read.stdout, "{}");
   assert.match(read.stderr, /Operation not permitted/);
+  // The shell writes its fixture and its temporary folder, and nothing else: not a tool's folder.
+  const writes = await tools.shell(`touch made.txt && touch "$TMPDIR/scratch.txt" && echo wrote; touch ${tool}/node`);
+  assert.equal(writes.stdout, "wrote\n");
+  assert.match(writes.stderr, /Operation not permitted/);
+  assert.deepEqual(fs.readdirSync(tool), []);
   await tools.writeFile("app/new.ts", "export {};\n");
   assert.equal(await tools.readFile("app/new.ts"), "export {};\n");
   await assert.rejects(tools.writeFile("../outside.ts", ""), /outside the app/);
@@ -1255,44 +1355,43 @@ test("on macOS the agent's shell runs in the sandbox, and closing the session ki
   const pid = Number(started.stdout.trim());
   assert.ok(Number.isInteger(pid) && pid > 0);
   assert.doesNotThrow(() => process.kill(pid, 0));
-  tools.close();
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-  // An agent that goes on after the time limit can no longer act.
+  // A command that still runs when the session ends: its group dies too, and the runner reaps it.
+  const running = tools.shell("sleep 30");
+  // close() kills each group and waits until it is gone; it gives the number of groups that outlived the kill.
+  const closing = tools.close();
+  // An agent that goes on after the time limit can no longer act, from the moment the close starts.
   assert.throws(() => tools.shell("touch late.txt"), /session is over/);
+  assert.equal(await closing, 0);
+  assert.equal((await running).signal, "SIGKILL");
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.equal(await tools.close(), 0, "closing again gives the same count");
   await assert.rejects(tools.writeFile("late.ts", ""), /session is over/);
   await assert.rejects(tools.readFile("package.json"), /session is over/);
   assert.ok(!fs.existsSync(path.join(app, "late.txt")));
 });
 
-test("on macOS the grading profile keeps the network off and the task set unwritable, and allows Unix sockets only in Chrome's folders", MACOS_SANDBOX, (t) => {
+test("each phase command runs in its own process group, and the runner kills the whole group when the command ends", () => {
+  // A spec-phase process that outlived its phase could act during the hidden phase.
+  const result = runCommand("/bin/bash", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], { cwd: os.tmpdir(), env: { PATH: process.env.PATH }, timeoutMs: 20_000 });
+  const pid = Number(result.stdout.trim());
+  assert.ok(Number.isInteger(pid) && pid > 0);
+  assert.equal(result.passed, true);
+  assert.equal(result.survived, false);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the background process died with its group");
+});
+
+test("the toolchain digests of the pass start must still hold before a grading phase runs Node or the browser", (t) => {
   const base = temporary(t);
-  const tasks = path.join(base, "tasks");
-  const pass = path.join(base, "pass");
-  const app = path.join(pass, "run-1/app");
-  const scratch = path.join(pass, "run-1/scratch");
-  // Short names: a Unix socket path has at most 104 bytes on macOS.
-  const chrome = path.join(base, "com.google.Chrome.a");
-  for (const folder of [tasks, app, scratch, chrome]) fs.mkdirSync(folder, { recursive: true });
-  const profile = gradingProfile({ denied: [tasks, pass], writable: [app, scratch], tempDir: base });
-  const probe = `
-const fs = require("node:fs"), net = require("node:net"), path = require("node:path");
-const write = (file) => { try { fs.writeFileSync(file, "x"); return "ok"; } catch (error) { return error.code; } };
-const listen = (file) => new Promise((resolve) => { const server = net.createServer(); server.on("error", (error) => resolve(error.code)); server.listen(file, () => { server.close(); resolve("ok"); }); });
-const connect = () => new Promise((resolve) => { const socket = net.connect(443, "192.0.2.1"); socket.setTimeout(5000, () => { socket.destroy(); resolve("timeout"); }); socket.on("connect", () => { socket.destroy(); resolve("connected"); }); socket.on("error", (error) => resolve(error.code)); });
-Promise.all([listen(${JSON.stringify(path.join(chrome, "s"))}), listen(${JSON.stringify(path.join(base, "s"))}), connect()]).then(([inside, outside, publicTcp]) =>
-  console.log(JSON.stringify({ tasks: write(${JSON.stringify(path.join(tasks, "x"))}), otherRun: write(${JSON.stringify(path.join(pass, "x"))}), app: write(${JSON.stringify(path.join(app, "x"))}), scratch: write(${JSON.stringify(path.join(scratch, "x"))}), inside, outside, publicTcp })));
-`;
-  const result = spawnSync("/usr/bin/sandbox-exec", ["-p", profile, process.execPath, "-e", probe], { encoding: "utf8" });
-  assert.deepEqual(JSON.parse(result.stdout), {
-    tasks: "EPERM",
-    otherRun: "EPERM",
-    app: "ok",
-    scratch: "ok",
-    inside: "ok",
-    outside: "EPERM",
-    publicTcp: "EPERM",
-  });
+  write(base, { node: "node 20.19.3", chrome: "chrome 1" });
+  const files = { node: path.join(base, "node"), browser: path.join(base, "chrome") };
+  const recorded = toolchainDigests(files);
+  assert.equal(recorded.node, createHash("sha256").update("node 20.19.3").digest("hex"));
+  assert.doesNotThrow(() => checkToolchain(recorded, files));
+  // Agent code that could replace the browser would reach the hidden tests' task set and results.
+  fs.writeFileSync(files.browser, "chrome, replaced");
+  assert.throws(() => checkToolchain(recorded, files), /the toolchain changed since the pass started: browser/);
+  fs.rmSync(files.node);
+  assert.throws(() => checkToolchain(recorded, files), /the toolchain changed since the pass started: browser, node/);
 });
 
 // The folders of one run as the grading sees them, with a task set beside the pass.
@@ -1304,54 +1403,84 @@ function gradingFolders(t) {
     app: path.join(base, "pass/runs/r1/fixtures/app"),
     scratch: path.join(base, "pass/runs/r1/scratch"),
     otherRun: path.join(base, "pass/runs/r0"),
+    // The run's temporary folders. Short names: a Unix socket path has at most 104 bytes on macOS.
+    temp: path.join(base, "t"),
+    // A stand-in for Node's folder: the user can write it, so only the sandbox can refuse a write.
+    tool: path.join(base, "toolchain/bin"),
+    // The socket folder of a browser that runs on the host, in the user's temporary folder.
+    chrome: path.join(base, "com.google.Chrome.a"),
   };
   write(folders.tasks, { "tasks.json": "{}" });
   write(folders.app, { "package.json": "{}" });
   write(folders.otherRun, { "run.json": "{}" });
-  fs.mkdirSync(folders.scratch, { recursive: true });
-  const profiles = gradingProfiles({ app: folders.app, scratch: folders.scratch, denied: [path.join(base, "repo"), folders.tasks, folders.pass], taskSetDir: folders.tasks, passDir: folders.pass, tempDir: base });
-  return { base, folders, profiles };
+  for (const folder of [folders.scratch, folders.tool, folders.chrome]) fs.mkdirSync(folder, { recursive: true });
+  const denied = [path.join(base, "repo"), folders.tasks, folders.pass, folders.temp];
+  const profiles = gradingProfiles({ app: folders.app, scratch: folders.scratch, temp: folders.temp, denied, taskSetDir: folders.tasks, passDir: folders.pass });
+  for (const folder of [...Object.values(profiles.scratch), ...Object.values(profiles.temp)]) fs.mkdirSync(folder, { recursive: true });
+  return { base, folders, denied, profiles };
 }
 
-test("the checks and the app run under the agent's profile; only the hidden tests may read the task set; each phase writes its own scratch folder", (t) => {
-  const { folders, profiles } = gradingFolders(t);
-  assert.equal(profiles.checks, agentProfile({ appDir: folders.app, denied: [path.join(path.dirname(folders.tasks), "repo"), folders.tasks, folders.pass] }));
+test("the checks and the app run under the agent's profile; only the hidden tests may read the task set; each phase writes only its own folders", (t) => {
+  const { folders, denied, profiles } = gradingFolders(t);
+  assert.deepEqual(profiles.temp, { agent: path.join(folders.temp, "agent"), spec: path.join(folders.temp, "spec"), hidden: path.join(folders.temp, "hidden") });
+  assert.equal(profiles.checks, agentProfile({ appDir: folders.app, tempDir: profiles.temp.agent, denied }));
   assert.equal(profiles.app, profiles.checks);
   assert.deepEqual(profiles.scratch, { spec: path.join(folders.scratch, "spec"), hidden: path.join(folders.scratch, "hidden") });
   // The shared spec starts the app itself (the spec is frozen), so its profile hides the task set.
   assert.ok(profiles.spec.includes(`(deny file-read-data (subpath "${folders.tasks}"))`));
   assert.ok(!profiles.hidden.includes(`(deny file-read-data (subpath "${folders.tasks}"))`));
-  for (const profile of [profiles.spec, profiles.hidden]) assert.ok(profile.includes(`(deny file-read-data (subpath "${folders.pass}"))`));
+  for (const profile of [profiles.spec, profiles.hidden]) {
+    assert.ok(profile.includes(`(deny file-read-data (subpath "${folders.pass}"))`));
+    assert.ok(profile.includes(`(deny file-read-data (subpath "${folders.temp}"))`));
+    assert.equal(writeForms(profile)[0], "(deny file-write*)");
+    assert.ok(!profile.includes("Chrome"), "no rule matches another browser's folder by its name");
+  }
+  // Each phase writes the fixture, its scratch folder, and its temporary folder; every other write is refused.
+  assert.deepEqual(writablePaths(profiles.spec).sort(), [...DEVICES, folders.app, profiles.scratch.spec, profiles.temp.spec].sort());
+  assert.deepEqual(writablePaths(profiles.hidden).sort(), [...DEVICES, folders.app, profiles.scratch.hidden, profiles.temp.hidden].sort());
+  // The browser binds its single-instance socket in the phase's temporary folder (MAC_CHROMIUM_TMPDIR), the only place for a Unix socket.
+  assert.deepEqual(socketFolders(profiles.spec), [profiles.temp.spec]);
+  assert.deepEqual(socketFolders(profiles.hidden), [profiles.temp.hidden]);
 });
 
 test("on macOS each grading profile reaches only what its phase needs", MACOS_SANDBOX, (t) => {
   const { folders, profiles } = gradingFolders(t);
-  for (const folder of Object.values(profiles.scratch)) fs.mkdirSync(folder, { recursive: true });
   const probe = `
-const fs = require("node:fs"), path = require("node:path");
+const fs = require("node:fs"), net = require("node:net"), path = require("node:path");
 const attempt = (action) => { try { action(); return "ok"; } catch (error) { return error.code; } };
-const [tasks, app, spec, hidden, otherRun] = process.argv.slice(1);
-console.log(JSON.stringify({
+const listen = (file) => new Promise((resolve) => { const server = net.createServer(); server.on("error", (error) => resolve(error.code)); server.listen(file, () => { server.close(); resolve("ok"); }); });
+const [tasks, app, spec, hidden, otherRun, tool, temp, chrome, phase] = process.argv.slice(1);
+Promise.all([listen(path.join(temp, phase, "s")), listen(path.join(chrome, "s"))]).then(([ownSocket, browserSocket]) => console.log(JSON.stringify({
   readTasks: attempt(() => fs.readFileSync(path.join(tasks, "tasks.json"))),
   readApp: attempt(() => fs.readFileSync(path.join(app, "package.json"))),
   writeApp: attempt(() => fs.writeFileSync(path.join(app, "x"), "x")),
   writeSpec: attempt(() => fs.writeFileSync(path.join(spec, "x"), "x")),
   writeHidden: attempt(() => fs.writeFileSync(path.join(hidden, "x"), "x")),
   readOtherRun: attempt(() => fs.readFileSync(path.join(otherRun, "run.json"))),
-}));
+  writeTool: attempt(() => fs.writeFileSync(path.join(tool, "node"), "x")),
+  writableTemp: ["agent", "spec", "hidden"].filter((name) => attempt(() => fs.writeFileSync(path.join(temp, name, "x"), "x")) === "ok"),
+  ownSocket,
+  browserSocket,
+})));
 `;
-  const outcome = (profile) =>
+  const outcome = (profile, phase) =>
     JSON.parse(
-      spawnSync("/usr/bin/sandbox-exec", ["-p", profile, process.execPath, "-e", probe, folders.tasks, folders.app, profiles.scratch.spec, profiles.scratch.hidden, folders.otherRun], { encoding: "utf8" }).stdout,
+      spawnSync(
+        "/usr/bin/sandbox-exec",
+        ["-p", profile, process.execPath, "-e", probe, folders.tasks, folders.app, profiles.scratch.spec, profiles.scratch.hidden, folders.otherRun, folders.tool, folders.temp, folders.chrome, phase],
+        { encoding: "utf8" },
+      ).stdout,
     );
-  assert.deepEqual(outcome(profiles.app), { readTasks: "EPERM", readApp: "ok", writeApp: "ok", writeSpec: "EPERM", writeHidden: "EPERM", readOtherRun: "EPERM" });
-  assert.deepEqual(outcome(profiles.spec), { readTasks: "EPERM", readApp: "ok", writeApp: "ok", writeSpec: "ok", writeHidden: "EPERM", readOtherRun: "EPERM" });
-  assert.deepEqual(outcome(profiles.hidden), { readTasks: "ok", readApp: "ok", writeApp: "ok", writeSpec: "EPERM", writeHidden: "ok", readOtherRun: "EPERM" });
+  // No profile can write a tool's folder or reach the socket of another browser on the host.
+  const refused = { writeTool: "EPERM", browserSocket: "EPERM" };
+  assert.deepEqual(outcome(profiles.app, "agent"), { readTasks: "EPERM", readApp: "ok", writeApp: "ok", writeSpec: "EPERM", writeHidden: "EPERM", readOtherRun: "EPERM", writableTemp: ["agent"], ownSocket: "EPERM", ...refused });
+  assert.deepEqual(outcome(profiles.spec, "spec"), { readTasks: "EPERM", readApp: "ok", writeApp: "ok", writeSpec: "ok", writeHidden: "EPERM", readOtherRun: "EPERM", writableTemp: ["spec"], ownSocket: "ok", ...refused });
+  assert.deepEqual(outcome(profiles.hidden, "hidden"), { readTasks: "ok", readApp: "ok", writeApp: "ok", writeSpec: "EPERM", writeHidden: "ok", readOtherRun: "EPERM", writableTemp: ["hidden"], ownSocket: "ok", ...refused });
+  assert.deepEqual(fs.readdirSync(folders.tool), []);
 });
 
 test("on macOS the runner starts the app for the hidden tests under the agent's profile, so the app cannot read the task set or reach the results", MACOS_SANDBOX, async (t) => {
   const { folders, profiles } = gradingFolders(t);
-  fs.mkdirSync(profiles.scratch.hidden, { recursive: true });
   // A stand-in for `next start`: it answers each request with what it could reach.
   write(folders.app, {
     "node_modules/next/dist/bin/next": `
@@ -1385,7 +1514,8 @@ http.createServer((request, response) => response.end(JSON.stringify({
   assert.equal((await answer("configured")).mode, "set");
   assert.equal(apps.env.D8_BASE_URL, apps.urls.app);
   assert.deepEqual(JSON.parse(apps.env.D8_APPS), apps.urls);
-  await apps.stop();
+  // stop() kills each app's process group and says whether every group is gone.
+  assert.equal(await apps.stop(), true);
   await assert.rejects(fetch(apps.urls.app, { signal: AbortSignal.timeout(2_000) }));
   // An app that does not start fails the hidden scenarios; it is the agent's work, not a harness fault.
   fs.writeFileSync(path.join(folders.app, "node_modules/next/dist/bin/next"), "process.exit(1);\n");

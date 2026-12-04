@@ -13,8 +13,9 @@
 //
 // Each run gets its own fixtures from `npm run benchmark:d8:fixtures`, in its
 // own folder. The agent's shell runs in a macOS sandbox with the network off
-// (loopback only) and without read access to the repository, the task set, or
-// the other runs. Runs are serial, so one agent at a time uses the loopback
+// (loopback only), without read access to the repository, the task set, or
+// the other runs, and with writes only in its fixture and its own temporary
+// folder. Runs are serial, so one agent at a time uses the loopback
 // interface. Sealed task text never reaches the output: a sealed pass reports
 // totals and defect classes only.
 
@@ -26,7 +27,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createAgent } from "./d8-agents.mjs";
 import {
@@ -49,6 +50,11 @@ const REPORTER = path.join(ROOT, "scripts/benchmarks/d8-scenario-reporter.mjs");
 const PLAYWRIGHT_CLI = path.join(ROOT, "node_modules/@playwright/test/cli.js");
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const LOCK_PATH = path.join(os.tmpdir(), "nextjshx-d8-runner.lock");
+// The base of each pass's temporary folders. Chrome binds its single-instance
+// socket in the folder that MAC_CHROMIUM_TMPDIR names, and it stops when the
+// socket path is longer than 103 bytes (sockaddr_un), so the folders must have
+// short paths: the user's temporary folder is too long for them.
+const SHORT_TEMP_BASE = "/tmp";
 // The files that grade a run. A measured pass needs each of them, unchanged,
 // in the signed freeze manifest. The fixture script is hashed too; its own
 // provenance record covers what it makes.
@@ -347,8 +353,10 @@ export async function runSession(agent, session) {
     result = { endReason: "error", error: error.message };
   } finally {
     clearInterval(keepAlive);
-    session.tools.close();
+    // Closing the tools refuses every later call at once; the wait for the killed groups comes after the meter closes.
+    const toolsClosed = session.tools.close();
     session.meter.close();
+    await toolsClosed;
   }
   return { result, finished };
 }
@@ -1134,8 +1142,8 @@ export function sealedHashes(file = SEALED_HASHES_PATH) {
   return record.sets.map((set) => set?.sha256).filter((digest) => /^[0-9a-f]{64}$/.test(digest ?? ""));
 }
 
-// The variables of the run environment (agentEnv); a task's app cannot change them.
-const RUN_ENV_NAMES = Object.freeze(["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "TERM", "SHELL", "CI", "NEXT_TELEMETRY_DISABLED"]);
+// The variables of the run environment (agentEnv, phaseEnv); a task's app cannot change them.
+const RUN_ENV_NAMES = Object.freeze(["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "MAC_CHROMIUM_TMPDIR", "LANG", "TERM", "SHELL", "CI", "NEXT_TELEMETRY_DISABLED"]);
 
 /**
  * The apps that the runner starts for a task's hidden tests: by default one,
@@ -1279,7 +1287,7 @@ export const PROXY_VARIABLES = Object.freeze(
  * token, proxy variable, GIT_* variable, or npm variable of a parent run
  * reaches the agent. The pinned Node comes first on PATH.
  */
-export function agentEnv(env = process.env, { roots = repositoryRoots(), nodeBin = path.dirname(process.execPath), exists = fs.existsSync } = {}) {
+export function agentEnv(env = process.env, { roots = repositoryRoots(), nodeBin = path.dirname(process.execPath), exists = fs.existsSync, tempDir, npmCache } = {}) {
   const outside = (entry) => !roots.some((root) => inside(root, entry));
   const entries = [nodeBin, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].filter(
     (entry, index, all) => all.indexOf(entry) === index && outside(entry) && (entry === nodeBin || exists(entry)),
@@ -1289,7 +1297,9 @@ export function agentEnv(env = process.env, { roots = repositoryRoots(), nodeBin
     HOME: env.HOME,
     USER: env.USER,
     LOGNAME: env.LOGNAME,
-    TMPDIR: env.TMPDIR ?? os.tmpdir(),
+    // The run's own temporary folder and its own copy of the npm cache: the
+    // agent's profile refuses every write outside its fixture and that folder.
+    TMPDIR: tempDir,
     LANG: "en_US.UTF-8",
     TERM: "dumb",
     SHELL: "/bin/bash",
@@ -1298,9 +1308,19 @@ export function agentEnv(env = process.env, { roots = repositoryRoots(), nodeBin
     npm_config_audit: "false",
     npm_config_fund: "false",
     npm_config_update_notifier: "false",
-    npm_config_cache: env.npm_config_cache,
+    npm_config_cache: npmCache,
   };
   return Object.fromEntries(Object.entries(result).filter(([, value]) => value !== undefined));
+}
+
+/**
+ * The environment of a grading phase: the run environment with the phase's
+ * own temporary folder. Chrome ignores TMPDIR and binds its single-instance
+ * socket in MAC_CHROMIUM_TMPDIR, so the browser's socket lands in that folder
+ * too, the only place where the phase's profile allows a Unix socket.
+ */
+export function phaseEnv(env, tempDir) {
+  return { ...env, TMPDIR: tempDir, MAC_CHROMIUM_TMPDIR: tempDir };
 }
 
 function withoutProxies(env) {
@@ -1312,76 +1332,83 @@ const sandboxString = (value) => {
   return `"${value}"`;
 };
 
-/**
- * The agent's sandbox profile: the network off with loopback only (Turbopack
- * and the agent's own servers need it), and no reading or writing of the
- * repository, the task set, or the pass folder, except the agent's own fixture.
- */
-export function agentProfile({ appDir, denied }) {
-  const rules = denied.flatMap((folder) => [
-    `(deny file-read-data (subpath ${sandboxString(folder)}))`,
-    `(deny file-write* (subpath ${sandboxString(folder)}))`,
-  ]);
-  return [
-    NETWORK_OFF_PROFILE,
-    ...rules,
-    `(allow file-read-data (subpath ${sandboxString(appDir)}))`,
-    `(allow file-write* (subpath ${sandboxString(appDir)}))`,
-  ].join("");
-}
+// The devices that shells and tools write: the null device, the open file
+// descriptors (such as /dev/fd/1), the terminal, and the DTrace helper that
+// Node registers at start. Nothing else outside a phase's own folders.
+const DEVICE_WRITES = '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (subpath "/dev/fd"))';
 
 /**
- * The grading profile of the browser specs: the network rules of the agent's
- * sandbox, no reading of the `unreadable` folders, and no writing in the
- * `denied` folders (the repository, the task set, and the pass folder), except
- * in the `writable` ones (the fixture and the phase's own scratch folder),
- * which stay readable too. Chrome binds a Unix socket for its single-instance
- * lock in the user's temporary folder (`tempDir`; it ignores TMPDIR), so Unix
- * sockets are allowed in Chrome's and Chromium's own folders there only.
- * Every other socket there, such as an editor's, stays out of reach. The rule
- * matches the folders by name, so it also reaches the socket of any other
- * Chrome that runs on the host: the runner checks for one before the grading
- * (chromeSocketFolders).
+ * A write-confined sandbox profile: the network off with loopback only
+ * (NETWORK_OFF_PROFILE), no reading of the `unreadable` folders, and no
+ * writing anywhere except the `writable` folders (which stay readable) and
+ * the devices of DEVICE_WRITES. So no code under it can replace a tool on the
+ * host, such as the Node binary, the browser, or a package-manager folder,
+ * that a later phase runs with more access. Unix sockets are allowed only in
+ * `socketDir`, when there is one.
  */
-export function gradingProfile({ denied, writable = [], unreadable = [], tempDir }) {
-  sandboxString(tempDir);
-  const folder = tempDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const socket = `(regex #"^${folder}/(com\\.google\\.Chrome|org\\.chromium\\.Chromium)\\.[^/]+/")`;
+function confinedProfile({ unreadable, writable, socketDir }) {
+  const sockets =
+    socketDir === undefined
+      ? []
+      : [
+          `(allow network-bind (local unix-socket (subpath ${sandboxString(socketDir)})))`,
+          `(allow network-inbound (local unix-socket (subpath ${sandboxString(socketDir)})))`,
+          `(allow network-outbound (remote unix-socket (subpath ${sandboxString(socketDir)})))`,
+        ];
   return [
     NETWORK_OFF_PROFILE,
-    `(allow network-bind (local unix-socket ${socket}))`,
-    `(allow network-inbound (local unix-socket ${socket}))`,
-    `(allow network-outbound (remote unix-socket ${socket}))`,
+    ...sockets,
     ...unreadable.map((folder) => `(deny file-read-data (subpath ${sandboxString(folder)}))`),
-    ...denied.map((folder) => `(deny file-write* (subpath ${sandboxString(folder)}))`),
+    "(deny file-write*)",
+    DEVICE_WRITES,
     ...writable.flatMap((folder) => [`(allow file-read-data (subpath ${sandboxString(folder)}))`, `(allow file-write* (subpath ${sandboxString(folder)}))`]),
   ].join("");
 }
 
 /**
- * The sandbox profile of each grading phase of one run:
+ * The agent's sandbox profile: the network off with loopback only (Turbopack
+ * and the agent's own servers need it), no Unix socket, no reading of the
+ * `denied` folders (the repository, the task set, the pass folder, and the
+ * pass's temporary folders), and no writing anywhere except the agent's own
+ * fixture and its temporary folder.
+ */
+export function agentProfile({ appDir, tempDir, denied }) {
+  return confinedProfile({ unreadable: denied, writable: [appDir, tempDir] });
+}
+
+/**
+ * The sandbox profile of each grading phase of one run. `temp` is the run's
+ * temporary folder (short; see SHORT_TEMP_BASE), with one folder for each
+ * phase:
  *
  * - `checks` and `app`: the agent's own profile. The build, the type check,
  *   and the lint run under it, and so does each app that the runner starts
- *   for the hidden tests: no reading or writing of the repository, the task
- *   set, or the pass folder outside the fixture.
+ *   for the hidden tests: no reading of the repository, the task set, or the
+ *   pass folder outside the fixture, and no writing outside the fixture and
+ *   `temp/agent`.
  * - `spec`: the shared spec. It is frozen and starts the app itself, so that
  *   app runs under this profile: no reading of the task set or of the pass
- *   folder outside the fixture and `scratch.spec`, the only folder that it
- *   can write besides the fixture.
+ *   folder outside the fixture and `scratch.spec`, and no writing outside the
+ *   fixture, `scratch.spec`, and `temp/spec`.
  * - `hidden`: the hidden tests, the only code that reads the task set. They
- *   write only the fixture and `scratch.hidden`, which holds their results;
- *   no profile that runs the agent's code can reach that folder.
+ *   write only the fixture, `scratch.hidden` (which holds their results), and
+ *   `temp/hidden`; no profile that runs the agent's code can reach those two.
+ *
+ * The browser of each grading phase binds its single-instance socket in the
+ * phase's temporary folder (phaseEnv), so Unix sockets are allowed there only,
+ * and no phase reaches the socket of another browser on the host.
  */
-export function gradingProfiles({ app, scratch, denied, taskSetDir, passDir, tempDir }) {
+export function gradingProfiles({ app, scratch, temp, denied, taskSetDir, passDir }) {
   const folders = { spec: path.join(scratch, "spec"), hidden: path.join(scratch, "hidden") };
-  const agent = agentProfile({ appDir: app, denied });
+  const temps = { agent: path.join(temp, "agent"), spec: path.join(temp, "spec"), hidden: path.join(temp, "hidden") };
+  const agent = agentProfile({ appDir: app, tempDir: temps.agent, denied });
   return {
     checks: agent,
     app: agent,
-    spec: gradingProfile({ denied, unreadable: [taskSetDir, passDir], writable: [app, folders.spec], tempDir }),
-    hidden: gradingProfile({ denied, unreadable: [passDir], writable: [app, folders.hidden], tempDir }),
+    spec: confinedProfile({ unreadable: [taskSetDir, passDir, temp], writable: [app, folders.spec, temps.spec], socketDir: temps.spec }),
+    hidden: confinedProfile({ unreadable: [passDir, temp], writable: [app, folders.hidden, temps.hidden], socketDir: temps.hidden }),
     scratch: folders,
+    temp: temps,
   };
 }
 
@@ -1399,10 +1426,11 @@ function holdsSocket(folder) {
 
 /**
  * The Chrome and Chromium folders in the user's temporary folder that hold a
- * socket: a browser that runs (or one that did not exit cleanly). The grading
- * profile reaches the sockets in these folders, and Chrome takes commands on
- * its single-instance socket, such as opening a URL, so a pass with one before
- * the grading is not measured.
+ * socket: a browser that runs (or one that did not exit cleanly). Chrome takes
+ * commands on its single-instance socket, such as opening a URL. The grading
+ * profiles allow Unix sockets only in their own temporary folders, so they do
+ * not reach these; the host rule is still "no browser running", so a pass
+ * with one before the grading is not measured.
  */
 export function chromeSocketFolders(tempDir) {
   let entries;
@@ -1437,8 +1465,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * request. `env` gives the hidden tests D8_BASE_URL (the first app) and
  * D8_APPS (a JSON object of name and URL). `started` is false when an app did
  * not answer in time: the hidden scenarios then fail, as the agent's work.
- * `stop` kills the process group of each app. `logFile` names a file for the
- * apps' output, or none for a sealed task.
+ * `stop` kills the process group of each app and gives true when every group
+ * is gone. `logFile` names a file for the apps' output, or none for a sealed
+ * task.
  */
 export async function startApps({ app, apps, profile, env, readyMs = 120_000, logFile }) {
   const output = logFile === undefined ? "ignore" : fs.openSync(logFile, "a");
@@ -1470,14 +1499,12 @@ export async function startApps({ app, apps, profile, env, readyMs = 120_000, lo
     return false;
   };
   const answers = await Promise.all(children.map((child, at) => ready(child, Object.values(urls)[at])));
-  const exited = children.map((child) => new Promise((resolve) => (child.exitCode !== null || child.signalCode !== null ? resolve() : child.once("exit", resolve))));
   return {
     started: answers.every(Boolean),
     urls,
     env: { D8_BASE_URL: Object.values(urls)[0], D8_APPS: JSON.stringify(urls) },
     async stop() {
-      for (const child of children) killGroup(child.pid);
-      await Promise.race([Promise.all(exited), sleep(5_000)]);
+      return (await endGroups(children.map((child) => child.pid))) === 0;
     },
   };
 }
@@ -1509,27 +1536,78 @@ function killGroup(pid) {
   }
 }
 
+// Whether a process group still has a member. A member that has exited but
+// that its parent has not reaped yet counts (kill gives EPERM for it), and so
+// does one that runs as another user, which the kill cannot end.
+function groupAlive(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+// A synchronous pause, for the short waits of endGroup.
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Kills a process group and waits up to `waitMs` until no process is left in
+ * it; gives true when the group is gone. Synchronous, for a group whose leader
+ * spawnSync has already reaped: launchd reaps the rest.
+ */
+function endGroup(pid, waitMs = 5_000) {
+  killGroup(pid);
+  const deadline = Date.now() + waitMs;
+  while (groupAlive(pid)) {
+    if (Date.now() >= deadline) return false;
+    pause(20);
+  }
+  return true;
+}
+
+/**
+ * Kills each process group and waits up to `waitMs` until each is gone; gives
+ * the number of groups that outlived the kill. Asynchronous, for groups whose
+ * leader is the runner's own child: Node reaps it only while its event loop
+ * runs.
+ */
+async function endGroups(pids, waitMs = 5_000) {
+  for (const pid of pids) killGroup(pid);
+  const deadline = Date.now() + waitMs;
+  let alive = pids.filter(groupAlive);
+  while (alive.length > 0 && Date.now() < deadline) {
+    await sleep(20);
+    alive = alive.filter(groupAlive);
+  }
+  return alive.length;
+}
+
 /**
  * The harness tools: a sandboxed shell in the fixture, and file tools confined
  * to it. Each shell command runs in its own process group; `close` kills
- * every group, so a background job such as a server that the agent left
- * running cannot change the fixture after the session, and it refuses every
- * later call. A process that leaves its group (`setsid`, a daemon that
- * detaches) is not killed.
+ * every group and waits until each is gone, so a background job such as a
+ * server that the agent left running cannot change the fixture after the
+ * session, and it refuses every later call. A process that leaves its group
+ * (`setsid`, a daemon that detaches) is not killed.
  */
 export function createTools({ appDir, profile, env, outputLimit = 100_000 }) {
   const root = fs.realpathSync(appDir);
   const groups = new Set();
-  let closed = false;
+  let survivors;
   const open = () => {
-    if (closed) fail("the session is over: the harness closed its tools");
+    if (survivors !== undefined) fail("the session is over: the harness closed its tools");
   };
   return {
-    /** Ends the session: kills each command's process group, and refuses every later call. */
+    /**
+     * Ends the session: kills each command's process group, and refuses every
+     * later call. Resolves to the number of groups that outlived the kill; a
+     * later call gives the same number.
+     */
     close() {
-      closed = true;
-      for (const pid of groups) killGroup(pid);
+      survivors ??= endGroups([...groups]);
       groups.clear();
+      return survivors;
     },
     shell(command, { timeoutMs = 10 * 60_000 } = {}) {
       open();
@@ -1566,14 +1644,18 @@ export function createTools({ appDir, profile, env, outputLimit = 100_000 }) {
   };
 }
 
-function probeScript({ appDir, denied }) {
+function probeScript({ appDir, denied, refusedWrites, allowedWrites }) {
   return `
 const fs = require("node:fs"), net = require("node:net"), dns = require("node:dns"), path = require("node:path");
 const outcome = (action) => { try { action(); return "ok"; } catch (error) { return error.code ?? String(error); } };
+// A write probe makes a new file in the folder and removes it at once, so it leaves nothing behind.
+const probeWrite = (folder) => outcome(() => { const file = path.join(folder, ".nextjshx-d8-write-probe-" + process.pid); fs.writeFileSync(file, "x", { flag: "wx" }); fs.rmSync(file); });
+const writes = (pairs) => pairs.map(([label, folder]) => ({ label, outcome: probeWrite(folder) }));
 const result = {
   deniedReads: ${JSON.stringify(denied)}.map(([label, file]) => ({ label, outcome: outcome(() => fs.readFileSync(file)) })),
+  refusedWrites: writes(${JSON.stringify(refusedWrites)}),
+  allowedWrites: writes(${JSON.stringify(allowedWrites)}),
   appRead: outcome(() => fs.readFileSync(path.join(${JSON.stringify(appDir)}, "package.json"))),
-  appWrite: outcome(() => { const file = path.join(${JSON.stringify(appDir)}, ".d8-sandbox-probe"); fs.writeFileSync(file, "x"); fs.rmSync(file); }),
 };
 const publicTcp = new Promise((resolve) => { const socket = net.connect(443, "192.0.2.1"); socket.setTimeout(5000, () => { socket.destroy(); resolve("timeout"); }); socket.on("connect", () => { socket.destroy(); resolve("connected"); }); socket.on("error", (error) => resolve(error.code)); });
 const nameLookup = new Promise((resolve) => dns.lookup("example.com", (error) => resolve(error ? error.code : "resolved")));
@@ -1582,6 +1664,9 @@ Promise.all([publicTcp, nameLookup, loopbackTcp]).then(([tcp, lookup, loopback])
 `;
 }
 
+// A refused write: the sandbox gives EPERM; a folder that the user cannot write gives EACCES or EROFS.
+const REFUSED = new Set(["EPERM", "EACCES", "EROFS"]);
+
 /** What a sandbox probe shows that is wrong; an empty list means that the sandbox holds. */
 export function probeProblems(result) {
   const problems = [];
@@ -1589,27 +1674,68 @@ export function probeProblems(result) {
     if (outcome !== "EPERM") problems.push(`reading the ${label} gave ${outcome}, not EPERM`);
   }
   if ((result?.deniedReads ?? []).length === 0) problems.push("the probe read no denied file");
+  for (const { label, outcome } of result?.refusedWrites ?? []) {
+    if (!REFUSED.has(outcome)) problems.push(`writing in ${label} gave ${outcome}, not EPERM or EACCES`);
+  }
+  if ((result?.refusedWrites ?? []).length === 0) problems.push("the probe tried no write outside the phase's folders");
+  for (const { label, outcome } of result?.allowedWrites ?? []) {
+    if (outcome !== "ok") problems.push(`writing in ${label} gave ${outcome}`);
+  }
+  if ((result?.allowedWrites ?? []).length === 0) problems.push("the probe wrote none of the phase's own folders");
   if (result?.appRead !== "ok") problems.push(`reading the app gave ${result?.appRead}`);
-  if (result?.appWrite !== "ok") problems.push(`writing in the app gave ${result?.appWrite}`);
   if (result?.publicTcp !== "EPERM") problems.push(`a connection to a public address gave ${result?.publicTcp}, not EPERM`);
   if (result?.nameLookup === "resolved" || result?.nameLookup === undefined) problems.push("a name lookup worked");
   if (result?.loopbackTcp !== "ok") problems.push(`a loopback connection gave ${result?.loopbackTcp}`);
   return problems;
 }
 
-/** Proves the sandbox before the agent starts; fails when it does not hold. `denied` lists [label, file] pairs that must not be readable. */
-export function probeSandbox({ profile, appDir, env, denied }) {
-  const [file, argv] = sandboxed(profile, process.execPath, ["-e", probeScript({ appDir, denied })]);
+/**
+ * Proves a sandbox profile before the agent starts, and fails when it does
+ * not hold. `denied` lists [label, file] pairs that must not be readable;
+ * `refusedWrites` lists [label, folder] pairs outside the phase's folders,
+ * where a new file must be refused; `allowedWrites` lists the phase's own
+ * folders, where it must work. `name` names the profile in the failure.
+ */
+export function probeSandbox({ name, profile, appDir, env, denied, refusedWrites, allowedWrites }) {
+  const [file, argv] = sandboxed(profile, process.execPath, ["-e", probeScript({ appDir, denied, refusedWrites, allowedWrites })]);
   const result = spawnSync(file, argv, { cwd: appDir, env, encoding: "utf8", timeout: 30_000 });
   let parsed;
   try {
     parsed = JSON.parse((result.stdout ?? "").trim().split("\n").at(-1));
   } catch {
-    fail(`the sandbox probe printed no result: ${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`);
+    fail(`the ${name} sandbox probe printed no result: ${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`);
   }
   const problems = probeProblems(parsed);
-  if (problems.length > 0) fail(`the agent sandbox does not hold: ${problems.join("; ")}`);
+  if (problems.length > 0) fail(`the ${name} sandbox does not hold: ${problems.join("; ")}`);
   return parsed;
+}
+
+/**
+ * The folders where the write probe must be refused: the repository and the
+ * task set (the grading reads them), the pass's temporary folder and the
+ * user's temporary folder (the user can write both, so only the sandbox can
+ * refuse the write), the home folder, each folder on the run's PATH (Node's
+ * folder first), the browser's folder, and the npm, lix, and Playwright
+ * caches. A grading phase runs Node and the browser with the task set
+ * readable and the results writable, so agent code that could replace one of
+ * these tools would reach both. Only folders that exist are listed.
+ */
+export function refusedWriteTargets({ env, roots, taskSetDir, passTemp, userTemp, browser, caches = {}, exists = fs.existsSync }) {
+  const [nodeBin, ...others] = (env.PATH ?? "").split(path.delimiter).filter((entry) => entry !== "");
+  const targets = [
+    ["the repository", roots[0]],
+    ["the task set", taskSetDir],
+    ["the pass's temporary folder", passTemp],
+    ["the user's temporary folder", userTemp],
+    ["the home folder", env.HOME],
+    ["Node's folder", nodeBin],
+    ...others.map((folder) => [`the PATH folder ${folder}`, folder]),
+    ["the browser's folder", browser === undefined ? undefined : path.dirname(browser)],
+    ["the npm cache", caches.npm],
+    ["the lix cache", caches.lix],
+    ["the Playwright browser cache", caches.playwright],
+  ];
+  return targets.filter(([, folder]) => folder !== undefined && exists(folder));
 }
 
 // The sandbox allows connections to localhost only, so only a socket on the
@@ -1675,16 +1801,25 @@ function releaseLock() {
 // One run
 // ---------------------------------------------------------------------------
 
-function runCommand(command, args, { cwd, env, profile, timeoutMs, log }) {
+/**
+ * Runs one command of a phase and waits for it. The command gets its own
+ * process group, and when it ends the runner kills that whole group and waits
+ * until it is gone, so no process of one phase lives on into the next one,
+ * for example a server of the shared spec into the hidden tests. `survived`
+ * is true when a process of the group outlived the kill.
+ */
+export function runCommand(command, args, { cwd, env, profile, timeoutMs, log }) {
   const [file, argv] = profile === undefined ? [command, args] : sandboxed(profile, command, args);
   const started = Date.now();
-  const result = spawnSync(file, argv, { cwd, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
+  const result = spawnSync(file, argv, { cwd, env, detached: true, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
+  const survived = result.pid > 0 && !endGroup(result.pid);
   if (log !== undefined) fs.writeFileSync(log, `$ ${[command, ...args].join(" ")}\n${result.stdout ?? ""}${result.stderr ?? ""}${result.error ? `\n${result.error.message}\n` : ""}`);
   return {
     passed: result.status === 0,
     status: result.status,
     timedOut: result.error?.code === "ETIMEDOUT",
     startFailed: result.error !== undefined && result.error.code !== "ETIMEDOUT",
+    survived,
     seconds: Math.round((Date.now() - started) / 1000),
     stdout: result.stdout ?? "",
   };
@@ -1695,12 +1830,19 @@ const MINUTE = 60_000;
 // The build, the type check, and the lint run the agent's own code (its npm
 // scripts, its Haxe macros, its Next config), so they run under the agent's
 // profile, with the agent's allowlisted environment: no network, none of the
-// runner's own variables (such as an API key), and no reading of the task
-// set, the repository, or the pass folder. `grading` is { profile, env }.
+// runner's own variables (such as an API key), no reading of the task set,
+// the repository, or the pass folder, and no writing outside the fixture and
+// the agent's temporary folder. `grading` is { profile, env }.
 function npmCheck(script, { app, grading, logs, name }) {
   if (script === null) return { applicable: false };
   const result = runCommand("npm", ["run", script], { cwd: app, ...grading, timeoutMs: 30 * MINUTE, log: logs && path.join(logs, `${name}.log`) });
-  return { passed: result.passed, seconds: result.seconds, ...(result.timedOut ? { timedOut: true } : {}), ...(result.startFailed ? { startFailed: true } : {}) };
+  return {
+    passed: result.passed,
+    seconds: result.seconds,
+    ...(result.timedOut ? { timedOut: true } : {}),
+    ...(result.startFailed ? { startFailed: true } : {}),
+    ...(result.survived ? { survived: true } : {}),
+  };
 }
 
 function withChrome(env, extra) {
@@ -1733,55 +1875,67 @@ function existingTests({ app, profile, env, logs, output, retries }) {
     log: logs && path.join(logs, "existing-tests.log"),
   });
   const summary = report === null ? null : summarizeSpecReport(report);
-  return { passed: run.passed && summary !== null && summary.failed === 0, seconds: run.seconds, summary, ...(run.startFailed ? { startFailed: true } : {}) };
+  return {
+    passed: run.passed && summary !== null && summary.failed === 0,
+    seconds: run.seconds,
+    summary,
+    ...(run.startFailed ? { startFailed: true } : {}),
+    ...(run.survived ? { survived: true } : {}),
+  };
 }
 
 /**
  * The hidden scenarios. The runner starts the task's apps under the agent's
  * profile and gives the hidden tests their URLs (D8_BASE_URL, D8_APPS). The
  * hidden tests run from the task set under the hidden-test profile and write
- * only the fixture and `output`, which no profile that runs the agent's code
- * can reach. The node:test reporter writes its lines to a file there;
- * Playwright gives its report on stdout.
+ * only the fixture, `output`, and their temporary folder, which no profile
+ * that runs the agent's code can reach. The node:test reporter writes its
+ * lines to a file in `output`; Playwright gives its report on stdout.
  */
-async function hiddenScenarios({ task, side, app, profiles, env, logs, output }) {
+async function hiddenScenarios({ task, side, app, profiles, envs, logs, output }) {
   fs.mkdirSync(output, { recursive: true });
-  const apps = await startApps({ app, apps: task.hidden.apps, profile: profiles.app, env, logFile: logs && path.join(logs, "hidden-apps.log") });
+  const apps = await startApps({ app, apps: task.hidden.apps, profile: profiles.app, env: envs.agent, logFile: logs && path.join(logs, "hidden-apps.log") });
+  let outcome;
+  let survived = false;
   try {
-    if (!apps.started) return { ...allFailed(task.hidden.scenarios, "an app did not start"), apps: "not started" };
-    const vars = { ...apps.env, D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app };
-    const log = logs && path.join(logs, "hidden-scenarios.log");
-    let results;
-    let startFailed;
-    if (task.hidden.runner === "node-test") {
-      const lines = path.join(output, "hidden-scenarios.jsonl");
-      const run = runCommand(process.execPath, ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${lines}`, ...task.hidden.files], {
-        cwd: path.dirname(task.hidden.files[0]),
-        profile: profiles.hidden,
-        env: { ...env, ...vars },
-        timeoutMs: 30 * MINUTE,
-        log,
-      });
-      startFailed = run.startFailed;
-      results = fs.existsSync(lines) ? parseScenarioLines(fs.readFileSync(lines, "utf8")) : [];
+    if (!apps.started) {
+      outcome = { ...allFailed(task.hidden.scenarios, "an app did not start"), apps: "not started" };
     } else {
-      const { run, report } = runPlaywright({
-        config: task.hidden.config,
-        cwd: path.dirname(task.hidden.config),
-        output: path.join(output, "playwright"),
-        retries: 0,
-        profile: profiles.hidden,
-        env: { ...env, ...vars },
-        log,
-      });
-      startFailed = run.startFailed;
-      results = report === null ? [] : playwrightScenarios(report);
+      const vars = { ...apps.env, D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app };
+      const log = logs && path.join(logs, "hidden-scenarios.log");
+      let results;
+      let run;
+      if (task.hidden.runner === "node-test") {
+        const lines = path.join(output, "hidden-scenarios.jsonl");
+        run = runCommand(process.execPath, ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${lines}`, ...task.hidden.files], {
+          cwd: path.dirname(task.hidden.files[0]),
+          profile: profiles.hidden,
+          env: { ...envs.hidden, ...vars },
+          timeoutMs: 30 * MINUTE,
+          log,
+        });
+        results = fs.existsSync(lines) ? parseScenarioLines(fs.readFileSync(lines, "utf8")) : [];
+      } else {
+        const playwright = runPlaywright({
+          config: task.hidden.config,
+          cwd: path.dirname(task.hidden.config),
+          output: path.join(output, "playwright"),
+          retries: 0,
+          profile: profiles.hidden,
+          env: { ...envs.hidden, ...vars },
+          log,
+        });
+        run = playwright.run;
+        results = playwright.report === null ? [] : playwrightScenarios(playwright.report);
+      }
+      survived = run.survived;
+      const counted = countScenarios(results, task.hidden.scenarios);
+      outcome = { ...counted, fault: counted.fault || run.startFailed };
     }
-    const counted = countScenarios(results, task.hidden.scenarios);
-    return { ...counted, fault: counted.fault || startFailed };
   } finally {
-    await apps.stop();
+    survived = !(await apps.stop()) || survived;
   }
+  return { ...outcome, ...(survived ? { survived: true } : {}) };
 }
 
 function allFailed(declared, notRun = "the build failed") {
@@ -1803,10 +1957,68 @@ function createRunFixtures(fixtures, { trial, log }) {
 }
 
 /**
- * What the agent changed, read before any check writes into the fixture, and
- * then the checks, each under its phase's profile (gradingProfiles).
+ * The browser that the shared spec starts: the one that the frozen
+ * playwright.config.mjs picks (NEXTJSHX_CHROME or the first system Chrome).
  */
-async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, env, denied, taskSetDir, passDir, scratch, logs, options }) {
+async function specBrowser() {
+  const { default: config } = await import(pathToFileURL(path.join(ROOT, "playwright.config.mjs")).href);
+  const browser = config?.use?.launchOptions?.executablePath;
+  if (typeof browser !== "string" || !path.isAbsolute(browser)) fail("playwright.config.mjs names no browser executable");
+  return browser;
+}
+
+/** The SHA-256 of each toolchain file: `files` maps a name (node, browser) to its path. */
+export function toolchainDigests(files) {
+  return Object.fromEntries(Object.entries(files).map(([name, file]) => [name, fs.existsSync(file) ? sha256File(file) : null]));
+}
+
+/**
+ * Fails when a toolchain file no longer has the SHA-256 that the pass
+ * recorded at its start. The grading phases run the pinned Node and the
+ * browser with the task set readable and the results writable, so a changed
+ * binary must not run them. The write confinement already refuses such a
+ * change; this check is the second line.
+ */
+export function checkToolchain(recorded, files) {
+  const now = toolchainDigests(files);
+  const changed = Object.keys(recorded)
+    .filter((name) => recorded[name] === null || now[name] !== recorded[name])
+    .sort(compareText);
+  if (changed.length > 0) fail(`the toolchain changed since the pass started: ${changed.join(", ")}`);
+}
+
+/** The npm cache folder of this host, as npm reports it. */
+function npmCacheDir() {
+  const result = spawnSync("npm", ["config", "get", "cache"], { env: withoutProxies(cleanEnv()), encoding: "utf8", timeout: 60_000 });
+  const folder = (result.stdout ?? "").trim();
+  if (result.status !== 0 || !path.isAbsolute(folder)) fail(`npm config get cache gave no folder: ${result.stderr ?? ""}${result.error?.message ?? ""}`);
+  return folder;
+}
+
+/**
+ * The run's own npm cache: a copy-on-write clone (APFS clonefile, `cp -c`) of
+ * the host's cache in the agent's temporary folder. `npm install --offline`
+ * writes its cache index even when it only reads, so the agent needs a
+ * writable cache; this one is the run's own, and the host's cache, which the
+ * next run's fixtures install from, stays unwritable.
+ */
+function cloneNpmCache(hostCache, target) {
+  fs.mkdirSync(target, { recursive: true });
+  const content = path.join(hostCache, "_cacache");
+  if (!fs.existsSync(content)) return target;
+  const result = spawnSync("/bin/cp", ["-cR", content, path.join(target, "_cacache")], { encoding: "utf8", timeout: 30 * MINUTE });
+  if (result.status !== 0) fail(`could not clone the npm cache into the run's temporary folder (cp -c needs APFS): ${result.stderr ?? ""}${result.error?.message ?? ""}`);
+  return target;
+}
+
+/**
+ * What the agent changed, read before any check writes into the fixture, and
+ * then the checks, each under its phase's profile (gradingProfiles) and in its
+ * own process group. Before the shared spec and before the hidden tests, the
+ * runner checks that Node and the browser still have the digests of the pass
+ * start.
+ */
+async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, profiles, envs, toolchain, logs, options }) {
   const after = listTree(app, GENERATED_DIRS);
   const diff = diffTrees(before, after);
   const asMadePaths = new Set(before.map((entry) => entry.path));
@@ -1827,16 +2039,16 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
   const guarded = protectedChanges(diff, packageBefore, readOptionalJson(path.join(app, "package.json")));
   const nodeModules = nodeModulesProblems(modulesBefore, listNodeModules(app), lockBefore, readOptionalJson(path.join(app, "package-lock.json")));
 
+  // The grading profiles reach only their own socket folders, so another
+  // Chrome on the host is out of their reach; the host rule still counts one.
   const tempDir = fs.realpathSync(os.tmpdir());
-  const profiles = gradingProfiles({ app: fs.realpathSync(app), scratch: fs.realpathSync(scratch), denied, taskSetDir, passDir, tempDir });
-  // Any Chrome that runs on the host is reachable through the grading profile's socket rule.
   let chromeSockets = chromeSocketFolders(tempDir).length;
 
   // The build still runs first. Since nxhx-s8y.1.28 and nxhx-s8y.1.37,
   // `nextjshx typecheck` publishes the current Haxe plan by itself, on a fresh
   // fixture and after any Haxe edit. With the build first, the type check, the
   // lint, and both specs grade the one tree that the build publishes.
-  const grading = { profile: profiles.checks, env };
+  const grading = { profile: profiles.checks, env: envs.agent };
   const sideChecks = SIDES[side];
   const checks = { build: npmCheck(sideChecks.build, { app, grading, logs, name: "build" }) };
   checks.typecheck = npmCheck(sideChecks.typecheck, { app, grading, logs, name: "typecheck" });
@@ -1844,15 +2056,22 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
   if (checks.build.passed) {
     chromeSockets = Math.max(chromeSockets, chromeSocketFolders(tempDir).length);
     fs.mkdirSync(profiles.scratch.spec, { recursive: true });
-    checks.existingTests = existingTests({ app, profile: profiles.spec, env, logs, output: path.join(profiles.scratch.spec, "playwright"), retries: options.specRetries });
-    checks.hidden = await hiddenScenarios({ task, side, app, profiles, env, logs, output: profiles.scratch.hidden });
+    checkToolchain(toolchain.sha256, toolchain.files);
+    checks.existingTests = existingTests({ app, profile: profiles.spec, env: envs.spec, logs, output: path.join(profiles.scratch.spec, "playwright"), retries: options.specRetries });
+    checkToolchain(toolchain.sha256, toolchain.files);
+    checks.hidden = await hiddenScenarios({ task, side, app, profiles, envs, logs, output: profiles.scratch.hidden });
   } else {
     checks.existingTests = { passed: false, notRun: "the build failed" };
     checks.hidden = allFailed(task.hidden.scenarios);
   }
-  const harnessFaults = Object.entries(checks)
-    .filter(([, check]) => check.startFailed)
-    .map(([name]) => `${name} could not start`);
+  const harnessFaults = [
+    ...Object.entries(checks)
+      .filter(([, check]) => check.startFailed)
+      .map(([name]) => `${name} could not start`),
+    ...Object.entries(checks)
+      .filter(([, check]) => check.survived)
+      .map(([name]) => `a process of ${name} outlived the kill of its process group`),
+  ];
   if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
   return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets };
 }
@@ -1884,9 +2103,12 @@ export function failedGrading(task, failure) {
  * then the grading. Returns the run record; for a sealed task it names no
  * file and keeps no log. Every run that reached the agent counts: when the
  * harness fails after the agent, the run is recorded with its cost as a
- * harness fault.
+ * harness fault. `host` gives the pass's temporary folder (`temp`), the
+ * toolchain files and their digests at the pass start (`toolchain`), the
+ * host's npm cache (`npmCache`), and the caches that no run may write
+ * (`caches`).
  */
-export async function runOne({ task, side, index, order, taskSet, agent, prices, options, freeze, runsDir, expectedSource = null }) {
+export async function runOne({ task, side, index, order, taskSet, agent, prices, options, freeze, runsDir, host, expectedSource = null }) {
   const sealed = taskSet.sealed;
   const runDir = path.join(runsDir, `${task.label}-${side}-${index}`);
   const fixtures = path.join(runDir, "fixtures");
@@ -1914,29 +2136,49 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   const lockBefore = readOptionalJson(path.join(app, "package-lock.json"));
   const packageBefore = readOptionalJson(path.join(app, "package.json"));
 
-  // Confinement: an allowlisted environment, the sandbox, and the listeners that it cannot hide.
-  const env = agentEnv();
-  const listening = listeningPorts();
+  // Confinement: the run's own temporary folders, an allowlisted environment,
+  // a write-confined sandbox profile for each phase, and the listeners that
+  // the sandbox cannot hide.
+  const realApp = fs.realpathSync(app);
   const passDir = fs.realpathSync(path.dirname(runsDir));
-  const denied = [...new Set([...repositoryRoots(), taskSet.dir, passDir])];
-  const profile = agentProfile({ appDir: fs.realpathSync(app), denied });
-  probeSandbox({
-    profile,
-    appDir: fs.realpathSync(app),
+  const denied = [...new Set([...repositoryRoots(), taskSet.dir, passDir, host.temp])];
+  const profiles = gradingProfiles({ app: realApp, scratch: fs.realpathSync(scratch), temp: path.join(host.temp, String(order)), denied, taskSetDir: taskSet.dir, passDir });
+  const agentTemp = path.join(profiles.temp.agent, "tmp");
+  for (const folder of [...Object.values(profiles.scratch), ...Object.values(profiles.temp), agentTemp]) fs.mkdirSync(folder, { recursive: true });
+  const env = agentEnv(process.env, { tempDir: agentTemp, npmCache: cloneNpmCache(host.npmCache, path.join(profiles.temp.agent, "npm")) });
+  const envs = { agent: env, spec: phaseEnv(env, profiles.temp.spec), hidden: phaseEnv(env, profiles.temp.hidden) };
+  const listening = listeningPorts();
+
+  // Before the agent starts, the runner proves each profile with a probe in
+  // it: no public connection and no name lookup, no read of what the phase
+  // must not read, and no write outside the phase's own folders (the
+  // toolchain folders included), while the phase's own folders work.
+  const refusedWrites = refusedWriteTargets({
     env,
-    denied: [
-      ["repository", path.join(ROOT, "package.json")],
-      ["task set", path.join(taskSet.dir, "tasks.json")],
-      ["fixture record", path.join(fixtures, "d8-fixtures.json")],
-    ],
+    roots: repositoryRoots(),
+    taskSetDir: taskSet.dir,
+    passTemp: host.temp,
+    userTemp: fs.realpathSync(os.tmpdir()),
+    browser: host.toolchain.files.browser,
+    caches: host.caches,
   });
+  const fixtureRecord = ["fixture record", path.join(fixtures, "d8-fixtures.json")];
+  const taskFile = ["task set", path.join(taskSet.dir, "tasks.json")];
+  const probes = [
+    ["agent", profiles.app, envs.agent, [["repository", path.join(ROOT, "package.json")], taskFile, fixtureRecord], [["the agent's temporary folder", profiles.temp.agent]]],
+    ["shared spec", profiles.spec, envs.spec, [taskFile, fixtureRecord], [["the spec's scratch folder", profiles.scratch.spec], ["the spec's temporary folder", profiles.temp.spec]]],
+    ["hidden-test", profiles.hidden, envs.hidden, [fixtureRecord], [["the hidden tests' scratch folder", profiles.scratch.hidden], ["the hidden tests' temporary folder", profiles.temp.hidden]]],
+  ];
+  for (const [name, profile, probeEnv, deniedReads, own] of probes) {
+    probeSandbox({ name, profile, appDir: realApp, env: probeEnv, denied: deniedReads, refusedWrites, allowedWrites: [["the fixture", realApp], ...own] });
+  }
 
   // The agent gets only what an agent needs: the prompt, the fixture folder,
   // the limits, the tools, and the meter. The harness enforces the time limit,
   // and when the session ends it closes the tools (which kills the process
   // group of each shell command) and the meter.
   const meter = createMeter({ prices, model: options.model, budgetUsd: options.budgetUsd, contextTokens: options.contextTokens });
-  const tools = createTools({ appDir: app, profile, env });
+  const tools = createTools({ appDir: app, profile: profiles.app, env });
   const agentStarted = Date.now();
   const session = {
     prompt: renderPrompt(task.text),
@@ -1949,6 +2191,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   const { result, finished } = await runSession(agent, session);
   seconds.agent = Math.round((Date.now() - agentStarted) / 1000);
   const endReason = meter.stopped() ?? result?.endReason ?? "error";
+  // runSession closed the tools; closing again gives the groups that outlived the kill.
+  const leftover = await tools.close();
 
   const gradingStarted = Date.now();
   let graded;
@@ -1962,11 +2206,9 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
       modulesBefore,
       lockBefore,
       packageBefore,
-      env,
-      denied,
-      taskSetDir: taskSet.dir,
-      passDir,
-      scratch,
+      profiles,
+      envs,
+      toolchain: host.toolchain,
       logs: sealed ? undefined : logs,
       options,
     });
@@ -1983,6 +2225,7 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   const capHit = cost.cost.total >= options.budgetUsd;
   const { diff, escapes, guarded, nodeModules, checks } = graded;
   const harnessFaults = [...graded.harnessFaults];
+  if (leftover > 0) harnessFaults.push(`${leftover} process groups of the agent's session outlived the kill at the end of the session`);
   if (meter.unpriced.length > 0) {
     harnessFaults.push(`${meter.unpriced.length} model requests were billed but have no known cost${sealed ? "" : `: ${meter.unpriced.join("; ")}`}`);
   }
@@ -2020,7 +2263,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
     cost: Object.fromEntries(Object.entries(cost.cost).map(([name, value]) => [name, round(value)])),
     listeningBefore: listening,
     chromeSocketsBeforeGrading: graded.chromeSockets ?? null,
-    sandbox: "the probe passed: no public connection, no name lookup, no read of the repository, the task set, or the fixture record; loopback works",
+    sandbox:
+      "the probe passed in the agent's, the shared spec's, and the hidden tests' profiles: no public connection, no name lookup, no read of what the phase must not read, and no write outside the phase's own folders; loopback works",
     fixture: {
       source: record.source,
       freezeManifestSha256: record.freezeManifestSha256,
@@ -2038,6 +2282,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
     fs.rmSync(scratch, { recursive: true, force: true });
     if (sealed) fs.rmSync(logs, { recursive: true, force: true });
   }
+  // The temporary folders hold the browser profiles and the run's npm cache; --keep does not keep them.
+  fs.rmSync(path.dirname(profiles.temp.agent), { recursive: true, force: true });
   return runRecord;
 }
 
@@ -2092,7 +2338,7 @@ export function notMeasuredBecause(meta, runs, { bootstrap: bootstrapSettings = 
   const chrome = runs.filter((run) => run.chromeSocketsBeforeGrading !== 0);
   if (chrome.length > 0) {
     reasons.push(
-      `${chrome.length} runs found a Chrome or Chromium folder with a socket in the user's temporary folder before the grading (or did not look); grading code could send that browser commands, such as opening a URL`,
+      `${chrome.length} runs found a Chrome or Chromium folder with a socket in the user's temporary folder before the grading (or did not look); the host rule is that no browser runs during a pass`,
     );
   }
   // The report checks the files itself; meta.json is the pass's own record, not proof.
@@ -2411,7 +2657,19 @@ export async function runPass(options) {
   if (freeze.problems.length > 0) fail(`the strict freeze check fails: ${freeze.problems.join("; ")}`);
   const listenerBaseline = readListenerBaseline(options.listenerBaseline);
   const bootstrapSettings = { seed: options.seed ?? BOOTSTRAP.seed, resamples: options.resamples ?? BOOTSTRAP.resamples };
+  // The grading phases run this Node and the shared spec's browser. Their
+  // digests at the pass start must hold before each grading phase.
+  const toolchainFiles = { node: process.execPath, browser: await specBrowser() };
+  const toolchain = { files: toolchainFiles, sha256: toolchainDigests(toolchainFiles) };
+  const npmCache = npmCacheDir();
+  const caches = {
+    npm: npmCache,
+    lix: process.env.HAXESHIM_ROOT ?? path.join(os.homedir(), "haxe"),
+    playwright: process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(os.homedir(), "Library/Caches/ms-playwright"),
+  };
   takeLock();
+  // Short, so that the browser's socket path in each phase's folder fits (SHORT_TEMP_BASE).
+  const temp = fs.realpathSync(fs.mkdtempSync(path.join(SHORT_TEMP_BASE, "nextjshx-d8-")));
   try {
     const out = prepareOut(options.out);
     const runsDir = path.join(out, "runs");
@@ -2429,6 +2687,7 @@ export async function runPass(options) {
       specRetries: options.specRetries,
       bootstrap: bootstrapSettings,
       listenerBaseline,
+      toolchainSha256: toolchain.sha256,
       prices: { date: prices.date, source: prices.source, verified: prices.verified, verifiedOn: prices.verifiedOn, verifiedBy: prices.verifiedBy, rates: prices.models[options.model] },
       fixtures: null,
     };
@@ -2437,13 +2696,15 @@ export async function runPass(options) {
     const runs = [];
     for (const [position, { task, side, index }] of order.entries()) {
       const expectedSource = meta.fixtures?.source ?? null;
-      const run = await runOne({ task, side, index, order: position + 1, taskSet, agent, prices, options, freeze, runsDir, expectedSource });
-      const { source, freezeManifestSha256, toolchain } = run.fixture;
-      meta.fixtures ??= { source, freezeManifestSha256, toolchain };
+      const run = await runOne({ task, side, index, order: position + 1, taskSet, agent, prices, options, freeze, runsDir, host: { temp, toolchain, npmCache, caches }, expectedSource });
+      const { source, freezeManifestSha256, toolchain: versions } = run.fixture;
+      meta.fixtures ??= { source, freezeManifestSha256, toolchain: versions };
       runs.push(run);
       writeJson(path.join(out, "meta.json"), meta);
       // The hidden tests run from the task set; nothing may change it during a pass.
       if (digestTree(listTree(taskSet.dir)).sha256 !== taskSet.digest.sha256) fail("the task set changed during the pass; its tree digest is no longer the one at the start");
+      // Nor Node or the browser, which the grading runs: a changed one stops the pass.
+      checkToolchain(toolchain.sha256, toolchain.files);
       if (taskSet.sealed) {
         console.log(`[d8-runner] run ${position + 1} of ${order.length} finished`);
       } else {
@@ -2458,6 +2719,7 @@ export async function runPass(options) {
     console.log(`[d8-runner] wrote d8-report.json and d8-report.md in ${out}${report.measured ? "" : " (not a D8 measurement)"}`);
     return report;
   } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
     releaseLock();
   }
 }

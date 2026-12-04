@@ -1360,13 +1360,20 @@ hidden-app, and sealed-hash rules, the refusal of a trial fixture record, an
 unsigned freeze, and
 `--keep` for a sealed set, the alternating side order, the allowlisted agent
 environment, the closed session, and the file-tool confinement. It also
+checks the write set of each sandbox profile (writes are refused everywhere
+except the fixture, the phase's own folders, and a few devices), the targets
+of the write probe, the toolchain digest check, and that a phase command's
+background process dies with its process group. It also
 finds a real Chrome socket folder. On macOS it
-also runs a real sandbox probe, with a profile that lacks the read denial as
-the negative control, checks that the agent's shell cannot read a denied
-folder and that closing the session kills a process that the shell left
-running, checks the grading profile and what each grading phase's profile
-reaches, and starts a stand-in app under the agent's profile, which cannot
-read the task set or write the hidden results. The dry run, `npm run benchmark:d8:dry-run`, makes four sets of
+also runs a real sandbox probe, with a profile that lacks the read denial and
+a profile that denies writes in a list of folders only (as before
+nxhx-s8y.6.16) as the negative controls, checks that the agent's shell cannot
+read a denied folder or write a stand-in tool folder and that closing the
+session kills a process that the shell left running, checks what each
+grading phase's profile reaches (no tool folder, no other phase's temporary
+folder, and no socket of another browser), and starts a stand-in app under
+the agent's profile, which cannot read the task set or write the hidden
+results. The dry run, `npm run benchmark:d8:dry-run`, makes four sets of
 fixtures and builds them, so it is in no lane.
 
 ### Compiler-upstream changes
