@@ -18,7 +18,11 @@ permissions:
 # newer run replaces an older run of the same group that is still pending.
 # Only pull request runs also cancel the run that is already in progress. The
 # event name keeps each trigger in its own group, so a push never replaces a
-# pending nightly run and the nightly never replaces a pending push run.
+# pending nightly run and the nightly never replaces a pending push run. For a
+# pull request, github.ref is refs/pull/<number>/merge, so each pull request
+# has its own group: a new push to it, such as a requested Dependabot rebase,
+# cancels only that pull request's older run. A run for main that has started
+# is never cancelled. scripts/ci/check_security_tooling.py pins this block.
 concurrency:
   group: governance-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

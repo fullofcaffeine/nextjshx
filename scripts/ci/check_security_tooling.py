@@ -438,8 +438,13 @@ def validate_workflows() -> int:
     required_fragments = (
         "permissions:\n  contents: read",
         # Each trigger keeps its own concurrency group, so a push cannot
-        # replace a pending nightly run.
-        "group: governance-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}\n",
+        # replace a pending nightly run. For a pull request the ref is
+        # refs/pull/<number>/merge, so each pull request has its own group and
+        # a newer push cancels its older run; a started run for main is never
+        # cancelled.
+        "concurrency:\n"
+        "  group: governance-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
         "bash scripts/ci/install-gitleaks.sh --install-dir",
         "bash scripts/security/run-gitleaks.sh",
         (
@@ -498,6 +503,21 @@ def validate_workflows() -> int:
     for ecosystem in ("package-ecosystem: npm", "package-ecosystem: github-actions"):
         if ecosystem not in dependabot:
             raise SecurityToolingFailure(f"Dependabot lost {ecosystem}")
+    # Automatic rebases made each push to main start a full Governance run on
+    # every open Dependabot pull request, and main's run waited behind them.
+    # Dependabot now rebases only on request (SECURITY.md). The entries use the
+    # layout that dependabot_npm_directories reads.
+    entries = re.split(r"(?m)^  - (?=package-ecosystem:)", dependabot)[1:]
+    if len(entries) != dependabot.count("package-ecosystem:"):
+        raise SecurityToolingFailure(
+            "dependabot.yml entries must be two-space list items that start with package-ecosystem"
+        )
+    for entry in entries:
+        strategies = re.findall(r"(?m)^    rebase-strategy:[ \t]*(.*?)[ \t]*$", entry)
+        if strategies != ["disabled"]:
+            raise SecurityToolingFailure(
+                f"Dependabot entry {entry.splitlines()[0]} must set rebase-strategy: disabled once"
+            )
     return action_count
 
 
