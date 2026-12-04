@@ -16,6 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -49,6 +50,7 @@ import {
   verifyLastGoodGeneratedTree,
 } from "../src/index.js";
 import { admitDevelopmentCandidate } from "../src/commands.js";
+import { runProcess } from "../src/process.js";
 import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 const PLAN_DEFINE = "nextjshx.adapter-plan-output=";
@@ -63,6 +65,8 @@ interface FakeToolchain {
   afterBuildPlan?: AdapterPlan;
   routeParityFiles?: readonly string[];
   routeParitySource?: string;
+  /** The files of the last strict TypeScript check. */
+  typecheckFiles?: readonly string[];
   gitCommit: string;
   emitGeneratedRoot: boolean;
   haxeExit: number;
@@ -365,7 +369,13 @@ function fixtureRoot(): string {
       strict: true,
       noEmit: true,
     },
-    include: [".next/types/**/*.ts", "src/**/*.ts", "src/**/*.tsx"],
+    // Next 16 adds both route-type folders to `include`.
+    include: [
+      ".next/types/**/*.ts",
+      ".next/dev/types/**/*.ts",
+      "src/**/*.ts",
+      "src/**/*.tsx",
+    ],
   });
   for (const [name, version] of [
     ["next", NEXT_VERSION],
@@ -546,23 +556,46 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
       }
       if (request.source === "tsc") {
         const projectIndex = request.args.indexOf("--project");
-        const project =
-          projectIndex === -1 ? undefined : request.args[projectIndex + 1];
-        const routeParity = project?.endsWith(".routes.json") === true;
+        const project = request.args[projectIndex + 1];
+        assert(
+          projectIndex !== -1 && project !== undefined,
+          "tsc checks a project",
+        );
+        const config = JSON.parse(
+          readFileSync(path.join(request.cwd, project), "utf8"),
+        ) as {
+          readonly extends?: unknown;
+          readonly exclude?: unknown;
+          readonly files: readonly string[];
+          readonly include?: unknown;
+        };
+        // Each check reads a private project that extends tsconfig.json and
+        // lists its files; the inherited `include` would add Next's
+        // development route types.
+        assert.equal(config.extends, "../../tsconfig.json");
+        assert.deepEqual(config.include, []);
+        assert.equal(config.exclude, undefined);
+        assert.deepEqual(
+          config.files.filter((file) => file.startsWith("../../.next/dev/")),
+          [],
+          "a production check never reads Next's development route types",
+        );
+        const routeParity = project.endsWith(".routes.json");
+        if (!routeParity) {
+          assert.equal(
+            project,
+            `.nextjshx/plans/${FIXED_UUID}.typecheck.json`,
+          );
+          state.typecheckFiles = config.files;
+        }
         if (routeParity) {
-          const config = JSON.parse(
-            readFileSync(path.join(request.cwd, project), "utf8"),
-          ) as {
-            readonly exclude?: unknown;
-            readonly files: readonly string[];
-            readonly include?: unknown;
-          };
           assert.deepEqual(config.files, [
             `${FIXED_UUID}.routes.ts`,
             "../../next-env.d.ts",
+            ...(state.typecheckFiles ?? []).filter(
+              (file) => file !== "../../next-env.d.ts",
+            ),
           ]);
-          assert.equal(config.include, undefined);
-          assert.equal(config.exclude, undefined);
           state.routeParityFiles = config.files;
           state.routeParitySource = readFileSync(
             path.join(
@@ -1986,6 +2019,138 @@ test("typecheck compiles Haxe, verifies current adapters, then runs Next and tsc
   }
 });
 
+test("typecheck and build check Next's production route types after next dev", async (t) => {
+  // The real TypeScript compiler is the oracle here: after `next dev`, both
+  // `.next/types` and `.next/dev/types` hold Next's global route types, and
+  // tsconfig.json includes both folders.
+  const tsc = path.join(
+    path.dirname(createRequire(import.meta.url).resolve("typescript")),
+    "../bin/tsc6",
+  );
+  const routeTypes = [
+    "// Shaped like the routes.d.ts that Next 16 writes to both folders.",
+    'type LayoutRoutes = "/";',
+    "declare global {",
+    "  type LayoutProps<LayoutRoute extends LayoutRoutes> = { route: LayoutRoute };",
+    "}",
+    "export {};",
+    "",
+  ].join("\n");
+  const project = (): { root: string; state: FakeToolchain } => {
+    const root = fixtureRoot();
+    writeJson(path.join(root, "tsconfig.json"), {
+      compilerOptions: {
+        strict: true,
+        noEmit: true,
+        skipLibCheck: false,
+        incremental: true,
+      },
+      include: [
+        "src/index.ts",
+        ".next/types/**/*.ts",
+        ".next/dev/types/**/*.ts",
+      ],
+    });
+    for (const folder of [".next/types", ".next/dev/types"]) {
+      mkdirSync(path.join(root, folder), { recursive: true });
+      writeFileSync(
+        path.join(root, folder, "routes.d.ts"),
+        routeTypes,
+        "utf8",
+      );
+    }
+    return { root, state: stateFor(simplePlan("Fresh")) };
+  };
+  const realTypescript = (state: FakeToolchain): CommandRuntime => {
+    const fake = runtimeFor(state);
+    const fakeRunner = fake.processRunner;
+    assert(fakeRunner !== undefined);
+    return {
+      ...fake,
+      typescriptCommand: { command: process.execPath, argsPrefix: [tsc] },
+      processRunner: (request) =>
+        request.source === "tsc" ? runProcess(request) : fakeRunner(request),
+    };
+  };
+  const plainTsc = (root: string): ProcessResult =>
+    runProcess({
+      command: process.execPath,
+      args: [
+        tsc,
+        "--project",
+        "tsconfig.json",
+        "--noEmit",
+        "--incremental",
+        "false",
+      ],
+      cwd: root,
+      source: "tsc",
+    });
+
+  await t.test("plain tsc reports the duplicate declarations", () => {
+    const { root } = project();
+    try {
+      const result = plainTsc(root);
+      assert.notEqual(result.exitCode, 0);
+      assert.match(
+        result.stdout,
+        /\.next\/dev\/types\/routes\.d\.ts\(\d+,\d+\): error TS2300: Duplicate identifier 'LayoutProps'/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("typecheck and build skip only the development route types", async () => {
+    const { root, state } = project();
+    try {
+      const tsconfig = read(root, "tsconfig.json");
+      const runtime = realTypescript(state);
+      const typecheck = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(typecheck.typescript, "passed");
+      const build = await runBuildCommand({ start: root, runtime });
+      assert.equal(build.nextBuild, "passed");
+      // tsconfig.json stays as Next wrote it, the development types stay for
+      // the editor, the incremental cache stays where tsc keeps it, and no
+      // private project stays behind.
+      assert.equal(read(root, "tsconfig.json"), tsconfig);
+      assert.equal(read(root, ".next/dev/types/routes.d.ts"), routeTypes);
+      assert(existsSync(path.join(root, "tsconfig.tsbuildinfo")));
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a duplicate in the production route types still fails", async () => {
+    const { root, state } = project();
+    try {
+      // skipLibCheck stays false for every production declaration file.
+      writeFileSync(
+        path.join(root, ".next/types/copy.d.ts"),
+        routeTypes,
+        "utf8",
+      );
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime: realTypescript(state) }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
+          assert.match(
+            error.diagnostic.actual,
+            /\.next\/types\/copy\.d\.ts\(\d+,\d+\): error TS2300: Duplicate identifier 'LayoutProps'/,
+          );
+          assert.doesNotMatch(error.diagnostic.actual, /\.next\/dev\//);
+          return true;
+        },
+      );
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 test("typecheck on a fresh checkout publishes the first generation, then checks it", async (t) => {
   await t.test("success creates exactly what generate would publish", async () => {
     const root = fixtureRoot();
@@ -3224,6 +3389,15 @@ test("routes reports public patterns, parameter cardinality, ownership, and pari
     );
     const runtime = runtimeFor(state);
     await runGenerateCommand({ start: root, runtime, validate: false });
+    // Route types from `next typegen` and from an earlier `next dev`.
+    for (const folder of [".next/types", ".next/dev/types"]) {
+      mkdirSync(path.join(root, folder), { recursive: true });
+      writeFileSync(
+        path.join(root, folder, "routes.d.ts"),
+        "export {};\n",
+        "utf8",
+      );
+    }
     state.requests.length = 0;
     const result = await runRoutesCommand({
       start: root,
@@ -3283,10 +3457,22 @@ test("routes reports public patterns, parameter cardinality, ownership, and pari
       /Route<"\/api\/health"> = "\/api\/health"/,
     );
     assert.equal(state.routeParitySource?.includes("[sku]"), false);
-    assert.deepEqual(state.routeParityFiles, [
+    // The probe reads the production files of tsconfig.json, which the fake
+    // tsc compares with the strict check; development route types stay out.
+    assert.deepEqual(state.routeParityFiles?.slice(0, 2), [
       `${FIXED_UUID}.routes.ts`,
       "../../next-env.d.ts",
     ]);
+    for (const file of [
+      "../../.next/types/routes.d.ts",
+      "../../src/app/api/health/route.ts",
+    ]) {
+      assert(state.routeParityFiles?.includes(file), `the probe reads ${file}`);
+    }
+    assert.equal(
+      state.routeParityFiles?.includes("../../.next/dev/types/routes.d.ts"),
+      false,
+    );
     assert.deepEqual(
       state.requests.map((request) => request.source),
       ["haxe", "next", "tsc", "tsc"],
