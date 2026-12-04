@@ -86,19 +86,40 @@ moderate or higher advisory in any dependency. Both audits also fail when:
   read;
 - a locked package does not come from the npm registry and is not the
   reviewed `@genes-ts/tooling` archive;
+- the lockfile lists other `workspaces` patterns than its `package.json`;
 - npm audit fails or does not print an audit report. The message gives
-  npm's reason, for example a registry that does not answer; or
-- the report is empty, but npm's log does not show
-  `https://registry.npmjs.org/` answering the advisory request. An offline
-  npm audit sends no request and prints the same empty report as a clean
-  run.
+  npm's reason, for example a registry that does not answer;
+- the report is empty, but no whole line of npm's log shows
+  `https://registry.npmjs.org/` answering the advisory request, in the form
+  `npm http fetch POST 200 <advisory URL> <time>ms`. An offline npm audit
+  sends no request and prints the same empty report as a clean run; or
+- npm's advisory request leaves out a locked package in the audited scope.
+  npm logs the request body at `--loglevel=silly`, and the script compares
+  each name and version in it with the lockfile. So a setting that makes
+  npm audit less of the lockfile fails the audit, also a setting that no
+  one has found yet. npm's report gives the same package total when it
+  audits less, so that total is no evidence.
 
 The script gives npm no `npm_config_*` environment variables. On the command
 line, which wins over every `.npmrc` file, it passes `--no-offline`, the
-registry `https://registry.npmjs.org/`, and the dependency types. So these
-settings cannot make an audit check less. The CI audit omits development
-dependencies and includes optional and peer ones. The release audit includes
-every type, also when `NODE_ENV=production` or `omit=dev` is set.
+registry `https://registry.npmjs.org/`, `--no-legacy-peer-deps`, and the
+dependency types. So these settings cannot make an audit check less. With
+`legacy-peer-deps=true`, npm drops peer dependencies from the tree that it
+audits. The CI audit omits development dependencies and includes optional
+and peer ones. The release audit includes every type, also when
+`NODE_ENV=production` or `omit=dev` is set. The command line also passes
+`--color=false`, so that npm's log stays plain.
+
+The repository root is an npm workspace root. For a workspace root, the
+script reads the workspace names from the lockfile, where npm links each
+workspace into `node_modules`. Then the command line names the root and
+each workspace: `--workspaces --workspace=<name> ...
+--include-workspace-root`. So a `workspace`, `workspaces`, or
+`include-workspace-root` setting in any `.npmrc` file cannot make npm audit
+one workspace, only the workspaces, or only the root. In a folder without
+workspaces, such as a twin, a `workspace` or `workspaces=true` setting makes
+npm fail, and the other settings change nothing. Each OK line gives the
+number of locked package versions that npm asked the registry about.
 
 The tracked lockfiles are `package-lock.json` and the lockfiles of the two
 benchmark twins, `benchmarks/field-ledger-ts/` and `benchmarks/commerce-ts/`.
