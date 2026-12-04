@@ -1063,3 +1063,41 @@ test("recovery alone clears a provably stale same-host lock", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("recovery clears a same-host lock whose PID now belongs to another process", async () => {
+  const root = fixtureRoot();
+  try {
+    mkdirSync(path.join(root, ".nextjshx"), { recursive: true });
+    for (const record of [
+      // This process did not write it: an earlier process with the same PID
+      // did, for example before a container restart.
+      { version: 1, pid: process.pid },
+      { version: 2, pid: process.pid, startTime: "an earlier process" },
+    ]) {
+      const { version, ...identity } = record;
+      writeFileSync(
+        path.join(root, LOCK_PATH),
+        `${JSON.stringify(
+          {
+            protocol: "nextjshx.generated-output-lock",
+            version,
+            nonce: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            transactionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            hostname: hostname(),
+            ...identity,
+          },
+          null,
+          2,
+        )}\n`,
+        { encoding: "utf8", mode: 0o600 },
+      );
+      const result = await recoverGeneratedOutputPublication({
+        projectRoot: root,
+      });
+      assert.equal(result.action, "none");
+      assert.equal(existsSync(path.join(root, LOCK_PATH)), false);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

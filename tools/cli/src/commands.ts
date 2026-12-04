@@ -390,6 +390,8 @@ interface ProjectContext {
   readonly hxmlPath: string;
   readonly sessionHxmlPath: string | null;
   readonly manifestPath: string;
+  /** The command that writes the generated tree, or null for a reader. */
+  readonly writer: string | null;
 }
 
 interface CompilationPlans {
@@ -451,7 +453,23 @@ function projectContext(
     hxmlPath: toolchain.hxmlPath,
     sessionHxmlPath: toolchain.sessionHxmlPath,
     manifestPath: discovery.configuredPaths.manifest,
+    writer: writer ?? null,
   });
+}
+
+/**
+ * The `nextjshx dev` guard of a writer, for the publisher to run again under
+ * its lock before recovery and before publication. dev can start after
+ * `projectContext` checked, for example while the writer's Haxe build runs;
+ * dev itself refuses to start while a writer holds the lock.
+ */
+function writeAccess(context: ProjectContext): () => void {
+  const writer = context.writer;
+  if (writer === null) {
+    throw new Error("Only a command that writes generated files publishes.");
+  }
+  return () =>
+    requireNoDevelopmentSession(context.discovery.packageRoot, writer);
 }
 
 function containedBy(parent: string, child: string): boolean {
@@ -2046,14 +2064,17 @@ export async function runGenerateCommand(
   options: GenerateCommandOptions,
 ): Promise<GenerateCommandResult> {
   const context = projectContext(options, "generate");
+  const requireWriteAccess = writeAccess(context);
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
   });
   const plan = collectAdapterPlan(context, options.runtime, false);
   const outputs = renderPlanOutputs(context, plan);
   const validate = options.validate ?? true;
   const publication = await publishGeneratedOutputs({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
     manifestPath: relativeManifestPath(context),
     allowedOutputRoots: [context.discovery.appRootRelative],
     allowedOutputFiles: exactConventionOutputFiles(context),
@@ -2156,8 +2177,10 @@ export async function runCleanCommand(
   options: CleanCommandOptions,
 ): Promise<CleanCommandResult> {
   const context = projectContext(options, "clean");
+  const requireWriteAccess = writeAccess(context);
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
   });
   const manifest = ownershipManifestForClean(context);
   if (manifest === null) {
@@ -2172,6 +2195,7 @@ export async function runCleanCommand(
   }
   const publication = await publishGeneratedOutputs({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
     manifestPath: relativeManifestPath(context),
     allowedOutputRoots: [context.discovery.appRootRelative],
     allowedOutputFiles: exactConventionOutputFiles(context),
@@ -2225,13 +2249,16 @@ export async function runOwnershipTransferCommand(
     options,
     options.path === null ? "adopt --all" : options.operation,
   );
+  const requireWriteAccess = writeAccess(context);
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
   });
   const plan = collectAdapterPlan(context, options.runtime, false);
   const outputs = renderPlanOutputs(context, plan);
   const publication = await publishGeneratedOutputs({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
     manifestPath: relativeManifestPath(context),
     allowedOutputRoots: [context.discovery.appRootRelative],
     allowedOutputFiles: exactConventionOutputFiles(context),
@@ -2271,8 +2298,10 @@ export async function runTypecheckCommand(
   // While `nextjshx dev` runs, its session is the only writer of the
   // generated tree; the Haxe build below would already rewrite src-gen.
   const context = projectContext(options, "typecheck");
+  const requireWriteAccess = writeAccess(context);
   const recovery = await recoverGeneratedOutputPublication({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
   });
   const plan = collectAdapterPlan(context, options.runtime, false);
   const outputs = await formattedPlanOutputs(context, plan);
@@ -2283,9 +2312,11 @@ export async function runTypecheckCommand(
   // would, then check exactly those bytes. The publisher writes nothing when
   // the tree is current. Under its lock it keeps every ownership guard: an
   // unowned file at a planned path, a hand-edited or missing owned adapter,
-  // and an interrupted transaction all stop before any write.
+  // and an interrupted transaction all stop before any write. It also stops
+  // when a dev session started during the Haxe build.
   const publication = await publishGeneratedOutputs({
     projectRoot: context.discovery.packageRoot,
+    requireWriteAccess,
     manifestPath: relativeManifestPath(context),
     allowedOutputRoots: [context.discovery.appRootRelative],
     allowedOutputFiles: exactConventionOutputFiles(context),
@@ -3434,6 +3465,9 @@ export async function runBuildCommand(
     );
   }
 
+  // A dev session may have started while doctor ran. Removing the generated
+  // root takes no publication lock, so check again just before it.
+  writeAccess(context)();
   const cleanedGeneratedEntries = cleanGeneratedRoot(context);
   const generation = await runGenerateCommand({
     start: options.start,

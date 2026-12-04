@@ -395,7 +395,9 @@ command's tree stays. Run `typecheck` again after that command finishes.
 Step 4 cannot see a change that is undone before it reads the tree.
 
 While `nextjshx dev` runs, `typecheck` refuses with `NXHX-CLI-DEV-0010` before
-step 1. The dev session is then the only writer of the generated tree; see
+step 1. It checks again under the publication lock before step 2. The dev
+session is then the only writer of the generated tree. To check types while
+dev runs, use `nextjshx routes --check`; see
 [Other commands while `dev` runs](#other-commands-while-dev-runs).
 
 Earlier versions refused a stale tree with `NXHX-CLI-TYPECHECK-0006` until
@@ -733,24 +735,60 @@ preserve an existing package script and show the exact change.
 
 ### Other commands while `dev` runs
 
-While it runs, `dev` is the only writer of the generated tree. It records its
-process ID and host in `.nextjshx/dev-session.json` before it publishes
-anything, and it removes that file after its session stops. `generate`,
-`typecheck`, `adopt`, `release`, `repair`, `clean`, and `build` read the file
-first. While it names a running process, they stop with `NXHX-CLI-DEV-0010`
-before they run Haxe. Their one-shot Haxe build would rewrite the genes-ts
-output in place, and their publication would replace the adapters that dev
-serves. For example, after dev rejects a candidate and keeps the last
-accepted tree, a `typecheck` in another terminal could build and publish that
-candidate anyway. Stop `dev` first, then run the command. Read-only commands,
-such as `routes`, `boundaries`, `doctor`, and `profile`, still run.
+While it runs, `dev` is the only writer of the generated tree. Before it
+publishes anything, it records its process ID, host, and process start time
+in `.nextjshx/dev-session.json`. It removes that file after its session
+stops. `generate`, `typecheck`, `adopt`, `release`, `repair`, `clean`, and
+`build` read the file first. While it names a running process, they stop with
+`NXHX-CLI-DEV-0010` before they run Haxe. Their one-shot Haxe build would
+rewrite the genes-ts output in place, and their publication would replace the
+adapters that dev serves. For example, after dev rejects a candidate and
+keeps the last accepted tree, a `typecheck` in another terminal could build
+and publish that candidate anyway. Stop `dev` first, then run the command.
 
-A second `dev` for the same project stops with the same code. If a `dev`
-process is killed, its file stays. A later command on the same host sees that
-the process has exited and ignores the file, and the next `dev` replaces it.
-A file from another host, or a damaged file, still blocks, because nothing
-proves that its dev process has stopped. If no dev session runs, delete
+Read-only commands, such as `routes`, `boundaries`, `doctor`, and `profile`,
+still run. To check types while dev runs, use `nextjshx routes --check`. It
+compiles Haxe without output, then runs `next typegen` and strict TypeScript
+on the tree that dev published last. If that tree does not match the current
+Haxe source, for example because dev rejected your last edit, it refuses with
+`NXHX-CLI-ROUTE-0007`. The dev terminal then tells you why dev rejected the
+edit.
+
+A writer can start before dev does. Therefore it reads the file again under
+the publication lock, `.nextjshx/publish.lock`, before its recovery and again
+before it publishes. If dev started in the meantime, the writer stops with
+`NXHX-CLI-DEV-0010` and publishes nothing. In turn, `dev` does not start
+while another command holds the publication lock. A writer takes the lock and
+then reads the dev file. `dev` writes the dev file and then reads the lock.
+Thus the second of the two always sees the first one and stops. One gap
+remains: a writer's Haxe build runs between its two checks and does not hold
+the lock. If dev starts during that build, the writer still publishes
+nothing, but its Haxe build can rewrite genes-ts files that dev serves. Then
+restart dev.
+
+A second `dev` for the same project stops with the same code. Two `dev`
+processes that start at the same time cannot both claim the project. The
+file appears complete, in one step, and only when no file exists. One rename
+replaces a stale file, and only one claimant gets to do it.
+
+If a `dev` process is killed, its file stays. A later command on the same
+host ignores the file when its process has exited, and the next `dev`
+replaces it. The file is also stale when its process ID now belongs to a
+different process, because that process has a different start time. In a
+container, process IDs start again after a restart, so the new `dev` can even
+have the same process ID. An empty or partial file, which a crash of an
+earlier version can leave, is stale when it is 5 seconds old. A file from
+another host, or a damaged file, still blocks, because nothing proves that
+its dev process has stopped. If no dev session runs, delete
 `.nextjshx/dev-session.json`.
+
+Limit: the host name stands for one set of process IDs. Two containers or
+machines can have the same host name and share the project folder, for
+example a container started with `--network host` and its host, or two
+machines on one network volume. Then each one reads the other's live file as
+stale, because it cannot see the other's processes. The publication lock has
+the same limit. Do not run NextJsHx commands for one project in two such
+places at the same time.
 
 ## Machine-readable output
 

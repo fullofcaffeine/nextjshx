@@ -19,7 +19,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
 import path from "node:path";
 
 import {
@@ -46,6 +45,11 @@ import {
 import { OwnershipDiagnosticError } from "./ownership-diagnostic.js";
 import { validateOutputPath } from "./ownership-path.js";
 import {
+  currentProcess,
+  type RecordedProcess,
+  recordedProcessHasExited,
+} from "./process-identity.js";
+import {
   createPublicationJournal,
   encodePublicationJournal,
   parsePublicationJournal,
@@ -68,7 +72,8 @@ const CONTROL_MODE = 0o600;
 const CONTROL_DIRECTORY_MODE = 0o700;
 const OUTPUT_DIRECTORY_MODE = 0o755;
 const LOCK_PROTOCOL = "nextjshx.generated-output-lock";
-const LOCK_VERSION = 1;
+/** Version 2 added `startTime`. Version 1 locks are still read. */
+const LOCK_VERSION = 2;
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ACTIVE_LOCKS = new Set<string>();
@@ -95,6 +100,12 @@ export class PublicationCrashSimulationError extends Error {
 }
 
 export interface PublishGeneratedOutputsOptions extends OwnershipPreflightOptions {
+  /**
+   * Runs under the publication lock before anything is read or written. A
+   * command passes its `nextjshx dev` guard here: dev can start after the
+   * command's first check, for example during its Haxe build.
+   */
+  readonly requireWriteAccess?: () => void;
   readonly formatter?: GeneratedOutputFormatter;
   readonly postValidate?: () => void | Promise<void>;
   /** @internal Deterministic crash injection used by the recovery test corpus. */
@@ -112,6 +123,8 @@ export interface PublishGeneratedOutputsOptions extends OwnershipPreflightOption
 
 export interface RecoverGeneratedOutputsOptions {
   readonly projectRoot: string;
+  /** As for publication: runs under the lock before recovery acts. */
+  readonly requireWriteAccess?: () => void;
   readonly postValidate?: () => void | Promise<void>;
   /** @internal Deterministic crash injection used by the recovery test corpus. */
   readonly faultInjector?: (point: PublicationFaultPoint) => void;
@@ -137,13 +150,11 @@ export interface RecoveryResult {
   readonly action: "none" | "rolled-back" | "committed";
 }
 
-interface LockRecord {
+interface LockRecord extends RecordedProcess {
   readonly protocol: typeof LOCK_PROTOCOL;
-  readonly version: typeof LOCK_VERSION;
+  readonly version: 1 | typeof LOCK_VERSION;
   readonly nonce: string;
   readonly transactionId: string;
-  readonly pid: number;
-  readonly hostname: string;
 }
 
 interface PublicationLock {
@@ -661,18 +672,20 @@ function parseLock(decoded: unknown): LockRecord {
     );
   }
   const value = decoded as Record<string, unknown>;
-  const keys = [
-    "hostname",
-    "nonce",
-    "pid",
-    "protocol",
-    "transactionId",
-    "version",
-  ];
+  const keys = Object.keys(value).sort().join(",");
+  const version1 =
+    value.version === 1 &&
+    keys === "hostname,nonce,pid,protocol,transactionId,version";
+  const version2 =
+    value.version === LOCK_VERSION &&
+    keys === "hostname,nonce,pid,protocol,startTime,transactionId,version" &&
+    (value.startTime === null ||
+      (typeof value.startTime === "string" &&
+        value.startTime.length > 0 &&
+        value.startTime.length <= 256));
   if (
-    Object.keys(value).sort().join("\0") !== [...keys].sort().join("\0") ||
+    (!version1 && !version2) ||
     value.protocol !== LOCK_PROTOCOL ||
-    value.version !== LOCK_VERSION ||
     typeof value.nonce !== "string" ||
     !UUID_V4.test(value.nonce) ||
     typeof value.transactionId !== "string" ||
@@ -688,18 +701,19 @@ function parseLock(decoded: unknown): LockRecord {
       "NXHX-TRANSACTION-LOCKED-0001",
       "The publication lock is malformed.",
       LOCK_PATH,
-      "protocol, version, UUID identities, positive PID, and hostname",
+      "protocol, version, UUID identities, positive PID, hostname, and start time",
       JSON.stringify(value),
       "Preserve the lock and journal for inspection; do not guess whether a publisher is active.",
     );
   }
   return Object.freeze({
     protocol: LOCK_PROTOCOL,
-    version: LOCK_VERSION,
+    version: version2 ? LOCK_VERSION : 1,
     nonce: value.nonce,
     transactionId: value.transactionId,
     pid: value.pid,
     hostname: value.hostname,
+    ...(version2 ? { startTime: value.startTime } : {}),
   } as LockRecord);
 }
 
@@ -727,25 +741,12 @@ function readLock(root: string): LockRecord | null {
   }
 }
 
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return errorCode(error) !== "ESRCH";
-  }
-}
-
 function clearProvablyStaleLock(root: string): void {
   const lock = readLock(root);
   if (lock === null) {
     return;
   }
-  if (
-    ACTIVE_LOCKS.has(root) ||
-    lock.hostname !== hostname() ||
-    processIsAlive(lock.pid)
-  ) {
+  if (ACTIVE_LOCKS.has(root) || !recordedProcessHasExited(lock)) {
     publicationFailure(
       "NXHX-TRANSACTION-LOCKED-0001",
       "Another generated-output publisher may still be active.",
@@ -770,6 +771,49 @@ function clearProvablyStaleLock(root: string): void {
   fsyncDirectory(absolutePath(root, CONTROL_DIRECTORY));
 }
 
+/**
+ * Describe the publisher that holds the project lock, or return null when
+ * there is no lock or its process provably exited. It only reads, so recovery
+ * still owns clearing a stale lock. `nextjshx dev` calls it after it has
+ * written its lease, and a publisher reads that lease after it has taken the
+ * lock, so one of the two always sees the other.
+ */
+export function publicationLockHolder(projectRoot: string): string | null {
+  const root = canonicalProjectRoot(projectRoot);
+  if (ACTIVE_LOCKS.has(root)) {
+    return `a publication in this process (pid ${process.pid})`;
+  }
+  let lock: LockRecord | null;
+  try {
+    lock = readLock(root);
+  } catch (error) {
+    if (error instanceof PublicationDiagnosticError) {
+      return `${error.diagnostic.message} (${error.diagnostic.actual})`;
+    }
+    throw error;
+  }
+  if (lock === null || recordedProcessHasExited(lock)) {
+    return null;
+  }
+  return `transaction ${lock.transactionId}, pid ${lock.pid} on ${lock.hostname}`;
+}
+
+/** Run a command's write guard under the lock; a refusal releases the lock. */
+function requireWriteAccessUnderLock(
+  lock: PublicationLock,
+  requireWriteAccess: (() => void) | undefined,
+): void {
+  if (requireWriteAccess === undefined) {
+    return;
+  }
+  try {
+    requireWriteAccess();
+  } catch (error) {
+    lock.release();
+    throw error;
+  }
+}
+
 function acquireLock(root: string, transactionId: string): PublicationLock {
   ensureDirectory(root, CONTROL_DIRECTORY);
   if (ACTIVE_LOCKS.has(root)) {
@@ -787,8 +831,7 @@ function acquireLock(root: string, transactionId: string): PublicationLock {
     version: LOCK_VERSION,
     nonce: randomUUID(),
     transactionId,
-    pid: process.pid,
-    hostname: hostname(),
+    ...currentProcess(),
   });
   try {
     writeExactFile(
@@ -1606,6 +1649,7 @@ export async function publishGeneratedOutputs(
   const root = canonicalProjectRoot(options.projectRoot);
   const transactionId = randomUUID();
   const lock = acquireLock(root, transactionId);
+  requireWriteAccessUnderLock(lock, options.requireWriteAccess);
   let journal: PublicationJournal | null = null;
   let journalPersisted = false;
   let preflight: OwnershipPreflightResult | null = null;
@@ -1763,6 +1807,7 @@ export async function recoverGeneratedOutputPublication(
   clearProvablyStaleLock(root);
   const recoveryId = randomUUID();
   const lock = acquireLock(root, recoveryId);
+  requireWriteAccessUnderLock(lock, options.requireWriteAccess);
   try {
     removeJournalTemporary(root);
     let journal = readJournal(root);
