@@ -265,13 +265,21 @@ record below.
 
 - `4b92a69`: the first measurement with this script. Field Ledger code was
   21,395 against 12,422 (1.72).
-- nxhx-s8y.1.46 (`1faa16c` and its review follow-up): the Haxe apps rendered
-  some lists without a React `key`, which the twins already had, so the Haxe
-  side was undercounted. The fix added the keys. It also passes each lens
-  button's filter value and selector straight to one helper, as the twin
-  does. Field Ledger code went from 21,395 to 21,369 (1.72), area 5 from
-  10,658 to 10,632 (1.47), and all areas from 30,115 to 30,089. Commerce code
-  went from 7,805 to 7,826 (1.77).
+- nxhx-s8y.1.46 (`1faa16c` and its review follow-up `7b27729`): the Haxe apps
+  rendered some lists without a React `key`, which the twins already had, so
+  the Haxe side was undercounted. This record holds two effects:
+  - The correctness fix, `1faa16c`, added the keys. Field Ledger code went
+    from 21,395 to 21,420 (+25), measured at that commit.
+  - The review follow-up, `7b27729`, passes each lens button's filter value
+    and selector straight to one helper, as the twin does. That is a small
+    density change, not a correctness fix. Field Ledger code went from 21,420
+    to 21,369 (−51). It is folded into the baseline on purpose: a lower
+    baseline makes a later D1 gain harder to show, so the record stays
+    conservative.
+
+  Net: Field Ledger code 21,395 → 21,369 (1.72), area 5 10,658 → 10,632
+  (1.47), all areas 30,115 → 30,089. Commerce code went from 7,805 to 7,826
+  (1.77).
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
