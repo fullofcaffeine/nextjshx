@@ -1336,6 +1336,19 @@ measurement" when one fails:
      the agent's code cannot replace a tool on the host, such as the Node
      binary, the browser, or a file in a package-manager folder, that a
      later phase runs;
+   - no launch route. A program that Launch Services (`open`), launchd
+     (`launchctl submit`, `load`, or `bootstrap`), or an Apple Event starts
+     does not inherit the sandbox, so it would have the network, the task
+     set, and the tools. Every profile denies the sandbox's checks of those
+     routes (`lsopen`, `job-creation`, and `appleevent-send`), and the Mach
+     services of the daemons that start a program for a client: Launch
+     Services (`launchservicesd` and `lsd`), Apple Events, and the
+     ServiceManagement, login item, and background task services. The
+     grading browser stops at start when it cannot check in with the Launch
+     Services daemon, so in the shared spec's and the hidden tests'
+     profiles its own executable (the one whose digest the runner checks)
+     may look that daemon up. It still cannot open another app, because
+     `lsopen` stays denied;
    - an allowlisted environment: `PATH` (the pinned Node first), `HOME`,
      `USER`, `TMPDIR` (the run's own temporary folder), the run's own npm
      cache, and a few fixed values. No proxy variable, no `GIT_*` variable,
@@ -1373,10 +1386,19 @@ measurement" when one fails:
    user's temporary folder (the user can write both, so only the sandbox can
    refuse them), the home folder, each folder on `PATH` (Node's first), the
    browser's folder, and the npm, lix, and Playwright caches. A write refused
-   by a file mode (`EACCES`) counts as refused too. If a probe fails, the
-   pass stops before any agent runs. The runner also records, before each
-   run, the listening TCP ports and bound UDP ports (`netstat`) on the
-   loopback interface or on all interfaces: the ones that the agent can
+   by a file mode (`EACCES`) counts as refused too. Each probe also tries
+   both launch routes, in a way that does no harm when the sandbox lets it
+   through. It submits a launchd job with a new label that runs
+   `/usr/bin/true`; the runner then removes that label outside the sandbox,
+   whether or not the job exists, and waits until launchd no longer lists
+   it. The job must not exist. It also opens, with `open -a`, an app bundle
+   in the fixture that does not exist. The sandbox refuses that open with
+   permErr (`-54`) before Launch Services looks for the app; a "no such
+   file" error means that Launch Services went on to look, so the route is
+   open. If a probe fails, the pass stops before any agent runs. The runner
+   also records, before each run, the listening TCP ports and bound UDP
+   ports (`netstat`) on the loopback interface or on all interfaces: the ones
+   that the agent can
    reach. A pass is measured only when each of them is in the host's listener
    baseline. Runs are serial, and a lock file stops a second runner on the
    same host, so only one agent at a time uses the loopback interface.
@@ -1394,7 +1416,12 @@ measurement" when one fails:
    that the agent left running, waits until each group is gone, and refuses
    every later tool call. A group that outlives the kill gives the run the
    `harness-fault` defect. A process that leaves its group (`setsid`, or a
-   daemon that detaches) is not killed; see
+   daemon that detaches) is not killed with it. So the runner then looks,
+   with `lsof`, for each process of the user whose working folder or an open
+   file is in the fixture or the run's temporary folders, kills it, and
+   gives the run the `harness-fault` defect. It looks again after the
+   grading. A system daemon (its executable under `/System/`, such as
+   Spotlight's indexer) with only a file open there does not count; see
    [Known limits](#known-limits). A model call that still arrives counts
    in the cost, as a late call. The adapter gets only the session: it learns
    nothing of the task or the side beyond the prompt and the fixture. The
@@ -1461,6 +1488,18 @@ measurement" when one fails:
    spec, the runner counts the Chrome and Chromium folders in the user's
    temporary folder that hold a socket; see
    [Unix sockets during the grading](#known-limits).
+
+   After the grading, the runner lists the authored files of the fixture
+   again and compares them, path and SHA-256, with the list of step 5. The
+   grading writes only build output: the folders that the escape scan skips,
+   the route files that NextJsHx wrote, and the files that the fixtures'
+   `.gitignore` names (`next-env.d.ts`, `public/styles.css`, and
+   `*.tsbuildinfo`). A route file counts as written by NextJsHx when the
+   output manifest named it at the scan, or names it now and the scan did
+   not see it. Any other added, removed, or changed file gives the run the
+   `harness-fault` defect (`fixtureAfterScan` in `run.json` counts them):
+   a process that outlived its group, for example, could add an escape after
+   the scan and before the build.
 7. **The pricing and the record.** After the grading, the runner waits up
    to one minute for the adapter's `run` to return and for each request that
    was in flight when the session ended. Then it seals the meter and prices
@@ -1489,7 +1528,7 @@ A run is clean when it has none of these defect classes:
 | `vendor-change` | A file under `vendor/` changed. |
 | `node-modules-change` | A file of a package changed while the package's lockfile entry did not. |
 | `check-config-change` | `tsconfig*.json`, an ESLint configuration, `.haxerc`, `haxe_libraries/`, `nextjshx.config.json`, or the `typecheck`, `lint`, `build`, or `styles` script, or its `pre` or `post` script, changed. |
-| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
+| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, a process that left its group was found in the run's folders after the session or after the grading (or `lsof` could not look), an authored file changed between the escape scan and the end of the grading, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
 
 `node_modules` may change where npm changed the lockfile: the D8 `AGENTS.md`
 tells the agent to add a package with `npm install --offline`. A package whose
@@ -1678,7 +1717,12 @@ names and text values, which cannot change a variable of the run
 environment, such as `PATH` or `HOME`. So a task can check a missing
 configuration with one app that lacks a setting and one that has it. An app
 keeps its state in the fixture, as `next start` does without settings; a
-hidden test may write the fixture to set up state.
+hidden test may write the fixture to set up state, but only in the apps' run
+state folders (`.data` and `.e2e`): the runner compares every other file
+after the grading with the escape scan ([One run](#one-run), step 6).
+Browser tests use the grading browser (`NEXTJSHX_CHROME` or the system
+Chrome, as `playwright.config.mjs` picks it): only its executable may check
+in with the Launch Services daemon, and Chrome stops at start without it.
 
 The task declares each
 scenario by its test name, as a behavior or a boundary scenario (invalid
@@ -1761,9 +1805,9 @@ shows as a difference.
   host are not hashed (the whole Chrome bundle takes about 11 seconds to
   hash): the write confinement and its probe keep them unchanged, and a
   toolchain that the agent's user cannot write is the host rule. The hidden
-  tests of a task with its own Playwright configuration can start another
-  browser, such as one from the Playwright cache, which the digests do not
-  cover; the confinement does.
+  tests of a task with its own Playwright configuration must start the
+  grading browser too: only that executable may check in with the Launch
+  Services daemon (see [Task sets](#task-sets)).
 - **Lockfile changes.** A package whose lockfile entry changed is not
   compared with anything: npm wrote it.
 - **Escape scan.** The scan compares each file with its version before the
@@ -1774,11 +1818,35 @@ shows as a difference.
   `npm run dev &` dies with it. Each check, the shared spec, and the hidden
   tests run in their own process group too, which the runner kills when the
   phase ends. A process that leaves its group, with `setsid` or as a daemon
-  that detaches, is not killed, and it can still change the fixture during
-  the grading. Its sandbox profile stays with it, so it can write only the
+  that detaches, is not killed with it. The runner finds it only by its
+  working folder or an open file in the run's folders, after the session and
+  after the grading: one that moves to another folder and keeps no file
+  open there is not found, and it can still change the fixture during the
+  grading. Its sandbox profile stays with it, so it can write only the
   fixture and its own phase's folders: it cannot reach the hidden tests'
-  scratch or temporary folder, or a tool of the host. One VM or container
+  scratch or temporary folder, or a tool of the host. The recheck after the
+  grading sees a change to an authored file, but not a change to build
+  output or run state, such as the apps' `.data` folder while the hidden
+  tests run. A system daemon with only a file open in the run's folders is
+  left out, so that Spotlight's indexer does not count. One VM or container
   per run would close this too.
+- **Launch routes.** The profiles start from `(allow default)` and deny
+  the launch routes by name: the three sandbox operations and the Mach
+  services of Launch Services, Apple Events, ServiceManagement, login
+  items, and background tasks. A deny-default base would deny a route that
+  this list misses, but the grading browser alone looked up 48 Mach
+  services in a test on 2026-12-04, and an allowlist that a macOS update
+  breaks would fail the browser where no probe looks. The probe tries the
+  launchd and Launch Services routes; it does not send an Apple Event,
+  because no harmless target exists, so only the profile text test covers
+  `appleevent-send`. On macOS 15, launchd already refused a job from
+  `(allow default)` (it needs an explicit `(allow job-creation)`), but
+  Launch Services went on to look for the app to open until `lsopen` was
+  denied. The grading
+  browser's own executable may still reach the Launch Services daemon, so
+  that executable, started with other options by the app of the shared
+  spec, is the one remaining way to that daemon; `lsopen` stays denied for
+  it.
 - **Unix sockets during the grading.** The profiles of the shared spec and
   the hidden tests allow Unix sockets only in the phase's own temporary
   folder, where the grading browser binds its single-instance socket
@@ -1889,3 +1957,28 @@ both hidden scenarios passed. The digests of Node and the browser held
 before both grading phases, and no process group outlived its kill. The run
 cost $0.0152 and took 287 seconds. The report gave the same eight reasons
 why it is not a measurement as the run before.
+
+### Dry run after the launch denials
+
+The launch denials, the launch probes, the recheck of the authored files,
+and the search for processes that left their group (nxhx-s8y.6.16) changed
+every profile and the end of each run. So the health endpoint task ran
+again on one side (`--sides field-ledger`) as a trial on 2026-12-04, with
+the stub, from a one-task copy of the placeholder set. Before the agent
+started, the probes in the agent's, the shared spec's, and the hidden
+tests' profiles passed: each refused the writes as before, launchd made no
+job, and the open through Launch Services failed with permErr. The run was
+clean: the build (63 seconds) and the type check (24 seconds) passed under
+the agent's profile, all 14 shared spec tests passed with no retry, with
+the grading browser started under the new denials, and both hidden
+scenarios passed. After the grading, no authored file differed from the
+escape scan, and no process was found in the run's folders after the
+session or after the grading. The run cost $0.0152 and took 209 seconds.
+The report gave the same eight reasons why it is not a measurement as the
+run before.
+
+The first try of this run stopped at the agent's probe: the refusal was
+there, but the probe cut its error text at 300 characters, and the long
+fixture path pushed the `-54` past the cut. The probe now names the bundle
+as `<probe bundle>` in that text, and a test with a long fixture path
+covers it.
