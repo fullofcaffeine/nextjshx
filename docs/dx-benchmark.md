@@ -859,4 +859,4 @@ says how.
 | Date | Manifest SHA-256 | Made from | Change | Sign-off |
 | --- | --- | --- | --- | --- |
 | 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | Changes requested 569ec6d by claude-fable-5-2. |
-| 2026-12-03 | `13d31a5f1a2c14aa2b99753d924f7bbed5cba1ef9e2ceaf3f9334a1cf3dae4d9` | `569ec6d` | `dx-tokens.mjs` now applies the excluded-primitive rule itself. 163 files. | pending review |
+| 2026-12-03 | `13d31a5f1a2c14aa2b99753d924f7bbed5cba1ef9e2ceaf3f9334a1cf3dae4d9` | `569ec6d` | `dx-tokens.mjs` now applies the excluded-primitive rule itself. 163 files. | Verdict: approved b245237253428cbb2eeabd6cab474a120a013ced by claude-fable-5-2 |
