@@ -114,10 +114,10 @@
     },
     {
       "id": "benchmark.d7-editor",
-      "description": "Prove the D7 editor-question rules without Haxe: display offsets count code points, every question still finds its cursor, edit, and expected definition in the current Field Ledger files, each question kind has a plain Haxe control and HXX tag, prop, and expression questions, an edited buffer goes in the request's contents, and the verdicts (a completion list must hold the expected item, a hover must name the expected type or field, a definition must point at the expected file and line, and a compiler error fails). The measurement is npm run benchmark:d7-editor, outside every lane.",
+      "description": "Prove the D7 editor-question rules without Haxe: display offsets count code points, every question still finds its cursor, edit, and expected span in the current Field Ledger files, each question kind has a plain Haxe control and HXX tag, prop, and expression questions, an edited buffer goes in the request's contents, and the exact verdicts (a completion list must hold an item of the expected kind and name, a hover must give the expected type, kind, name, and declaration position, a definition must point at the expected file and range, a compiler error fails, and look-alikes such as the markup string or TodoListPage.href fail). It also replays the recorded compiler answers in benchmarks/d7-editor-answers.json through the measurement code and the report, which must still give 0 of 14 HXX questions and 5 of 6 controls. The measurement itself is npm run benchmark:d7-editor, outside every lane.",
       "npmScript": "test:d7-editor",
       "owners": ["DX editor-support benchmark"],
-      "paths": ["scripts/benchmarks/d7-editor.mjs", "scripts/benchmarks/d7-editor.test.mjs", "examples/todoapp-next/haxe/**", "src/nextjs/raw/components/Link.hx"],
+      "paths": ["scripts/benchmarks/d7-editor.mjs", "scripts/benchmarks/d7-editor.test.mjs", "benchmarks/d7-editor-answers.json", "examples/todoapp-next/haxe/**", "src/nextjs/raw/components/Link.hx", "src/nextjs/raw/components/LinkProps.hx"],
       "reverseDependencies": [],
       "ring": "R1",
       "costClass": "tiny",

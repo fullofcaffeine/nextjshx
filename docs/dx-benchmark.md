@@ -1028,6 +1028,7 @@ npm ci
 npm run benchmark:d7-editor                    # the table below
 npm run benchmark:d7-editor -- --json          # everything as JSON
 npm run benchmark:d7-editor -- --hxml <file>   # another build file, for example with a candidate genes-ts fix
+npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json   # also save the answers for the test
 ```
 
 The script runs each question from `examples/todoapp-next` with the compiler
@@ -1042,9 +1043,22 @@ When that session file is missing, the script runs `nextjshx generate` once.
 A question writes no file. The offset counts Unicode code points, not bytes.
 Some questions first replace a part of the file, as an editor buffer does
 while the user types; the request then carries the changed text in
-`contents`. The run takes about a minute. `npm run test:d7-editor` tests the
-rules of the script without Haxe (see [testing](testing.md)). The questions
-are not in the [freeze](#freeze) manifest.
+`contents`. The run takes about a minute.
+
+The verdicts are exact. A completion list must hold an item with the
+expected name and kind (for example the field `note`, not a local variable
+called `note`). A hover must give the expected type, item kind, and name,
+and the position where the symbol is declared. A definition must point at
+the expected file and range. A text match on the whole answer is not enough:
+a hover on the markup string itself also has the type `String`, and the
+generated `TodoListPage.href` is also a field called `href`. Each expected
+answer is the answer that the compiler gives for the same symbol in plain
+Haxe code.
+
+`npm run test:d7-editor` tests the rules of the script without Haxe, and it
+judges the answers in `benchmarks/d7-editor-answers.json` again (see
+[testing](testing.md)). The questions are not in the [freeze](#freeze)
+manifest.
 
 ### D7 editor spike (2026-12-04)
 
@@ -1052,11 +1066,22 @@ are not in the [freeze](#freeze) manifest.
 questions work, so the compiler session itself is sound.
 
 Measured on 2026-12-04 at commit `f868781`, with Haxe 4.3.7, genes-ts 1.50.0
-(the commit that `haxe_libraries/genes-ts.hxml` pins), and Node 20.19.3. Each
-question ran as a separate compiler call. A check of two questions through a
-compilation server (`haxe --wait` and `--connect`, as the extension uses)
-gave the same answers; there, a compiler error comes back as a JSON-RPC
-error with the same message. VS Code itself did not run.
+at genes-ts commit `603ed83` (the commit that `haxe_libraries/genes-ts.hxml`
+pinned that day), and Node 20.19.3. Each question ran as a separate compiler
+call. A check of two questions through a compilation server (`haxe --wait`
+and `--connect`, as the extension uses) gave the same answers; there, a
+compiler error comes back as a JSON-RPC error with the same message. VS Code
+itself did not run.
+
+That first run used looser verdicts: a hover worked when the answer text held
+the expected type or name anywhere. Later the same day (nxhx-s8y.2.10), the
+verdicts became exact, as [Ask the questions](#ask-the-questions) describes.
+A run with the exact verdicts, on top of commit `cbf7eae` with the same
+genes-ts, Haxe, and Field Ledger files, gives the same result: 0 of 14 HXX
+questions and 5 of 6 controls, with the same offsets and failure answers.
+`benchmarks/d7-editor-answers.json` holds the answers of that run. The table
+below is from the first run, so its Expected and Answer columns use the
+earlier, shorter wording.
 
 | Question | Position (offset) | Expected | Result | Answer |
 | --- | --- | --- | --- | --- |
@@ -1100,7 +1125,9 @@ NextJsHx's own macros caused no failure.
    element, to find the props type. An unfinished name such as `FailurePr`
    stops the build with "Unknown identifier".
 4. **Props.** A prop name has no Haxe expression of its own, so the compiler
-   has nothing to hover, define, or complete at that position.
+   has nothing to hover, define, or complete at that position. Today causes 1
+   and 2 stop the prop questions first. This cause showed only with the trial
+   fix below, so like that trial, it is not verified.
 5. **Parameter definition, also outside HXX.** The genes-ts Async build
    macro (`genes.js.Async.enable()`) rebuilds each function parameter record.
    Haxe keeps the position of a parameter name in a hidden field of that
@@ -1112,13 +1139,19 @@ after the dot of `{todo.title}` (before `title`), `Context.parseInlineString`
 stops with "Unexpected title". A just-typed `{todo.}` does not have that
 problem.
 
-**A trial fix.** A trial change to a scratch copy of genes-ts, not in this
-repository, accepted the marked literal in `jsx()`, marked the innermost HXX
-expression at the cursor, gave the `@:privateAccess` entry a zero-width
-position, and kept the parameter records in the Async macro. With it, all 6
-control questions and 10 of the 14 HXX questions work. The three prop
-questions and the just-typed tag name still fail. So causes 1, 2, and 5 are
-small genes-ts changes, and causes 3 and 4 need new genes-ts design.
+**A trial fix (not verified).** A trial change to a scratch copy of genes-ts,
+not in this repository, accepted the marked literal in `jsx()`, marked the
+innermost HXX expression at the cursor, gave the `@:privateAccess` entry a
+zero-width position, and kept the parameter records in the Async macro. With
+it, the spike counted all 6 control questions and 10 of the 14 HXX questions
+as working; the three prop questions and the just-typed tag name still
+failed. That count is not verified: it came from the earlier, looser
+verdicts, which can count a wrong hover as working, and this repository
+cannot reproduce it. The prototype patch is attached to nxhx-s8y.2.9 as a
+comment (marked PROTOTYPE, not production code). The trial suggests that
+causes 1, 2, and 5 are small genes-ts changes, and that causes 3 and 4 need
+new genes-ts design. The genes-ts fix will be judged with the exact
+verdicts.
 
 ## D8 fixtures
 
