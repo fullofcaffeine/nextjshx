@@ -343,12 +343,16 @@ navigation or assertion timeouts; each test keeps those.
 
 ### Dependency audits
 
-CI runs `npm run security:audit`. It rejects high or critical findings in
+CI runs `npm run security:audit`. It audits every `package-lock.json` that
+Git tracks, with no install, and rejects high or critical findings in
 production dependencies. The release gate, `npm run public:preflight`, runs
-`npm run security:audit:full`, which rejects moderate or higher findings in the
-whole tree, development tools included. Dependabot proposes dependency
-updates. The pinned production fixture proves that the locked versions still
-build and run together.
+`npm run security:audit:full`, which rejects moderate or higher findings in
+the same lockfiles, development tools included. Both also compare the
+`@genes-ts/tooling` archive, which npm audit cannot check, with its recorded
+hashes. Dependabot proposes dependency updates.
+[Dependency audits and updates](../SECURITY.md#dependency-audits-and-updates)
+explains the twins and the archive. The pinned production fixture proves that
+the locked versions still build and run together.
 
 ### Next.js `agentUpgrade`
 

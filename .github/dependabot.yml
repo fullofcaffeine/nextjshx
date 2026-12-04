@@ -1,12 +1,30 @@
 version: 2
 
+# Each folder with a tracked package-lock.json needs an npm entry here.
+# scripts/ci/check_security_tooling.py fails when one is missing.
 updates:
+  # The root lockfile: weekly version updates, and security updates.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+
+  # The TypeScript twins of the DX benchmark. Their lockfiles are frozen
+  # (benchmarks/freeze.json), so a limit of 0 turns version updates off.
+  # Security updates have their own limit, so they still come when the
+  # repository setting for them is on. Such a pull request changes a frozen
+  # file, and the strict freeze check fails on it. Do not merge it: make the
+  # same change through the freeze flow in docs/dx-benchmark.md#freeze.
+  - package-ecosystem: npm
+    directories:
+      - /benchmarks/commerce-ts
+      - /benchmarks/field-ledger-ts
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 0
 
   - package-ecosystem: github-actions
     directory: /

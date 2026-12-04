@@ -94,8 +94,10 @@ PUBLIC_PREFLIGHT_COMMAND = (
 # and for the entry points CI calls. Without these pins, an alias such as
 # beads:push could be changed to skip its scans, or test:harness could be
 # emptied, and every other check would still pass. public:preflight is the
-# release gate until the release workflow owns it. CI's security:audit checks
-# production dependencies at high severity; security:audit:full, which
+# release gate until the release workflow owns it. Both audits run
+# scripts/security/audit-lockfiles.mjs over every tracked lockfile, and
+# validate_dependency_audit pins the policy inside it: CI's security:audit
+# checks production dependencies at high severity; security:audit:full, which
 # public:preflight runs, is the blocking owner of the whole tree, development
 # tools included. test:smoke is what pre-push runs.
 #
@@ -111,8 +113,8 @@ PINNED_SCRIPTS = (
     ("test", ROOT_TEST_COMMAND),
     ("format:haxe:check", "bash scripts/lint/hx_format_guard.sh"),
     ("lint:whitespace", "bash scripts/lint/whitespace_guard.sh --tracked"),
-    ("security:audit", "npm audit --omit=dev --audit-level=high"),
-    ("security:audit:full", "npm audit --audit-level=moderate"),
+    ("security:audit", "node scripts/security/audit-lockfiles.mjs"),
+    ("security:audit:full", "node scripts/security/audit-lockfiles.mjs --full"),
     ("security:gitleaks", "bash scripts/security/run-gitleaks.sh"),
     ("security:gitleaks:staged", "bash scripts/security/run-gitleaks.sh --staged"),
     # The release gate scans every decoded Beads record and ignores the
@@ -132,7 +134,8 @@ PINNED_SCRIPTS = (
     (
         "test:security-tooling",
         "python3 scripts/ci/check_security_tooling.py && "
-        "node --test scripts/security/run-beads-gitleaks.test.mjs",
+        "node --test scripts/security/run-beads-gitleaks.test.mjs "
+        "scripts/security/audit-lockfiles.test.mjs",
     ),
     ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
     ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
@@ -439,7 +442,7 @@ def validate_workflows() -> int:
         "bash scripts/ci/install-gitleaks.sh --install-dir",
         "bash scripts/security/run-gitleaks.sh",
         f"npx --no-install haxelib install formatter {EXPECTED_FORMATTER_VERSION} --quiet",
-        "npm run security:audit",
+        "npm run security:audit\n",
         "npm run test:security-tooling",
         "npm run test:support-matrix",
         "npm run test:harness",
@@ -958,6 +961,71 @@ def validate_haxe_locks() -> None:
         raise SecurityToolingFailure("helder.set Lix lock contains a non-cache classpath")
 
 
+def dependabot_npm_directories(source: str) -> set[str]:
+    """The directories of the npm entries, in the layout dependabot.yml uses:
+    two-space list items, four-space keys, and six-space directory items."""
+    directories: set[str] = set()
+    for entry in re.split(r"(?m)^  - (?=package-ecosystem:)", source)[1:]:
+        if not entry.startswith("package-ecosystem: npm\n"):
+            continue
+        directories.update(re.findall(r"(?m)^    directory: (\S+)$", entry))
+        listed = re.search(r"(?m)^    directories:\n((?:      - \S+\n)+)", entry)
+        if listed is not None:
+            directories.update(re.findall(r"- (\S+)", listed.group(1)))
+    return directories
+
+
+def validate_dependency_audit() -> int:
+    """security:audit and security:audit:full audit every tracked lockfile
+    with the reviewed policy, and Dependabot watches each lockfile folder."""
+    audit = read_text(ROOT / "scripts/security/audit-lockfiles.mjs")
+    for fragment in (
+        'spawnSync("git", ["ls-files", "-z"]',
+        'const NPM_LOCKFILE = "package-lock.json";',
+        '["audit", "--package-lock-only", ...policy.flags, "--json", "--prefix", directory]',
+        'ci: { flags: ["--omit=dev", "--audit-level=high"], lowest: "high"',
+        'full: { flags: ["--audit-level=moderate"], lowest: "moderate"',
+        'const policy = args[0] === "--full" ? POLICIES.full : POLICIES.ci;',
+        'readJson("support_matrix.json").toolchain.genesTooling',
+        "archiveDigestProblems(await downloadArchive(record), record)",
+    ):
+        if fragment not in audit:
+            raise SecurityToolingFailure(
+                f"lockfile audit lost required behavior: {fragment}"
+            )
+
+    audit_tests = read_text(ROOT / "scripts/security/audit-lockfiles.test.mjs")
+    for fragment in (
+        'test("every tracked package-lock.json is selected, and another lockfile is refused"',
+        'test("no tracked lockfile is a failure, not an empty pass"',
+        'test("an empty lockfile that locks none of the declared dependencies is refused"',
+        'test("a package from outside the registry is unaudited, but links and workspace folders are not"',
+        'test("only the exact reviewed archive may skip npm audit"',
+        'test("archive bytes must match both the recorded SHA-256 and the npm integrity"',
+        'test("in this repository, every tracked lockfile is complete and only the reviewed archive skips npm audit"',
+    ):
+        if fragment not in audit_tests:
+            raise SecurityToolingFailure(
+                f"lockfile audit tests lost a required case: {fragment}"
+            )
+
+    lockfile_directories = {
+        "/" if parent == "." else f"/{parent}"
+        for parent in (
+            Path(path).parent.as_posix()
+            for path in tracked_paths()
+            if Path(path).name == "package-lock.json"
+        )
+    }
+    watched = dependabot_npm_directories(read_text(DEPENDABOT))
+    unwatched = sorted(lockfile_directories - watched)
+    if unwatched:
+        raise SecurityToolingFailure(
+            "Dependabot has no npm entry for these lockfile folders: " + ", ".join(unwatched)
+        )
+    return len(lockfile_directories)
+
+
 def main() -> int:
     try:
         version, digest = validate_installer()
@@ -971,6 +1039,7 @@ def main() -> int:
         scanned_files = validate_ignores_and_tracked_files()
         validate_package_contract()
         validate_haxe_locks()
+        lockfile_count = validate_dependency_audit()
         print(
             "security-tooling: OK: "
             f"Gitleaks {version} ({digest}), {action_count} commit-pinned Action uses, "
@@ -978,6 +1047,7 @@ def main() -> int:
             f"formatter {EXPECTED_FORMATTER_VERSION}, Git/Dolt/decoded-Beads gates, "
             "the repository Beads client pin, credential ignores, "
             "the license, Node floor, release preflight and audit wiring, "
+            f"the audit policy and Dependabot entries for {lockfile_count} lockfile folders, "
             "dependency overrides, and executable hook scripts"
         )
         return 0
