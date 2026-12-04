@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
+import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
@@ -367,6 +368,18 @@ try {
   assert(
     originalCss.includes(ORIGINAL_CSS_COLOR),
     "dev fixture CSS marker drifted",
+  );
+  // When `next dev` detects an AI agent (from variables such as CLAUDECODE or
+  // AI_AGENT), it rewrites the agent rules block in AGENTS.md unless the block
+  // is the one that this Next writes. Keep the fixture's block current, so an
+  // agent's run of this test leaves the tree clean. CI sets no such variable,
+  // so only this check sees a stale block after a Next.js bump.
+  const { hasCurrentAgentRules } = createRequire(import.meta.url)(
+    path.join(ROOT, "node_modules/next/dist/server/lib/generate-agent-files.js"),
+  );
+  assert(
+    hasCurrentAgentRules(FIXTURE),
+    "tests/fixtures/next-stable/AGENTS.md: the Next.js agent rules block is not the one that the installed next dev writes; copy it from node_modules/next/dist/server/lib/generate-agent-files.js",
   );
   await fs.writeFile(CONFIG, DEVELOPMENT_CONFIG, "utf8");
   await removeGeneratedState();

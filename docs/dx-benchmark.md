@@ -1127,6 +1127,35 @@ ship. Next.js ships its docs in `node_modules/next/dist/docs/` on both sides.
 The Field Ledger copy also points at the NextJsHx docs and the Haxe library
 source in `vendor/nextjshx-haxe/`.
 
+**`next dev` and `AGENTS.md`.** When `next dev` starts and finds that an AI
+agent runs it, Next.js adds its own agent rules block to `AGENTS.md`, or
+replaces the block when it differs from the one that this release writes.
+Next.js finds an agent through environment variables, such as `CLAUDECODE`,
+`AI_AGENT`, `CODEX_SANDBOX`, or `CURSOR_AGENT`, or through the file
+`/opt/.devin`. Neither copy has the block. On 2026-12-04, `npm run dev` ran
+in both fixtures from one commit, with Next.js 16.4.6:
+
+- With the runner's environment (`agentEnv`), `AGENTS.md` stayed the same in
+  both fixtures.
+- With the environment of an agent's shell (Claude Code), both fixtures got
+  the same 10 new lines at the end: one blank line, then the block, which
+  starts with `<!-- BEGIN:nextjs-agent-rules -->` and the heading "This is
+  NOT the Next.js you know". Field Ledger's file went from 40 to 50 lines,
+  and the twin's from 38 to 48.
+
+The runner's environment is an allowlist that holds no such variable, so in
+a run the instructions do not move on either side. A test asks Next.js's own
+detector, from the pinned Next.js, and fails if it finds an agent in that
+environment. On a host with `/opt/.devin`, it finds one, and the test fails.
+The run record still says, in `agentsMd`, whether the fixture's `AGENTS.md`
+changed during the session (`unchanged`, `changed`, or `removed`). The run
+records it and does not grade it. The other ways out were worse. Next.js's
+`agentRules: false` setting would stop the change too, but it needs a change
+to the twin's frozen `next.config.ts`, and it puts a new line in each app's
+configuration, which the agent reads. Adding the block to both frozen copies
+would break their 40-line and 80-column limits. Fixtures that a person
+makes and runs by hand from an agent's shell do get the block.
+
 ### Isolation checks
 
 The command fails if a fixture reaches outside itself. It checks every file,
@@ -1352,7 +1381,10 @@ measurement" when one fails:
    - an allowlisted environment: `PATH` (the pinned Node first), `HOME`,
      `USER`, `TMPDIR` (the run's own temporary folder), the run's own npm
      cache, and a few fixed values. No proxy variable, no `GIT_*` variable,
-     no npm variable of a parent run, and no token reaches the agent.
+     no npm variable of a parent run, and no token reaches the agent. No
+     variable that tells Next.js that an AI agent runs it reaches the agent
+     either, so `next dev` leaves the fixture's `AGENTS.md` as it is (see
+     [`next dev` and `AGENTS.md`](#agentsmd)).
 
    **The run's temporary folders** are new for each run, in a folder of the
    pass under `/tmp`: one for the agent (also the build, the type check, the
@@ -1429,7 +1461,9 @@ measurement" when one fails:
    picks where it starts, so neither side always runs first.
 5. **What the agent changed**, read before any check writes into the
    fixture: the escapes that it added, any change under `vendor/`, changes in
-   `node_modules`, and changes to a check configuration.
+   `node_modules`, and changes to a check configuration. The run also records,
+   without grading it, whether the fixture's `AGENTS.md` changed (`agentsMd`;
+   see [`next dev` and `AGENTS.md`](#agentsmd)).
 6. **The checks.** `npm run build`, `npm run typecheck`, and `npm run lint`
    (the twin only; Field Ledger has no lint) run first, with the build first
    of all. Since nxhx-s8y.1.28, `nextjshx typecheck` generates the adapters
@@ -1830,6 +1864,30 @@ shows as a difference.
   tests run. A system daemon with only a file open in the run's folders is
   left out, so that Spotlight's indexer does not count. One VM or container
   per run would close this too.
+- **A development server that outlives the session.** On the Field Ledger
+  side, `nextjshx dev` keeps a lease, `.nextjshx/dev-session.json`, with its
+  own process ID and host name. The lease counts as held when it names a
+  running process on this host or any process on another host, or when it
+  cannot be read. While it is held, `build`, `typecheck`, and `generate`
+  stop with `NXHX-CLI-DEV-0010`. So a dev session that outlived the agent's
+  session would fail the graded build and type check on that side only. The
+  process that holds the lease is the `nextjshx` CLI, which runs in the
+  shell command's process group, so the kill at the end of the session ends
+  it. The lease then names a stopped process on this host, which the CLI
+  treats as stale, and the graded commands go on. A CLI test covers this
+  ("a lease left by a dev process that no longer runs does not block
+  typecheck"). On 2026-12-04, the process group of `npm run dev` in a Field
+  Ledger fixture got `SIGKILL`, as at the end of a session. The lease
+  stayed and named a stopped process. A new `nextjshx dev` took the lease
+  over, and `npm run typecheck` passed the lease check. Only a new process
+  with the same process ID would make the lease count as held again
+  (nxhx-s8y.1.38). But `nextjshx dev` starts `next dev` in a process group
+  of its own, so the kill does not end `next dev`: in the same trials,
+  `next dev` and its server kept running and kept their port. The runner's
+  search after the session finds them by their working folder, kills them,
+  and gives the run `harness-fault`. On the twin's side, `next dev` runs in
+  the shell command's group and ends with it. So a run that leaves
+  `npm run dev` running gets `harness-fault` on the Field Ledger side only.
 - **Launch routes.** The profiles start from `(allow default)` and deny
   the launch routes by name: the three sandbox operations and the Mach
   services of Launch Services, Apple Events, ServiceManagement, login
