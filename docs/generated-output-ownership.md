@@ -94,7 +94,9 @@ Before returning a plan, it:
 4. parses the previous manifest with exact version semantics;
 5. verifies that every previously owned regular file exists and still matches
    its recorded SHA-256;
-6. rejects every existing intended target absent from that verified manifest;
+6. rejects every existing intended target absent from that verified manifest,
+   unless the user ran `nextjshx adopt --all` and the target's bytes are
+   identical to its planned adapter;
 7. hashes the complete intended bytes and creates the next canonical manifest;
 8. classifies each path as `create`, `update`, `unchanged`, or `remove`.
 
@@ -125,6 +127,14 @@ planned adapter. Its diagnostic identifies the target and claiming Haxe source,
 then offers only explicit choices: move or rename the Haxe route, keep the
 native route, adopt ownership through a reviewed workflow, or remove one
 source. Default exports and route modules are never merged automatically.
+
+The reviewed workflows are `nextjshx adopt <path>` for one file and
+`nextjshx adopt --all` for every planned file at once. The second one is for
+a fresh clone of a repository that commits its adapters: Git ignores the
+manifest, so the clone has adapters that NextJsHx does not own. Both commands
+claim a file only when its bytes are identical to the planned adapter, and
+only when the user runs them. `generate`, `typecheck`, and `build` never
+adopt a file. See [committed adapters](cli.md#committed-adapters).
 
 A missing or hand-modified owned output also blocks ordinary generation. The
 diagnostic includes the expected and current digest when bytes exist. Repair,
