@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
 import { createRequire } from "node:module";
@@ -325,6 +325,125 @@ async function eventually(label, condition, timeoutMs = 30_000) {
   );
 }
 
+// A process and all its descendants, from the process table.
+function processTree(root) {
+  const result = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], {
+    encoding: "utf8",
+  });
+  if (result.status !== 0) {
+    throw new Error(`ps could not list processes: ${result.stderr}`);
+  }
+  const children = new Map();
+  for (const line of result.stdout.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (match !== null) {
+      const ppid = Number(match[2]);
+      children.set(ppid, [...(children.get(ppid) ?? []), Number(match[1])]);
+    }
+  }
+  const tree = [root];
+  for (let index = 0; index < tree.length; index += 1) {
+    tree.push(...(children.get(tree[index]) ?? []));
+  }
+  return tree;
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+async function portIsFree(port) {
+  const server = net.createServer();
+  return await new Promise((resolve) => {
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
+}
+
+// The processes of a running dev session: dev, Next dev and its server, the
+// shared Haxe compiler, and anything else they started.
+function devProcesses(child, devOutput) {
+  const match = /\[nextjshx\] Next dev started with pid (\d+)/.exec(devOutput);
+  assert(match !== null, "dev did not report the pid of Next dev");
+  const tree = processTree(child.pid);
+  const nextPid = Number(match[1]);
+  assert(tree.includes(nextPid), "Next dev is not a child of dev");
+  assert(
+    processTree(nextPid).length > 1,
+    "Next dev has no server process, so this check would prove less",
+  );
+  sessionProcesses = tree;
+  return tree;
+}
+
+async function assertDevProcessesGone(label, tree, port) {
+  await eventually(
+    `${label}: every dev, Next, and Haxe process stopped`,
+    async () => tree.every((pid) => !isAlive(pid)),
+    8_000,
+  );
+  await eventually(
+    `${label}: the Next dev port is free`,
+    async () => await portIsFree(port),
+    8_000,
+  );
+  sessionProcesses = [];
+}
+
+function startDev(port, { ownGroup = false } = {}) {
+  output = "";
+  // With ownGroup, dev leads its own process group, as a job in a terminal
+  // or a command of the D8 runner does.
+  dev = spawn(
+    process.execPath,
+    [CLI, "dev", "--", "-H", "127.0.0.1", "-p", String(port)],
+    {
+      cwd: FIXTURE,
+      detached: ownGroup,
+      env: COMMAND_ENV,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  devGroup = ownGroup ? dev.pid : null;
+  const child = dev;
+  devExit = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  for (const stream of [dev.stdout, dev.stderr]) {
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk) => {
+      output += chunk;
+      process.stdout.write(chunk);
+    });
+  }
+}
+
+async function waitForDev(label, port, timeoutMs) {
+  await eventually(
+    label,
+    async () => {
+      if (dev.exitCode !== null || dev.signalCode !== null) {
+        throw new Error(`dev exited before readiness:\n${output}`);
+      }
+      const response = await fetch(`http://127.0.0.1:${port}/haxe`, {
+        signal: AbortSignal.timeout(1_500),
+      });
+      return response.ok;
+    },
+    timeoutMs,
+  );
+}
+
+async function devSessionLease() {
+  return JSON.parse(await fs.readFile(DEV_SESSION_LEASE, "utf8"));
+}
+
 async function stopDev(child, exitPromise) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return await exitPromise;
@@ -355,7 +474,11 @@ let createdLinks = [];
 let browser = null;
 let dev = null;
 let devExit = null;
+let devGroup = null;
 let output = "";
+// The processes of the current dev session, so that a failed run still kills
+// them. Empty once a check has seen them stop.
+let sessionProcesses = [];
 
 try {
   originalSource = await fs.readFile(SOURCE, "utf8");
@@ -389,39 +512,12 @@ try {
     "runtime",
   ]);
   const port = await reservePort();
-  dev = spawn(
-    process.execPath,
-    [CLI, "dev", "--", "-H", "127.0.0.1", "-p", String(port)],
-    { cwd: FIXTURE, env: COMMAND_ENV, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  devExit = new Promise((resolve, reject) => {
-    dev.once("error", reject);
-    dev.once("exit", (code, signal) => resolve({ code, signal }));
-  });
-  for (const stream of [dev.stdout, dev.stderr]) {
-    stream.setEncoding("utf8");
-    stream.on("data", (chunk) => {
-      output += chunk;
-      process.stdout.write(chunk);
-    });
-  }
-  await eventually(
-    "Next dev readiness",
-    async () => {
-      if (dev.exitCode !== null || dev.signalCode !== null) {
-        throw new Error(`dev exited before readiness:\n${output}`);
-      }
-      const response = await fetch(`http://127.0.0.1:${port}/haxe`, {
-        signal: AbortSignal.timeout(1_500),
-      });
-      return response.ok;
-      // This one bound includes both the initial Haxe generation and Next's lazy
-      // cold route compilation. The macOS pin uses the supported webpack fallback;
-      // browser/CSS observations remain at 30 s with no retries, while Haxe
-      // generation admission and the accepted-generation restart are bounded below.
-    },
-    180_000,
-  );
+  startDev(port);
+  // This one bound includes both the initial Haxe generation and Next's lazy
+  // cold route compilation. The macOS pin uses the supported webpack fallback;
+  // browser/CSS observations remain at 30 s with no retries, while Haxe
+  // generation admission and the accepted-generation restart are bounded below.
+  await waitForDev("Next dev readiness", port, 180_000);
 
   const executablePath = await browserExecutable();
   // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
@@ -595,6 +691,7 @@ try {
     "the integration fixture should start one shared Haxe compiler",
   );
   const beforeRestart = await lastGoodDigest();
+  const firstProcesses = devProcesses(dev, output);
   const stopped = await stopDev(dev, devExit);
   assert.equal(
     stopped.code,
@@ -606,52 +703,16 @@ try {
     false,
     "stopped dev left its project lease",
   );
-  await eventually(
-    "Next dev listener cleanup",
-    async () => {
-      try {
-        await fetch(`http://127.0.0.1:${port}/`, {
-          signal: AbortSignal.timeout(250),
-        });
-        return false;
-      } catch {
-        return true;
-      }
-    },
-    8_000,
-  );
+  await assertDevProcessesGone("SIGTERM to dev", firstProcesses, port);
   dev = null;
   devExit = null;
 
+  // Ctrl-C in a terminal sends SIGINT to every process of the job's group.
   const restartPort = await reservePort();
-  output = "";
-  dev = spawn(
-    process.execPath,
-    [CLI, "dev", "--", "-H", "127.0.0.1", "-p", String(restartPort)],
-    { cwd: FIXTURE, env: COMMAND_ENV, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  devExit = new Promise((resolve, reject) => {
-    dev.once("error", reject);
-    dev.once("exit", (code, signal) => resolve({ code, signal }));
-  });
-  for (const stream of [dev.stdout, dev.stderr]) {
-    stream.setEncoding("utf8");
-    stream.on("data", (chunk) => {
-      output += chunk;
-      process.stdout.write(chunk);
-    });
-  }
-  await eventually(
+  startDev(restartPort, { ownGroup: true });
+  await waitForDev(
     "Next dev readiness from the existing generation",
-    async () => {
-      if (dev.exitCode !== null || dev.signalCode !== null) {
-        throw new Error(`restarted dev exited before readiness:\n${output}`);
-      }
-      const response = await fetch(`http://127.0.0.1:${restartPort}/haxe`, {
-        signal: AbortSignal.timeout(1_500),
-      });
-      return response.ok;
-    },
+    restartPort,
     90_000,
   );
   assert.equal(
@@ -659,21 +720,44 @@ try {
     beforeRestart,
     "starting from an accepted generation must not rewrite generated files",
   );
-  const restarted = await stopDev(dev, devExit);
+  const restartProcesses = devProcesses(dev, output);
+  process.kill(-devGroup, "SIGINT");
+  const interrupted = await devExit;
   assert.equal(
-    restarted.code,
-    143,
-    `restarted dev should exit with 143, received ${restarted.code ?? restarted.signal}`,
+    interrupted.code,
+    130,
+    `Ctrl-C should produce exit 130, received ${interrupted.code ?? interrupted.signal}`,
   );
   assert.equal(
     await devSessionLeaseExists(),
     false,
-    "restarted dev left its project lease",
+    "dev stopped with Ctrl-C left its project lease",
   );
+  await assertDevProcessesGone("Ctrl-C", restartProcesses, restartPort);
   dev = null;
   devExit = null;
+  devGroup = null;
+
+  // The D8 runner ends a session with a SIGKILL to its process group, so no
+  // handler runs. Next shares dev's group, so it stops too.
+  const killPort = await reservePort();
+  startDev(killPort, { ownGroup: true });
+  await waitForDev("Next dev readiness before a group kill", killPort, 90_000);
+  const killedPid = dev.pid;
+  const killedProcesses = devProcesses(dev, output);
+  process.kill(-devGroup, "SIGKILL");
+  const killed = await devExit;
+  assert.equal(killed.signal, "SIGKILL", "the group kill did not end dev");
+  await assertDevProcessesGone("group SIGKILL", killedProcesses, killPort);
+  // No handler ran, so the lease stays, and it names a process that no
+  // longer runs: the next command treats it as stale.
+  assert.equal((await devSessionLease()).pid, killedPid);
+  assert.equal(isAlive(killedPid), false);
+  dev = null;
+  devExit = null;
+  devGroup = null;
   console.log(
-    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, reused the accepted generation without rewriting it, and cleaned up",
+    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, reused the accepted generation without rewriting it, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);
@@ -695,6 +779,16 @@ try {
   }
   if (dev !== null && devExit !== null) {
     await stopDev(dev, devExit).catch(() => undefined);
+  }
+  for (const pid of [
+    ...(devGroup === null ? [] : [-devGroup]),
+    ...sessionProcesses,
+  ]) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // The process has already stopped.
+    }
   }
   if (originalConfig !== null) {
     await fs.writeFile(CONFIG, originalConfig, "utf8");
