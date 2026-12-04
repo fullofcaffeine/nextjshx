@@ -5,7 +5,8 @@ the targets in [the vision](vision.md#what-better-than-typescript-means). Today
 it records two targets: D1, less authored code, and
 [D4, earlier errors](#d4-earlier-errors). The other targets get their rows
 when someone measures them. The inputs of both measurements are
-[frozen](#freeze).
+[frozen](#freeze). A first spike for
+[D7, editor support](#d7-editor-support), is also recorded; D7 is not met.
 
 ## What D1 measures, and why
 
@@ -996,6 +997,128 @@ says more.
 | 2026-12-04 | `aca7ff6a2de2b4d5125356c0a166f447c08025dbdd5d9a316e332fcc9afa7329` | `148652c` | The twin's `AGENTS.md` copy names its true author, the D8 fixture worker, working from the twin's README. 166 files. | Verdict: approved 6aac898a6c5ad9b37089a7cf841f6a8ce88a876d by claude-fable-5-2 |
 | 2026-12-04 | `587843cb982050b5e2c85203d8fe014ab1c1fe68a0b5371042620a745e886f71` | `d887f99` | The D4 runner runs the witnesses and the shared spec in the Chromium that the root lockfile's Playwright pins (1.62.1: Chrome for Testing 151.0.7922.34), not in the host's Chrome, and it ignores `NEXTJSHX_CHROME`. Before the first build, it checks that the browser reports the pinned version. The JSON report gets a `browser` field (name, version, Playwright release, Chromium revision), and the Markdown report a browser line. No stage, decision rule, or diagnostic changed (nxhx-s8y.6.10). But the browser changes a result: in this Chromium, the unpatched twin fails spec line 1020 (an aborted RSC request after "Retry this field note"), so the M01 and M10 run measured no row. The same twin build passed that test 3 of 3 times in the host's Chrome 158.0.8127.108 and failed it 6 of 6 times in the pinned Chromium. `playwright.config.mjs` and `bounded-browser.mjs` did not change. 166 files. | Changes requested 6a853fd by claude-fable-5-2. |
 | 2026-12-04 | `0d594e1f0a8dce66cceff02d63be548c6fdb6f68219e04f4fa0f9367f5671130` | `6a853fd` | The changes that 6a853fd's review asked for. Spec test 1020 allows the aborted RSC request for `/todos/shape-first-release`, as the tests at lines 343 and 713 do. The catalogue gets ruling 8, which says why. The runner holds the D4 pin (Playwright 1.62.1, Chromium 151.0.7922.34, revision 1234) and stops when the installed Playwright differs. In a run of M01 and M03 in the pinned Chromium, both baselines passed every stage and all 14 spec tests on the first attempt, test 1020 included. M01 is 1 compile on both sides, and M03 is 4 runtime on both sides, as before. 166 files. | Verdict: approved 2604d365bbed090671fb6d48c0b99905914f32bc by claude-fable-5-2 |
+
+## D7 editor support
+
+### What D7 measures, and why
+
+[The vision](vision.md#what-better-than-typescript-means) says: completion,
+hover, and go-to-definition work in HXX in VS Code with the Haxe extension,
+and the setup is documented and tested on the starter.
+
+The Haxe extension does not find these answers itself. It sends each
+question to the Haxe compiler through the compiler's display protocol
+(JSON-RPC), and it shows the compiler's answer. So a script can ask the
+compiler the same questions without an editor. When the compiler cannot
+answer a question, the editor cannot answer it either. A pass of the script
+is necessary for D7. It is not sufficient: D7 also needs the documented
+editor setup and a test on the starter.
+
+The questions are about Field Ledger (`examples/todoapp-next`). Each HXX
+question has a control question of the same kind in plain Haxe code in the
+same file. When a control question fails too, HXX is not the cause.
+
+### Ask the questions
+
+You need Node.js, the root dependencies, and the pinned Haxe, which comes
+through lix.
+
+```sh
+npm ci
+npm run benchmark:d7-editor                    # the table below
+npm run benchmark:d7-editor -- --json          # everything as JSON
+npm run benchmark:d7-editor -- --hxml <file>   # another build file, for example with a candidate genes-ts fix
+```
+
+The script runs each question from `examples/todoapp-next` with the compiler
+session that `nextjshx generate` writes, for example:
+
+```sh
+haxe .nextjshx/toolchain/nextjshx.hxml --display \
+  '{"jsonrpc":"2.0","id":1,"method":"display/hover","params":{"file":"haxe/todoapp/app/TodoDetailPage.hx","offset":2500,"wasAutoTriggered":false}}'
+```
+
+When that session file is missing, the script runs `nextjshx generate` once.
+A question writes no file. The offset counts Unicode code points, not bytes.
+Some questions first replace a part of the file, as an editor buffer does
+while the user types; the request then carries the changed text in
+`contents`. The run takes about a minute. `npm run test:d7-editor` tests the
+rules of the script without Haxe (see [testing](testing.md)). The questions
+are not in the [freeze](#freeze) manifest.
+
+### D7 editor spike (2026-12-04)
+
+**D7 is not met.** No HXX question works: 0 of 14. Five of the six control
+questions work, so the compiler session itself is sound.
+
+Measured on 2026-12-04 at commit `f868781`, with Haxe 4.3.7, genes-ts 1.50.0
+(the commit that `haxe_libraries/genes-ts.hxml` pins), and Node 20.19.3. Each
+question ran as a separate compiler call. A check of two questions through a
+compilation server (`haxe --wait` and `--connect`, as the extension uses)
+gave the same answers; there, a compiler error comes back as a JSON-RPC
+error with the same message. VS Code itself did not run.
+
+| Question | Position (offset) | Expected | Result | Answer |
+| --- | --- | --- | --- | --- |
+| control.completion.field: field after `todo.` | `haxe/todoapp/app/TodoDetailPage.hx:73:23` (2097) | a list with `note` | works | 7 items (ClassField); includes `note` |
+| control.completion.field-typing: field after a just-typed `todo.` | `haxe/todoapp/app/TodoDetailPage.hx:73:22` (2096, edited buffer) | a list with `note` | works | 7 items (ClassField); includes `note` |
+| control.completion.toplevel: identifier `todo` in `switch todo` | `haxe/todoapp/app/TodoDetailPage.hx:61:19` (1794) | a list with `params` | works | 83 items (Local, ClassField, EnumAbstractField, …); includes `params` |
+| control.hover.field: field `completed` | `haxe/todoapp/app/TodoDetailPage.hx:73:24` (2098) | type `Bool` | works | ClassField `completed` |
+| control.definition.function: function `find` | `haxe/todoapp/app/TodoDetailPage.hx:60:17` (1760) | haxe/todoapp/persistence/TodoStore.hx:47 | works | haxe/todoapp/persistence/TodoStore.hx:47 |
+| control.definition.parameter: parameter `todo` | `haxe/todoapp/app/TodoDetailPage.hx:73:18` (2092) | haxe/todoapp/app/TodoDetailPage.hx:72 | fails | no location ([null]) |
+| hxx.completion.tag: tag name `<Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:8` (2501) | a list with `Link` | fails | 195 items (Metadata); lacks `Link` |
+| hxx.completion.tag-typing: just-typed tag name `<FailurePr` | `haxe/todoapp/app/TodoDetailPage.hx:80:15` (2462, edited buffer) | a list with `FailureProbe` | fails | error: haxe/todoapp/app/TodoDetailPage.hx:80: characters 6-15 : Unknown identifier : FailurePr |
+| hxx.completion.prop: prop name `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | a list with `recordTitle` | fails | 195 items (Metadata); lacks `recordTitle` |
+| hxx.completion.expr-field: field in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:17` (2369) | a list with `note` | fails | 195 items (Metadata); lacks `note` |
+| hxx.completion.expr-field-typing: field after a just-typed `{todo.}` | `haxe/todoapp/app/TodoDetailPage.hx:78:15` (2367, edited buffer) | a list with `note` | fails | 195 items (Metadata); lacks `note` |
+| hxx.completion.expr-toplevel: identifier `state` in `{state}` | `haxe/todoapp/app/TodoDetailPage.hx:86:49` (2824) | a list with `todo` | fails | 195 items (Metadata); lacks `todo` |
+| hxx.hover.tag: tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | type `Link` | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+| hxx.hover.prop: prop `href` | `haxe/todoapp/app/TodoDetailPage.hx:81:34` (2527) | field `href` | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+| hxx.hover.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | type `String` | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+| hxx.definition.tag: extern tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | ../../src/nextjs/raw/components/Link.hx:15 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+| hxx.definition.local-tag: local tag `FailureProbe` | `haxe/todoapp/app/TodoDetailPage.hx:80:8` (2455) | haxe/todoapp/app/TodoDetailPage.hx:74 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+| hxx.definition.prop: prop `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | haxe/todoapp/client/FailureRecoveryProbe.hx:10 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+| hxx.definition.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | haxe/todoapp/domain/Todo.hx:8 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+| hxx.definition.prop-value: `TodoListPage` in a prop value | `haxe/todoapp/app/TodoDetailPage.hx:81:41` (2534) | haxe/todoapp/app/TodoListPage.hx:30 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal |
+
+**Why the questions fail.** Every failure comes from genes-ts. A minimal
+genes-ts project with no Next and no NextJsHx code gives the same answers.
+NextJsHx's own macros caused no failure.
+
+1. **Hover and go-to-definition anywhere in markup.** Before Haxe types a
+   function body for a hover or definition question, it wraps the expression
+   at the cursor in a display marker (`EDisplay`). genes-ts has already
+   turned the markup into `genes.react.JSX.jsx("…")`, so the marked
+   expression is that string literal. `jsx()` accepts only a plain string
+   literal and stops with "jsx() expects a string literal".
+2. **Completion anywhere in markup.** For completion, Haxe does not mark a
+   string literal, so `jsx()` runs. But genes-ts gives each element a
+   generated `@:privateAccess` metadata entry whose position covers the
+   whole element. Haxe sees the cursor inside a metadata entry and lists the
+   195 compiler metadata names.
+3. **A just-typed tag name.** genes-ts types the tag while it builds the
+   element, to find the props type. An unfinished name such as `FailurePr`
+   stops the build with "Unknown identifier".
+4. **Props.** A prop name has no Haxe expression of its own, so the compiler
+   has nothing to hover, define, or complete at that position.
+5. **Parameter definition, also outside HXX.** The genes-ts Async build
+   macro (`genes.js.Async.enable()`) rebuilds each function parameter record.
+   Haxe keeps the position of a parameter name in a hidden field of that
+   record, so the position is lost. Go-to-definition on any function
+   parameter answers `[null]`. Without that macro, the same question works.
+
+A minimal project also shows a Haxe compiler limit: with the cursor right
+after the dot of `{todo.title}` (before `title`), `Context.parseInlineString`
+stops with "Unexpected title". A just-typed `{todo.}` does not have that
+problem.
+
+**A trial fix.** A trial change to a scratch copy of genes-ts, not in this
+repository, accepted the marked literal in `jsx()`, marked the innermost HXX
+expression at the cursor, gave the `@:privateAccess` entry a zero-width
+position, and kept the parameter records in the Async macro. With it, all 6
+control questions and 10 of the 14 HXX questions work. The three prop
+questions and the just-typed tag name still fail. So causes 1, 2, and 5 are
+small genes-ts changes, and causes 3 and 4 need new genes-ts design.
 
 ## D8 fixtures
 

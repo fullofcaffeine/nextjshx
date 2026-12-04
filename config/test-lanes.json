@@ -113,6 +113,28 @@
       "expansion": "none"
     },
     {
+      "id": "benchmark.d7-editor",
+      "description": "Prove the D7 editor-question rules without Haxe: display offsets count code points, every question still finds its cursor, edit, and expected definition in the current Field Ledger files, each question kind has a plain Haxe control and HXX tag, prop, and expression questions, an edited buffer goes in the request's contents, and the verdicts (a completion list must hold the expected item, a hover must name the expected type or field, a definition must point at the expected file and line, and a compiler error fails). The measurement is npm run benchmark:d7-editor, outside every lane.",
+      "npmScript": "test:d7-editor",
+      "owners": ["DX editor-support benchmark"],
+      "paths": ["scripts/benchmarks/d7-editor.mjs", "scripts/benchmarks/d7-editor.test.mjs", "examples/todoapp-next/haxe/**", "src/nextjs/raw/components/Link.hx"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:d7-editor",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "benchmark.freeze",
       "description": "Require every frozen DX benchmark input (the twins, the D4 catalogue and harness, the D1 counting script and area map, the D8 AGENTS.md template and copies) to match its SHA-256 in benchmarks/freeze.json, with no unlisted or outside-hidden file in a frozen folder, and a design-reviewer verdict for the manifest in the Freeze table of docs/dx-benchmark.md (pre-commit accepts pending review; pre-push smoke and CI do not), and prove that the check names each such file.",
       "npmScript": "test:dx-freeze",

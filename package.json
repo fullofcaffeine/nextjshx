@@ -55,6 +55,8 @@
     "benchmark:dx-tokens": "node scripts/benchmarks/dx-tokens.mjs",
     "test:dx-mistakes": "node --test scripts/benchmarks/dx-mistakes.test.mjs",
     "benchmark:dx-mistakes": "node scripts/benchmarks/dx-mistakes.mjs",
+    "test:d7-editor": "node --test scripts/benchmarks/d7-editor.test.mjs",
+    "benchmark:d7-editor": "node scripts/benchmarks/d7-editor.mjs",
     "test:dx-freeze": "node scripts/benchmarks/freeze.mjs check && node --test scripts/benchmarks/freeze.test.mjs",
     "benchmark:freeze:check": "node scripts/benchmarks/freeze.mjs check",
     "benchmark:freeze:update": "node scripts/benchmarks/freeze.mjs update",
