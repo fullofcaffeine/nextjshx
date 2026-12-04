@@ -2155,7 +2155,7 @@ covers it.
 Step 6 of [One run](#one-run) removes `.next/dev` before the grading. A run
 on 2026-12-04 showed why. It used the Field Ledger and twin fixtures of the
 first try of the [proof after the before-baseline changes](#prove-the-fixtures),
-after their proof steps, with Next.js 16.4.6. In each fixture,
+after their proof steps, with the pinned Next release. In each fixture,
 `npm run dev` ran with the network off until the server answered and
 `next dev` had written `.next/dev/types`. Then its process group got
 `SIGKILL`. Then the API route went: `app/api/todos/route.ts` in the twin,
