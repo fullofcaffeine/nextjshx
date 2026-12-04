@@ -114,6 +114,17 @@ bad whitespace, validates staged JSON, scans staged bytes for secrets, and runs
 only the `hook` lanes that own the staged paths. An unknown or cross-cutting
 path runs every `hook` lane. It does not start Next servers or browsers.
 
+Pre-commit also checks every staged file, whatever lane owns it, for a copy of
+the pinned Next version
+(`node scripts/compat/support-matrix.mjs check-staged`). The
+`support.matrix` lane runs the same rule on every tracked file, but it does not
+own `docs/` or most scripts, so a version number in prose or a code comment
+would otherwise reach a commit. A script imports `NEXT_VERSION`, and prose says
+"the pinned Next release". The paths in `UNMANAGED_VERSION_PATHS` in
+`scripts/compat/next-version.mjs` may hold the number, and so may the managed
+copies that `npm run next:sync-version` rewrites. Control 6 of
+`npm run test:support-matrix` proves the check.
+
 **Pre-push** scans every reachable Git revision and the decoded Beads history
 for secrets, runs `scripts/ci/check_security_tooling.py` (pins, hook wiring,
 and machine-local paths in tracked files), and runs `npm run test:smoke`.
@@ -370,6 +381,20 @@ starter config from `nextjshx setup --typed-routes` keeps Next's default, so
 real applications still get the reminder. The TypeScript benchmark twins in
 `benchmarks/field-ledger-ts` and `benchmarks/commerce-ts` also keep the
 create-next-app default, because no harness lane builds them.
+
+### Next.js `agentRules`
+
+When `next dev` finds an AI coding agent, for example from the `CLAUDECODE` or
+`AI_AGENT` variable, it writes its agent rules into `AGENTS.md` in the app
+folder. In an example, that file is new and Git does not track it, so the
+tree is not clean after a dev run. Every next.config in `examples/` therefore
+sets `agentRules: false`, and `next dev` writes no `AGENTS.md` there, for a
+person, an agent, or CI. The lanes that start `next dev` also give the server
+only the variables in `scripts/testing/dev-server-env.mjs`, the same list as
+the D8 fixture proof. The lanes fail if `AGENTS.md` changes. The D8 Field
+Ledger fixture removes the setting, so it keeps Next's default like its frozen
+twin (see [dx-benchmark.md](dx-benchmark.md)). The starter config keeps Next's
+default.
 
 ## Part 2: What each lane proves
 
@@ -713,12 +738,17 @@ the bag and opens it. The lane fails if React's missing-key or repeated-key
 warning appears in the server log or the browser console. The server render
 reports a missing key. Only the browser reconciler reports a repeated key.
 
-`next dev` writes its agent rules into `AGENTS.md` when a variable such as
-`CLAUDECODE` or `AI_AGENT` names an AI coding agent. Thus the dev server gets
-only a short list of variables, such as `PATH`, `HOME`, and the Haxe paths, as
-in the D8 runner. A run from an agent's shell then behaves like a run in CI.
-The lane fails if `AGENTS.md` changes. The dev session keeps its locks in a
-`.genes` folder. Git ignores that folder, and the lane removes it.
+Each dev server, the webpack pass of Field Atlas included, gets only the
+variables of the shared allowlist, and the lane fails if `AGENTS.md` changes
+(see [Next.js `agentRules`](#nextjs-agentrules)). The dev session keeps its
+locks in a `.genes` folder. Git ignores that folder, and the lane removes it.
+
+Field Atlas then runs once more under `nextjshx dev` with webpack. `@next/mdx`
+compiles MDX through its own webpack rule, so a page that works with Turbopack
+can fail with webpack, and on macOS a bare `nextjshx dev` uses webpack. This
+pass requests every prerendered route and fails unless each one answers HTTP
+200. It uses no browser, so only the MDX showcase pays for one more dev server
+start.
 
 The `content.blocks` lane renders portable content in React's development build
 and fails on the missing-key warning. React's server renderer never reports a
@@ -1030,10 +1060,10 @@ view with its two lanes, and it opens the command desk. The lane fails if
 React's missing-key or repeated-key warning appears in the server log or the
 browser console.
 
-The dev server gets only a short list of environment variables, as in the
-showcase dev pass, so `next dev` writes no `AGENTS.md` when an AI agent starts
-the lane. The lane fails if `AGENTS.md` changes. It removes the generated
-state and the `.genes` folder of the dev session, which Git also ignores.
+The example sets `agentRules: false`, and the dev server gets only the
+variables of the shared allowlist (see [Next.js `agentRules`](#nextjs-agentrules)).
+The lane fails if `AGENTS.md` changes. It removes the generated state and the
+`.genes` folder of the dev session, which Git also ignores.
 
 `npm run test:example:todoapp:e2e` is the separate browser layer. Pinned
 `@playwright/test` 1.62.1 runs fourteen tests with `fullyParallel: false`, one

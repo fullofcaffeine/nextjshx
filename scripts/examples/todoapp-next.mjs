@@ -17,6 +17,7 @@ import { chromium } from "playwright-core";
 import ts from "typescript";
 
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION } from "../compat/next-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -317,6 +318,8 @@ async function sourceProof({ exactNode = false } = {}) {
     await fs.readFile(NEXT_CONFIG, "utf8"),
     `/** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Keep dev runs clean: no AGENTS.md when an AI agent runs \`next dev\`.
+  agentRules: false,
   cacheComponents: true,
   experimental: {
     // Keep builds offline: no npm upgrade check when an AI agent runs them.
@@ -1545,24 +1548,11 @@ const DEV_CHECK_RESULT = /✅ All depths passed|❌ Failed/g;
 // place (nxhx-s8y.1.50).
 const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
 // `next dev` writes its agent rules into AGENTS.md when a variable such as
-// CLAUDECODE or AI_AGENT names an AI coding agent. The dev server therefore
-// gets only these variables, as the D8 runner's dev server does, so a run from
-// an agent's shell behaves like a run in CI and writes no AGENTS.md
+// CLAUDECODE or AI_AGENT names an AI coding agent. next.config.mjs sets
+// `agentRules: false`, and the dev server gets only the variables of the
+// shared D8 allowlist (dev-server-env.mjs), so a run from an agent's shell
+// behaves like a run in CI. The proof fails if AGENTS.md changes
 // (nxhx-s8y.1.43).
-const DEV_ENV_NAMES = Object.freeze([
-  "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "TMPDIR",
-  "LANG",
-  "TERM",
-  "SHELL",
-  "HAXE_ROOT",
-  "HAXESHIM_ROOT",
-  "HAXE_LIBCACHE",
-  "HAXESHIM_LIBCACHE",
-]);
 // The dev session of genes-ts keeps its locks and recovery records in
 // .genes/tooling, a path that genes-ts fixes. Git ignores .genes/, and the
 // proof still removes it, and an AGENTS.md, when this run created them.
@@ -1668,11 +1658,10 @@ async function devProof() {
   const port = await reservePort();
   // Turbopack is chosen explicitly: the CLI defaults to webpack on macOS only.
   const args = [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)];
-  const allowedEnv = Object.entries(process.env).filter(([name]) => DEV_ENV_NAMES.includes(name));
   const child = spawn(process.execPath, args, {
     cwd: EXAMPLE,
     env: {
-      ...Object.fromEntries(allowedEnv),
+      ...pickDevServerEnv(),
       CI: "1",
       NEXT_TELEMETRY_DISABLED: "1",
       NO_COLOR: "1",
@@ -1731,7 +1720,7 @@ async function devProof() {
     assert.equal(
       await readOptional(path.join(EXAMPLE, "AGENTS.md")),
       agentsBefore,
-      `next dev changed AGENTS.md, so its environment named an AI agent; see DEV_ENV_NAMES:\n${output}`,
+      `next dev changed AGENTS.md; check agentRules in next.config.mjs and the dev server environment:\n${output}`,
     );
 
     const consoleWarnings = await devBrowserProof(port);

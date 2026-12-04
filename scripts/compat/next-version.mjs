@@ -22,7 +22,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
 /** Reads the pinned Next.js version from `support_matrix.json` under `root`. */
 export function readNextVersion(root = ROOT) {
-  const matrix = JSON.parse(fs.readFileSync(path.join(root, "support_matrix.json"), "utf8"));
+  return parseNextVersion(fs.readFileSync(path.join(root, "support_matrix.json"), "utf8"));
+}
+
+function parseNextVersion(matrixText) {
+  const matrix = JSON.parse(matrixText);
   const version = matrix?.framework?.next?.stable?.version;
   if (typeof version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) {
     throw new Error("support_matrix.json framework.next.stable.version must be an exact x.y.z version");
@@ -57,6 +61,15 @@ export const UNMANAGED_VERSION_PATHS = Object.freeze([
   },
   { prefix: "config/next-binding-overrides.json", reason: "dated review reasons that record history" },
 ]);
+
+/** True when `file` is one of the UNMANAGED_VERSION_PATHS. */
+function isUnmanagedVersionPath(file) {
+  return UNMANAGED_VERSION_PATHS.some(
+    (entry) =>
+      (entry.prefix !== undefined && file.startsWith(entry.prefix)) ||
+      (entry.suffix !== undefined && file.endsWith(entry.suffix)),
+  );
+}
 
 const SEMVER = String.raw`[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`;
 
@@ -220,12 +233,38 @@ function escapeRegExp(text) {
 }
 
 /**
+ * Returns `["file:line,line"]` when `text` holds more exact copies of
+ * `version` than the `managed` copies that the sync owns, and `[]` otherwise.
+ * A longer number such as `1${version}` or `${version}0` is not a copy.
+ */
+function unmanagedCopyFinding(file, text, version, managed) {
+  const exact = new RegExp(`(?<![0-9.])${escapeRegExp(version)}(?![0-9])`, "g");
+  const lines = text.split("\n");
+  const total = lines.reduce((sum, line) => sum + (line.match(exact)?.length ?? 0), 0);
+  if (total <= managed) {
+    return [];
+  }
+  const where = lines.flatMap((line, index) => (line.match(exact) === null ? [] : [index + 1]));
+  return [`${file}:${where.join(",")}`];
+}
+
+/** Counts the managed copies, current or stale, that `text` holds for `file`. */
+function managedCopyCount(file, text) {
+  const owners = MANAGED_COPIES.filter((copy) => (copy.file === undefined ? copy.discover([file]).includes(file) : copy.file === file));
+  return owners.reduce((sum, copy) => sum + (text.match(copy.pattern)?.length ?? 0), 0);
+}
+
+/** The problem text for unmanaged copies, with the fix for each kind of file. */
+export function unmanagedCopiesProblem(version, findings) {
+  return `unmanaged copies of Next ${version} would go stale on the next bump; import NEXT_VERSION from scripts/compat/next-version.mjs (scripts), tools/cli/src/toolchain-identities.ts (CLI), or say "the pinned Next release" (prose): ${findings.join(" ")}`;
+}
+
+/**
  * Finds tracked files that repeat `version` outside the managed copies and the
  * declared unmanaged paths. Such a copy would silently go stale on the next
  * bump, so it should import NEXT_VERSION or use wording without a number.
  */
 export function findUnmanagedVersionCopies(root, version, managedCounts) {
-  const exact = new RegExp(`(?<![0-9.])${escapeRegExp(version)}(?![0-9])`, "g");
   const result = spawnSync("git", ["grep", "-l", "-I", "-F", "-e", version], {
     cwd: root,
     encoding: "utf8",
@@ -236,25 +275,53 @@ export function findUnmanagedVersionCopies(root, version, managedCounts) {
   if (result.error !== undefined || result.status !== 0) {
     throw new Error(`git grep failed: ${result.error?.message ?? result.stderr.trim()}`);
   }
-  const findings = [];
-  for (const file of result.stdout.split("\n").filter((line) => line !== "")) {
-    if (
-      UNMANAGED_VERSION_PATHS.some(
-        (entry) =>
-          (entry.prefix !== undefined && file.startsWith(entry.prefix)) ||
-          (entry.suffix !== undefined && file.endsWith(entry.suffix)),
-      )
-    ) {
-      continue;
+  return result.stdout
+    .split("\n")
+    .filter((file) => file !== "" && !isUnmanagedVersionPath(file))
+    .flatMap((file) =>
+      unmanagedCopyFinding(file, fs.readFileSync(path.join(root, file), "utf8"), version, managedCounts.get(file) ?? 0),
+    );
+}
+
+/**
+ * Applies the findUnmanagedVersionCopies rule to the staged files only, and
+ * reads their bytes from the index, which is what the next commit holds. The
+ * pinned version comes from the staged `support_matrix.json`.
+ *
+ * Why: the pre-commit hook picks its lanes by path, and the lane that runs the
+ * full check does not own docs/ or most scripts, so a version number in prose
+ * or a comment reached main three times on 2026-12-04. The hook runs this for
+ * every staged path instead; it costs a few Git calls.
+ *
+ * Git reads the index that `env` names: `git commit -a` and
+ * `git commit <path>` give the hook a temporary index in GIT_INDEX_FILE.
+ */
+export function findStagedUnmanagedVersionCopies(root = ROOT, { env = process.env } = {}) {
+  const run = (args) => spawnSync("git", args, { cwd: root, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const output = (args) => {
+    const result = run(args);
+    if (result.error !== undefined || result.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${result.error?.message ?? result.stderr.trim()}`);
     }
-    const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n");
-    const total = lines.reduce((sum, line) => sum + (line.match(exact)?.length ?? 0), 0);
-    if (total > (managedCounts.get(file) ?? 0)) {
-      const where = lines.flatMap((line, index) => (line.match(exact) === null ? [] : [index + 1]));
-      findings.push(`${file}:${where.join(",")}`);
-    }
+    return result.stdout;
+  };
+  const version = parseNextVersion(output(["cat-file", "blob", ":support_matrix.json"]));
+  const staged = new Set(output(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT"]).split("\0"));
+  const grep = run(["grep", "--cached", "-l", "-z", "-I", "-F", "-e", version]);
+  if (grep.status === 1) {
+    return { version, findings: [] };
   }
-  return findings;
+  if (grep.error !== undefined || grep.status !== 0) {
+    throw new Error(`git grep --cached failed: ${grep.error?.message ?? grep.stderr.trim()}`);
+  }
+  const findings = grep.stdout
+    .split("\0")
+    .filter((file) => file !== "" && staged.has(file) && !isUnmanagedVersionPath(file))
+    .flatMap((file) => {
+      const text = output(["cat-file", "blob", `:${file}`]);
+      return unmanagedCopyFinding(file, text, version, managedCopyCount(file, text));
+    });
+  return { version, findings };
 }
 
 /**
