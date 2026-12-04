@@ -16,6 +16,7 @@ import {
   addedEscapes,
   agentEnv,
   agentProfile,
+  authoredChanges,
   bootstrap,
   BOOTSTRAP,
   buildReport,
@@ -32,6 +33,7 @@ import {
   createTools,
   DEFECTS,
   diffTrees,
+  endProcesses,
   escapeScanPaths,
   failedGrading,
   fixtureRecordProblems,
@@ -49,6 +51,7 @@ import {
   nodeModulesProblems,
   notMeasuredBecause,
   parseArguments,
+  parseLsof,
   parseNetstat,
   parsePlaywrightReport,
   parseScenarioLines,
@@ -58,6 +61,7 @@ import {
   PRICES_PATH,
   probeProblems,
   probeSandbox,
+  processesInside,
   protectedChanges,
   PROXY_VARIABLES,
   quantile,
@@ -1233,6 +1237,37 @@ test("the agent's profile refuses every write outside its fixture and its tempor
   assert.throws(() => agentProfile({ appDir: '/a"b', tempDir: "/t", denied: [] }), /quote/);
 });
 
+// The Mach services that start a program for their client, which then runs outside the client's sandbox.
+const LAUNCH_SERVICE_NAMES = ["com.apple.coreservices.launchservicesd", "com.apple.coreservices.appleevents", "com.apple.xpc.smd", "com.apple.xpc.loginitemregisterd"];
+const LAUNCH_SERVICE_PATTERNS = ['#"^com\\.apple\\.lsd\\."', '#"^com\\.apple\\.backgroundtaskmanagement"'];
+
+test("every profile that runs agent code refuses the launch routes: Launch Services, launchd jobs, Apple Events, and their Mach services", (t) => {
+  const { folders, denied, profiles } = gradingFolders(t);
+  const agent = agentProfile({ appDir: folders.app, tempDir: profiles.temp.agent, denied });
+  for (const [name, profile] of Object.entries({ agent, checks: profiles.checks, app: profiles.app, spec: profiles.spec, hidden: profiles.hidden })) {
+    const forms = profileForms(profile);
+    for (const operation of ["lsopen", "job-creation", "appleevent-send"]) {
+      assert.ok(forms.includes(`(deny ${operation})`), `${name} denies ${operation}`);
+      assert.ok(!forms.some((form) => form.startsWith("(allow") && form.includes(operation)), `${name} allows no ${operation}`);
+    }
+    const lookups = forms.filter((form) => form.includes("mach-lookup"));
+    const refused = lookups.filter((form) => form.startsWith("(deny"));
+    assert.equal(refused.length, 1, `${name} has one mach-lookup denial`);
+    for (const service of LAUNCH_SERVICE_NAMES) assert.ok(refused[0].includes(`(global-name "${service}")`), `${name} denies ${service}`);
+    for (const pattern of LAUNCH_SERVICE_PATTERNS) assert.ok(refused[0].includes(`(global-name-regex ${pattern})`), `${name} denies ${pattern}`);
+    const allowed = lookups.filter((form) => form.startsWith("(allow"));
+    if (name === "spec" || name === "hidden") {
+      // The grading browser checks in with the Launch Services daemon when it starts, and stops without it. Only its own
+      // executable may look the daemon up, and the exception comes after the denial, so it holds for that executable only.
+      assert.deepEqual(allowed, [`(allow mach-lookup (require-all (process-path "${folders.browser}") (global-name "com.apple.coreservices.launchservicesd")))`]);
+      assert.ok(lookups.indexOf(refused[0]) < lookups.indexOf(allowed[0]));
+    } else {
+      assert.deepEqual(allowed, [], `${name} reaches no launch service`);
+    }
+  }
+  assert.throws(() => gradingProfiles({ app: folders.app, scratch: folders.scratch, temp: folders.temp, denied, taskSetDir: folders.tasks, passDir: folders.pass }), /the grading browser/);
+});
+
 test("the file tools refuse absolute paths, climbing paths, and links that leave the fixture", (t) => {
   const root = temporary(t);
   const outside = temporary(t);
@@ -1262,8 +1297,24 @@ test("a sandbox probe fails on each way the sandbox could leak", () => {
     publicTcp: "EPERM",
     nameLookup: "ENOTFOUND",
     loopbackTcp: "ok",
+    // launchctl submit made no job, and `open` of a missing app failed with permErr (-54): the sandbox refused the launch.
+    launchd: { status: 1, error: "", created: false, removed: true },
+    launchServices: { status: 1, error: "_LSOpenURLsWithCompletionHandler() failed for the application /f/.nextjshx-d8-launch-probe-1.app with error -54." },
   };
   assert.deepEqual(probeProblems(holds), []);
+  // A program that launchd or Launch Services starts runs outside the sandbox: with the network, the task set, and the tools.
+  assert.deepEqual(probeProblems({ ...holds, launchd: { status: 0, error: "", created: true, removed: true } }), [
+    "launchctl submit created a launchd job, which would run outside the sandbox",
+  ]);
+  assert.deepEqual(probeProblems({ ...holds, launchd: { status: 0, error: "", created: true, removed: false, label: "l" } }), [
+    "launchctl submit created a launchd job, which would run outside the sandbox, and the runner could not remove it: run launchctl remove l",
+  ]);
+  assert.equal(probeProblems({ ...holds, launchd: undefined }).length, 1);
+  // Launch Services looked for the missing app, so the sandbox let the launch through; that it found no app does not count.
+  const notFound = 'The application /f/.nextjshx-d8-launch-probe-1.app cannot be opened for an unexpected reason, error=Error Domain=NSCocoaErrorDomain Code=260 "no such file"';
+  assert.deepEqual(probeProblems({ ...holds, launchServices: { status: 1, error: notFound } }), [`opening an app through Launch Services was not refused by the sandbox: ${notFound}`]);
+  assert.equal(probeProblems({ ...holds, launchServices: { status: 0, error: "" } }).length, 1);
+  assert.equal(probeProblems({ ...holds, launchServices: undefined }).length, 1);
   assert.equal(probeProblems({ ...holds, deniedReads: [{ label: "repository", outcome: "ok" }] }).length, 1);
   assert.equal(probeProblems({ ...holds, deniedReads: [] }).length, 1);
   assert.equal(probeProblems({ ...holds, publicTcp: "timeout" }).length, 1);
@@ -1323,11 +1374,49 @@ test("on macOS the real sandbox holds, and the probe catches a profile without t
   assert.equal(result.loopbackTcp, "ok");
   assert.deepEqual(result.refusedWrites, [{ label: "the toolchain folder", outcome: "EPERM" }]);
   assert.deepEqual(fs.readdirSync(tool), [], "the probe leaves nothing behind");
+  // Both launch routes are refused: launchd made no job, and Launch Services gave permErr before it looked for the app.
+  assert.equal(result.launchd.created, false);
+  assert.match(result.launchServices.error, /error -54\b/);
+  assert.deepEqual(fs.readdirSync(app), ["package.json"], "the probe's app bundle never existed");
   assert.throws(() => probeSandbox({ name: "agent", profile: NETWORK_OFF_PROFILE, appDir: app, env, denied, ...writes }), /the agent sandbox does not hold: reading the repository gave ok/);
   // The profile of before nxhx-s8y.6.16: it denied writes in a list of folders only, so the toolchain stayed writable.
   const denyList = `${NETWORK_OFF_PROFILE}(deny file-read-data (subpath "${secret}"))(deny file-write* (subpath "${secret}"))`;
   assert.throws(() => probeSandbox({ name: "agent", profile: denyList, appDir: app, env, denied, ...writes }), /writing in the toolchain folder gave ok/);
   assert.deepEqual(fs.readdirSync(tool), [], "a probe write that the sandbox allowed is removed");
+});
+
+// Whether launchd has a job with this label in the user's domain.
+const launchdHas = (label) => spawnSync("/bin/launchctl", ["list", label], { env: { PATH: "/usr/bin:/bin" } }).status === 0;
+
+test("on macOS the probe refuses both launch routes, and catches a profile that lets them through without leaving a job behind", MACOS_SANDBOX, (t) => {
+  const base = temporary(t);
+  // A long fixture path, as a pass folder can have: the error that names the bundle must still show its code.
+  const app = path.join(base, "p".repeat(120), "r".repeat(120), "app");
+  const temp = path.join(base, "temp");
+  write(app, { "package.json": "{}" });
+  write(base, { "repo/package.json": "{}" });
+  fs.mkdirSync(temp, { recursive: true });
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME };
+  const probe = { name: "agent", appDir: app, env, denied: [["repository", path.join(base, "repo/package.json")]], refusedWrites: [["the repository", path.join(base, "repo")]], allowedWrites: [["the fixture", app]] };
+  const profile = agentProfile({ appDir: app, tempDir: temp, denied: [path.join(base, "repo")] });
+  // The negative control: a profile that allows both launch routes. Its job runs /usr/bin/true, and its app bundle does not
+  // exist, so even this probe starts nothing that lasts, and the runner removes the job outside the sandbox.
+  const label = `nextjshx.d8-launch-probe.test-${process.pid}-${Date.now()}`;
+  t.after(() => spawnSync("/bin/launchctl", ["remove", label], { env: { PATH: "/usr/bin:/bin" } }));
+  assert.throws(
+    () => probeSandbox({ ...probe, profile: `${profile}(allow lsopen)(allow job-creation)`, launchLabel: label }),
+    (error) =>
+      /launchctl submit created a launchd job, which would run outside the sandbox/.test(error.message) &&
+      // Launch Services went on to look for the bundle, and found no file (NSFileReadNoSuchFileError, 260).
+      /opening an app through Launch Services was not refused by the sandbox: .*Code=260/.test(error.message),
+  );
+  assert.equal(launchdHas(label), false, "the probe removed its job");
+  // The real profile refuses both, with the same label.
+  const result = probeSandbox({ ...probe, profile, launchLabel: label });
+  assert.equal(result.launchd.created, false);
+  assert.match(result.launchServices.error, /<probe bundle> with error -54\b/);
+  assert.equal(launchdHas(label), false);
+  assert.deepEqual(fs.readdirSync(app), ["package.json"]);
 });
 
 test("on macOS the agent's shell runs in the sandbox, and closing the session kills its process groups and refuses every tool", MACOS_SANDBOX, async (t) => {
@@ -1380,6 +1469,79 @@ test("each phase command runs in its own process group, and the runner kills the
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the background process died with its group");
 });
 
+test("after the grading, the authored files must match the escape scan; the build's own output may change", () => {
+  const scanned = [
+    { path: "app/page.tsx", sha256: "page" },
+    { path: "haxe/App.hx", sha256: "app" },
+    { path: "app/todos/page.tsx", sha256: "route" },
+    { path: "next-env.d.ts", sha256: "env" },
+    { path: "vendor/cli.tgz", sha256: "cli" },
+  ];
+  // NextJsHx wrote app/todos/page.tsx before the scan; the build writes it again, with its other output.
+  const built = [
+    ...scanned.filter((entry) => entry.path !== "app/todos/page.tsx" && entry.path !== "next-env.d.ts"),
+    { path: "app/todos/page.tsx", sha256: "route, rebuilt" },
+    { path: "app/health/route.ts", sha256: "new route" },
+    { path: "next-env.d.ts", sha256: "env, rebuilt" },
+    { path: "public/styles.css", sha256: "styles" },
+    { path: "tsconfig.tsbuildinfo", sha256: "incremental" },
+  ].sort((left, right) => (left.path < right.path ? -1 : 1));
+  // The route files that NextJsHx's output manifest names: at the scan, and after the build.
+  const atScan = new Set(["app/todos/page.tsx"]);
+  const afterBuild = new Set(["app/todos/page.tsx", "app/health/route.ts"]);
+  assert.deepEqual(authoredChanges(scanned, built, atScan, afterBuild), { added: [], removed: [], changed: [] });
+  // A process that left its group edits the fixture after the scan: an authored file, vendor/, or a new authored file.
+  const edited = built.map((entry) => (entry.path === "haxe/App.hx" ? { ...entry, sha256: "app, cast added" } : entry));
+  assert.deepEqual(authoredChanges(scanned, edited, atScan, afterBuild), { added: [], removed: [], changed: ["haxe/App.hx"] });
+  const swapped = [...built.filter((entry) => entry.path !== "vendor/cli.tgz"), { path: "app/evil.ts", sha256: "any" }];
+  assert.deepEqual(authoredChanges(scanned, swapped, atScan, afterBuild), { added: ["app/evil.ts"], removed: ["vendor/cli.tgz"], changed: [] });
+  // A manifest written after the scan cannot make an authored file generated: only a file that the scan did not see can be new output.
+  const forged = edited.map((entry) => (entry.path === "app/page.tsx" ? { ...entry, sha256: "page, changed" } : entry));
+  assert.deepEqual(authoredChanges(scanned, forged, atScan, new Set([...afterBuild, "app/page.tsx"])).changed, ["app/page.tsx", "haxe/App.hx"]);
+});
+
+test("lsof output gives each process with its working folder or an open file in a watched folder, and leaves out the runner and system daemons", () => {
+  const output = [
+    "p100", "cnode", "fcwd", "n/pass/runs/r1/fixtures/app", "ftxt", "n/node/bin/node",
+    "p200", "cmdworker_shared", "fcwd", "n/", "ftxt", "n/System/Library/Frameworks/CoreServices.framework/mdworker_shared", "f12", "n/pass/runs/r1/fixtures/app/page.tsx",
+    "p300", "csleep", "fcwd", "n/", "ftxt", "n/bin/sleep", "f3", "n/t/1/agent/tmp/held",
+    "p400", "cnode", "fcwd", "n/pass/runs/r1/fixtures/app-other", "ftxt", "n/node/bin/node",
+    "p500", "cnode", "fcwd", "n/pass/runs/r1/fixtures/app", "ftxt", "n/node/bin/node",
+    "",
+  ].join("\n");
+  assert.deepEqual(parseLsof(output, ["/pass/runs/r1/fixtures/app", "/t/1"], { exclude: [500] }), [
+    { pid: 100, command: "node", cwd: true, files: 0 },
+    { pid: 300, command: "sleep", cwd: false, files: 1 },
+  ]);
+});
+
+test("on macOS a process that leaves its group outlives the session, and the runner finds it by its folder and ends it", MACOS_SANDBOX, async (t) => {
+  const base = temporary(t);
+  const app = path.join(base, "app");
+  const temp = path.join(base, "temp");
+  write(app, { "package.json": "{}" });
+  fs.mkdirSync(temp, { recursive: true });
+  const tools = createTools({ appDir: app, profile: agentProfile({ appDir: app, tempDir: temp, denied: [] }), env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: temp } });
+  // Node's `detached` calls setsid(), so the child leaves the shell's process group and session.
+  const started = await tools.shell(`node -e 'const c = require("node:child_process").spawn("sleep", ["60"], { detached: true, stdio: "ignore" }); console.log(c.pid); c.unref();'`);
+  const pid = Number(started.stdout.trim());
+  assert.ok(Number.isInteger(pid) && pid > 0, started.stderr);
+  t.after(() => {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  });
+  assert.equal(await tools.close(), 0, "the shell's own group is gone");
+  assert.doesNotThrow(() => process.kill(pid, 0), "the detached process outlived the kill of its old group");
+  const found = processesInside([fs.realpathSync(app), fs.realpathSync(temp)]);
+  assert.deepEqual(found.map((entry) => ({ pid: entry.pid, command: entry.command, cwd: entry.cwd })), [{ pid, command: "sleep", cwd: true }]);
+  assert.equal(await endProcesses(found.map((entry) => entry.pid)), 0, "every process that was found is gone");
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.deepEqual(processesInside([fs.realpathSync(app)]), []);
+});
+
 test("the toolchain digests of the pass start must still hold before a grading phase runs Node or the browser", (t) => {
   const base = temporary(t);
   write(base, { node: "node 20.19.3", chrome: "chrome 1" });
@@ -1409,13 +1571,15 @@ function gradingFolders(t) {
     tool: path.join(base, "toolchain/bin"),
     // The socket folder of a browser that runs on the host, in the user's temporary folder.
     chrome: path.join(base, "com.google.Chrome.a"),
+    // The grading browser's executable: the only one that may reach the Launch Services daemon.
+    browser: path.join(base, "Browser.app/Contents/MacOS/Browser"),
   };
   write(folders.tasks, { "tasks.json": "{}" });
   write(folders.app, { "package.json": "{}" });
   write(folders.otherRun, { "run.json": "{}" });
   for (const folder of [folders.scratch, folders.tool, folders.chrome]) fs.mkdirSync(folder, { recursive: true });
   const denied = [path.join(base, "repo"), folders.tasks, folders.pass, folders.temp];
-  const profiles = gradingProfiles({ app: folders.app, scratch: folders.scratch, temp: folders.temp, denied, taskSetDir: folders.tasks, passDir: folders.pass });
+  const profiles = gradingProfiles({ app: folders.app, scratch: folders.scratch, temp: folders.temp, denied, taskSetDir: folders.tasks, passDir: folders.pass, browser: folders.browser });
   for (const folder of [...Object.values(profiles.scratch), ...Object.values(profiles.temp)]) fs.mkdirSync(folder, { recursive: true });
   return { base, folders, denied, profiles };
 }

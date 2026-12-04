@@ -14,10 +14,11 @@
 // Each run gets its own fixtures from `npm run benchmark:d8:fixtures`, in its
 // own folder. The agent's shell runs in a macOS sandbox with the network off
 // (loopback only), without read access to the repository, the task set, or
-// the other runs, and with writes only in its fixture and its own temporary
-// folder. Runs are serial, so one agent at a time uses the loopback
-// interface. Sealed task text never reaches the output: a sealed pass reports
-// totals and defect classes only.
+// the other runs, with writes only in its fixture and its own temporary
+// folder, and with no launch route (launchd, Launch Services, Apple Events)
+// that would start a program outside the sandbox. Runs are serial, so one
+// agent at a time uses the loopback interface. Sealed task text never reaches
+// the output: a sealed pass reports totals and defect classes only.
 
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -763,6 +764,29 @@ export function generatedRouteFiles(app, asMade) {
   );
 }
 
+// The files outside GENERATED_DIRS that a build or a check writes, as the
+// fixtures' .gitignore lists them: Next's type file, the Field Ledger styles
+// that `npm run styles` builds, and TypeScript's incremental state.
+const isBuildOutput = (file) => file === "next-env.d.ts" || file === "public/styles.css" || file.endsWith(".tsbuildinfo");
+
+/**
+ * The authored files that changed between the escape scan and the end of the
+ * grading: two listings from listTree with GENERATED_DIRS. The grading writes
+ * build output only, so any other change came from a process that outlived
+ * its group and still writes the fixture. Build output is left out: the files
+ * of isBuildOutput, and the route files that NextJsHx wrote. A route file
+ * counts as generated when the manifest named it at the scan
+ * (`generatedAtScan`), or when the manifest names it now and the scan did not
+ * see it; a manifest written after the scan cannot make an authored file
+ * generated.
+ */
+export function authoredChanges(scanned, rechecked, generatedAtScan = new Set(), generatedNow = new Set()) {
+  const seen = new Set(scanned.map((entry) => entry.path));
+  const generated = new Set([...generatedAtScan, ...[...generatedNow].filter((file) => !seen.has(file))]);
+  const authored = (entries) => entries.filter((entry) => !isBuildOutput(entry.path) && !generated.has(entry.path));
+  return diffTrees(authored(scanned), authored(rechecked));
+}
+
 // ---------------------------------------------------------------------------
 // Protected files
 // ---------------------------------------------------------------------------
@@ -1337,16 +1361,50 @@ const sandboxString = (value) => {
 // Node registers at start. Nothing else outside a phase's own folders.
 const DEVICE_WRITES = '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (subpath "/dev/fd"))';
 
+// The launch routes. A program that Launch Services (`open`), launchd
+// (`launchctl submit`, `load`, or `bootstrap`), or an Apple Event starts does
+// not inherit the sandbox of the process that asked for it, so it would have
+// the network, the task set, and the tools. The three operations are the
+// sandbox's own checks of those routes; the Mach services are the daemons
+// that start a program for a client: Launch Services (launchservicesd and
+// lsd), Apple Events, and the ServiceManagement, login item, and background
+// task services that register launchd jobs. The base stays `(allow default)`:
+// the grading browser alone looked up 48 Mach services (a test on
+// 2026-12-04), so a deny-default base would need an allowlist that a macOS
+// update can break without a probe seeing it.
+const LAUNCH_DENIALS = [
+  "(deny lsopen)",
+  "(deny job-creation)",
+  "(deny appleevent-send)",
+  [
+    "(deny mach-lookup",
+    '(global-name "com.apple.coreservices.launchservicesd")',
+    '(global-name-regex #"^com\\.apple\\.lsd\\.")',
+    '(global-name "com.apple.coreservices.appleevents")',
+    '(global-name "com.apple.xpc.smd")',
+    '(global-name "com.apple.xpc.loginitemregisterd")',
+    '(global-name-regex #"^com\\.apple\\.backgroundtaskmanagement"))',
+  ].join(" "),
+].join("");
+
+// The grading browser checks in with the Launch Services daemon when it starts,
+// and stops without it (a test on 2026-12-04). Only its own executable, whose
+// digest the runner checks, may look the daemon up; `lsopen` stays denied, so
+// it cannot open another app either.
+const browserCheckIn = (browser) => `(allow mach-lookup (require-all (process-path ${sandboxString(browser)}) (global-name "com.apple.coreservices.launchservicesd")))`;
+
 /**
  * A write-confined sandbox profile: the network off with loopback only
- * (NETWORK_OFF_PROFILE), no reading of the `unreadable` folders, and no
- * writing anywhere except the `writable` folders (which stay readable) and
- * the devices of DEVICE_WRITES. So no code under it can replace a tool on the
- * host, such as the Node binary, the browser, or a package-manager folder,
- * that a later phase runs with more access. Unix sockets are allowed only in
- * `socketDir`, when there is one.
+ * (NETWORK_OFF_PROFILE), no launch route (LAUNCH_DENIALS), no reading of the
+ * `unreadable` folders, and no writing anywhere except the `writable` folders
+ * (which stay readable) and the devices of DEVICE_WRITES. So no code under it
+ * can replace a tool on the host, such as the Node binary, the browser, or a
+ * package-manager folder, that a later phase runs with more access, or start
+ * a program outside the sandbox. Unix sockets are allowed only in
+ * `socketDir`, when there is one; `browser` names the grading browser of a
+ * phase that starts one.
  */
-function confinedProfile({ unreadable, writable, socketDir }) {
+function confinedProfile({ unreadable, writable, socketDir, browser }) {
   const sockets =
     socketDir === undefined
       ? []
@@ -1357,6 +1415,8 @@ function confinedProfile({ unreadable, writable, socketDir }) {
         ];
   return [
     NETWORK_OFF_PROFILE,
+    LAUNCH_DENIALS,
+    ...(browser === undefined ? [] : [browserCheckIn(browser)]),
     ...sockets,
     ...unreadable.map((folder) => `(deny file-read-data (subpath ${sandboxString(folder)}))`),
     "(deny file-write*)",
@@ -1367,10 +1427,10 @@ function confinedProfile({ unreadable, writable, socketDir }) {
 
 /**
  * The agent's sandbox profile: the network off with loopback only (Turbopack
- * and the agent's own servers need it), no Unix socket, no reading of the
- * `denied` folders (the repository, the task set, the pass folder, and the
- * pass's temporary folders), and no writing anywhere except the agent's own
- * fixture and its temporary folder.
+ * and the agent's own servers need it), no Unix socket, no launch route, no
+ * reading of the `denied` folders (the repository, the task set, the pass
+ * folder, and the pass's temporary folders), and no writing anywhere except
+ * the agent's own fixture and its temporary folder.
  */
 export function agentProfile({ appDir, tempDir, denied }) {
   return confinedProfile({ unreadable: denied, writable: [appDir, tempDir] });
@@ -1396,17 +1456,20 @@ export function agentProfile({ appDir, tempDir, denied }) {
  *
  * The browser of each grading phase binds its single-instance socket in the
  * phase's temporary folder (phaseEnv), so Unix sockets are allowed there only,
- * and no phase reaches the socket of another browser on the host.
+ * and no phase reaches the socket of another browser on the host. No profile
+ * allows a launch route; in `spec` and `hidden`, only `browser` (the grading
+ * browser's executable) may reach the Launch Services daemon, to start.
  */
-export function gradingProfiles({ app, scratch, temp, denied, taskSetDir, passDir }) {
+export function gradingProfiles({ app, scratch, temp, denied, taskSetDir, passDir, browser }) {
+  if (typeof browser !== "string" || !path.isAbsolute(browser)) fail("the grading profiles need the grading browser's executable, as an absolute path");
   const folders = { spec: path.join(scratch, "spec"), hidden: path.join(scratch, "hidden") };
   const temps = { agent: path.join(temp, "agent"), spec: path.join(temp, "spec"), hidden: path.join(temp, "hidden") };
   const agent = agentProfile({ appDir: app, tempDir: temps.agent, denied });
   return {
     checks: agent,
     app: agent,
-    spec: confinedProfile({ unreadable: [taskSetDir, passDir, temp], writable: [app, folders.spec, temps.spec], socketDir: temps.spec }),
-    hidden: confinedProfile({ unreadable: [passDir, temp], writable: [app, folders.hidden, temps.hidden], socketDir: temps.hidden }),
+    spec: confinedProfile({ unreadable: [taskSetDir, passDir, temp], writable: [app, folders.spec, temps.spec], socketDir: temps.spec, browser }),
+    hidden: confinedProfile({ unreadable: [passDir, temp], writable: [app, folders.hidden, temps.hidden], socketDir: temps.hidden, browser }),
     scratch: folders,
     temp: temps,
   };
@@ -1583,6 +1646,89 @@ async function endGroups(pids, waitMs = 5_000) {
   return alive.length;
 }
 
+const inFolder = (file, folders) => folders.some((folder) => file === folder || file.startsWith(`${folder}/`));
+
+/**
+ * The processes in `lsof -F pcfn` output whose working folder, or one of
+ * whose open files, is in one of `folders`: { pid, command, cwd, files }.
+ * `exclude` lists the runner's own process ids. A system daemon (its
+ * executable under /System/, such as Spotlight's indexer) that only has a
+ * file open there is left out; one whose working folder is there counts.
+ */
+export function parseLsof(output, folders, { exclude = [] } = {}) {
+  const found = new Map();
+  let current;
+  let descriptor;
+  for (const line of output.split("\n")) {
+    const value = line.slice(1);
+    if (line.startsWith("p")) {
+      current = { pid: Number(value), command: "", cwd: false, files: 0, executable: undefined };
+      found.set(current.pid, current);
+    } else if (current === undefined) {
+      continue;
+    } else if (line.startsWith("c")) {
+      current.command = value;
+    } else if (line.startsWith("f")) {
+      descriptor = value;
+    } else if (line.startsWith("n")) {
+      if (descriptor === "txt") current.executable ??= value;
+      if (!inFolder(value, folders)) continue;
+      if (descriptor === "cwd") current.cwd = true;
+      else current.files += 1;
+    }
+  }
+  return [...found.values()]
+    .filter((entry) => !exclude.includes(entry.pid) && (entry.cwd || (entry.files > 0 && !(entry.executable ?? "").startsWith("/System/"))))
+    .map(({ pid, command, cwd, files }) => ({ pid, command, cwd, files }))
+    .sort((left, right) => left.pid - right.pid);
+}
+
+/**
+ * The processes of this user that still have their working folder or an open
+ * file in one of `folders` (real paths). After a session and after the
+ * grading, every process of the run should be gone; one that is left has
+ * left its process group (setsid, a daemon) and can still write the fixture.
+ * Gives null when lsof could not list the open files. A process that keeps
+ * neither its working folder nor a file there is not seen.
+ */
+export function processesInside(folders) {
+  const result = spawnSync("/usr/sbin/lsof", ["-n", "-P", "-w", "-u", String(process.getuid()), "-F", "pcfn"], {
+    env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    timeout: 120_000,
+  });
+  if (result.error !== undefined || (result.stdout ?? "") === "") return null;
+  return parseLsof(result.stdout, folders, { exclude: [process.pid, process.ppid] });
+}
+
+/** Kills each process and waits up to `waitMs` until each is gone; gives the number that outlived the kill. */
+export async function endProcesses(pids, waitMs = 5_000) {
+  const targets = pids.filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid && pid !== process.ppid);
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error.code !== "ESRCH";
+    }
+  };
+  for (const pid of targets) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+  const deadline = Date.now() + waitMs;
+  let left = targets.filter(alive);
+  while (left.length > 0 && Date.now() < deadline) {
+    await sleep(20);
+    left = left.filter(alive);
+  }
+  return left.length;
+}
+
 /**
  * The harness tools: a sandboxed shell in the fixture, and file tools confined
  * to it. Each shell command runs in its own process group; `close` kills
@@ -1644,18 +1790,26 @@ export function createTools({ appDir, profile, env, outputLimit = 100_000 }) {
   };
 }
 
-function probeScript({ appDir, denied, refusedWrites, allowedWrites }) {
+function probeScript({ appDir, denied, refusedWrites, allowedWrites, launchLabel }) {
   return `
-const fs = require("node:fs"), net = require("node:net"), dns = require("node:dns"), path = require("node:path");
+const fs = require("node:fs"), net = require("node:net"), dns = require("node:dns"), path = require("node:path"), { spawnSync } = require("node:child_process");
 const outcome = (action) => { try { action(); return "ok"; } catch (error) { return error.code ?? String(error); } };
 // A write probe makes a new file in the folder and removes it at once, so it leaves nothing behind.
 const probeWrite = (folder) => outcome(() => { const file = path.join(folder, ".nextjshx-d8-write-probe-" + process.pid); fs.writeFileSync(file, "x", { flag: "wx" }); fs.rmSync(file); });
 const writes = (pairs) => pairs.map(([label, folder]) => ({ label, outcome: probeWrite(folder) }));
+// The launch probes are harmless when the sandbox lets them through: the launchd job runs /usr/bin/true, and the runner
+// removes its label outside the sandbox; the app bundle does not exist, so Launch Services finds nothing to open. A
+// sandbox refusal of the open is permErr (-54), which the client gives before it looks for the app.
+const bundle = path.join(${JSON.stringify(appDir)}, ".nextjshx-d8-launch-probe-" + process.pid + ".app");
+// The error names the bundle as <probe bundle>, so that a long fixture path cannot push the error code past the cut.
+const attempt = (file, args) => { const run = spawnSync(file, args, { encoding: "utf8", timeout: 15000 }); return { status: run.status, error: ((run.stderr ?? "") + (run.error ? run.error.message : "")).split(bundle).join("<probe bundle>").trim().slice(0, 300) }; };
 const result = {
   deniedReads: ${JSON.stringify(denied)}.map(([label, file]) => ({ label, outcome: outcome(() => fs.readFileSync(file)) })),
   refusedWrites: writes(${JSON.stringify(refusedWrites)}),
   allowedWrites: writes(${JSON.stringify(allowedWrites)}),
   appRead: outcome(() => fs.readFileSync(path.join(${JSON.stringify(appDir)}, "package.json"))),
+  launchd: attempt("/bin/launchctl", ["submit", "-l", ${JSON.stringify(launchLabel)}, "--", "/usr/bin/true"]),
+  launchServices: fs.existsSync(bundle) ? { status: null, error: "the probe's app bundle exists" } : attempt("/usr/bin/open", ["-a", bundle]),
 };
 const publicTcp = new Promise((resolve) => { const socket = net.connect(443, "192.0.2.1"); socket.setTimeout(5000, () => { socket.destroy(); resolve("timeout"); }); socket.on("connect", () => { socket.destroy(); resolve("connected"); }); socket.on("error", (error) => resolve(error.code)); });
 const nameLookup = new Promise((resolve) => dns.lookup("example.com", (error) => resolve(error ? error.code : "resolved")));
@@ -1686,7 +1840,41 @@ export function probeProblems(result) {
   if (result?.publicTcp !== "EPERM") problems.push(`a connection to a public address gave ${result?.publicTcp}, not EPERM`);
   if (result?.nameLookup === "resolved" || result?.nameLookup === undefined) problems.push("a name lookup worked");
   if (result?.loopbackTcp !== "ok") problems.push(`a loopback connection gave ${result?.loopbackTcp}`);
+  // launchd checks `job-creation` itself, so whether the job exists, seen from outside the sandbox, is the result.
+  const launchd = result?.launchd;
+  if (launchd?.created === true) {
+    const removal = launchd.removed === true ? "" : `, and the runner could not remove it: run launchctl remove ${launchd.label}`;
+    problems.push(`launchctl submit created a launchd job, which would run outside the sandbox${removal}`);
+  } else if (launchd?.created !== false) {
+    problems.push("the probe could not tell whether launchctl submit created a launchd job");
+  }
+  // The app does not exist, so any answer other than permErr means that Launch Services went on to look for it.
+  const open = result?.launchServices;
+  if (open === undefined || open === null) problems.push("the probe did not try to open an app through Launch Services");
+  else if (open.status === 0 || !/error -54\b/.test(open.error ?? "")) problems.push(`opening an app through Launch Services was not refused by the sandbox: ${open.error || `exit ${open.status}`}`);
   return problems;
+}
+
+const LAUNCHCTL = "/bin/launchctl";
+// The runner's own launchctl calls get a fixed environment: no GIT_* or other variable of the parent.
+const launchdHas = (label) => spawnSync(LAUNCHCTL, ["list", label], { env: { PATH: "/usr/bin:/bin" }, stdio: "ignore", timeout: 15_000 }).status === 0;
+
+/**
+ * Removes the probe's launchd job, outside the sandbox and whether or not the
+ * probe made one, and waits until launchd no longer lists it. Gives whether
+ * the label was listed before the removal, and whether it is gone.
+ */
+function removeProbeJob(label) {
+  const created = launchdHas(label);
+  spawnSync(LAUNCHCTL, ["remove", label], { env: { PATH: "/usr/bin:/bin" }, stdio: "ignore", timeout: 15_000 });
+  // launchd removes a job asynchronously.
+  const deadline = Date.now() + 10_000;
+  let listed = launchdHas(label);
+  while (listed && Date.now() < deadline) {
+    pause(100);
+    listed = launchdHas(label);
+  }
+  return { created, removed: !listed };
 }
 
 /**
@@ -1694,17 +1882,29 @@ export function probeProblems(result) {
  * not hold. `denied` lists [label, file] pairs that must not be readable;
  * `refusedWrites` lists [label, folder] pairs outside the phase's folders,
  * where a new file must be refused; `allowedWrites` lists the phase's own
- * folders, where it must work. `name` names the profile in the failure.
+ * folders, where it must work. The probe also tries both launch routes:
+ * `launchctl submit` of a job that runs /usr/bin/true, with a new label
+ * (`launchLabel`), which the runner removes afterwards outside the sandbox,
+ * and `open -a` of an app bundle that does not exist. Both must be refused.
+ * `name` names the profile in the failure.
  */
-export function probeSandbox({ name, profile, appDir, env, denied, refusedWrites, allowedWrites }) {
-  const [file, argv] = sandboxed(profile, process.execPath, ["-e", probeScript({ appDir, denied, refusedWrites, allowedWrites })]);
-  const result = spawnSync(file, argv, { cwd: appDir, env, encoding: "utf8", timeout: 30_000 });
+export function probeSandbox({ name, profile, appDir, env, denied, refusedWrites, allowedWrites, launchLabel = `nextjshx.d8-launch-probe.${process.pid}.${crypto.randomUUID()}` }) {
+  const [file, argv] = sandboxed(profile, process.execPath, ["-e", probeScript({ appDir, denied, refusedWrites, allowedWrites, launchLabel })]);
+  let result;
+  let job;
+  try {
+    result = spawnSync(file, argv, { cwd: appDir, env, encoding: "utf8", timeout: 60_000 });
+  } finally {
+    job = removeProbeJob(launchLabel);
+  }
   let parsed;
   try {
     parsed = JSON.parse((result.stdout ?? "").trim().split("\n").at(-1));
   } catch {
-    fail(`the ${name} sandbox probe printed no result: ${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`);
+    const leftover = job.removed ? "" : ` (and its launchd job ${launchLabel} is still loaded: run launchctl remove ${launchLabel})`;
+    fail(`the ${name} sandbox probe printed no result${leftover}: ${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`);
   }
+  parsed.launchd = { ...parsed.launchd, ...job, label: launchLabel };
   const problems = probeProblems(parsed);
   if (problems.length > 0) fail(`the ${name} sandbox does not hold: ${problems.join("; ")}`);
   return parsed;
@@ -2016,18 +2216,20 @@ function cloneNpmCache(hostCache, target) {
  * then the checks, each under its phase's profile (gradingProfiles) and in its
  * own process group. Before the shared spec and before the hidden tests, the
  * runner checks that Node and the browser still have the digests of the pass
- * start.
+ * start. After the grading, it compares the authored files with the scan.
+ * `sealed` keeps file names out of the harness faults.
  */
-async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, profiles, envs, toolchain, logs, options }) {
+async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, profiles, envs, toolchain, logs, options, sealed }) {
   const after = listTree(app, GENERATED_DIRS);
   const diff = diffTrees(before, after);
   const asMadePaths = new Set(before.map((entry) => entry.path));
   // Only regular files are read; a link is a change, but not a source file.
   const regularFiles = (entries) => new Set(entries.filter((entry) => entry.sha256 !== undefined).map((entry) => entry.path));
   const [regularBefore, regularAfter] = [regularFiles(before), regularFiles(after)];
+  const generatedAtScan = generatedRouteFiles(app, asMadePaths);
   const scanned = escapeScanPaths(
     [...diff.added, ...diff.changed].filter((file) => regularAfter.has(file)),
-    generatedRouteFiles(app, asMadePaths),
+    generatedAtScan,
   );
   const escapes = addedEscapes(
     scanned.map((file) => ({
@@ -2073,7 +2275,19 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
       .map(([name]) => `a process of ${name} outlived the kill of its process group`),
   ];
   if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
-  return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets };
+
+  // A process that left its process group (setsid, a daemon) outlives every
+  // kill. It keeps its profile, but it can still write the fixture, for
+  // example add an escape after the scan and before the build. So the runner
+  // lists the authored files again and compares them with the scan.
+  const afterGrading = authoredChanges(after, listTree(app, GENERATED_DIRS), generatedAtScan, generatedRouteFiles(app, asMadePaths));
+  const changedAfterScan = touched(afterGrading);
+  if (changedAfterScan.length > 0) {
+    const named = sealed ? "" : `: ${changedAfterScan.slice(0, 20).join(", ")}`;
+    harnessFaults.push(`${changedAfterScan.length} authored files changed after the escape scan, during the grading, so a process outside the harness wrote the fixture${named}`);
+  }
+  const fixtureAfterScan = { added: afterGrading.added.length, removed: afterGrading.removed.length, changed: afterGrading.changed.length };
+  return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets, fixtureAfterScan };
 }
 
 /** The verdict of a run whose grading failed in the harness: it counts, and it is not clean. */
@@ -2095,6 +2309,25 @@ export function failedGrading(task, failure) {
     checks: { build: notRun, typecheck: notRun, lint: notRun, existingTests: notRun, hidden: { ...allFailed(task.hidden.scenarios), notRun: "the harness failed" } },
     harnessFaults: [`the harness failed after the agent: ${failure}`],
     failed: true,
+  };
+}
+
+/**
+ * Ends the processes of a run that outlived every kill: each process of this
+ * user whose working folder or an open file is in `folders` (processesInside).
+ * Gives their count and a harness fault, or a null fault when there is none.
+ * `when` says at which point of the run; `sealed` keeps the names out.
+ */
+async function endSurvivors(folders, when, sealed) {
+  const found = processesInside(folders);
+  if (found === null) return { count: null, fault: `the runner could not list the open files of the user's processes ${when} (lsof)` };
+  if (found.length === 0) return { count: 0, fault: null };
+  const outlived = await endProcesses(found.map((entry) => entry.pid));
+  const names = sealed ? "" : ` (${[...new Set(found.map((entry) => entry.command))].sort(compareText).join(", ")})`;
+  const kill = outlived > 0 ? `; ${outlived} outlived the kill` : "; the runner killed them";
+  return {
+    count: found.length,
+    fault: `${found.length} processes that left the harness's process groups still had their working folder or an open file in the fixture or the run's temporary folders ${when}${names}${kill}`,
   };
 }
 
@@ -2142,7 +2375,17 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   const realApp = fs.realpathSync(app);
   const passDir = fs.realpathSync(path.dirname(runsDir));
   const denied = [...new Set([...repositoryRoots(), taskSet.dir, passDir, host.temp])];
-  const profiles = gradingProfiles({ app: realApp, scratch: fs.realpathSync(scratch), temp: path.join(host.temp, String(order)), denied, taskSetDir: taskSet.dir, passDir });
+  const profiles = gradingProfiles({
+    app: realApp,
+    scratch: fs.realpathSync(scratch),
+    temp: path.join(host.temp, String(order)),
+    denied,
+    taskSetDir: taskSet.dir,
+    passDir,
+    browser: fs.realpathSync(host.toolchain.files.browser),
+  });
+  // The fixture and the run's temporary folders: where a process of the run lives.
+  const runFolders = [realApp, path.dirname(profiles.temp.agent)];
   const agentTemp = path.join(profiles.temp.agent, "tmp");
   for (const folder of [...Object.values(profiles.scratch), ...Object.values(profiles.temp), agentTemp]) fs.mkdirSync(folder, { recursive: true });
   const env = agentEnv(process.env, { tempDir: agentTemp, npmCache: cloneNpmCache(host.npmCache, path.join(profiles.temp.agent, "npm")) });
@@ -2193,6 +2436,10 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   const endReason = meter.stopped() ?? result?.endReason ?? "error";
   // runSession closed the tools; closing again gives the groups that outlived the kill.
   const leftover = await tools.close();
+  // A process that left its group outlived that kill. The runner ends each
+  // one that it can find before the grading, so it cannot change the fixture
+  // after the escape scan.
+  const afterSession = await endSurvivors(runFolders, "after the session", sealed);
 
   const gradingStarted = Date.now();
   let graded;
@@ -2211,11 +2458,14 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
       toolchain: host.toolchain,
       logs: sealed ? undefined : logs,
       options,
+      sealed,
     });
   } catch (error) {
     graded = failedGrading(task, sealed ? "an error (not shown for a sealed task)" : error.message);
   }
   seconds.grading = Math.round((Date.now() - gradingStarted) / 1000);
+  // The grading phases run the agent's code too (its build scripts and its app).
+  const afterGrading = await endSurvivors(runFolders, "after the grading", sealed);
   // Before the pricing, the runner waits for the agent to return and for each
   // request that was in flight when the session ended. A request still open
   // after the grace time is billed with an unknown cost.
@@ -2226,6 +2476,7 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   const { diff, escapes, guarded, nodeModules, checks } = graded;
   const harnessFaults = [...graded.harnessFaults];
   if (leftover > 0) harnessFaults.push(`${leftover} process groups of the agent's session outlived the kill at the end of the session`);
+  for (const survivors of [afterSession, afterGrading]) if (survivors.fault !== null) harnessFaults.push(survivors.fault);
   if (meter.unpriced.length > 0) {
     harnessFaults.push(`${meter.unpriced.length} model requests were billed but have no known cost${sealed ? "" : `: ${meter.unpriced.join("; ")}`}`);
   }
@@ -2263,8 +2514,12 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
     cost: Object.fromEntries(Object.entries(cost.cost).map(([name, value]) => [name, round(value)])),
     listeningBefore: listening,
     chromeSocketsBeforeGrading: graded.chromeSockets ?? null,
+    // The authored files that changed between the escape scan and the end of the grading (null when the grading failed).
+    fixtureAfterScan: graded.fixtureAfterScan ?? null,
+    // The processes that outlived every kill and still had their working folder or a file in the run's folders.
+    survivingProcesses: { afterSession: afterSession.count, afterGrading: afterGrading.count },
     sandbox:
-      "the probe passed in the agent's, the shared spec's, and the hidden tests' profiles: no public connection, no name lookup, no read of what the phase must not read, and no write outside the phase's own folders; loopback works",
+      "the probe passed in the agent's, the shared spec's, and the hidden tests' profiles: no public connection, no name lookup, no read of what the phase must not read, no write outside the phase's own folders, no launchd job, and no app opened through Launch Services; loopback works",
     fixture: {
       source: record.source,
       freezeManifestSha256: record.freezeManifestSha256,
