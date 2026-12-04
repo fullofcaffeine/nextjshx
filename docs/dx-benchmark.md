@@ -1035,7 +1035,12 @@ builds the styles once. The example has no lockfile outside the workspace, so
 the starting lockfile comes from the root lockfile. It keeps only the
 packages that the app reaches, with the registry `typescript` in place of the
 root's `tsc6` alias, so the fixture gets the versions that the repository
-tests.
+tests. It also locks the packed CLI, with the SHA-512 of its tarball, so
+`npm install --offline` has nothing to resolve. To add a package that the
+lockfile does not lock, npm reads the registry metadata of each peer of that
+package. `npm ci` puts tarballs in the cache, but no registry metadata, so on
+a new CI runner that install fails. The command stops before the install when
+the app or the CLI names a package that the starting lockfile does not lock.
 
 ### The provenance record
 

@@ -562,29 +562,16 @@ function npmPack(directory, destination) {
     id: artifact.id,
     file: path.join(destination, artifact.filename),
     files: artifact.files.map((entry) => entry.path).sort(),
+    // The SHA-512 of the tarball, in the form that a lockfile records.
+    integrity: artifact.integrity,
   };
 }
 
-/**
- * The CLI as a release would ship it: the compiled runtime, a launcher, and a
- * manifest that names its runtime dependencies. tools/cli itself is a
- * workspace that runs from source and borrows the root's dependencies.
- */
-function packCli(staging, destination) {
-  run(process.execPath, [path.join(CLI_DIR, "scripts/ensure-build.mjs"), "runtime"], { cwd: ROOT });
+/** The packed CLI's manifest: its runtime packages, and `typescript` as a peer. */
+export function packedCliManifest() {
   const source = readJson(path.join(CLI_DIR, "package.json"));
   const root = readJson(path.join(ROOT, "package.json"));
-  const directory = path.join(staging, "cli");
-  fs.mkdirSync(path.join(directory, "bin"), { recursive: true });
-  fs.cpSync(path.join(CLI_DIR, ".tmp/src"), path.join(directory, "dist"), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(directory, "LICENSE"));
-  const launcher = path.join(directory, "bin/nextjshx.js");
-  fs.writeFileSync(
-    launcher,
-    '#!/usr/bin/env node\n\nimport process from "node:process";\n\nimport { runCli } from "../dist/cli.js";\n\nprocess.exitCode = await runCli(process.argv.slice(2));\n',
-  );
-  fs.chmodSync(launcher, 0o755);
-  const manifest = {
+  return {
     name: source.name,
     version: source.version,
     description: source.description,
@@ -596,6 +583,26 @@ function packCli(staging, destination) {
     peerDependencies: { typescript: "6.0.2" },
     engines: source.engines,
   };
+}
+
+/**
+ * The CLI as a release would ship it: the compiled runtime, a launcher, and a
+ * manifest that names its runtime dependencies. tools/cli itself is a
+ * workspace that runs from source and borrows the root's dependencies.
+ */
+function packCli(staging, destination) {
+  run(process.execPath, [path.join(CLI_DIR, "scripts/ensure-build.mjs"), "runtime"], { cwd: ROOT });
+  const directory = path.join(staging, "cli");
+  fs.mkdirSync(path.join(directory, "bin"), { recursive: true });
+  fs.cpSync(path.join(CLI_DIR, ".tmp/src"), path.join(directory, "dist"), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(directory, "LICENSE"));
+  const launcher = path.join(directory, "bin/nextjshx.js");
+  fs.writeFileSync(
+    launcher,
+    '#!/usr/bin/env node\n\nimport process from "node:process";\n\nimport { runCli } from "../dist/cli.js";\n\nprocess.exitCode = await runCli(process.argv.slice(2));\n',
+  );
+  fs.chmodSync(launcher, 0o755);
+  const manifest = packedCliManifest();
   writeJson(path.join(directory, "package.json"), manifest);
   const artifact = npmPack(directory, destination);
   const unexpected = artifact.files.filter(
@@ -755,11 +762,17 @@ function lockedEdges(entry) {
  * Makes the standalone app's starting lockfile from the root lockfile, so the
  * app gets the exact versions the repository tests without a registry lookup:
  * showcase-ui moves into the app, the registry `typescript` replaces the
- * root's `tsc6` alias, and only the packages that `roots` reach are kept (the
- * root lockfile also holds the other workspaces and optional peers such as
- * `@playwright/test`).
+ * root's `tsc6` alias, the packed CLI gets the entry that npm writes for it,
+ * and only the packages that the app reaches are kept (the root lockfile also
+ * holds the other workspaces and optional peers such as `@playwright/test`).
+ *
+ * Every package that the app or the CLI names must be locked. To add a
+ * package that the lockfile lacks, npm reads the registry metadata of each of
+ * its peers, and an npm cache that `npm ci` filled has the tarballs but no
+ * registry metadata. So `npm install --offline` then works with a developer's
+ * cache but fails on a new CI runner (nxhx-s8y.6.17).
  */
-export function seedFieldLedgerLock(rootLock, manifest, roots) {
+export function seedFieldLedgerLock(rootLock, manifest, cli) {
   const packages = {};
   for (const [key, value] of Object.entries(rootLock.packages)) {
     if (value.link === true) {
@@ -776,6 +789,31 @@ export function seedFieldLedgerLock(rootLock, manifest, roots) {
   }
   const { name: _typescript, ...typescriptEntry } = registryTypescript;
   packages["node_modules/typescript"] = typescriptEntry;
+  const resolved = manifest.devDependencies[cli.manifest.name];
+  if (!resolved?.startsWith("file:") || !cli.integrity?.startsWith("sha512-")) {
+    fail(`the app must name ${cli.manifest.name} as a file: dev dependency, and the packed CLI needs its sha512 integrity`);
+  }
+  const { version, license, dependencies, bin, engines, peerDependencies } = cli.manifest;
+  const cliEntry = {
+    version,
+    resolved,
+    integrity: cli.integrity,
+    dev: true,
+    license,
+    dependencies,
+    bin,
+    engines,
+    peerDependencies,
+  };
+  packages[`node_modules/${cli.manifest.name}`] = cliEntry;
+  const roots = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
+  const named = new Set([...roots, ...lockedEdges(cliEntry)]);
+  const unlocked = [...named].filter((name) => packages[`node_modules/${name}`] === undefined);
+  if (unlocked.length > 0) {
+    fail(
+      `the starting lockfile does not lock ${unlocked.join(", ")}, so npm install --offline would need registry metadata that an npm cache filled by npm ci does not have`,
+    );
+  }
   const keep = new Set();
   const visit = (from, names) => {
     for (const name of names) {
@@ -836,11 +874,7 @@ function createFieldLedger(fixture, app, artifacts, { networkOff }) {
   // The example has no lockfile of its own outside the workspace. npm starts from the root
   // lockfile, so the app gets the versions the repository tests, and prunes it to the app.
   const manifest = readJson(path.join(app, "package.json"));
-  const roots = [
-    ...Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }),
-    ...Object.keys({ ...artifacts.cli.manifest.dependencies, ...artifacts.cli.manifest.peerDependencies }),
-  ].filter((name) => name !== artifacts.cli.manifest.name);
-  const seed = seedFieldLedgerLock(readJson(path.join(ROOT, "package-lock.json")), manifest, roots);
+  const seed = seedFieldLedgerLock(readJson(path.join(ROOT, "package-lock.json")), manifest, artifacts.cli);
   writeJson(path.join(app, "package-lock.json"), seed);
   run("npm", ["install", "--offline", "--ignore-scripts"], { cwd: app, networkOff });
 }
