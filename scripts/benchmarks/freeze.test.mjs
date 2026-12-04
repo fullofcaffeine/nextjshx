@@ -160,6 +160,71 @@ test("only the last row of the Freeze table can sign off, so a rollback to an ea
   assert.deepEqual(findFreezeProblems(root), []);
 });
 
+test("a Freeze table line that does not parse fails, so a broken later row cannot make a rollback current", (t) => {
+  const { root, digest } = fixture(t);
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-q", "-m", "freeze"]);
+  const verdict = `Verdict: approved ${git(root, ["rev-parse", "--short", "HEAD"])} by claude-fable-5-2`;
+  write(root, { "twin/app.ts": "export const a = 2;\n" });
+  const next = updateManifest(root, STAMP);
+  // Roll back to the approved first row, and break the later row in ways that
+  // the old parser skipped. Lines 7 and 8 are the header and the delimiter.
+  git(root, ["checkout", "HEAD", "--", "twin/app.ts", MANIFEST]);
+  const later = row(next.digest, PENDING);
+  const notRow = (line) => `unparsable: line ${line} of ${RECORD} is not a row of the Freeze table: five cells, with the manifest SHA-256 in backticks`;
+  for (const broken of [
+    later.replace(/`/g, ""),
+    later.replace(/^\| /, ""),
+    later.replace("| Test. |", "| Test. | extra |"),
+    later.replace("Test.", "Test | more"),
+  ]) {
+    write(root, { [RECORD]: record(digest, verdict, broken) });
+    assert.deepEqual(findFreezeProblems(root), [notRow(10)], JSON.stringify(broken));
+    assert.equal(signOffCell(record(digest, verdict, broken), digest), null);
+  }
+  // An escaped pipe is text inside a cell, as in Markdown.
+  write(root, { [RECORD]: record(digest, "Changes requested 0000000 by claude-fable-5-2.", later + row(digest, verdict).replace("Test.", "Test \\| more")) });
+  assert.deepEqual(findFreezeProblems(root), []);
+  // A row after a blank line is outside the table, and so is a second table.
+  write(root, { [RECORD]: record(digest, verdict, `\n${later}`) });
+  assert.deepEqual(findFreezeProblems(root), [
+    `unparsable: line 11 of ${RECORD} holds a "|" outside the Freeze table, which is one block of lines with no blank line in it`,
+  ]);
+  const header = "| Date | Manifest SHA-256 | Made from | Change | Sign-off |\n";
+  write(root, { [RECORD]: record(digest, verdict).replace(header, header.replace("Sign-off", "Approval")) });
+  assert.deepEqual(findFreezeProblems(root), [
+    `unparsable: line 7 of ${RECORD} is not the header row of the Freeze table: | Date | Manifest SHA-256 | Made from | Change | Sign-off |`,
+  ]);
+  write(root, { [RECORD]: record(digest, verdict).replace("| --- | --- | --- | --- | --- |", "| --- | --- |") });
+  assert.deepEqual(findFreezeProblems(root), [`unparsable: line 8 of ${RECORD} is not the delimiter row of the Freeze table: | --- | --- | --- | --- | --- |`]);
+});
+
+test("a folder in benchmarks/dx-mistakes/ with no file but OS metadata files fails and is named", (t) => {
+  const { root } = fixture(t);
+  // The D4 runner reads every folder there as a mistake, from disk; Git does
+  // not see a folder that holds nothing, or only ignored OS metadata files.
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, MANIFEST), "utf8"));
+  manifest.frozen.D4.push("benchmarks/dx-mistakes/");
+  write(root, {
+    ".gitignore": "*.log\n.DS_Store\nThumbs.db\n",
+    "benchmarks/dx-mistakes/M01/meta.json": "{}\n",
+    "benchmarks/dx-mistakes/M01/.DS_Store": "finder\n",
+    "benchmarks/dx-mistakes/.DS_Store": "finder\n",
+    [MANIFEST]: JSON.stringify(manifest),
+  });
+  const written = updateManifest(root, STAMP);
+  write(root, { [RECORD]: record(written.digest, PENDING) });
+  assert.deepEqual(findFreezeProblems(root, HOOK), []);
+  write(root, {
+    "benchmarks/dx-mistakes/M21/.DS_Store": "finder\n",
+    "benchmarks/dx-mistakes/M22/notes/Thumbs.db": "explorer\n",
+  });
+  fs.mkdirSync(path.join(root, "benchmarks/dx-mistakes/M23"));
+  const empty = (folder) => `empty: benchmarks/dx-mistakes/${folder}/ holds no file but OS metadata files, and the D4 runner reads every folder there as a mistake`;
+  assert.deepEqual(findFreezeProblems(root, HOOK), [empty("M21"), empty("M22"), empty("M23")]);
+  // Elsewhere, such a folder is harmless and passes (see the OS metadata test).
+});
+
 test("update writes nothing when no frozen file changed, and refuses an empty frozen path", (t) => {
   const { root } = fixture(t);
   const before = fs.readFileSync(path.join(root, MANIFEST), "utf8");

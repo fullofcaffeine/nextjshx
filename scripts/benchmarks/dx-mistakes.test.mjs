@@ -12,6 +12,7 @@ import {
   bandOf,
   BUILD_PATTERNS,
   baselineProblems,
+  browserLine,
   buildDiagnostic,
   cellNotes,
   cleanEnv,
@@ -24,6 +25,7 @@ import {
   HAXE_LINTED_MODULES,
   loadMistakes,
   parseArgs,
+  parseBrowserVersion,
   patchProblems,
   runStages,
   SIDES,
@@ -320,9 +322,12 @@ test("a witness that sees a problem or a defect on the unpatched app makes the r
   ]);
 });
 
+const BROWSER = { name: "Google Chrome for Testing", version: "151.0.7922.34", playwright: "1.62.1", revision: "1234" };
+
 test("an invalid baseline report measures no mistake and says why", () => {
-  const report = { baseline: { haxe: { problems: [] }, ts: { problems: ["stage 2 rejected"] } }, valid: false, rows: [], d4: null };
+  const report = { browser: BROWSER, baseline: { haxe: { problems: [] }, ts: { problems: ["stage 2 rejected"] } }, valid: false, rows: [], d4: null };
   const text = formatReport(report);
+  assert.match(text, /^- Browser: Google Chrome for Testing 151\.0\.7922\.34 \(Playwright 1\.62\.1, Chromium revision 1234\)$/m);
   assert.match(text, /TypeScript twin: INVALID: stage 2 rejected/);
   assert.match(text, /The run is invalid/);
   assert.doesNotMatch(text, /\| Id \|/);
@@ -356,9 +361,29 @@ test("an invalid row leaves the D4 rule incomplete, and an uncounted row does no
 
 test("the report is the same for the same results", () => {
   const rows = [row("M01", 1, 1), row("M02", 4, 5)].map((item) => ({ ...item, comparison: compareRow(item) }));
-  const report = { baseline: { haxe: { problems: [] }, ts: { problems: [] } }, valid: true, rows, d4: { ...d4Verdict(rows), allMistakes: false } };
+  const report = { browser: BROWSER, baseline: { haxe: { problems: [] }, ts: { problems: [] } }, valid: true, rows, d4: { ...d4Verdict(rows), allMistakes: false } };
   assert.equal(formatReport(report), formatReport(structuredClone(report)));
   assert.match(formatReport(report), /\| M02 \| M02 \| 4 runtime \| 5 never \| earlier \|/);
+  assert.match(formatReport(report), /^- Browser: Google Chrome for Testing 151\.0\.7922\.34 /m);
+});
+
+// ------------------------------------------------------------ the browser
+
+test("the browser's name and version come from its --version line", () => {
+  assert.deepEqual(parseBrowserVersion("Google Chrome for Testing 151.0.7922.34 \n"), { name: "Google Chrome for Testing", version: "151.0.7922.34" });
+  assert.deepEqual(parseBrowserVersion("Chromium 151.0.7922.34"), { name: "Chromium", version: "151.0.7922.34" });
+  assert.equal(parseBrowserVersion("151.0.7922.34"), null, "a version needs a name");
+  assert.equal(parseBrowserVersion("Google Chrome for Testing"), null, "a name needs a version");
+  assert.equal(parseBrowserVersion(""), null);
+  assert.equal(browserLine(BROWSER), "Google Chrome for Testing 151.0.7922.34 (Playwright 1.62.1, Chromium revision 1234)");
+});
+
+test("stage 4 never takes its browser from the host", () => {
+  // The witnesses and the shared spec use pinnedBrowser(); the host paths and
+  // NEXTJSHX_CHROME of the other harnesses must not come back.
+  const source = fs.readFileSync(path.join(ROOT, "scripts/benchmarks/dx-mistakes.mjs"), "utf8");
+  assert.doesNotMatch(source, /Google Chrome\.app|\/usr\/bin\/(?:google-chrome|chromium)|process\.env\.NEXTJSHX_CHROME/);
+  assert.match(source, /NEXTJSHX_CHROME: executablePath/, "the shared spec gets the pinned Chromium");
 });
 
 // ------------------------------------------------------------ patches

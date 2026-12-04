@@ -13,7 +13,9 @@
  * How: `npm run benchmark:dx-mistakes [-- --only M01,M02] [-- --json]
  * [-- --logs <dir>]`. The full run builds each app up to 41 times. It is slow
  * and does not belong in a test lane. docs/dx-benchmark.md explains the
- * stages and the result for beginners.
+ * stages and the result for beginners. Stage 4 uses the Chromium build that
+ * the pinned Playwright installs (`npx --no-install playwright install
+ * chromium`), not a browser of the host, and the report names its version.
  *
  * Stages (docs/dx-mistake-catalogue.md and its rulings of 2026-12-02):
  * - Field Ledger: 1 `nextjshx generate --no-check` (the Haxe compile and the
@@ -764,19 +766,45 @@ async function startServer(workspace, state, log) {
   };
 }
 
-async function browserExecutable() {
-  const configured = process.env.NEXTJSHX_CHROME;
-  const candidates = [
-    configured,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter((candidate) => candidate !== undefined);
-  const found = candidates.find((candidate) => path.isAbsolute(candidate) && fs.existsSync(candidate));
-  if (found === undefined) throw new DxMistakesFailure("no system Chrome/Chromium executable found; configure NEXTJSHX_CHROME");
-  return found;
+/** Reads the browser name and version from the output of `<browser> --version`, or returns null. */
+export function parseBrowserVersion(text) {
+  const match = /^(\S.*?)\s+(\d+(?:\.\d+)+)$/.exec(String(text).trim());
+  return match === null ? null : { name: match[1], version: match[2] };
+}
+
+let pinned;
+
+/**
+ * The browser of stage 4, for the witnesses and the shared spec: the Chromium
+ * build that the pinned Playwright (`playwright-core` in the root lockfile)
+ * installs. Never a browser of the host, which can update itself during a run,
+ * so `NEXTJSHX_CHROME` does not apply. The binary must report the version
+ * that Playwright pins. Returns `{ executablePath, record }`, once per run;
+ * `record` (name, version, Playwright version, Chromium revision) goes into
+ * the report, which holds no local path.
+ */
+function pinnedBrowser() {
+  pinned ??= (async () => {
+    const { chromium } = await import("playwright-core");
+    const core = path.join(ROOT, "node_modules/playwright-core");
+    const playwright = JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8")).version;
+    const pin = JSON.parse(fs.readFileSync(path.join(core, "browsers.json"), "utf8")).browsers.find((browser) => browser.name === "chromium");
+    const executablePath = chromium.executablePath();
+    if (!fs.existsSync(executablePath)) {
+      throw new DxMistakesFailure(
+        `the Chromium ${pin.browserVersion} that Playwright ${playwright} pins is not installed; run \`npx --no-install playwright install chromium\``,
+      );
+    }
+    const result = spawnSync(executablePath, ["--version"], { env: cleanEnv(process.env), encoding: "utf8", timeout: MINUTE });
+    const found = parseBrowserVersion(result.stdout ?? "");
+    if (result.status !== 0 || found === null || found.version !== pin.browserVersion) {
+      throw new DxMistakesFailure(
+        `the pinned Chromium reports ${JSON.stringify(sanitize((result.stdout ?? "").trim()))}, not version ${pin.browserVersion} of Playwright ${playwright}: ${sanitize(result.error?.message ?? (result.stderr ?? "").trim())}`,
+      );
+    }
+    return { executablePath, record: { ...found, playwright, revision: pin.revision } };
+  })();
+  return pinned;
 }
 
 /** The browser did not start or open a page. A harness fault, retried; never a rejection. */
@@ -849,7 +877,7 @@ async function witnessOnce(workspace, witnessFile, id, log) {
   const witness = await import(pathToFileURL(witnessFile).href);
   const server = await startServer(workspace, witness.state ?? SMOKE_STATE, log);
   const [{ chromium }, { launchBoundedBrowser }] = await Promise.all([import("playwright-core"), import("../testing/bounded-browser.mjs")]);
-  const executablePath = await browserExecutable();
+  const { executablePath } = await pinnedBrowser();
   const problems = [];
   const allowedErrors = witness.allowedErrors ?? [];
   const allowed = (text) => allowedErrors.some((marker) => text.includes(marker));
@@ -1042,7 +1070,9 @@ export function specOutcome(report, status, root = ROOT) {
 export async function runSpec(workspace, { maxFailures, log } = {}) {
   const reportFile = path.join(workspace.root, ".playwright-report.json");
   fs.rmSync(reportFile, { force: true });
-  const env = cleanEnv(process.env, { FIELD_LEDGER_APP_DIR: workspace.app, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile });
+  // playwright.config.mjs launches the browser that NEXTJSHX_CHROME names: here, always the pinned Chromium.
+  const { executablePath } = await pinnedBrowser();
+  const env = cleanEnv(process.env, { FIELD_LEDGER_APP_DIR: workspace.app, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile, NEXTJSHX_CHROME: executablePath });
   const args = [
     path.join(ROOT, "node_modules/@playwright/test/cli.js"),
     "test",
@@ -1158,6 +1188,9 @@ async function runMistake(workspace, mistake, logs) {
 
 async function measure({ only, logs }) {
   const mistakes = loadMistakes(ROOT, only);
+  // Before any build, so that a missing browser stops the run at once.
+  const browser = (await pinnedBrowser()).record;
+  progress(`browser: ${browserLine(browser)}`);
   const ensure = spawnSync(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "runtime"], { cwd: ROOT, env: cleanEnv(process.env), encoding: "utf8" });
   if (ensure.status !== 0) throw new DxMistakesFailure(`could not build the NextJsHx CLI: ${ensure.stderr.trim()}`);
   const tmpRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "nextjshx-dx-mistakes-"));
@@ -1185,7 +1218,7 @@ async function measure({ only, logs }) {
       }
     }
     const complete = only === null;
-    return { schemaVersion: 1, mistakes: mistakes.map((mistake) => mistake.id), baseline, valid, rows, d4: valid ? { ...d4Verdict(rows), allMistakes: complete } : null };
+    return { schemaVersion: 1, mistakes: mistakes.map((mistake) => mistake.id), browser, baseline, valid, rows, d4: valid ? { ...d4Verdict(rows), allMistakes: complete } : null };
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -1213,9 +1246,14 @@ export function cellNotes(result) {
   return notes;
 }
 
+/** Names the browser of a report, for example "Google Chrome for Testing 151.0.7922.34 (Playwright 1.62.1, Chromium revision 1234)". */
+export function browserLine({ name, version, playwright, revision }) {
+  return `${name} ${version} (Playwright ${playwright}, Chromium revision ${revision})`;
+}
+
 /** Formats the report as Markdown. Row order and text depend only on the results. */
 export function formatReport(report) {
-  const lines = ["# D4 earlier errors", ""];
+  const lines = ["# D4 earlier errors", "", `- Browser: ${browserLine(report.browser)}`];
   for (const side of SIDES) {
     const { problems, repeatedWitnesses = [], retriedTests } = report.baseline[side];
     const notes = cellNotes({ retriedTests });
