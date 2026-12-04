@@ -1307,6 +1307,125 @@ test("typecheck compiles Haxe, verifies current adapters, then runs Next and tsc
   }
 });
 
+test("typecheck on a fresh checkout publishes the first generation, then checks it", async (t) => {
+  await t.test("success creates exactly what generate would publish", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Fresh"));
+      const runtime = runtimeFor(state);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/manifest.json")),
+        false,
+      );
+
+      const result = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(result.firstGeneration, "created");
+      assert.deepEqual(result.planned.create, ["src/app/fresh/page.tsx"]);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/publish.lock")),
+        false,
+      );
+
+      // Oracle: generate sees the tree that typecheck checked as current.
+      const adapter = read(root, "src/app/fresh/page.tsx");
+      const manifest = read(root, ".nextjshx/manifest.json");
+      const generated = await runGenerateCommand({
+        start: root,
+        runtime,
+        validate: false,
+      });
+      assert.equal(generated.publication.action, "unchanged");
+      assert.equal(read(root, "src/app/fresh/page.tsx"), adapter);
+      assert.equal(read(root, ".nextjshx/manifest.json"), manifest);
+
+      // Once the manifest exists, typecheck is the ordinary current-tree check.
+      state.requests.length = 0;
+      const again = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(again.firstGeneration, "not-needed");
+      assert.deepEqual(again.planned.create, []);
+      assert.deepEqual(again.planned.unchanged, ["src/app/fresh/page.tsx"]);
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a type error keeps the complete tree and is reported as a typecheck failure", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Broken"));
+      const runtime = runtimeFor(state);
+      state.typescriptExit = 1;
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
+          assert.match(error.diagnostic.message, /strict TypeScript/);
+          assert.match(error.diagnostic.actual, /fixture TypeScript failure/);
+          return true;
+        },
+      );
+      // The compiler error names adapter lines, so the adapters stay to read.
+      assert(existsSync(path.join(root, "src/app/broken/page.tsx")));
+      assert(existsSync(path.join(root, ".nextjshx/manifest.json")));
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
+      );
+
+      state.typescriptExit = 0;
+      state.requests.length = 0;
+      const fixed = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(fixed.firstGeneration, "not-needed");
+      assert.deepEqual(fixed.planned.unchanged, ["src/app/broken/page.tsx"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("an existing native file at a planned path blocks before any write", async () => {
+    const root = fixtureRoot();
+    try {
+      const native = "export default function Native() { return null; }\n";
+      const target = path.join(root, "src/app/taken/page.tsx");
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, native, "utf8");
+      const state = stateFor(simplePlan("Taken"));
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime: runtimeFor(state) }),
+        (error) => {
+          assert(error instanceof OwnershipDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-UNOWNED-0008");
+          return true;
+        },
+      );
+      assert.equal(readFileSync(target, "utf8"), native);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/manifest.json")),
+        false,
+      );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 test("build runs doctor, clean generation, publication, framework validation, Next build, and stale verification in order", async () => {
   const root = fixtureRoot();
   try {
@@ -1589,6 +1708,12 @@ test("typecheck and checked routes refuse to validate an unpublished adapter tre
   try {
     const state = stateFor(simplePlan("Stale"));
     const runtime = runtimeFor(state);
+    // With a published tree, a check never publishes an unpublished Haxe
+    // change: both commands refuse it and leave the tree as it was.
+    await runGenerateCommand({ start: root, runtime, validate: false });
+    const beforeManifest = read(root, ".nextjshx/manifest.json");
+    state.plan = simplePlan("Newer");
+    state.requests.length = 0;
     await assert.rejects(
       runTypecheckCommand({ start: root, runtime }),
       (error) => {
@@ -1596,7 +1721,11 @@ test("typecheck and checked routes refuse to validate an unpublished adapter tre
         assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
         assert.match(
           error.diagnostic.actual,
-          /create:src\/app\/stale\/page\.tsx/,
+          /create:src\/app\/newer\/page\.tsx/,
+        );
+        assert.match(
+          error.diagnostic.actual,
+          /remove:src\/app\/stale\/page\.tsx/,
         );
         return true;
       },
@@ -1618,7 +1747,8 @@ test("typecheck and checked routes refuse to validate an unpublished adapter tre
       state.requests.map((request) => request.source),
       ["haxe"],
     );
-    assert.equal(existsSync(path.join(root, ".nextjshx/manifest.json")), false);
+    assert.equal(read(root, ".nextjshx/manifest.json"), beforeManifest);
+    assert.equal(existsSync(path.join(root, "src/app/newer/page.tsx")), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -276,6 +276,32 @@ TypeScript configuration, requires effective `strict: true` with no strict
 family option explicitly disabled, and runs strict no-emit TypeScript. If the
 preflight reports a create, update, or removal, run `generate` first.
 
+A fresh checkout is the one exception. `setup` tells Git to ignore
+`.nextjshx/`, so a fresh checkout has no ownership manifest, and NextJsHx owns
+no file yet. Then every planned adapter is a create, and the preflight has
+already refused any existing file at a planned path
+(`NXHX-OWNERSHIP-UNOWNED-0008`). Thus `typecheck` cannot overwrite a file, and
+there is no change to an earlier tree to review. In this case `typecheck`
+first publishes the complete tree through the same transaction as
+`generate --no-check`, and then runs the checks on that tree. The result
+reports `firstGeneration: "created"` and lists the new adapters under
+`create`; in every other case it reports `"not-needed"`.
+
+If a check then fails, the published tree stays, because the compiler errors
+name lines in its adapters. The next `typecheck` finds the manifest and checks
+that tree again in the usual way. After `clean`, an empty manifest remains, so
+`typecheck` refuses the missing adapters until you run `generate`.
+
+Positive example: on a fresh Field Ledger checkout, `npm run typecheck`
+compiles Haxe, creates the adapters and the manifest, and passes both checks.
+A later `generate` reports every adapter `unchanged`.
+
+Negative control: when a manifest exists and a Haxe edit adds a page,
+`typecheck` still fails with `NXHX-CLI-TYPECHECK-0006` and
+`create:<path>`, and it writes no adapter. A native file at a planned path on a
+fresh checkout fails with `NXHX-OWNERSHIP-UNOWNED-0008`, and the file stays
+unchanged.
+
 ## `routes`
 
 ```sh

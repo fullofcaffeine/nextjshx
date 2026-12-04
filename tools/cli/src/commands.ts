@@ -256,6 +256,12 @@ export interface TypecheckCommandResult {
   readonly planned: Readonly<
     Record<"create" | "update" | "unchanged" | "remove", readonly string[]>
   >;
+  /**
+   * `created` when the project had no ownership manifest yet (a fresh
+   * checkout), so typecheck first published the complete generated tree, as
+   * `generate --no-check` does, and then checked it.
+   */
+  readonly firstGeneration: "created" | "not-needed";
   readonly nextTypegen: "passed";
   readonly typescript: "passed";
 }
@@ -2174,7 +2180,7 @@ export async function runTypecheckCommand(
   });
   const plan = collectAdapterPlan(context, options.runtime, false);
   const outputs = await formattedPlanOutputs(context, plan);
-  const preflight = preflightGeneratedOutputs({
+  const ownership = {
     projectRoot: context.discovery.packageRoot,
     manifestPath: relativeManifestPath(context),
     allowedOutputRoots: [context.discovery.appRootRelative],
@@ -2184,18 +2190,31 @@ export async function runTypecheckCommand(
     outputProfile: effectiveOutputProfile(context.config),
     compilerOutputs: currentCompilerOutputRecords(context),
     outputs,
-  });
-  requireCurrentGeneratedTree(
-    preflight,
-    "NXHX-CLI-TYPECHECK-0006",
-    "typecheck",
-  );
+  };
+  const preflight = preflightGeneratedOutputs(ownership);
+  // A fresh checkout has no ownership manifest, so NextJsHx owns nothing yet.
+  // Every planned path is then a create, and the preflight has already
+  // refused any existing file at one, so nothing can be overwritten and there
+  // is no change to an earlier tree to review. Publish the complete tree as
+  // `generate --no-check` would, then check it below. With a manifest, a
+  // change stays an explicit, reviewed `generate`.
+  const firstGeneration = preflight.previousManifest === null;
+  if (firstGeneration) {
+    await publishGeneratedOutputs(ownership);
+  } else {
+    requireCurrentGeneratedTree(
+      preflight,
+      "NXHX-CLI-TYPECHECK-0006",
+      "typecheck",
+    );
+  }
   validationCommands(context, options.runtime);
   return Object.freeze({
     command: "typecheck",
     projectRoot: context.discovery.packageRoot,
     recovery,
     planned: classifiedChanges(preflight.changes),
+    firstGeneration: firstGeneration ? "created" : "not-needed",
     nextTypegen: "passed",
     typescript: "passed",
   });
