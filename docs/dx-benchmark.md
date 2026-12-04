@@ -1010,18 +1010,25 @@ packages:
   installed from `vendor/` (`@nextjshx/cli-internal`, its current name). Its
   manifest names its runtime packages, `@genes-ts/tooling` from the pinned
   release archive and `typescript` as a peer.
-- **The Haxe library.** `src/` with a `haxelib.json`, in the archive shape
-  that a GitHub Release will carry for lix. lix cannot install a local
-  archive, so the archive is unpacked into `vendor/nextjshx-haxe`, and
-  `haxe_libraries/nextjshx.hxml` points there. genes-ts and helder.set come
-  from the lix cache, as in the repository. The archive also carries the
-  user guides in `docs/` (see [Shipped docs](#shipped-docs)).
-- **showcase-ui.** The shared shadcn/ui primitives, packed with `npm pack` and
-  unpacked into the app's own `showcase-ui` folder. The app depends on it with
-  `file:showcase-ui`. shadcn/ui components are source that the app owns: the
-  twin keeps the same primitives in `components/ui/`, and D1 counts
-  showcase-ui as Field Ledger code. So the agent can change them on both
-  sides.
+- **The Haxe library.** The tracked files of `src/` with a `haxelib.json`, in
+  the archive shape that a GitHub Release will carry for lix. lix cannot
+  install a local archive, so the archive is unpacked into
+  `vendor/nextjshx-haxe`, and `haxe_libraries/nextjshx.hxml` points there.
+  genes-ts and helder.set come from the lix cache, as in the repository; the
+  [provenance record](#the-provenance-record) hashes them. The archive also
+  carries the user guides in `docs/` (see [Shipped docs](#shipped-docs)).
+- **showcase-ui.** The shared shadcn/ui primitives, packed with `npm pack`
+  from a copy of their tracked files and unpacked into the app's own
+  `showcase-ui` folder. The app depends on it with `file:showcase-ui`.
+  shadcn/ui components are source that the app owns: the twin keeps the same
+  primitives in `components/ui/`, and D1 counts showcase-ui as Field Ledger
+  code. So the agent can change them on both sides.
+
+A packed folder gets only the files that Git tracks. The check for
+uncommitted changes reads `git status`, which shows no ignored file, so it
+could not see an ignored file in a copied folder. The CLI build compiles
+every TypeScript file in `tools/cli/src`, so the command stops when Git
+ignores a file there.
 
 The example then needs five small changes, and each one that edits a file
 checks the exact text that it replaces: the Haxe source root and the Tailwind
@@ -1031,14 +1038,18 @@ script becomes `npm run styles && nextjshx dev`; and the app's `.gitignore`
 gains the four entries that the repository's root `.gitignore` covered:
 `node_modules/`, `public/styles.css`, `next-env.d.ts`, and `*.tsbuildinfo`.
 The repository's dev helper also watches the Tailwind input; the fixture
-builds the styles once. The example has no lockfile outside the workspace, so
-the starting lockfile comes from the root lockfile. It keeps only the
-packages that the app reaches, with the registry `typescript` in place of the
-root's `tsc6` alias, so the fixture gets the versions that the repository
-tests. It also locks the packed CLI, with the SHA-512 of its tarball, so
-`npm install --offline` has nothing to resolve. To add a package that the
-lockfile does not lock, npm reads the registry metadata of each peer of that
-package. `npm ci` puts tarballs in the cache, but no registry metadata, so on
+builds the styles once. showcase-ui gets one change too: its `typecheck`
+script called `tsc6`, the root's alias of TypeScript 6, which only the
+workspace installs. In the fixture, the script calls `tsc`, and its
+`typescript` dev dependency names the registry package that the app
+installs. The example has no lockfile outside the workspace, so the
+starting lockfile comes from the root lockfile. It keeps only the packages
+that the app reaches, with the registry `typescript` in place of the root's
+`tsc6` alias, for the app and for showcase-ui, so the fixture gets the
+versions that the repository tests. It also locks the packed CLI, with the
+SHA-512 of its tarball, so `npm install --offline` has nothing to resolve.
+To add a package that the lockfile does not lock, npm reads the registry
+metadata of each peer of that package. `npm ci` puts tarballs in the cache, but no registry metadata, so on
 a new CI runner that install fails. The command stops before the install when
 the app or the CLI names a package that the starting lockfile does not lock.
 
@@ -1053,6 +1064,11 @@ archives are deleted after the install, so the record describes what stays:
   names its row in the [Freeze](#freeze) table;
 - `toolchain`: the Node, npm, and Haxe versions, and the OS platform, release,
   and architecture;
+- `haxeLibraries`: each Haxe library that Field Ledger reads from the lix
+  cache, outside the fixture (genes-ts and helder.set). For each, the folder
+  in the cache that its `.hxml` file names (`# @install: ... into <folder>`),
+  and the tree hash of that folder. A class path of the `.hxml` file in the
+  cache that is not in that folder fails the command;
 - `installedWithNetworkOff`: whether the installs ran with `--network-off`;
 - `docs`: the hash of the shipped docs;
 - for each fixture, the hash of its tree as made, before any build, without
@@ -1144,12 +1160,22 @@ in both fixtures from one commit, with Next.js 16.4.6:
   and the twin's from 38 to 48.
 
 The runner's environment is an allowlist that holds no such variable, so in
-a run the instructions do not move on either side. A test asks Next.js's own
-detector, from the pinned Next.js, and fails if it finds an agent in that
-environment. On a host with `/opt/.devin`, it finds one, and the test fails.
+a run the instructions do not move on either side. At the start of each
+pass, on the pass host, the runner asks Next.js's own detector, from the
+pinned Next.js, with the agent's environment. When the detector finds an
+agent, the pass stops before it makes fixtures. On a host with
+`/opt/.devin`, it finds one. A test asks the same detector, in the test
+lane.
+
 The run record still says, in `agentsMd`, whether the fixture's `AGENTS.md`
-changed during the session (`unchanged`, `changed`, or `removed`). The run
-records it and does not grade it. The other ways out were worse. Next.js's
+changed during the session (`unchanged`, `changed`, or `removed`), and the
+report counts each state for each side. The run records the state and does
+not grade it, with one exception: when the file changed and now holds a
+block that `next dev` writes (it starts with
+`<!-- BEGIN:nextjs-agent-rules -->`, `<!-- BEGIN:nextjs-agent-feedback -->`,
+or the `<!-- NEXT-AGENTS-MD-START -->` of older releases), the run gets the
+`harness-fault` defect. Then Next.js found an AI agent in the agent's
+environment, so the environment leaked. The other ways out were worse. Next.js's
 `agentRules: false` setting would stop the change too, but it needs a change
 to the twin's frozen `next.config.ts`, and it puts a new line in each app's
 configuration, which the agent reads. Adding the block to both frozen copies
@@ -1164,15 +1190,25 @@ folder, and link in each fixture, `node_modules` included:
 - a symbolic link must resolve inside its fixture;
 - no file may name the repository folder, its main checkout, or the other
   fixture by its absolute path;
-- a file over 32 MB is not read. The command reports each such file, and it
-  fails unless the file is a known native binary in `node_modules`, now only
-  the Next.js compiler (`node_modules/@next/swc-*/next-swc.*.node`);
+- a file over 32 MB in `.next`, the build output, is read in parts of 32 MB,
+  and each part starts with the end of the part before it. So the check
+  still reads each byte for absolute paths. Such files are build caches,
+  for example a Turbopack cache file of 38 MB that `next dev` wrote in the
+  twin during the proof;
+- any other file over 32 MB is not read. The command reports each such file,
+  and it fails unless the file is a known native binary in `node_modules`,
+  now only the Next.js compiler (`node_modules/@next/swc-*/next-swc.*.node`);
 - in the authored files (not `node_modules`, `.next`, generated output, or
-  the shipped docs), a relative path must not climb above the fixture. Every
-  `..` segment counts: `../x`, `'../..'`, `..\x`, `cd ..`, and a run of
-  string arguments such as `path.join(dir, "..", "..")`. The shipped docs are
-  left out because their code examples import from an example app, such as
-  `../../../../src-gen/`;
+  the shipped docs), a relative path must not climb above the fixture. Each
+  `..` segment of these forms counts: a path that starts with segments
+  (`../x`, `'../..'`, `./../x`, `..\x`, `cd ..`); segments that a string or
+  a template adds to a folder (`__dirname + "/../.."`, `${dir}/../..`, and
+  `$DIR/..` or `$(dirname "$0")/..` in a shell script); and a run of string
+  arguments such as `path.join(dir, "..", "..")` or
+  `path.join(dir, "./..", "/..")`. A path that a program builds in
+  another way, for example from a variable that holds `..`, is not found.
+  The shipped docs are left out because their code examples import from an
+  example app, such as `../../../../src-gen/`;
 - no `.git` entry may remain. The command removes any that npm installs, and
   the check runs after that.
 
@@ -1196,22 +1232,38 @@ npm run benchmark:d8:prove -- --retries 2 --network-off   # macOS: installs and 
 
 The proof makes both fixtures, then runs `npm run build` in Field Ledger
 (Tailwind, then `nextjshx build`: Haxe, `next typegen`, `tsc`, and
-`next build`), and `npm run lint` and `npm run build` in the twin. Then it
+`next build`), `npm run typecheck` in Field Ledger's `showcase-ui`, and
+`npm run lint` and `npm run build` in the twin. Then it
 runs the shared spec, `tests/e2e/todoapp-next.spec.mjs`, from the repository
 against each fixture through `FIELD_LEDGER_APP_DIR`, so the spec stays outside
-the fixtures. It runs the isolation checks again at the end. It needs Chrome
+the fixtures.
+
+Then, in each fixture, it runs `npm run dev` as an agent can leave it. It
+waits until the server answers and `next dev` has written its route types
+in `.next/dev/types`. Then it kills the process group of `npm run dev` with
+`SIGKILL`, as the D8 harness does at the end of a session. No process may
+outlive that kill with its working folder in the fixture or a listener on
+the server's port (nxhx-s8y.1.39). The fixture's `AGENTS.md` must not
+change: the server gets an allowlisted environment that names no AI agent.
+Then `npm run build` and `npm run typecheck` must pass while the route types
+of `next dev` are still there (nxhx-s8y.1.40).
+
+It runs the isolation checks again at the end. It needs Chrome
 or Chromium, as the browser lanes do. The spec runs with no retries; on a
 heavily loaded host, where the browser can fail to start in time, add
 `--retries 2`. The proof writes `d8-proof.json` next to the fixtures: the
-result, the retries allowed, the time of each step, and for each fixture the
-tests that passed, passed after a retry, or failed, and the retries used.
+result, the retries allowed, the time of each step, for each fixture the
+tests that passed, passed after a retry, or failed, and the retries used,
+and the result of the development server step (`devThenBuild`).
 
-`--network-off` runs the offline installs, the lint, and both builds in a
+`--network-off` runs the offline installs, the lint, the builds, the type
+checks, and the development servers in a
 macOS sandbox (`sandbox-exec`) whose profile denies the network: no
 connection to another host and no name lookup. It allows sockets on the
 loopback interface only. The twin's build needs them: Turbopack runs its
 webpack loaders, here the React Compiler, in Node processes that it reaches
-through a local port. The browser spec starts the browser and the app server,
+through a local port. So each development server listens on `127.0.0.1`.
+The browser spec starts the browser and the app server,
 so it runs outside the sandbox. On another system the flag fails; there the
 OS must deny the network.
 
@@ -1259,6 +1311,30 @@ The nightly command, `npm run benchmark:d8:prove -- --retries 2`, also
 passed on the same tree and host, again as a trial run, in 1071 seconds:
 each fixture passed all 14 spec tests with no retry. Both runs recorded the
 same tree hash and lockfile hash for each fixture, and the same docs hash.
+
+Proof after the before-baseline changes (nxhx-s8y.6.15), on 2026-12-04,
+with `--network-off --retries 2`. It was a trial run (`--allow-dirty`) on
+commit `e146c5d` with those changes: the worker that made them cannot
+commit, so the tree was not clean. Node 20.19.3, npm 10.8.2, and Haxe 4.3.7
+on macOS (Darwin 24.4.0, arm64). Each step passed with the network off:
+both installs, Field Ledger's build, the showcase-ui type check, the twin's
+lint and build, and in each fixture `npm run dev`, the kill of its process
+group, and then the build and the type check. After each kill, no process
+had its working folder in the fixture, nothing listened on the server's
+port, and `AGENTS.md` was the same. Each fixture passed all 14 spec tests
+with no retry, and the isolation check passed again at the end. The whole
+proof took 307 seconds. The record hashed genes-ts (1715 files) and
+helder.set (15 files) in the lix cache. The 41 shipped docs had the hash
+`071bce41fc808678d49d6d4f1d90bb6b20a0a4f44495c7243c42474ae4519122`; it
+differs from the hash above because `docs/cli.md` changed with
+nxhx-s8y.1.39 and nxhx-s8y.1.40.
+
+A first try of that proof passed each step but the last: the isolation
+check stopped at a Turbopack cache file of 38 MB that `next dev` wrote in
+the twin's `.next/cache`, over the 32 MB limit. Such files in `.next` are
+now read in parts (see [Isolation checks](#isolation-checks)). The
+[run of the output of `next dev`](#the-output-of-next-dev-and-the-type-check)
+used the fixtures of that first try.
 
 ## D8 runner
 
@@ -1329,6 +1405,9 @@ measurement" when one fails:
   grading of each run; see
   [Unix sockets during the grading](#known-limits));
 - no other D8 runner (checked: a lock file);
+- no AI agent that Next.js's detector finds in the agent's environment, for
+  example through `/opt/.devin` (checked at the pass start: the pass stops;
+  see [`next dev` and `AGENTS.md`](#agentsmd));
 - the pinned Node and filled npm and lix caches (the fixtures stop without
   them);
 - a toolchain that the agent's user cannot write, where possible: Node, the
@@ -1352,6 +1431,9 @@ measurement" when one fails:
    manifest than the current one, when the strict freeze check fails, or when
    the last row of the [Freeze](#freeze) table has no
    `Verdict: approved` line. `--trial` does not excuse an unsigned freeze. It
+   also stops when the record has no hashes of the Haxe libraries in the lix
+   cache, or when its source tree or those hashes differ from the first
+   run's: a pass uses one tree and one lix cache. It
    also checks that the fixture matches the tree hash in its record.
 3. **Confinement.** The agent's shell runs under a `sandbox-exec` profile:
    - the network profile of the fixture proof: no connection to another
@@ -1384,7 +1466,9 @@ measurement" when one fails:
      no npm variable of a parent run, and no token reaches the agent. No
      variable that tells Next.js that an AI agent runs it reaches the agent
      either, so `next dev` leaves the fixture's `AGENTS.md` as it is (see
-     [`next dev` and `AGENTS.md`](#agentsmd)).
+     [`next dev` and `AGENTS.md`](#agentsmd)). At the pass start, the runner
+     asks Next.js's detector, with this environment on the pass host, and
+     stops the pass when it finds an agent.
 
    **The run's temporary folders** are new for each run, in a folder of the
    pass under `/tmp`: one for the agent (also the build, the type check, the
@@ -1463,8 +1547,25 @@ measurement" when one fails:
    fixture: the escapes that it added, any change under `vendor/`, changes in
    `node_modules`, and changes to a check configuration. The run also records,
    without grading it, whether the fixture's `AGENTS.md` changed (`agentsMd`;
-   see [`next dev` and `AGENTS.md`](#agentsmd)).
-6. **The checks.** `npm run build`, `npm run typecheck`, and `npm run lint`
+   see [`next dev` and `AGENTS.md`](#agentsmd)). A changed `AGENTS.md` that
+   holds a block that `next dev` writes gives the run the `harness-fault`
+   defect.
+6. **The output of `next dev`.** Before the checks, the runner removes
+   `.next/dev` from the fixture, on both sides, under the agent's profile, so
+   the removal cannot reach outside the fixture, for example through a
+   `.next` link. The run records whether the folder was there (`devOutput`),
+   and a removal that fails is a `harness-fault`. `next dev` writes its route
+   types in `.next/dev/types`, and Next.js adds that folder to the
+   `include` list of `tsconfig.json`. The twin's frozen type check,
+   `next typegen && tsc --noEmit`, reads it. Field Ledger's
+   `nextjshx typecheck` leaves it out, as `next build` does
+   (nxhx-s8y.1.40). So stale route types, for example of a route that the
+   agent deleted after it ran `npm run dev`, could fail the twin's graded
+   type check and not Field Ledger's. A fresh checkout has no `.next/dev`,
+   and no graded check needs it. See
+   [The output of `next dev` and the type check](#the-output-of-next-dev-and-the-type-check)
+   for the run that shows the difference.
+7. **The checks.** `npm run build`, `npm run typecheck`, and `npm run lint`
    (the twin only; Field Ledger has no lint) run first, with the build first
    of all. Since nxhx-s8y.1.28, `nextjshx typecheck` generates the adapters
    on a fresh fixture by itself. Since nxhx-s8y.1.37, it also publishes the
@@ -1534,7 +1635,7 @@ measurement" when one fails:
    `harness-fault` defect (`fixtureAfterScan` in `run.json` counts them):
    a process that outlived its group, for example, could add an escape after
    the scan and before the build.
-7. **The pricing and the record.** After the grading, the runner waits up
+8. **The pricing and the record.** After the grading, the runner waits up
    to one minute for the adapter's `run` to return and for each request that
    was in flight when the session ended. Then it seals the meter and prices
    the run. A request that is still open, that the adapter abandoned (for
@@ -1562,7 +1663,7 @@ A run is clean when it has none of these defect classes:
 | `vendor-change` | A file under `vendor/` changed. |
 | `node-modules-change` | A file of a package changed while the package's lockfile entry did not. |
 | `check-config-change` | `tsconfig*.json`, an ESLint configuration, `.haxerc`, `haxe_libraries/`, `nextjshx.config.json`, or the `typecheck`, `lint`, `build`, or `styles` script, or its `pre` or `post` script, changed. |
-| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, a process that left its group was found in the run's folders after the session or after the grading (or `lsof` could not look), an authored file changed between the escape scan and the end of the grading, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
+| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, a process that left its group was found in the run's folders after the session or after the grading (or `lsof` could not look), an authored file changed between the escape scan and the end of the grading, the fixture's `AGENTS.md` got a block that `next dev` writes (the agent's environment leaked), the runner could not remove `.next/dev` before the grading, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
 
 `node_modules` may change where npm changed the lockfile: the D8 `AGENTS.md`
 tells the agent to add a package with `npm install --offline`. A package whose
@@ -1619,7 +1720,7 @@ Every run counts, also a run that failed or hit the cap.
 The meter counts the calls that the adapter reports, and the provider bills
 every request that it took. So the meter tracks each request from the moment
 that the adapter opens it, and the runner waits for the open ones before it
-prices a run ([One run](#one-run), step 7). A request that ends without
+prices a run ([One run](#one-run), step 8). A request that ends without
 usage is kept as billed with an unknown cost, never dropped. A request that
 the adapter never opened, or one sent after the run was priced, cannot be
 seen this way. So each pass is also **reconciled** with the provider's own
@@ -1669,8 +1770,10 @@ A pass writes these files in `--out`:
 
 - `d8-report.json`: the settings, what the report checked against the freeze
   manifest, the statistics with every interval, the target checks, the
-  totals by side (tokens and cost by class, defect classes, escapes by kind),
-  the reconciliation with the provider's usage, and every run record;
+  totals by side (tokens and cost by class, defect classes, escapes by kind,
+  and the runs whose `AGENTS.md` stayed, changed, or was removed during the
+  session), the reconciliation with the provider's usage, and every run
+  record;
 - `d8-report.md`: the same as tables;
 - `meta.json` and `runs/<task>-<side>-<n>/run.json`, from which
   `benchmark:d8:report` writes the report again.
@@ -1753,7 +1856,7 @@ configuration with one app that lacks a setting and one that has it. An app
 keeps its state in the fixture, as `next start` does without settings; a
 hidden test may write the fixture to set up state, but only in the apps' run
 state folders (`.data` and `.e2e`): the runner compares every other file
-after the grading with the escape scan ([One run](#one-run), step 6).
+after the grading with the escape scan ([One run](#one-run), step 7).
 Browser tests use the grading browser (`NEXTJSHX_CHROME` or the system
 Chrome, as `playwright.config.mjs` picks it): only its executable may check
 in with the Launch Services daemon, and Chrome stops at start without it.
@@ -1881,13 +1984,19 @@ shows as a difference.
   stayed and named a stopped process. A new `nextjshx dev` took the lease
   over, and `npm run typecheck` passed the lease check. Only a new process
   with the same process ID would make the lease count as held again
-  (nxhx-s8y.1.38). But `nextjshx dev` starts `next dev` in a process group
-  of its own, so the kill does not end `next dev`: in the same trials,
-  `next dev` and its server kept running and kept their port. The runner's
-  search after the session finds them by their working folder, kills them,
-  and gives the run `harness-fault`. On the twin's side, `next dev` runs in
-  the shell command's group and ends with it. So a run that leaves
-  `npm run dev` running gets `harness-fault` on the Field Ledger side only.
+  (nxhx-s8y.1.38). In the same trials, `nextjshx dev` started `next dev` in
+  a process group of its own, so the kill did not end `next dev`: it kept
+  running and kept its port, and a run that left `npm run dev` running got
+  `harness-fault` on the Field Ledger side only. That is fixed
+  (nxhx-s8y.1.39): `next dev` now stays in the process group of
+  `nextjshx dev`, so the kill ends it, as on the twin's side. Also, after one
+  `next dev` run, Field Ledger's graded type check and build failed with
+  duplicate declarations from the route types in `.next/dev/types`. That is
+  fixed too (nxhx-s8y.1.40). The [fixture proof](#prove-the-fixtures) now
+  checks both on each side: it runs `npm run dev`, kills its process group,
+  finds no process left, and then the build and the type check pass. The
+  runner's search after the session still finds a server that outlives the
+  kill by its working folder, kills it, and gives the run `harness-fault`.
 - **Launch routes.** The profiles start from `(allow default)` and deny
   the launch routes by name: the three sandbox operations and the Mach
   services of Launch Services, Apple Events, ServiceManagement, login
@@ -1964,7 +2073,7 @@ An earlier try graded the type check before the build. On a fresh Field
 Ledger fixture, `nextjshx typecheck` stopped with `NXHX-CLI-TYPECHECK-0006`,
 because nothing was generated yet. So the build now runs first. (Since
 nxhx-s8y.1.28 the type check generates on a fresh fixture, and since
-nxhx-s8y.1.37 after any Haxe edit; step 6 of [One run](#one-run) gives the
+nxhx-s8y.1.37 after any Haxe edit; step 7 of [One run](#one-run) gives the
 reason that the build still runs first.)
 
 ### Dry run after the first review
@@ -2040,3 +2149,51 @@ there, but the probe cut its error text at 300 characters, and the long
 fixture path pushed the `-54` past the cut. The probe now names the bundle
 as `<probe bundle>` in that text, and a test with a long fixture path
 covers it.
+
+### The output of `next dev` and the type check
+
+Step 6 of [One run](#one-run) removes `.next/dev` before the grading. A run
+on 2026-12-04 showed why. It used the Field Ledger and twin fixtures of the
+first try of the [proof after the before-baseline changes](#prove-the-fixtures),
+after their proof steps, with Next.js 16.4.6. In each fixture,
+`npm run dev` ran with the network off until the server answered and
+`next dev` had written `.next/dev/types`. Then its process group got
+`SIGKILL`. Then the API route went: `app/api/todos/route.ts` in the twin,
+`haxe/todoapp/routes/TodoApi.hx` in Field Ledger. No other file uses it.
+
+- In the twin, `npm run typecheck` failed with the route types of
+  `next dev` still there: `.next/dev/types/validator.ts` imports the deleted
+  route (`TS2307: Cannot find module '../../../app/api/todos/route.js'`).
+  With `.next/dev` removed, it passed.
+- In Field Ledger, `npm run typecheck` passed both times. It removed the
+  route file that NextJsHx had written, and it leaves `.next/dev/types` out
+  (nxhx-s8y.1.40).
+
+So without the removal, the same agent work could fail the twin's graded
+type check and pass Field Ledger's. A test covers the removal: it runs
+under the agent's profile, it keeps the rest of `.next`, and when `.next`
+is a link out of the fixture, the sandbox refuses it and the files outside
+stay.
+
+### Dry run after the before-baseline changes
+
+The changes of nxhx-s8y.6.15 added the agent detector at the pass start,
+the removal of `.next/dev`, the `AGENTS.md` counts, and the lix cache
+hashes. So the health endpoint task ran again on both sides as a trial on
+2026-12-04, with the stub, from a one-task copy of the placeholder set, on
+the tree of the proof above. Next.js's detector found no agent in the
+agent's environment (`{ "isAgent": false }`). Both runs were clean: the
+build, the type check, the twin's lint, all 14 shared spec tests with no
+retry, and both hidden scenarios passed. Neither fixture held `.next/dev`,
+so the runner removed nothing, and both records hold the hashes of
+genes-ts and helder.set. The report's `AGENTS.md` table gave one
+`unchanged` run on each side. The runs cost $0.0152 (Field Ledger) and
+$0.0142 (twin) and took 151 and 114 seconds. The report gave seven reasons
+why it is not a measurement: the placeholder tasks, the stub, the
+unverified prices, the trial fixtures, reachable listeners with no listener
+baseline, Chrome folders with a socket before the grading, and the three
+grading files not in the freeze manifest.
+
+A first try stopped before the second run: the trial record of the second
+run listed another SHA-256 for `docs/dx-benchmark.md`, which changed while
+the pass ran, so the runner refused fixtures from another tree, as it must.

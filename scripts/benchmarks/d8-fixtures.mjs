@@ -9,14 +9,18 @@
 //   node scripts/benchmarks/d8-fixtures.mjs prove [--out <empty folder>] [--keep] [--retries <n>] [--network-off] [--allow-dirty]
 //
 // `create` packs the artifacts from the current tree and makes both fixtures.
-// `prove` also builds both and runs the shared spec against each from outside.
+// `prove` also builds both and runs the shared spec against each from outside;
+// then, in each, it runs `npm run dev`, kills its process group, and builds
+// and type-checks again.
 // The artifacts come from the working tree, so both commands refuse a tree
 // with uncommitted changes; `--allow-dirty` is for a trial run, and the
 // provenance record then lists each change.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -299,6 +303,37 @@ export function cleanEnv(env = process.env, roots = repositoryRoots(), extra = {
   };
 }
 
+// The variables of the proof's development server. `next dev` adds its agent
+// rules block to AGENTS.md when a variable such as CLAUDECODE or AI_AGENT
+// names an AI agent, so the server gets an allowlist, as the D8 runner's agent
+// does, and the fixture's AGENTS.md stays as the freeze made it.
+const DEV_ENV_NAMES = Object.freeze([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "TMPDIR",
+  "LANG",
+  "TERM",
+  "SHELL",
+  "HAXE_ROOT",
+  "HAXESHIM_ROOT",
+  "HAXE_LIBCACHE",
+  "HAXESHIM_LIBCACHE",
+  "CI",
+  "NEXT_TELEMETRY_DISABLED",
+  "npm_config_cache",
+  "npm_config_userconfig",
+  "npm_config_audit",
+  "npm_config_fund",
+  "npm_config_update_notifier",
+]);
+
+/** The environment of the proof's development server: cleanEnv without any variable outside DEV_ENV_NAMES. */
+export function devEnv(env = process.env, roots = repositoryRoots(), nodeBin = path.dirname(process.execPath)) {
+  return Object.fromEntries(Object.entries(cleanEnv(env, roots, {}, nodeBin)).filter(([name]) => DEV_ENV_NAMES.includes(name)));
+}
+
 // A macOS sandbox profile that denies the network: no connection to another
 // host and no name lookup. Child processes inherit it. It allows sockets on
 // the loopback interface, because Turbopack runs webpack loaders (the twin's
@@ -343,8 +378,8 @@ function run(command, args, { cwd, capture = false, stderr = false, env, network
   return stderr ? `${result.stdout}${result.stderr}` : (result.stdout ?? "");
 }
 
-function git(args) {
-  return run("git", args, { cwd: ROOT, capture: true, env: cleanEnv(process.env, [ROOT]) });
+function git(args, root = ROOT) {
+  return run("git", args, { cwd: root, capture: true, env: cleanEnv(process.env, [root]) });
 }
 
 let cachedRoots;
@@ -567,6 +602,38 @@ function npmPack(directory, destination) {
   };
 }
 
+/**
+ * The files under `folder` (a path from `root`) that Git ignores. The
+ * dirty-tree check reads `git status`, which shows no ignored file, so a
+ * packed input must not depend on one.
+ */
+export function ignoredFiles(folder, { root = ROOT } = {}) {
+  const listed = git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", folder], root);
+  return listed.split("\0").filter(Boolean).sort(compareText);
+}
+
+/**
+ * Copies each file under `folder` (a path from `root`) that Git tracks to
+ * `destination`, with its mode, except the paths in `omit` (relative to
+ * `folder`). An ignored or untracked file is never copied: `git status`
+ * shows no ignored file, so the dirty-tree check could not see one.
+ */
+export function copyTrackedFolder(folder, destination, { root = ROOT, omit = [] } = {}) {
+  const listed = git(["ls-files", "-z", "--", folder], root).split("\0").filter(Boolean);
+  if (listed.length === 0) fail(`${folder} has no tracked files`);
+  for (const file of listed) {
+    const relative = toPosix(path.relative(path.join(root, folder), path.join(root, file)));
+    if (omit.includes(relative)) continue;
+    const from = path.join(root, file);
+    const stats = fs.lstatSync(from);
+    if (!stats.isFile()) fail(`${file} is not a regular file`);
+    const to = path.join(destination, relative);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+    fs.chmodSync(to, stats.mode & 0o777);
+  }
+}
+
 /** The packed CLI's manifest: its runtime packages, and `typescript` as a peer. */
 export function packedCliManifest() {
   const source = readJson(path.join(CLI_DIR, "package.json"));
@@ -591,6 +658,9 @@ export function packedCliManifest() {
  * workspace that runs from source and borrows the root's dependencies.
  */
 function packCli(staging, destination) {
+  // The build compiles every TypeScript file in tools/cli/src, so an ignored one would ship unseen.
+  const ignored = ignoredFiles("tools/cli/src");
+  if (ignored.length > 0) fail(`tools/cli/src holds files that Git ignores, which the CLI build would compile: ${ignored.join(", ")}`);
   run(process.execPath, [path.join(CLI_DIR, "scripts/ensure-build.mjs"), "runtime"], { cwd: ROOT });
   const directory = path.join(staging, "cli");
   fs.mkdirSync(path.join(directory, "bin"), { recursive: true });
@@ -640,15 +710,16 @@ export function checkDocsLists(tracked = git(["ls-files", "-z", "--", "docs"]).s
 
 /**
  * The Haxe library in the shape of the archive that a GitHub Release will
- * carry for lix (nxhx-s8y.4.2): haxelib.json, LICENSE, src/, and docs/ with
- * the user guides in SHIPPED_DOCS, unchanged.
+ * carry for lix (nxhx-s8y.4.2): haxelib.json, LICENSE, the tracked files of
+ * src/, and docs/ with the user guides in SHIPPED_DOCS, unchanged. Gives the
+ * folder.
  */
-function packHaxeLibrary(staging, destination) {
+export function stageHaxeLibrary(staging) {
   checkDocsLists();
   const version = readJson(path.join(CLI_DIR, "package.json")).version;
   const directory = path.join(staging, "haxe");
   fs.mkdirSync(directory, { recursive: true });
-  fs.cpSync(path.join(ROOT, "src"), path.join(directory, "src"), { recursive: true });
+  copyTrackedFolder("src", path.join(directory, "src"));
   for (const page of SHIPPED_DOCS) {
     const to = path.join(directory, "docs", page);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -662,9 +733,22 @@ function packHaxeLibrary(staging, destination) {
     version,
     classPath: "src/",
   });
+  return directory;
+}
+
+function packHaxeLibrary(staging, destination) {
+  const directory = stageHaxeLibrary(staging);
+  const { version } = readJson(path.join(directory, "haxelib.json"));
   const file = path.join(destination, `nextjshx-haxe-${version}.tar.gz`);
   run("tar", ["-czf", file, "-C", directory, "haxelib.json", "LICENSE", "src", "docs"], { capture: true });
   return { id: `nextjshx-haxe@${version}`, file, version };
+}
+
+/** A copy of the tracked files of showcase-ui, for npm pack, which would also pack its ignored files. Gives the folder. */
+export function stageShowcaseUi(staging) {
+  const directory = path.join(staging, "showcase-ui");
+  copyTrackedFolder(toPosix(path.relative(ROOT, SHOWCASE_UI_DIR)), directory);
+  return directory;
 }
 
 function extract(archive, destination, strip) {
@@ -677,19 +761,7 @@ function extract(archive, destination, strip) {
 // ---------------------------------------------------------------------------
 
 export function copyTracked(fixture, destination) {
-  const listed = git(["ls-files", "-z", "--", fixture.source]).split("\0").filter(Boolean);
-  if (listed.length === 0) fail(`${fixture.source} has no tracked files`);
-  for (const file of listed) {
-    const relative = path.relative(path.join(ROOT, fixture.source), path.join(ROOT, file));
-    if (fixture.omit.includes(relative)) continue;
-    const from = path.join(ROOT, file);
-    const stats = fs.lstatSync(from);
-    if (!stats.isFile()) fail(`${file} is not a regular file`);
-    const to = path.join(destination, relative);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(from, to);
-    fs.chmodSync(to, stats.mode & 0o777);
-  }
+  copyTrackedFolder(fixture.source, destination, { omit: fixture.omit });
 }
 
 function replaceExact(file, from, to) {
@@ -735,6 +807,27 @@ export function makeFieldLedgerStandalone(app, { cliTarball, showcaseVersion, ro
   writeJson(manifestPath, manifest);
   // The repository's root .gitignore covered these.
   fs.appendFileSync(path.join(app, ".gitignore"), "node_modules/\npublic/styles.css\nnext-env.d.ts\n*.tsbuildinfo\n");
+}
+
+// showcase-ui type-checks with the root's `tsc6` alias, which only the
+// workspace installs. The fixture installs the registry `typescript`, whose
+// command is `tsc`.
+const SHOWCASE_TYPECHECK = Object.freeze({ from: "tsc6 --project tsconfig.json --noEmit", to: "tsc --project tsconfig.json --noEmit" });
+
+/**
+ * Makes the fixture's showcase-ui type-check with the registry `typescript`
+ * that the app installs (`typescript`, the version in the app's manifest).
+ * The step checks the exact script and alias that it replaces.
+ */
+export function makeShowcaseUiStandalone(dir, { typescript, rootTypescript = readJson(path.join(ROOT, "package.json")).devDependencies.typescript }) {
+  const manifestPath = path.join(dir, "package.json");
+  const manifest = readJson(manifestPath);
+  if (manifest.scripts?.typecheck !== SHOWCASE_TYPECHECK.from || manifest.devDependencies?.typescript !== rootTypescript) {
+    fail("examples/showcase-ui no longer type-checks with the root's tsc6 alias; update the D8 fixture rewrite");
+  }
+  manifest.scripts.typecheck = SHOWCASE_TYPECHECK.to;
+  manifest.devDependencies.typescript = typescript;
+  writeJson(manifestPath, manifest);
 }
 
 // Finds the locked package that `name` resolves to from `from`, the way Node does.
@@ -789,6 +882,12 @@ export function seedFieldLedgerLock(rootLock, manifest, cli) {
   }
   const { name: _typescript, ...typescriptEntry } = registryTypescript;
   packages["node_modules/typescript"] = typescriptEntry;
+  // The fixture's showcase-ui names the same registry typescript (makeShowcaseUiStandalone).
+  const showcase = packages["showcase-ui"];
+  if (showcase?.devDependencies?.typescript !== rootLock.packages[""]?.devDependencies?.typescript) {
+    fail("the root lockfile's showcase-ui no longer names the root's typescript alias; update the D8 fixture rewrite");
+  }
+  packages["showcase-ui"] = { ...showcase, devDependencies: { ...showcase.devDependencies, typescript: manifest.devDependencies.typescript } };
   const resolved = manifest.devDependencies[cli.manifest.name];
   if (!resolved?.startsWith("file:") || !cli.integrity?.startsWith("sha512-")) {
     fail(`the app must name ${cli.manifest.name} as a file: dev dependency, and the packed CLI needs its sha512 integrity`);
@@ -844,6 +943,53 @@ export function seedFieldLedgerLock(rootLock, manifest, cli) {
   };
 }
 
+/**
+ * The folder of lix's library cache, `${HAXE_LIBCACHE}` in an .hxml file, as
+ * lix finds it: HAXESHIM_LIBCACHE, then HAXE_LIBCACHE, then `haxe_libraries`
+ * in the Haxe root (HAXE_ROOT, then HAXESHIM_ROOT, then `~/haxe`).
+ */
+export function lixLibraryCache(env = process.env) {
+  if (env.HAXESHIM_LIBCACHE !== undefined) return env.HAXESHIM_LIBCACHE;
+  if (env.HAXE_LIBCACHE !== undefined) return env.HAXE_LIBCACHE;
+  return path.join(env.HAXE_ROOT ?? env.HAXESHIM_ROOT ?? path.join(env.HOME ?? os.homedir(), "haxe"), "haxe_libraries");
+}
+
+const LIX_INSTALL = /^# @install: .* into (\S+)\s*$/;
+const LIX_CLASS_PATH = /^-cp \$\{HAXE_LIBCACHE\}\/(\S+)\s*$/;
+
+/**
+ * Hashes each Haxe library that the fixture reads from the lix cache, outside
+ * the fixture: genes-ts and helder.set. Each .hxml file in `haxe_libraries`
+ * names the folder that lix installs (`# @install: ... into <folder>`); its
+ * class paths in the cache must lie in that folder. Gives, for each library,
+ * the folder in the cache and its tree hash.
+ */
+export function haxeLibraryRecords(app, { cache = lixLibraryCache() } = {}) {
+  const folder = path.join(app, "haxe_libraries");
+  const records = [];
+  for (const file of fs.readdirSync(folder).filter((name) => name.endsWith(".hxml")).sort(compareText)) {
+    const lines = fs.readFileSync(path.join(folder, file), "utf8").split("\n");
+    const installs = lines.map((line) => LIX_INSTALL.exec(line)?.[1]).filter((install) => install !== undefined);
+    for (const install of installs) {
+      if (path.isAbsolute(install) || install.split("/").includes("..")) fail(`haxe_libraries/${file} installs into ${install}, outside the lix cache`);
+    }
+    for (const line of lines) {
+      const classPath = LIX_CLASS_PATH.exec(line)?.[1];
+      if (classPath !== undefined && !installs.some((install) => classPath === install || classPath.startsWith(`${install}/`))) {
+        fail(`haxe_libraries/${file} reads \${HAXE_LIBCACHE}/${classPath} outside each library that it installs`);
+      }
+    }
+    for (const install of installs) {
+      const where = path.join(cache, install);
+      if (!fs.existsSync(where) || !fs.statSync(where).isDirectory()) {
+        fail(`${install} is not in the lix cache; run npx --no-install lix download in the repository first`);
+      }
+      records.push({ library: file.slice(0, -".hxml".length), in: install, ...digestTree(listTree(where)) });
+    }
+  }
+  return records;
+}
+
 function haxeLibraryHxml(version) {
   return [
     `# NextJsHx Haxe library ${version}, unpacked from its packed archive. No network.`,
@@ -874,6 +1020,7 @@ function createFieldLedger(fixture, app, artifacts, { networkOff }) {
   // The example has no lockfile of its own outside the workspace. npm starts from the root
   // lockfile, so the app gets the versions the repository tests, and prunes it to the app.
   const manifest = readJson(path.join(app, "package.json"));
+  makeShowcaseUiStandalone(path.join(app, "showcase-ui"), { typescript: manifest.devDependencies.typescript });
   const seed = seedFieldLedgerLock(readJson(path.join(ROOT, "package-lock.json")), manifest, artifacts.cli);
   writeJson(path.join(app, "package-lock.json"), seed);
   run("npm", ["install", "--offline", "--ignore-scripts"], { cwd: app, networkOff });
@@ -921,6 +1068,50 @@ const RELATIVE_SCAN_SKIP = new Set(["node_modules", ".next", ".nextjshx", "src-g
 // absolute paths are checked.
 const RELATIVE_SCAN_SKIP_PATHS = new Set([SHIPPED_DOCS_DIR]);
 
+// The build output of `next build` and `next dev`. A file there over the scan
+// limit, such as a Turbopack cache file that `next dev` writes, is read in
+// parts, so the check still reads each byte of it for absolute paths.
+const READ_IN_PARTS = /^\.next\//;
+
+// Whether `bytes` names `needle.folder`. In a part of a larger file (`last`
+// false), a match that ends at the end of the part is left to the next part,
+// which holds the byte after it.
+function namesFolder(bytes, needle, last = true) {
+  for (let at = bytes.indexOf(needle.bytes); at !== -1; at = bytes.indexOf(needle.bytes, at + 1)) {
+    if (!last && at + needle.bytes.length >= bytes.length) return false;
+    if (needle.boundary.test(bytes.subarray(at, at + needle.bytes.length + 1).toString("latin1"))) return true;
+  }
+  return false;
+}
+
+// The folders that a file of `size` bytes names, read in parts of SCAN_LIMIT
+// bytes. Each part starts with the end of the part before it, so a name
+// across two parts is found too.
+function foldersNamedInParts(file, size, needles) {
+  const found = new Set();
+  const carry = Math.max(0, ...needles.map((needle) => needle.bytes.length)) + 1;
+  const buffer = Buffer.alloc(carry + SCAN_LIMIT);
+  const descriptor = fs.openSync(file, "r");
+  try {
+    let kept = 0;
+    let position = 0;
+    for (;;) {
+      const read = fs.readSync(descriptor, buffer, kept, SCAN_LIMIT, position);
+      position += read;
+      const part = buffer.subarray(0, kept + read);
+      const last = read === 0 || position >= size;
+      for (const needle of needles) if (namesFolder(part, needle, last)) found.add(needle.folder);
+      if (last) break;
+      const tail = Buffer.from(part.subarray(Math.max(0, part.length - carry)));
+      tail.copy(buffer, 0);
+      kept = tail.length;
+    }
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  return [...found];
+}
+
 function isNativeBinary(file) {
   const head = Buffer.alloc(4);
   const descriptor = fs.openSync(file, "r");
@@ -932,17 +1123,25 @@ function isNativeBinary(file) {
   return NATIVE_MAGIC.some((magic) => head.subarray(0, magic.length).equals(magic));
 }
 
-// A path climbs once for each `..` segment. These patterns find a run of
-// segments at the start of a path (`../x`, `'../..'`, `..\x`, `"..\\x"` in a
-// string literal, `cd ..`) and a run of string arguments that are only
-// segments (`"..", ".."`, as in path.join or path.resolve). A `..` after a
-// name (`a/..`) is not counted.
-const CLIMB_RUN = /(?<![\w.\/\\-])(?:\.\.(?:\/|\\\\?|(?=["'`\s]|$)))+/gm;
-const CLIMB_ARGUMENTS = /(?:(["'`])(?:\.\.(?:\/|\\\\?)?)+\1\s*,\s*)+(["'`])(?:\.\.(?:\/|\\\\?)?)+\2/g;
+// A path climbs once for each `..` segment. These patterns find three forms:
+//
+// - a run of segments at the start of a path, after any `./` segments:
+//   `../x`, `'../..'`, `./../x`, `..\x`, `"..\\x"` in a string literal, `cd ..`;
+// - a run that a string or a template adds to a folder: `__dirname + "/../.."`,
+//   `${dir}/../..`, `$DIR/../..` and `$(dirname "$0")/..` in a shell script;
+// - a run of string arguments that are only segments, as in path.join or
+//   path.resolve: `"..", ".."`, `"./..", ".."`, `"/..", "/.."`.
+//
+// A `..` after a name (`a/..`) is not counted. A path that a program builds in
+// another way, for example from a variable that holds "..", is not found.
+const CLIMB_RUN = /(?<![\w.\/\\-])(?:\.(?:\/|\\\\?))*(?:\.\.(?:\/|\\\\?|(?=["'`\s]|$)))+/gm;
+const CLIMB_SUFFIX = /(?<=["'`})]|\$\w+)(?:\/|\\\\?)(?:\.(?:\/|\\\\?))*(?:\.\.(?:\/|\\\\?|(?=["'`\s]|$)))+/gm;
+const CLIMB_ARGUMENTS =
+  /(?:(["'`])(?:\/|\\\\?)?(?:\.(?:\/|\\\\?))*(?:\.\.(?:\/|\\\\?)?)+\1\s*,\s*)+(["'`])(?:\/|\\\\?)?(?:\.(?:\/|\\\\?))*(?:\.\.(?:\/|\\\\?)?)+\2/g;
 
 /** Returns the first relative path in `text` that climbs more than `depth` folders, or null. */
 export function climbingPath(text, depth) {
-  for (const pattern of [CLIMB_RUN, CLIMB_ARGUMENTS]) {
+  for (const pattern of [CLIMB_RUN, CLIMB_SUFFIX, CLIMB_ARGUMENTS]) {
     for (const match of text.matchAll(pattern)) {
       if (match[0].split("..").length - 1 > depth) return match[0];
     }
@@ -999,6 +1198,8 @@ export function isolationProblems(root, forbidden, { skipped = [] } = {}) {
       if (size > SCAN_LIMIT) {
         if (KNOWN_LARGE_BINARIES.some((pattern) => pattern.test(relative)) && isNativeBinary(absolute)) {
           skipped.push(relative);
+        } else if (READ_IN_PARTS.test(relative)) {
+          for (const folder of foldersNamedInParts(absolute, size, needles)) problems.push(`${relative}: names ${folder}`);
         } else {
           problems.push(`${relative}: ${size} bytes, over the 32 MB scan limit, and not a known native binary in node_modules`);
         }
@@ -1006,12 +1207,7 @@ export function isolationProblems(root, forbidden, { skipped = [] } = {}) {
       }
       const bytes = fs.readFileSync(absolute);
       for (const needle of needles) {
-        for (let at = bytes.indexOf(needle.bytes); at !== -1; at = bytes.indexOf(needle.bytes, at + 1)) {
-          if (needle.boundary.test(bytes.subarray(at, at + needle.bytes.length + 1).toString("latin1"))) {
-            problems.push(`${relative}: names ${needle.folder}`);
-            break;
-          }
-        }
+        if (namesFolder(bytes, needle)) problems.push(`${relative}: names ${needle.folder}`);
       }
       if (authored && !bytes.subarray(0, 8000).includes(0)) {
         const depth = relative.split("/").length - 1;
@@ -1063,7 +1259,7 @@ export function createFixtures(outInput, { allowDirty = false, networkOff = fals
     const artifacts = {
       cli: packCli(staging, packs),
       haxe: packHaxeLibrary(staging, packs),
-      showcaseUi: npmPack(SHOWCASE_UI_DIR, packs),
+      showcaseUi: npmPack(stageShowcaseUi(staging), packs),
     };
     for (const artifact of Object.values(artifacts)) console.log(`[d8-fixtures] packed ${artifact.id}`);
     const fixtures = FIXTURES.map((fixture) => ({ ...fixture, app: path.join(out, fixture.name) }));
@@ -1088,6 +1284,8 @@ export function createFixtures(outInput, { allowDirty = false, networkOff = fals
       source,
       freezeManifestSha256: sha256(path.join(ROOT, FREEZE_MANIFEST)),
       toolchain: toolchainRecord(fieldLedger.app),
+      // The Haxe libraries that Field Ledger reads from the lix cache, outside the fixture.
+      haxeLibraries: haxeLibraryRecords(fieldLedger.app),
       installedWithNetworkOff: networkOff,
       artifacts: [
         { id: artifacts.cli.id, in: `field-ledger/vendor/${path.basename(artifacts.cli.file)}` },
@@ -1167,41 +1365,190 @@ function runSpec(fixture, outputDir, retries) {
   return { summary, failure };
 }
 
-export function proveFixtures({ out, keep, retries, allowDirty = false, networkOff = false }) {
+/** The process IDs in `lsof -F pn -d cwd` output whose working folder is `folder` or inside it. */
+export function parseCwdLsof(output, folder) {
+  const pids = new Set();
+  let pid;
+  for (const line of output.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && pid !== undefined && inside(folder, line.slice(1))) pids.add(pid);
+  }
+  return [...pids].sort((left, right) => left - right);
+}
+
+const LSOF = ["/usr/sbin/lsof", "/usr/bin/lsof"].find((file) => fs.existsSync(file));
+
+// The processes of this user whose working folder is in `folder`, or null without lsof.
+function processesWithCwdIn(folder) {
+  if (LSOF === undefined) return null;
+  const result = spawnSync(LSOF, ["-n", "-P", "-w", "-a", "-u", String(process.getuid()), "-d", "cwd", "-F", "pn"], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 60_000,
+  });
+  return parseCwdLsof(result.stdout ?? "", folder).filter((pid) => pid !== process.pid);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+// Whether something accepts a connection on the loopback port.
+function listening(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, "127.0.0.1");
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+// Waits until the server answers a request, with any status; fails when it exits first or the time runs out.
+async function waitForAnswer(url, { exited, timeoutMs }) {
+  const deadline = Date.now() + timeoutMs;
+  let stopped = false;
+  exited.then(() => {
+    stopped = true;
+  });
+  while (Date.now() < deadline) {
+    if (stopped) fail(`the development server exited before it answered ${url}`);
+    const answered = await new Promise((resolve) => {
+      const request = http.get(url, { timeout: 120_000 }, (response) => {
+        response.resume();
+        resolve(true);
+      });
+      request.once("timeout", () => request.destroy());
+      request.once("error", () => resolve(false));
+    });
+    if (answered) return;
+    await sleep(1_000);
+  }
+  fail(`the development server did not answer ${url} within ${Math.round(timeoutMs / 1000)} s`);
+}
+
+/**
+ * Runs `npm run dev` in a fixture as an agent would leave it: it waits until
+ * the server answers and `next dev` has written its route types in
+ * `.next/dev/types`, then kills the process group of `npm run dev` with
+ * SIGKILL, as the D8 harness does at the end of a session. No process of the
+ * session may outlive that kill, with its working folder in the fixture or
+ * on its port (nxhx-s8y.1.39), and the fixture's AGENTS.md must not change.
+ * Then `npm run build` and `npm run typecheck` must pass with the route types
+ * of `next dev` still there (nxhx-s8y.1.40).
+ */
+async function devThenBuild(fixture, { networkOff, logs }) {
+  const app = fs.realpathSync(fixture.app);
+  const agentsBefore = sha256(path.join(app, "AGENTS.md"));
+  const port = await freePort();
+  // The network-off profile allows a socket on the loopback interface only.
+  const nextFlags = ["-H", "127.0.0.1", "-p", String(port)];
+  // `nextjshx dev` passes the flags after its own `--` to `next dev`.
+  const args = ["run", "dev", "--", ...(fixture.name === "field-ledger" ? ["--"] : []), ...nextFlags];
+  const [file, argv] = networkOff ? networkOffCommand("npm", args) : ["npm", args];
+  fs.mkdirSync(logs, { recursive: true });
+  const log = fs.openSync(path.join(logs, `${fixture.name}-dev.log`), "w");
+  const child = spawn(file, argv, { cwd: app, env: devEnv(), detached: true, stdio: ["ignore", log, log] });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  let failure;
+  try {
+    await waitForAnswer(`http://127.0.0.1:${port}/`, { exited, timeoutMs: 5 * 60_000 });
+    const types = path.join(app, ".next/dev/types");
+    const deadline = Date.now() + 60_000;
+    while (!fs.existsSync(types) && Date.now() < deadline) await sleep(500);
+    if (!fs.existsSync(types)) fail(`${fixture.name}: next dev wrote no route types in .next/dev/types`);
+  } catch (error) {
+    failure = error;
+  } finally {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // The group has already exited.
+    }
+    await Promise.race([exited, sleep(10_000)]);
+    fs.closeSync(log);
+  }
+  // A process that outlived the kill of the group keeps the fixture as its working folder, or the port.
+  let left = [];
+  let portBusy = true;
+  const deadline = Date.now() + 15_000;
+  do {
+    await sleep(500);
+    left = processesWithCwdIn(app) ?? [];
+    portBusy = await listening(port);
+  } while ((left.length > 0 || portBusy) && Date.now() < deadline);
+  for (const pid of left) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+  if (failure !== undefined) throw failure;
+  if (left.length > 0 || portBusy) {
+    fail(
+      `${fixture.name}: ${left.length} processes with their working folder in the fixture${portBusy ? `, and a listener on port ${port},` : ""} outlived the kill of the process group of npm run dev (nxhx-s8y.1.39)`,
+    );
+  }
+  if (sha256(path.join(app, "AGENTS.md")) !== agentsBefore) fail(`${fixture.name}: npm run dev changed AGENTS.md; its environment named an AI agent`);
+  run("npm", ["run", "build"], { cwd: app, networkOff });
+  run("npm", ["run", "typecheck"], { cwd: app, networkOff });
+  return { routeTypes: true, survivors: 0, survivorCheck: LSOF === undefined ? "port" : "port and lsof", agentsMd: "unchanged" };
+}
+
+export async function proveFixtures({ out, keep, retries, allowDirty = false, networkOff = false }) {
   const target = out ?? fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-d8-fixtures-"));
   const started = Date.now();
-  const record = { schemaVersion: 1, result: "failed", retriesAllowed: retries, networkOff, steps: [], specs: {} };
-  const step = (label, action) => {
+  const record = { schemaVersion: 1, result: "failed", retriesAllowed: retries, networkOff, steps: [], specs: {}, devThenBuild: {} };
+  const step = async (label, action) => {
     const begin = Date.now();
     console.log(`[d8-fixtures] ${label} ...`);
-    action();
+    await action();
     const seconds = Math.round((Date.now() - begin) / 1000);
     record.steps.push({ label, seconds });
     console.log(`[d8-fixtures] ${label}: OK (${seconds} s)`);
   };
   let created;
   try {
-    step(`create both fixtures${networkOff ? " (installs with the network off)" : ""}`, () => {
+    await step(`create both fixtures${networkOff ? " (installs with the network off)" : ""}`, () => {
       created = createFixtures(target, { allowDirty, networkOff });
     });
     const [fieldLedger, twin] = created.fixtures;
     const off = networkOff ? ", network off" : "";
-    step(`field-ledger: npm run build (Tailwind, then nextjshx build: Haxe, typegen, tsc, next build${off})`, () =>
+    await step(`field-ledger: npm run build (Tailwind, then nextjshx build: Haxe, typegen, tsc, next build${off})`, () =>
       run("npm", ["run", "build"], { cwd: fieldLedger.app, networkOff }),
     );
-    step(`field-ledger-ts: npm run lint${networkOff ? " (network off)" : ""}`, () =>
+    await step(`field-ledger: showcase-ui type check (tsc${off})`, () =>
+      run("npm", ["run", "typecheck"], { cwd: path.join(fieldLedger.app, "showcase-ui"), networkOff }),
+    );
+    await step(`field-ledger-ts: npm run lint${networkOff ? " (network off)" : ""}`, () =>
       run("npm", ["run", "lint"], { cwd: twin.app, networkOff }),
     );
-    step(`field-ledger-ts: npm run build (next build${off})`, () => run("npm", ["run", "build"], { cwd: twin.app, networkOff }));
+    await step(`field-ledger-ts: npm run build (next build${off})`, () => run("npm", ["run", "build"], { cwd: twin.app, networkOff }));
     const results = path.join(created.out, "playwright-results");
     for (const fixture of created.fixtures) {
-      step(`${fixture.name}: shared spec from outside the fixture`, () => {
+      await step(`${fixture.name}: shared spec from outside the fixture`, () => {
         const { summary, failure } = runSpec(fixture, path.join(results, fixture.name), retries);
         record.specs[fixture.name] = summary ?? null;
         if (failure !== undefined) throw failure;
       });
     }
-    step("isolation after the builds and specs", () => checkIsolation(created.fixtures));
+    for (const fixture of created.fixtures) {
+      await step(`${fixture.name}: npm run dev, kill its process group, then npm run build and npm run typecheck${off}`, async () => {
+        record.devThenBuild[fixture.name] = await devThenBuild(fixture, { networkOff, logs: path.join(created.out, "dev-logs") });
+      });
+    }
+    await step("isolation after the builds, specs, and development servers", () => checkIsolation(created.fixtures));
     record.result = "passed";
     console.log(`[d8-fixtures] proved both fixtures in ${Math.round((Date.now() - started) / 1000)} s`);
   } finally {
@@ -1257,7 +1604,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const { out } = createFixtures(options.out, options);
       console.log(`[d8-fixtures] created ${FIXTURES.map((fixture) => fixture.name).join(" and ")} in ${out}`);
     } else {
-      proveFixtures(options);
+      await proveFixtures(options);
     }
   } catch (error) {
     console.error(`[d8-fixtures] ERROR: ${error.message}`);

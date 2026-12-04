@@ -1287,17 +1287,30 @@ export function freezeState(root = ROOT) {
   };
 }
 
+/** What a pass needs to be the same in each run's fixture record: the source tree and the Haxe libraries in the lix cache. */
+export function fixtureInputs(record) {
+  return { source: record?.source ?? null, haxeLibraries: record?.haxeLibraries ?? null };
+}
+
 /**
  * The reasons to refuse a fixture record: fixtures from a tree with
- * uncommitted changes (unless this is a trial), another freeze manifest than
- * the current one, a freeze without a design-reviewer verdict, or no fixture
- * for the side.
+ * uncommitted changes (unless this is a trial), no hashes of the Haxe
+ * libraries that Field Ledger reads from the lix cache, another tree or other
+ * libraries than the first run's (`expected`, its fixtureInputs), another
+ * freeze manifest than the current one, a freeze without a design-reviewer
+ * verdict, or no fixture for the side.
  */
-export function fixtureRecordProblems(record, { side, allowTrial, freeze }) {
+export function fixtureRecordProblems(record, { side, allowTrial, freeze, expected = null }) {
   const problems = [];
   if (record?.schemaVersion !== 2) problems.push("the fixture record is not schema version 2");
   if (record?.source?.clean !== true && !allowTrial) {
     problems.push("the fixtures come from a tree with uncommitted changes (clean: false); only a trial (--trial) accepts them, and its report is not a measurement");
+  }
+  if (!Array.isArray(record?.haxeLibraries) || record.haxeLibraries.length === 0) {
+    problems.push("the fixture record does not hash the Haxe libraries that Field Ledger reads from the lix cache");
+  }
+  if (expected !== null && canonicalJson(expected) !== canonicalJson(fixtureInputs(record))) {
+    problems.push("the fixtures come from another tree or other Haxe libraries than the first run's; a pass needs one tree and one lix cache");
   }
   if (record?.freezeManifestSha256 !== freeze.manifestSha256) {
     problems.push(`the fixtures were made with freeze manifest ${record?.freezeManifestSha256}, not the current ${freeze.manifestSha256}`);
@@ -1351,6 +1364,46 @@ export function agentEnv(env = process.env, { roots = repositoryRoots(), nodeBin
     npm_config_cache: npmCache,
   };
   return Object.fromEntries(Object.entries(result).filter(([, value]) => value !== undefined));
+}
+
+// Next.js's own detector of AI agents, from the pinned Next.js. When it finds
+// one, `next dev` adds its agent rules block to AGENTS.md.
+const NEXT_AGENT_DETECTOR = path.join(ROOT, "node_modules/next/dist/compiled/@vercel/detect-agent");
+
+/**
+ * What Next.js's agent detector finds in `env` on this host: `{ isAgent:
+ * false }`, or `{ isAgent: true, agent: { name } }`. It reads environment
+ * variables and also files of the host, such as /opt/.devin, so the runner
+ * asks it on the pass host with the agent's environment (agentEnv).
+ */
+export function nextAgentDetection(env, { detector = NEXT_AGENT_DETECTOR } = {}) {
+  const script = `require(${JSON.stringify(detector)}).determineAgent().then((result) => console.log(JSON.stringify(result)))`;
+  const result = spawnSync(process.execPath, ["-e", script], { env, encoding: "utf8", timeout: 60_000 });
+  if (result.status !== 0) fail(`Next.js's agent detector did not run: ${result.stderr ?? ""}${result.error?.message ?? ""}`);
+  return JSON.parse(result.stdout);
+}
+
+/** Why a pass cannot start when Next.js finds an AI agent in the agent's environment, or null. */
+export function agentDetectionProblem(detection) {
+  if (detection?.isAgent !== true) return null;
+  return `Next.js's agent detector finds an AI agent (${detection.agent?.name ?? "unknown"}) in the agent's environment on this host, so next dev would add its agent rules block to the fixture's AGENTS.md; run the pass on a host where it finds none (for example, without /opt/.devin)`;
+}
+
+// The first line of each block that `next dev` writes into AGENTS.md when it
+// finds an AI agent (server/lib/generate-agent-files.js in Next.js 16.4): the
+// agent rules, the agent feedback, and the block of older releases.
+export const NEXT_AGENT_MARKERS = Object.freeze(["<!-- BEGIN:nextjs-agent-rules -->", "<!-- BEGIN:nextjs-agent-feedback -->", "<!-- NEXT-AGENTS-MD-START -->"]);
+
+/**
+ * A harness fault when the fixture's AGENTS.md changed during the session
+ * (`change`, from agentsMdChange) and now holds a block that `next dev`
+ * writes when it finds an AI agent (`text`, the file after the session, or
+ * null). The agent's environment names no agent (agentEnv), so the block
+ * means that the environment leaked.
+ */
+export function agentRulesFault(change, text) {
+  if (change !== "changed" || typeof text !== "string" || !NEXT_AGENT_MARKERS.some((marker) => text.includes(marker))) return null;
+  return "the fixture's AGENTS.md got a block that next dev writes when it finds an AI agent, so the agent's environment named one: the environment leaked";
 }
 
 /**
@@ -2061,6 +2114,24 @@ function npmCheck(script, { app, grading, logs, name }) {
   };
 }
 
+/**
+ * Removes the output of `next dev`, `.next/dev`, from the fixture before the
+ * grading, on both sides. It holds the route types of the last development
+ * server. The twin's `next typegen && tsc --noEmit` reads them, and Field
+ * Ledger's type check does not (nxhx-s8y.1.40), so stale ones, for example of
+ * a route that the agent deleted after `npm run dev`, could fail the twin's
+ * check alone. A fresh checkout has no such output, and the build does not
+ * read it. The removal runs under the agent's profile (`profile`), so it
+ * cannot reach outside the fixture, for example through a `.next` link.
+ */
+export function removeDevOutput({ app, profile, env, log }) {
+  const devOutput = path.join(app, ".next/dev");
+  const existed = fs.existsSync(devOutput);
+  if (!existed) return { existed, removed: true };
+  const result = runCommand("/bin/rm", ["-rf", "--", ".next/dev"], { cwd: app, env, profile, timeoutMs: 5 * MINUTE, log });
+  return { existed, removed: result.passed && !fs.existsSync(devOutput) };
+}
+
 function withChrome(env, extra) {
   const chrome = process.env.NEXTJSHX_CHROME === undefined ? {} : { NEXTJSHX_CHROME: process.env.NEXTJSHX_CHROME };
   return { ...env, ...chrome, ...extra };
@@ -2256,6 +2327,11 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
   );
   const guarded = protectedChanges(diff, packageBefore, readOptionalJson(path.join(app, "package.json")));
   const nodeModules = nodeModulesProblems(modulesBefore, listNodeModules(app), lockBefore, readOptionalJson(path.join(app, "package-lock.json")));
+  // Recorded, not graded; but a block that next dev writes means that the agent's environment named an AI agent.
+  const agentsMd = agentsMdChange(diff);
+  const agentsFile = path.join(app, "AGENTS.md");
+  const agentsText = agentsMd === "changed" && fs.lstatSync(agentsFile).isFile() ? fs.readFileSync(agentsFile, "utf8") : null;
+  const agentRules = agentRulesFault(agentsMd, agentsText);
 
   // The grading profiles reach only their own socket folders, so another
   // Chrome on the host is out of their reach; the host rule still counts one.
@@ -2265,8 +2341,10 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
   // The build still runs first. Since nxhx-s8y.1.28 and nxhx-s8y.1.37,
   // `nextjshx typecheck` publishes the current Haxe plan by itself, on a fresh
   // fixture and after any Haxe edit. With the build first, the type check, the
-  // lint, and both specs grade the one tree that the build publishes.
+  // lint, and both specs grade the one tree that the build publishes. Before
+  // the build, the output of `next dev` goes, on both sides (removeDevOutput).
   const grading = { profile: profiles.checks, env: envs.agent };
+  const devOutput = removeDevOutput({ app, ...grading, log: logs && path.join(logs, "dev-output.log") });
   const sideChecks = SIDES[side];
   const checks = { build: npmCheck(sideChecks.build, { app, grading, logs, name: "build" }) };
   checks.typecheck = npmCheck(sideChecks.typecheck, { app, grading, logs, name: "typecheck" });
@@ -2291,6 +2369,8 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
       .map(([name]) => `a process of ${name} outlived the kill of its process group`),
   ];
   if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
+  if (agentRules !== null) harnessFaults.push(agentRules);
+  if (!devOutput.removed) harnessFaults.push("the runner could not remove the output of next dev (.next/dev) before the grading");
 
   // A process that left its process group (setsid, a daemon) outlives every
   // kill. It keeps its profile, but it can still write the fixture, for
@@ -2303,7 +2383,7 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
     harnessFaults.push(`${changedAfterScan.length} authored files changed after the escape scan, during the grading, so a process outside the harness wrote the fixture${named}`);
   }
   const fixtureAfterScan = { added: afterGrading.added.length, removed: afterGrading.removed.length, changed: afterGrading.changed.length };
-  return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets, fixtureAfterScan };
+  return { diff, escapes, guarded, nodeModules, checks, harnessFaults, chromeSockets, fixtureAfterScan, agentsMd, devOutput };
 }
 
 /** The verdict of a run whose grading failed in the harness: it counts, and it is not clean. */
@@ -2357,7 +2437,7 @@ async function endSurvivors(folders, when, sealed) {
  * host's npm cache (`npmCache`), and the caches that no run may write
  * (`caches`).
  */
-export async function runOne({ task, side, index, order, taskSet, agent, prices, options, freeze, runsDir, host, expectedSource = null }) {
+export async function runOne({ task, side, index, order, taskSet, agent, prices, options, freeze, runsDir, host, expectedInputs = null }) {
   const sealed = taskSet.sealed;
   const runDir = path.join(runsDir, `${task.label}-${side}-${index}`);
   const fixtures = path.join(runDir, "fixtures");
@@ -2370,11 +2450,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
 
   seconds.fixtures = createRunFixtures(fixtures, { trial: options.trial, log: path.join(logs, "fixtures.log") });
   const record = readJson(path.join(fixtures, "d8-fixtures.json"));
-  const refused = fixtureRecordProblems(record, { side, allowTrial: options.trial, freeze });
+  const refused = fixtureRecordProblems(record, { side, allowTrial: options.trial, freeze, expected: expectedInputs });
   if (refused.length > 0) fail(`the runner refuses these fixtures: ${refused.join("; ")}`);
-  if (expectedSource !== null && canonicalJson(expectedSource) !== canonicalJson(record.source)) {
-    fail("the fixtures of this run come from another tree than the first run's; a pass needs one tree");
-  }
   for (const other of Object.keys(SIDES).filter((name) => name !== side)) fs.rmSync(path.join(fixtures, other), { recursive: true, force: true });
   const app = path.join(fixtures, side);
   const before = listTree(app, new Set(["node_modules"]));
@@ -2522,7 +2599,9 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
       : { vendor: guarded.vendor, checkConfig: guarded.checkConfig, nodeModules: nodeModules.slice(0, 50), nodeModulesCount: nodeModules.length },
     changes: { added: diff.added.length, changed: diff.changed.length, removed: diff.removed.length },
     // Recorded, not graded: whether the agent's instructions changed during the session (null when the grading failed).
-    agentsMd: graded.failed ? null : agentsMdChange(diff),
+    agentsMd: graded.agentsMd ?? null,
+    // Whether the fixture held the output of next dev, which the runner removed before the grading (null when the grading failed).
+    devOutput: graded.devOutput ?? null,
     harnessFaults,
     calls: meter.calls.length,
     lateCalls: meter.lateCalls(),
@@ -2542,6 +2621,7 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
       source: record.source,
       freezeManifestSha256: record.freezeManifestSha256,
       toolchain: record.toolchain,
+      haxeLibraries: record.haxeLibraries,
       installedWithNetworkOff: record.installedWithNetworkOff,
       tree: expected.tree.sha256,
       lockfileSha256: expected.lockfileSha256,
@@ -2641,6 +2721,9 @@ export function notMeasuredBecause(meta, runs, { bootstrap: bootstrapSettings = 
   return reasons;
 }
 
+// The states of the fixture's AGENTS.md after the session (agentsMdChange), with their report labels.
+const AGENTS_MD_STATES = Object.freeze({ unchanged: "unchanged", changed: "changed", removed: "removed" });
+
 function totalsByRole(runs) {
   return Object.fromEntries(
     ROLES.map((role) => {
@@ -2650,7 +2733,10 @@ function totalsByRole(runs) {
       const defects = Object.fromEntries(Object.keys(DEFECTS).map((defect) => [defect, mine.filter((run) => run.defects.includes(defect)).length]));
       const escapes = {};
       for (const run of mine) for (const [kind, count] of Object.entries(run.escapes.byKind)) addCount(escapes, kind, count);
-      return [role, { runs: mine.length, tokens, cost, defects, escapes }];
+      // What happened to the fixture's AGENTS.md during the session; a run whose grading failed did not record it.
+      const agentsMd = { unchanged: 0, changed: 0, removed: 0, notRecorded: 0 };
+      for (const run of mine) agentsMd[Object.hasOwn(AGENTS_MD_STATES, run.agentsMd ?? "") ? run.agentsMd : "notRecorded"] += 1;
+      return [role, { runs: mine.length, tokens, cost, defects, escapes, agentsMd }];
     }),
   );
 }
@@ -2783,6 +2869,10 @@ export function renderMarkdown(report) {
   if (escapeKinds.length > 0) {
     lines.push("", "Added escapes by kind:", "", "| Escape | NextJsHx | Twin |", "| --- | --- | --- |");
     for (const kind of escapeKinds) lines.push(`| ${kind} | ${totals.nextjshx.escapes[kind] ?? 0} | ${totals.twin.escapes[kind] ?? 0} |`);
+  }
+  lines.push("", "## AGENTS.md after the session", "", "| AGENTS.md | NextJsHx runs | Twin runs |", "| --- | --- | --- |");
+  for (const [state, label] of [...Object.entries(AGENTS_MD_STATES), ["notRecorded", "not recorded (the grading failed)"]]) {
+    lines.push(`| ${label} | ${totals.nextjshx.agentsMd[state]} | ${totals.twin.agentsMd[state]} |`);
   }
   if (runs === undefined) {
     // A sealed set: totals and defect classes only.
@@ -2940,6 +3030,11 @@ export async function runPass(options) {
     lix: process.env.HAXESHIM_ROOT ?? path.join(os.homedir(), "haxe"),
     playwright: process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(os.homedir(), "Library/Caches/ms-playwright"),
   };
+  // Next.js's own agent detector, with the agent's environment, on this host:
+  // when it finds an agent, `next dev` changes each fixture's AGENTS.md.
+  const nextAgent = nextAgentDetection(agentEnv(process.env, { tempDir: os.tmpdir(), npmCache }));
+  const agentFound = agentDetectionProblem(nextAgent);
+  if (agentFound !== null) fail(agentFound);
   takeLock();
   // Short, so that the browser's socket path in each phase's folder fits (SHORT_TEMP_BASE).
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(SHORT_TEMP_BASE, "nextjshx-d8-")));
@@ -2961,6 +3056,7 @@ export async function runPass(options) {
       bootstrap: bootstrapSettings,
       listenerBaseline,
       toolchainSha256: toolchain.sha256,
+      nextAgentDetection: nextAgent,
       prices: { date: prices.date, source: prices.source, verified: prices.verified, verifiedOn: prices.verifiedOn, verifiedBy: prices.verifiedBy, rates: prices.models[options.model] },
       fixtures: null,
     };
@@ -2968,10 +3064,10 @@ export async function runPass(options) {
     const order = runOrder(taskSet.tasks, { runs: options.runs, seed: bootstrapSettings.seed, sides: options.sides });
     const runs = [];
     for (const [position, { task, side, index }] of order.entries()) {
-      const expectedSource = meta.fixtures?.source ?? null;
-      const run = await runOne({ task, side, index, order: position + 1, taskSet, agent, prices, options, freeze, runsDir, host: { temp, toolchain, npmCache, caches }, expectedSource });
-      const { source, freezeManifestSha256, toolchain: versions } = run.fixture;
-      meta.fixtures ??= { source, freezeManifestSha256, toolchain: versions };
+      const expectedInputs = meta.fixtures === null ? null : fixtureInputs(meta.fixtures);
+      const run = await runOne({ task, side, index, order: position + 1, taskSet, agent, prices, options, freeze, runsDir, host: { temp, toolchain, npmCache, caches }, expectedInputs });
+      const { source, freezeManifestSha256, toolchain: versions, haxeLibraries } = run.fixture;
+      meta.fixtures ??= { source, freezeManifestSha256, toolchain: versions, haxeLibraries };
       runs.push(run);
       writeJson(path.join(out, "meta.json"), meta);
       // The hidden tests run from the task set; nothing may change it during a pass.

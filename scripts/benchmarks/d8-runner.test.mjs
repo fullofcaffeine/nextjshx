@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -14,8 +15,10 @@ import { createAgent, stubAgent } from "./d8-agents.mjs";
 import { digestTree, listTree, NETWORK_OFF_PROFILE } from "./d8-fixtures.mjs";
 import {
   addedEscapes,
+  agentDetectionProblem,
   agentEnv,
   agentProfile,
+  agentRulesFault,
   agentsMdChange,
   authoredChanges,
   bootstrap,
@@ -49,6 +52,8 @@ import {
   median,
   missingRuns,
   mulberry32,
+  NEXT_AGENT_MARKERS,
+  nextAgentDetection,
   nodeModulesProblems,
   notMeasuredBecause,
   parseArguments,
@@ -69,6 +74,7 @@ import {
   readListenerBaseline,
   reconcileUsage,
   refusedWriteTargets,
+  removeDevOutput,
   renderMarkdown,
   renderPrompt,
   reportChecks,
@@ -865,6 +871,19 @@ test("a sealed report that meets every condition is a measurement, and holds tot
   assert.equal(measured.reconciliation.matches, true);
 });
 
+test("the report counts, for each side, the runs whose AGENTS.md stayed, changed, or was removed during the session", () => {
+  const states = ["unchanged", "changed", "unchanged", "removed"];
+  const runs = FULL_PASS.map((entry, at) => ({ ...entry, agentsMd: states[at] }));
+  runs.push({ ...reportRun("T03", "twin", false), agentsMd: null });
+  const report = buildReport(META, runs, { checks: CHECKS });
+  assert.deepEqual(report.totals.nextjshx.agentsMd, { unchanged: 2, changed: 0, removed: 0, notRecorded: 0 });
+  assert.deepEqual(report.totals.twin.agentsMd, { unchanged: 0, changed: 1, removed: 1, notRecorded: 1 });
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /## AGENTS\.md after the session\n\n\| AGENTS\.md \| NextJsHx runs \| Twin runs \|\n\| --- \| --- \| --- \|\n\| unchanged \| 2 \| 0 \|\n\| changed \| 0 \| 1 \|\n\| removed \| 0 \| 1 \|\n\| not recorded \(the grading failed\) \| 0 \| 1 \|/);
+  // A sealed report gives these counts too: they are totals.
+  assert.doesNotMatch(markdown, /T01|T02|T03/);
+});
+
 test("the report of an open or placeholder set has run rows, and says each reason why it is not a measurement", () => {
   const trial = buildReport(
     { ...META, taskSet: { ...META.taskSet, kind: "placeholder" }, agent: { name: "stub", model: "m" }, prices: { ...META.prices, verified: false }, fixtures: { ...META.fixtures, source: { clean: false } } },
@@ -1149,8 +1168,29 @@ test("a task set with a path out of its folder, no scenarios, or a wrong origin 
   }
 });
 
+// The Haxe libraries that a fixture record hashes in the lix cache.
+const HAXE_LIBRARIES = Object.freeze([{ library: "genes-ts", in: "genes-ts/1.0.0/github/abc", sha256: "e".repeat(64), files: 2 }]);
+
+// genes-ts and helder.set sit in the lix cache, outside the fixture (review of 148652c).
+test("the runner refuses a fixture record without the lix cache hashes, and one with another tree or cache than the first run's", () => {
+  const record = { schemaVersion: 2, source: { commit: "c".repeat(40), clean: true }, freezeManifestSha256: "a".repeat(64), haxeLibraries: HAXE_LIBRARIES, fixtures: [{ name: "field-ledger" }] };
+  const freeze = { manifestSha256: "a".repeat(64), problems: [], signOff: "Verdict: approved 6aac898 by claude-fable-5-2" };
+  const options = { side: "field-ledger", allowTrial: false, freeze };
+  assert.deepEqual(fixtureRecordProblems(record, options), []);
+  const { haxeLibraries, ...unhashed } = record;
+  assert.match(fixtureRecordProblems(unhashed, options).join(), /does not hash the Haxe libraries that Field Ledger reads from the lix cache/);
+  assert.match(fixtureRecordProblems({ ...record, haxeLibraries: [] }, options).join(), /does not hash the Haxe libraries/);
+  // Every run of a pass needs fixtures from one tree and one lix cache.
+  const expected = { source: record.source, haxeLibraries };
+  assert.deepEqual(fixtureRecordProblems(record, { ...options, expected }), []);
+  const otherCache = { ...record, haxeLibraries: [{ ...HAXE_LIBRARIES[0], sha256: "0".repeat(64) }] };
+  assert.match(fixtureRecordProblems(otherCache, { ...options, expected }).join(), /another tree or other Haxe libraries than the first run's/);
+  const otherTree = { ...record, source: { ...record.source, commit: "d".repeat(40) } };
+  assert.match(fixtureRecordProblems(otherTree, { ...options, expected }).join(), /another tree or other Haxe libraries than the first run's/);
+});
+
 test("the runner refuses a trial fixture record, another freeze manifest, and a freeze without a verdict", () => {
-  const record = { schemaVersion: 2, source: { clean: true }, freezeManifestSha256: "a".repeat(64), fixtures: [{ name: "field-ledger" }] };
+  const record = { schemaVersion: 2, source: { clean: true }, freezeManifestSha256: "a".repeat(64), haxeLibraries: HAXE_LIBRARIES, fixtures: [{ name: "field-ledger" }] };
   const freeze = { manifestSha256: "a".repeat(64), problems: [], signOff: "Verdict: approved 6aac898 by claude-fable-5-2" };
   assert.deepEqual(fixtureRecordProblems(record, { side: "field-ledger", allowTrial: false, freeze }), []);
   const dirty = { ...record, source: { clean: false } };
@@ -1199,14 +1239,9 @@ test("the agent's environment is an allowlist: no proxy, Git, npm-run, or token 
 
 test("next dev finds no AI agent in the agent's environment, so it leaves the fixture's AGENTS.md as the freeze made it", () => {
   // When Next.js's own detector reports an agent, `next dev` adds its agent
-  // rules block to AGENTS.md. Ask that detector, from the pinned Next.js.
-  const detector = path.join(ROOT, "node_modules/next/dist/compiled/@vercel/detect-agent");
-  const script = `require(${JSON.stringify(detector)}).determineAgent().then((result) => console.log(JSON.stringify(result)))`;
-  const detect = (env) => {
-    const result = spawnSync(process.execPath, ["-e", script], { env, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout);
-  };
+  // rules block to AGENTS.md. The runner asks that detector, from the pinned
+  // Next.js, at the start of each pass, on the pass host.
+  const detect = (env) => nextAgentDetection(env);
   const parent = {
     PATH: "/usr/bin:/bin",
     HOME: os.homedir(),
@@ -1227,6 +1262,26 @@ test("next dev finds no AI agent in the agent's environment, so it leaves the fi
   const env = agentEnv(parent, { roots: [ROOT], tempDir: os.tmpdir(), npmCache: path.join(os.tmpdir(), "npm") });
   // A host with the file /opt/.devin is detected as Devin whatever the environment holds.
   assert.deepEqual(detect(env), { isAgent: false }, "Next.js detects an AI agent in the runner's environment");
+  // At the pass start, a detected agent stops the pass before any fixture is made.
+  assert.equal(agentDetectionProblem({ isAgent: false }), null);
+  const problem = agentDetectionProblem(detect(parent));
+  assert.match(problem, /Next\.js's agent detector finds an AI agent \(\S+\) in the agent's environment on this host/);
+  assert.match(problem, /next dev would add its agent rules block to the fixture's AGENTS\.md/);
+  assert.match(agentDetectionProblem({ isAgent: true, agent: { name: "devin" } }), /\(devin\)/);
+});
+
+test("a changed AGENTS.md that holds a block that next dev writes is a harness fault: the environment leaked", () => {
+  // The markers come from the pinned Next.js, which writes the blocks.
+  const require = createRequire(import.meta.url);
+  const next = require(path.join(ROOT, "node_modules/next/dist/server/lib/generate-agent-files.js"));
+  for (const marker of [next.AGENT_RULES_START_MARKER, next.AGENT_FEEDBACK_START_MARKER]) {
+    assert.ok(NEXT_AGENT_MARKERS.includes(marker), marker);
+    assert.match(agentRulesFault("changed", `# Field Ledger\n\n${marker}\n\n## This is NOT the Next.js you know\n`), /AGENTS\.md got a block that next dev writes when it finds an AI agent/);
+  }
+  assert.equal(agentRulesFault("changed", "# Field Ledger\n\nThe agent added a note.\n"), null);
+  assert.equal(agentRulesFault("unchanged", `x\n${next.AGENT_RULES_START_MARKER}\n`), null);
+  assert.equal(agentRulesFault("removed", null), null);
+  assert.equal(agentRulesFault("changed", null), null);
 });
 
 test("the run records whether the fixture's AGENTS.md changed during the session", () => {
@@ -1646,6 +1701,28 @@ test("the checks and the app run under the agent's profile; only the hidden test
   // The browser binds its single-instance socket in the phase's temporary folder (MAC_CHROMIUM_TMPDIR), the only place for a Unix socket.
   assert.deepEqual(socketFolders(profiles.spec), [profiles.temp.spec]);
   assert.deepEqual(socketFolders(profiles.hidden), [profiles.temp.hidden]);
+});
+
+// After `next dev` and a deleted route, the twin's `next typegen && tsc --noEmit`
+// still reads the stale route types in .next/dev/types, and Field Ledger's
+// typecheck does not read them (nxhx-s8y.1.40). So the grader removes that
+// output on both sides, under the agent's profile.
+test("on macOS the grader removes the output of next dev under the agent's profile, and nothing outside the fixture", MACOS_SANDBOX, (t) => {
+  const { base, folders, profiles } = gradingFolders(t);
+  write(folders.app, { ".next/dev/types/routes.d.ts": "// stale\n", ".next/types/routes.d.ts": "// current\n", ".next/BUILD_ID": "x\n" });
+  assert.deepEqual(removeDevOutput({ app: folders.app, profile: profiles.checks, env: { PATH: "/usr/bin:/bin" } }), { existed: true, removed: true });
+  assert.equal(fs.existsSync(path.join(folders.app, ".next/dev")), false);
+  assert.ok(fs.existsSync(path.join(folders.app, ".next/types/routes.d.ts")));
+  assert.ok(fs.existsSync(path.join(folders.app, ".next/BUILD_ID")));
+  // With no output of next dev there is nothing to remove.
+  assert.deepEqual(removeDevOutput({ app: folders.app, profile: profiles.checks, env: { PATH: "/usr/bin:/bin" } }), { existed: false, removed: true });
+  // The negative control: .next is a link out of the fixture. The runner does not follow it out: the sandbox refuses the removal.
+  const outside = path.join(base, "outside");
+  write(outside, { "dev/keep.txt": "keep\n" });
+  fs.rmSync(path.join(folders.app, ".next"), { recursive: true });
+  fs.symlinkSync(outside, path.join(folders.app, ".next"));
+  assert.deepEqual(removeDevOutput({ app: folders.app, profile: profiles.checks, env: { PATH: "/usr/bin:/bin" } }), { existed: true, removed: false });
+  assert.equal(fs.readFileSync(path.join(outside, "dev/keep.txt"), "utf8"), "keep\n");
 });
 
 test("on macOS each grading profile reaches only what its phase needs", MACOS_SANDBOX, (t) => {
