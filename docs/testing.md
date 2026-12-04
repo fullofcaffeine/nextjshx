@@ -1290,17 +1290,21 @@ the check of `npm run benchmark:freeze:check`. The check compares each frozen
 file with its SHA-256 in `benchmarks/freeze.json`. It names each file that is
 missing or changed, each file in a frozen folder that the manifest does not
 list, and each file in a frozen folder that a rule from outside the frozen
-files ignores. Then it needs a row for the manifest's SHA-256 in the Freeze
-table of `docs/dx-benchmark.md`, with a design-reviewer verdict whose commit
-holds that manifest. The pre-commit hook sets `NEXTJSHX_FREEZE_ALLOW_PENDING=1`,
-so a commit may carry `pending review` instead. Pre-push runs this lane with
-the smoke lanes, and CI runs it in the harness job, both without the variable.
-The tests prove the check in a temporary Git repository: it names a changed, a
-missing, a new, and a hidden file, it accepts output that a frozen
-`.gitignore` ignores, it accepts `pending review` only in hook mode, and it
-rejects a missing row, an empty sign-off, and a verdict for another manifest.
-They also check that the lane's paths cover every frozen path and that the
-hooks set the variable as described.
+files ignores, apart from `.DS_Store` and `Thumbs.db` files. Then it needs the
+last row of the Freeze table of `docs/dx-benchmark.md` to be for the
+manifest's SHA-256, with a design-reviewer verdict whose commit holds that
+manifest. The pre-commit hook sets `NEXTJSHX_FREEZE_ALLOW_PENDING=1`, so a
+commit may carry `pending review` instead. Pre-push unsets the variable and
+runs this lane with the smoke lanes. CI runs it in the harness job, without
+the variable. The tests prove the check in a temporary Git repository: it
+names a changed, a missing, a new, and a hidden file, it accepts output that
+a frozen `.gitignore` ignores, it accepts `.DS_Store` and `Thumbs.db` files
+but not folders with those names, and it accepts `pending review` only in
+hook mode. It rejects a missing row, an empty sign-off, a verdict for another
+manifest, a verdict whose commit is not in the clone, and a rollback to a row
+that is not the last one. The tests also check that the lane's paths cover
+every frozen path, that the pre-commit hook sets the variable, and that
+pre-push unsets it before the smoke lanes.
 
 ### D8 fixture evidence
 

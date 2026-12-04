@@ -787,6 +787,14 @@ frozen lockfile. But the runner loads every folder in `benchmarks/dx-mistakes/`
 from disk, so a folder there that `.git/info/exclude` or another outside rule
 hides would still count. The check names such a file.
 
+Two operating-system files are exempt: `.DS_Store`, which the macOS Finder
+writes, and `Thumbs.db`, which Windows Explorer writes. The root `.gitignore`
+hides them, so without the exemption a Finder window on a frozen folder would
+block every push. They cannot change a result. The runner and the counter
+list files through Git, which skips them. In `benchmarks/dx-mistakes/`, the
+runner reads only folders and the files that it names, such as `meta.json`.
+The exemption is for files only: a folder with one of these names still fails.
+
 The frozen scripts hold their own rules. The counting script imports no other
 repository file, and every rule that decides what counts is in it, not in its
 test. Apart from the witnesses, the runner imports only
@@ -815,18 +823,32 @@ NEXTJSHX_FREEZE_ALLOW_PENDING=1 npm run benchmark:freeze:check  # as the pre-com
 
 The check fails, and names each file, when a frozen file is missing or
 changed, when a frozen folder holds a file that the manifest does not list, or
-when a rule from outside the frozen files hides a file in a frozen folder.
-Then it reads the row of the table below whose manifest cell holds the
-SHA-256 of `benchmarks/freeze.json`. The sign-off cell of that row decides:
+when a rule from outside the frozen files hides a file in a frozen folder,
+other than the two operating-system files above.
+
+Then it reads the last row of the table below. The manifest cell of that row
+must hold the SHA-256 of `benchmarks/freeze.json`. An earlier row does not
+count. If the files and the manifest go back to an earlier row while a later
+row exists, the check fails with `not current`. A rollback is a change too,
+so it needs a new row at the end. The sign-off cell of the last row decides:
 
 - `Verdict: approved <commit> by <reviewer>` passes everywhere, but only when
-  that commit holds this exact manifest. A verdict cannot be copied to a later
-  manifest.
+  that commit is in the clone and holds this exact manifest. A verdict cannot
+  be copied to a later manifest. If the clone does not have the commit, the
+  check fails with `commit not found`.
 - `pending review` passes only in the pre-commit hook, which sets
   `NEXTJSHX_FREEZE_ALLOW_PENDING=1`. Pre-push runs the `benchmark.freeze` lane
-  with the smoke lanes, and CI runs it in the harness job. Neither sets the
-  variable, so both reject `pending review`.
+  with the smoke lanes, and CI runs it in the harness job. CI does not set the
+  variable. Pre-push unsets it, also when the shell that pushes exported it.
+  So both reject `pending review`.
 - Anything else, or no row, fails everywhere.
+
+**Known limit.** The check does not authenticate the verdict line: it cannot
+tell who wrote it. So a verdict that names one's own commit, with no review,
+passes. In the same way, a deleted later row makes an earlier row the last
+one. Both are explicit false records in the diff, not quiet edits. Review and
+the Git history catch them. The check catches the quiet changes: a changed or
+added file, a manifest without its row, and a verdict for another manifest.
 
 **Change a frozen file.** A change takes two commits, and `main` never gets
 the first one alone:
@@ -834,16 +856,23 @@ the first one alone:
 1. Make the change. Run `npm run benchmark:freeze:update`. It writes the new
    hashes, the date, and the current commit to the manifest, and it prints
    the new SHA-256 of the manifest.
-2. Add a row to the table below: the date, that SHA-256, the commit that the
-   manifest names, what changed, and `pending review`. Commit the change, the
-   manifest, and the row together. The pre-commit hook accepts this commit.
-   Do not push it yet: pre-push and CI reject it.
+2. Add a row to the end of the table below: the date, that SHA-256, the
+   commit that the manifest names, what changed, and `pending review`.
+   Commit the change, the manifest, and the row together. The pre-commit hook
+   accepts this commit. Do not push it yet: pre-push and CI reject it.
 3. Ask the design reviewer to review that exact commit. For a D4 file,
    catalogue ruling 7 says which rows are then measured again.
 4. After the approval, replace `pending review` with the verdict line, for
    example `Verdict: approved 1a2b3c4 by claude-fable-5-2`, in a second
    commit. This commit changes only this page, so the manifest and its
    SHA-256 stay the same. Push both commits together.
+
+Merge a freeze branch into `main` with `git merge --no-ff` only, never with a
+squash or a rebase. A squash or a rebase gives the approved commit a new hash.
+Then the verdict names a commit that `main` does not have, and the check fails
+with `commit not found`. For the same reason, the check needs a full clone: a
+shallow clone does not have the approved commit. The CI harness job checks
+out the full history.
 
 If the reviewer asks for changes, fix them and repeat from step 1. Keep the
 rejected row and write the reviewer's answer in its sign-off cell.
