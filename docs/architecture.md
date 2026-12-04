@@ -209,9 +209,13 @@ changes require a superseding ADR and linked Beads work.
   App Router and generated-output roots; a successful process cannot satisfy
   the CLI with a stale fixed plan or user-shadowed import roots.
 - `generate` is the primitive command that publishes adapters; `build` invokes
-  that same transaction as part of the production gate. `typecheck` and
-  checked route reporting require the freshly rendered tree to match the
-  verified live manifest before claiming Next/TypeScript parity.
+  that same transaction as part of the production gate. `typecheck` publishes
+  the fresh plan through that transaction without its check, then checks the
+  published tree. Checked route reporting never publishes; it requires the
+  freshly rendered tree to match the verified live manifest. Both read the
+  tree again after their checks and fail if another command changed it.
+- While `dev` runs, its Genes session is the only writer of the generated
+  tree. Commands that write the same files refuse before they run Haxe.
 - `build` never emulates Next. It runs doctor, safely cleans only the configured
   Haxe generated root, generates and publishes, runs Next typegen and strict
   TypeScript, invokes the pinned `next build`, then recompiles a no-output plan

@@ -343,7 +343,7 @@ without overwriting either file.
 nextjshx typecheck [--json] [--config <path>]
 ```
 
-`typecheck` checks the current Haxe source. It does three steps:
+`typecheck` checks the current Haxe source. It does four steps:
 
 1. It compiles Haxe normally, so the genes-ts output is current.
 2. It publishes the current adapter plan through the same transaction as
@@ -351,6 +351,18 @@ nextjshx typecheck [--json] [--config <path>]
 3. It runs `next typegen .`, resolves JSON/JSONC and extended TypeScript
    configuration, requires effective `strict: true` with no strict family
    option explicitly disabled, and runs strict no-emit TypeScript.
+4. It reads the adapters, the genes-ts output, and the ownership manifest
+   again, and fails if they changed during step 3.
+
+`typecheck` writes files. Step 1 rewrites the genes-ts output (`src-gen/` by
+default) in place, also when a later step stops. Step 2 writes the adapters in
+the App Router directory and the ownership manifest. The command also writes
+private files in `.nextjshx/`, and `next typegen` writes route types in
+`.next/`. No NextJsHx command checks the current Haxe source without writing.
+`routes --check` writes no adapter, genes-ts output, or manifest, because it
+compiles Haxe with `--no-output`. But it checks only the tree that is already
+published: it refuses a fresh checkout and a stale tree with
+`NXHX-CLI-ROUTE-0007`.
 
 Step 2 prevents a false green result. Step 1 already replaced the genes-ts
 modules that the adapters import. If `typecheck` checked the adapters as they
@@ -370,8 +382,21 @@ NextJsHx owns and that still has its recorded bytes.
 
 The publication is never silent. The human output prints
 `publication: published` or `publication: unchanged`, and lists each `create`,
-`update`, `unchanged`, and `remove` path. The JSON result reports the same
-lists under `planned`, and `publication: "published"` or `"unchanged"`.
+`update`, `unchanged`, and `remove` path. The JSON result has the same
+`publication` object as `generate`. Its `action` is `"published"` or
+`"unchanged"`. Its `created`, `updated`, `unchanged`, `removed`, and `adopted`
+lists name the paths, and `transactionId` is `null` when nothing was written.
+
+Step 3 runs without the publication lock, so another command can replace the
+tree while the checks read it. Step 4 finds that change and fails with
+`NXHX-CLI-TYPECHECK-0006`, because the result no longer describes the live
+tree. The diagnostic lists each changed path. Step 4 only reads, so the other
+command's tree stays. Run `typecheck` again after that command finishes.
+Step 4 cannot see a change that is undone before it reads the tree.
+
+While `nextjshx dev` runs, `typecheck` refuses with `NXHX-CLI-DEV-0010` before
+step 1. The dev session is then the only writer of the generated tree; see
+[Other commands while `dev` runs](#other-commands-while-dev-runs).
 
 Earlier versions refused a stale tree with `NXHX-CLI-TYPECHECK-0006` until
 `generate` ran. But almost every Haxe edit makes the tree stale: a page edit
@@ -381,9 +406,13 @@ refused after nearly every edit, although the Haxe build had already replaced
 the modules that the old adapters import.
 
 If a check fails, the published tree stays, because the compiler errors name
-lines in its adapters. This is different from `generate`, which restores the
-earlier adapters. The next `typecheck` finds the tree current and checks it
-again. Use `generate` if a failed check must restore the earlier adapters.
+lines in its adapters. The next `typecheck` finds the tree current and checks
+it again. A `generate` after the failed `typecheck` also finds the tree
+current, so it restores nothing. If a failed check must restore the earlier
+adapters, run `generate` instead of `typecheck`. `generate` runs the same
+checks before it commits, and when they fail, it restores the earlier adapters
+and manifest. It does not restore the genes-ts output, which its Haxe build
+has already replaced.
 
 A fresh checkout has no ownership manifest, because `setup` tells Git to
 ignore `.nextjshx/`. Then NextJsHx owns no file yet, every planned adapter is
@@ -397,14 +426,15 @@ and `typecheck` refuses them. Run `nextjshx adopt --all` first, and again
 after a pull that changes or deletes an adapter; see
 [Committed adapters](#committed-adapters).
 
-`NXHX-CLI-TYPECHECK-0006` means that a check failed or cannot run:
-`next typegen` failed, `tsconfig.json` is missing, cannot be resolved, or is
-not strict, or strict TypeScript failed. `routes --check` also uses it when
-its typed route parity probe fails. Fix the tool errors in the diagnostic.
-A stale adapter tree is not a `typecheck` failure. `routes --check` does not
-publish, so it still refuses a stale tree with `NXHX-CLI-ROUTE-0007`. The
-final step of `build` still refuses adapters that changed during the build
-with `NXHX-CLI-BUILD-0009`.
+`NXHX-CLI-TYPECHECK-0006` means that a check failed, cannot run, or no longer
+describes the live tree: `next typegen` failed, `tsconfig.json` is missing,
+cannot be resolved, or is not strict, strict TypeScript failed, or the tree
+changed during the checks. `routes --check` also uses it when its typed route
+parity probe fails. Fix the tool errors in the diagnostic. A stale adapter
+tree is not a `typecheck` failure, because step 2 publishes the current plan.
+`routes --check` does not publish, so it still refuses a stale tree with
+`NXHX-CLI-ROUTE-0007`. The final step of `build` still refuses adapters that
+changed during the build with `NXHX-CLI-BUILD-0009`.
 
 Positive example: in `examples/todoapp-next`, after `generate`, add a Haxe
 page with `@:next.page("about")`. Then `typecheck` reports
@@ -416,7 +446,9 @@ deleting the page gives `remove (1)`.
 Negative control: with the same new page, a hand edit to an owned adapter
 stops `typecheck` with `NXHX-OWNERSHIP-MODIFIED-0009`. The edit stays, and no
 adapter is created. A native file at the new page's path stops `typecheck`
-with `NXHX-OWNERSHIP-UNOWNED-0008`, and the file stays unchanged.
+with `NXHX-OWNERSHIP-UNOWNED-0008`, and the file stays unchanged. While
+`nextjshx dev` runs in another terminal, `typecheck` stops with
+`NXHX-CLI-DEV-0010`, and the tree that dev serves stays byte for byte.
 
 ## `routes`
 
@@ -482,6 +514,13 @@ in a `finally` cleanup. A route is labeled `accepted` only if those assignments
 compile against Next's effective generated augmentation. The CLI does not edit
 or parse `.next/types` as a stable API. The default is explicitly
 `not-checked`.
+
+`--check` never publishes. On a fresh checkout, which has no ownership
+manifest, it stops with `NXHX-CLI-ROUTE-0007` and `manifest:missing`, and
+names `generate` (or `adopt --all` for committed adapters). After the checks,
+it reads the tree again, as `typecheck` does. If another command changed the
+tree during the checks, it fails with `NXHX-CLI-ROUTE-0007` instead of
+reporting parity for bytes that are no longer live.
 
 ## `boundaries`
 
@@ -550,8 +589,9 @@ framework commands instead of emulating Next.js:
 5. invoke `next build .` with Next's type-error gate enabled;
 6. reject output saying type validation was skipped or lacking the pinned
    `Running TypeScript` phase; and
-7. compile a new no-output Haxe plan and require every rendered adapter to be
-   byte-identical to the verified manifest.
+7. compile a new no-output Haxe plan, require every rendered adapter to be
+   byte-identical to the verified manifest, and require that manifest to be
+   the generation that step 3 published.
 
 The reviewed value-free flags from the pinned Next release pass through unchanged:
 `--debug`/`-d`, `--experimental-analyze`, `--experimental-cpu-prof`,
@@ -576,8 +616,11 @@ generation digest.
 Negative example: without the final fresh-plan verification, a build-time tool
 or concurrent source change could leave `.next` based on adapters that no
 longer match Haxe intent. Here, a post-build `create`, `update`, or `remove`
-classification fails with `NXHX-CLI-BUILD-0009`. A single symlink inside
-`src-gen/` fails doctor before cleanup and preserves all sibling bytes.
+classification fails with `NXHX-CLI-BUILD-0009`. Another command that
+publishes a different tree during `next build` also fails the build with
+`NXHX-CLI-BUILD-0009`, even when that tree matches the changed Haxe source,
+because `.next` can mix both trees. A single symlink inside `src-gen/` fails
+doctor before cleanup and preserves all sibling bytes.
 
 ## `dev`
 
@@ -687,6 +730,27 @@ Then `npm run dev -- -p 3100` uses the reviewed platform default. It forwards
 the port to Next.js without a second separator. You can also choose a bundler
 after that separator. `nextjshx setup` proposes this script only when it can
 preserve an existing package script and show the exact change.
+
+### Other commands while `dev` runs
+
+While it runs, `dev` is the only writer of the generated tree. It records its
+process ID and host in `.nextjshx/dev-session.json` before it publishes
+anything, and it removes that file after its session stops. `generate`,
+`typecheck`, `adopt`, `release`, `repair`, `clean`, and `build` read the file
+first. While it names a running process, they stop with `NXHX-CLI-DEV-0010`
+before they run Haxe. Their one-shot Haxe build would rewrite the genes-ts
+output in place, and their publication would replace the adapters that dev
+serves. For example, after dev rejects a candidate and keeps the last
+accepted tree, a `typecheck` in another terminal could build and publish that
+candidate anyway. Stop `dev` first, then run the command. Read-only commands,
+such as `routes`, `boundaries`, `doctor`, and `profile`, still run.
+
+A second `dev` for the same project stops with the same code. If a `dev`
+process is killed, its file stays. A later command on the same host sees that
+the process has exited and ignores the file, and the next `dev` replaces it.
+A file from another host, or a damaged file, still blocks, because nothing
+proves that its dev process has stopped. If no dev session runs, delete
+`.nextjshx/dev-session.json`.
 
 ## Machine-readable output
 

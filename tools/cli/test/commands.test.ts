@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -21,6 +24,7 @@ import type { CandidateFile, ValidationTree } from "@genes-ts/tooling/session";
 
 import {
   CliDiagnosticError,
+  acquireDevelopmentSessionLease,
   type AdapterIntent,
   type AdapterPlan,
   type BoundaryPlan,
@@ -67,6 +71,10 @@ interface FakeToolchain {
   nextBuildOutput: string;
   routeParityExit: number;
   typescriptExit: number;
+  /** Runs once, inside the next project-wide `tsc` run, like a terminal. */
+  duringTypescript?: () => void;
+  /** Runs once, inside `next build`, like a second terminal. */
+  duringNextBuild?: () => void;
   readonly genesFiles: Set<string>;
   readonly requests: ProcessRequest[];
 }
@@ -527,6 +535,9 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
         if (state.afterBuildPlan !== undefined) {
           state.plan = state.afterBuildPlan;
         }
+        const during = state.duringNextBuild;
+        delete state.duringNextBuild;
+        during?.();
         return Object.freeze({
           exitCode: 0,
           stdout: state.nextBuildOutput,
@@ -561,6 +572,11 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
             ),
             "utf8",
           );
+        }
+        if (!routeParity) {
+          const during = state.duringTypescript;
+          delete state.duringTypescript;
+          during?.();
         }
         const exitCode = routeParity
           ? state.routeParityExit
@@ -1215,8 +1231,8 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
 
       // Oracle: the ordinary commands now see one current, owned tree.
       const typecheck = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(typecheck.publication, "unchanged");
-      assert.deepEqual(typecheck.planned.unchanged, [
+      assert.equal(typecheck.publication.action, "unchanged");
+      assert.deepEqual(typecheck.publication.unchanged, [
         ...committed,
         "src/app/gamma/page.tsx",
       ]);
@@ -1508,8 +1524,8 @@ async function assertCurrentTree(
   files: readonly string[],
 ): Promise<void> {
   const typecheck = await runTypecheckCommand({ start: root, runtime });
-  assert.equal(typecheck.publication, "unchanged");
-  assert.deepEqual(typecheck.planned.unchanged, files);
+  assert.equal(typecheck.publication.action, "unchanged");
+  assert.deepEqual(typecheck.publication.unchanged, files);
   const generated = await runGenerateCommand({
     start: root,
     runtime,
@@ -1947,7 +1963,7 @@ test("typecheck compiles Haxe, verifies current adapters, then runs Next and tsc
     const beforeManifest = read(root, ".nextjshx/manifest.json");
     state.requests.length = 0;
     const result = await runTypecheckCommand({ start: root, runtime });
-    assert.deepEqual(result.planned.unchanged, ["src/app/fresh/page.tsx"]);
+    assert.deepEqual(result.publication.unchanged, ["src/app/fresh/page.tsx"]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
       ["haxe", "next", "tsc"],
@@ -1982,8 +1998,8 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       );
 
       const result = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(result.publication, "published");
-      assert.deepEqual(result.planned.create, ["src/app/fresh/page.tsx"]);
+      assert.equal(result.publication.action, "published");
+      assert.deepEqual(result.publication.created, ["src/app/fresh/page.tsx"]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
         ["haxe", "next", "tsc"],
@@ -2008,13 +2024,23 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       assert.equal(generated.publication.action, "unchanged");
       assert.equal(read(root, "src/app/fresh/page.tsx"), adapter);
       assert.equal(read(root, ".nextjshx/manifest.json"), manifest);
+      // typecheck reports the same publication object as generate.
+      assert.deepEqual(
+        Object.keys(result.publication).sort(),
+        Object.keys(generated.publication).sort(),
+      );
+      assert.equal(typeof result.publication.transactionId, "string");
+      assert.deepEqual(result.publication.adopted, []);
+      assert.equal("planned" in result, false);
 
       // Once the manifest exists, typecheck is the ordinary current-tree check.
       state.requests.length = 0;
       const again = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(again.publication, "unchanged");
-      assert.deepEqual(again.planned.create, []);
-      assert.deepEqual(again.planned.unchanged, ["src/app/fresh/page.tsx"]);
+      assert.deepEqual(again.publication, generated.publication);
+      assert.deepEqual(again.publication.created, []);
+      assert.deepEqual(again.publication.unchanged, [
+        "src/app/fresh/page.tsx",
+      ]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
         ["haxe", "next", "tsc"],
@@ -2051,8 +2077,10 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       state.typescriptExit = 0;
       state.requests.length = 0;
       const fixed = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(fixed.publication, "unchanged");
-      assert.deepEqual(fixed.planned.unchanged, ["src/app/broken/page.tsx"]);
+      assert.equal(fixed.publication.action, "unchanged");
+      assert.deepEqual(fixed.publication.unchanged, [
+        "src/app/broken/page.tsx",
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -2113,9 +2141,9 @@ test("typecheck publishes a Haxe edit to an already generated project, then chec
       state.plan = plan(pageIntent("Alpha"), pageIntent("Beta"));
 
       const result = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(result.publication, "published");
-      assert.deepEqual(result.planned.create, [BETA_PAGE]);
-      assert.deepEqual(result.planned.unchanged, [ALPHA_PAGE]);
+      assert.equal(result.publication.action, "published");
+      assert.deepEqual(result.publication.created, [BETA_PAGE]);
+      assert.deepEqual(result.publication.unchanged, [ALPHA_PAGE]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
         ["haxe", "next", "tsc"],
@@ -2166,8 +2194,8 @@ test("typecheck publishes a Haxe edit to an already generated project, then chec
       assert(existsSync(path.join(root, BETA_PAGE)));
       state.typescriptExit = 0;
       const fixed = await runTypecheckCommand({ start: root, runtime });
-      assert.equal(fixed.publication, "unchanged");
-      assert.deepEqual(fixed.planned.unchanged, [ALPHA_PAGE, BETA_PAGE]);
+      assert.equal(fixed.publication.action, "unchanged");
+      assert.deepEqual(fixed.publication.unchanged, [ALPHA_PAGE, BETA_PAGE]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -2550,9 +2578,9 @@ test("checked routes refuse an unpublished adapter tree, and typecheck publishes
     // typecheck publishes the same change, then checks the published tree.
     state.requests.length = 0;
     const result = await runTypecheckCommand({ start: root, runtime });
-    assert.equal(result.publication, "published");
-    assert.deepEqual(result.planned.create, ["src/app/newer/page.tsx"]);
-    assert.deepEqual(result.planned.remove, ["src/app/stale/page.tsx"]);
+    assert.equal(result.publication.action, "published");
+    assert.deepEqual(result.publication.created, ["src/app/newer/page.tsx"]);
+    assert.deepEqual(result.publication.removed, ["src/app/stale/page.tsx"]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
       ["haxe", "next", "tsc"],
@@ -2565,6 +2593,33 @@ test("checked routes refuse an unpublished adapter tree, and typecheck publishes
   }
 });
 
+// Change the configured output profile, which changes the manifest identity.
+function switchToOptimizedProfile(root: string): void {
+  const configPath = path.join(root, "nextjshx.config.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  config.$schema = "https://nextjshx.dev/schemas/config-v2.json";
+  config.schemaVersion = 2;
+  config.haxe = {
+    sourceRoots: ["haxe"],
+    generatedRoot: "src-gen",
+  };
+  config.output = {
+    ...(config.output as Record<string, unknown>),
+    language: "typescript",
+    intent: "optimized",
+    profileVersion: 1,
+    sourceMaps: "external",
+    sourcesContent: true,
+    declarations: "public",
+    jsxRuntime: "automatic",
+  };
+  writeJson(configPath, config);
+  mkdirSync(path.join(root, "haxe"));
+}
+
 test("typecheck publishes a profile change, then checks it", async () => {
   const root = fixtureRoot();
   try {
@@ -2575,29 +2630,7 @@ test("typecheck publishes a profile change, then checks it", async () => {
       runtime,
       validate: false,
     });
-    const configPath = path.join(root, "nextjshx.config.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    config.$schema = "https://nextjshx.dev/schemas/config-v2.json";
-    config.schemaVersion = 2;
-    config.haxe = {
-      sourceRoots: ["haxe"],
-      generatedRoot: "src-gen",
-    };
-    config.output = {
-      ...(config.output as Record<string, unknown>),
-      language: "typescript",
-      intent: "optimized",
-      profileVersion: 1,
-      sourceMaps: "external",
-      sourcesContent: true,
-      declarations: "public",
-      jsxRuntime: "automatic",
-    };
-    writeJson(configPath, config);
-    mkdirSync(path.join(root, "haxe"));
+    switchToOptimizedProfile(root);
     const profileFingerprint = (): string =>
       parseGeneratedOutputManifest(
         JSON.parse(read(root, ".nextjshx/manifest.json")),
@@ -2606,8 +2639,10 @@ test("typecheck publishes a profile change, then checks it", async () => {
     state.requests.length = 0;
 
     const result = await runTypecheckCommand({ start: root, runtime });
-    assert.equal(result.publication, "published");
-    assert.deepEqual(result.planned.unchanged, ["src/app/profiled/page.tsx"]);
+    assert.equal(result.publication.action, "published");
+    assert.deepEqual(result.publication.unchanged, [
+      "src/app/profiled/page.tsx",
+    ]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
       ["haxe", "next", "tsc"],
@@ -2623,6 +2658,487 @@ test("typecheck publishes a profile change, then checks it", async () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Another terminal published a different complete tree: it replaced the owned
+// adapters, the Genes output, and the ownership manifest of `root` with those
+// of `source`, as its own publisher would have.
+function publishFromAnotherTerminal(source: string, root: string): void {
+  const manifestPath = ".nextjshx/manifest.json";
+  const owned = (project: string): readonly string[] =>
+    existsSync(path.join(project, manifestPath))
+      ? parseGeneratedOutputManifest(
+          JSON.parse(read(project, manifestPath)),
+        ).outputs.map((output) => output.path)
+      : [];
+  for (const output of owned(root)) {
+    rmSync(path.join(root, ...output.split("/")), { force: true });
+  }
+  rmSync(path.join(root, "src-gen"), { recursive: true, force: true });
+  cpSync(path.join(source, "src-gen"), path.join(root, "src-gen"), {
+    recursive: true,
+  });
+  for (const output of owned(source)) {
+    const target = path.join(root, ...output.split("/"));
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(path.join(source, ...output.split("/")), target);
+  }
+  copyFileSync(path.join(source, manifestPath), path.join(root, manifestPath));
+}
+
+test("typecheck, checked routes, and build fail when another publisher changes the tree during their checks", async (t) => {
+  const ALPHA_PAGE = "src/app/alpha/page.tsx";
+  const BETA_PAGE = "src/app/beta/page.tsx";
+  const MANIFEST_PATH = ".nextjshx/manifest.json";
+  // A second terminal publishes from a newer Haxe source with one more page.
+  const newerTree = async (): Promise<string> => {
+    const other = fixtureRoot();
+    await runGenerateCommand({
+      start: other,
+      runtime: runtimeFor(
+        stateFor(plan(pageIntent("Alpha"), pageIntent("Beta"))),
+      ),
+      validate: false,
+    });
+    return other;
+  };
+
+  await t.test("typecheck does not report a check of bytes that are no longer live", async () => {
+    const root = fixtureRoot();
+    const other = await newerTree();
+    try {
+      const state = stateFor(plan(pageIntent("Alpha")));
+      state.duringTypescript = () => publishFromAnotherTerminal(other, root);
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime: runtimeFor(state) }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
+          assert.match(
+            error.diagnostic.message,
+            /changed while typecheck checked it/,
+          );
+          assert.match(error.diagnostic.actual, /src\/app\/beta\/page\.tsx/);
+          assert.match(error.diagnostic.resolution, /run typecheck again/);
+          return true;
+        },
+      );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe", "next", "tsc"],
+      );
+      // The verification only reads: the other publisher's tree stays.
+      assert.equal(read(root, MANIFEST_PATH), read(other, MANIFEST_PATH));
+      assert.equal(read(root, BETA_PAGE), read(other, BETA_PAGE));
+      assert.equal(read(root, ALPHA_PAGE), read(other, ALPHA_PAGE));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("routes --check does not report parity for bytes that are no longer live", async () => {
+    const root = fixtureRoot();
+    const other = await newerTree();
+    try {
+      const state = stateFor(plan(pageIntent("Alpha")));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      state.requests.length = 0;
+      state.duringTypescript = () => publishFromAnotherTerminal(other, root);
+      await assert.rejects(
+        runRoutesCommand({ start: root, runtime, check: true }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-ROUTE-0007");
+          assert.match(
+            error.diagnostic.message,
+            /changed while routes --check checked it/,
+          );
+          assert.match(error.diagnostic.actual, /src\/app\/beta\/page\.tsx/);
+          return true;
+        },
+      );
+      assert.equal(read(root, MANIFEST_PATH), read(other, MANIFEST_PATH));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("build does not accept a tree that another publisher replaced during next build", async () => {
+    const root = fixtureRoot();
+    const other = await newerTree();
+    try {
+      const state = stateFor(plan(pageIntent("Alpha")));
+      // The Haxe source changed too, so the final fresh plan matches the
+      // other publisher's tree; only the published generation tells them apart.
+      state.duringNextBuild = () => {
+        publishFromAnotherTerminal(other, root);
+        state.plan = plan(pageIntent("Alpha"), pageIntent("Beta"));
+      };
+      await assert.rejects(
+        runBuildCommand({ start: root, runtime: runtimeFor(state) }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-BUILD-0009");
+          assert.match(error.diagnostic.message, /changed during the build/);
+          return true;
+        },
+      );
+      assert.equal(read(root, MANIFEST_PATH), read(other, MANIFEST_PATH));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+});
+
+test("checked routes on a fresh checkout name the command that publishes the tree", async (t) => {
+  const assertNamesGenerate = (error: unknown): boolean => {
+    assert(error instanceof CliDiagnosticError);
+    assert.equal(error.diagnostic.code, "NXHX-CLI-ROUTE-0007");
+    assert.match(error.diagnostic.actual, /manifest:missing/);
+    assert.match(error.diagnostic.resolution, /nextjshx generate/);
+    assert.match(error.diagnostic.resolution, /adopt --all/);
+    return true;
+  };
+
+  await t.test("no Genes output and no ownership manifest", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Fresh"));
+      await assert.rejects(
+        runRoutesCommand({
+          start: root,
+          runtime: runtimeFor(state),
+          check: true,
+        }),
+        assertNamesGenerate,
+      );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+      assert.equal(existsSync(path.join(root, "src-gen")), false);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/manifest.json")),
+        false,
+      );
+      assert.equal(
+        existsSync(path.join(root, "src/app/fresh/page.tsx")),
+        false,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("Genes output left by a checked generate that failed on a fresh checkout", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Fresh"));
+      const runtime = runtimeFor(state);
+      state.typescriptExit = 1;
+      await assert.rejects(
+        runGenerateCommand({ start: root, runtime }),
+        (error) => {
+          assert(error instanceof PublicationDiagnosticError);
+          assert.equal(
+            error.diagnostic.code,
+            "NXHX-TRANSACTION-VALIDATION-0008",
+          );
+          return true;
+        },
+      );
+      state.typescriptExit = 0;
+      assert(existsSync(path.join(root, "src-gen")));
+      state.requests.length = 0;
+      await assert.rejects(
+        runRoutesCommand({ start: root, runtime, check: true }),
+        assertNamesGenerate,
+      );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a published tree whose Genes output lost its inventory", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Published"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const inventory = readdirSync(path.join(root, "src-gen")).find((entry) =>
+        entry.startsWith(".genes-output-"),
+      );
+      assert(inventory !== undefined);
+      rmSync(path.join(root, "src-gen", inventory));
+      state.requests.length = 0;
+      await assert.rejects(
+        runRoutesCommand({ start: root, runtime, check: true }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError, String(error));
+          assert.equal(error.diagnostic.code, "NXHX-CLI-ROUTE-0007");
+          assert.match(error.diagnostic.actual, /^compiler-output:/);
+          assert.match(error.diagnostic.resolution, /nextjshx generate/);
+          return true;
+        },
+      );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+test("typecheck after clean creates the tree again, as on a fresh checkout", async () => {
+  const root = fixtureRoot();
+  try {
+    const state = stateFor(simplePlan("Cleaned"));
+    const runtime = runtimeFor(state);
+    await runGenerateCommand({ start: root, runtime, validate: false });
+    const cleaned = await runCleanCommand({ start: root, runtime });
+    assert.deepEqual(cleaned.removed, ["src/app/cleaned/page.tsx"]);
+    const empty = parseGeneratedOutputManifest(
+      JSON.parse(read(root, ".nextjshx/manifest.json")),
+    );
+    assert.deepEqual(empty.outputs, []);
+    state.requests.length = 0;
+
+    const result = await runTypecheckCommand({ start: root, runtime });
+    assert.equal(result.publication.action, "published");
+    assert.deepEqual(result.publication.created, ["src/app/cleaned/page.tsx"]);
+    assert.deepEqual(
+      state.requests.map((request) => request.source),
+      ["haxe", "next", "tsc"],
+    );
+    assert.deepEqual(
+      parseGeneratedOutputManifest(
+        JSON.parse(read(root, ".nextjshx/manifest.json")),
+      ).outputs.map((output) => output.path),
+      ["src/app/cleaned/page.tsx"],
+    );
+    // Oracle: generate sees the tree that typecheck checked as current.
+    const generated = await runGenerateCommand({
+      start: root,
+      runtime,
+      validate: false,
+    });
+    assert.equal(generated.publication.action, "unchanged");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Every byte that a running `nextjshx dev` session serves: the Genes output,
+// the App Router tree with its adapters, and the ownership manifest.
+function generatedTreeSnapshot(root: string): ReadonlyMap<string, string> {
+  const files = new Map<string, string>();
+  const visit = (relative: string): void => {
+    const absolute = path.join(root, ...relative.split("/"));
+    if (!existsSync(absolute)) {
+      return;
+    }
+    if (lstatSync(absolute).isDirectory()) {
+      for (const entry of readdirSync(absolute).sort()) {
+        visit(`${relative}/${entry}`);
+      }
+      return;
+    }
+    files.set(
+      relative,
+      createHash("sha256").update(readFileSync(absolute)).digest("hex"),
+    );
+  };
+  for (const relative of ["src-gen", "src/app", ".nextjshx/manifest.json"]) {
+    visit(relative);
+  }
+  return files;
+}
+
+const DEV_SESSION_LEASE = ".nextjshx/dev-session.json";
+
+function writeDevSessionLease(root: string, bytes: string): void {
+  mkdirSync(path.join(root, ".nextjshx"), { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(root, ...DEV_SESSION_LEASE.split("/")), bytes, {
+    mode: 0o600,
+  });
+}
+
+function devSessionLeaseBytes(pid: number, hostname: string): string {
+  return `${JSON.stringify(
+    {
+      protocol: "nextjshx.dev-session-lease",
+      version: 1,
+      nonce: FIXED_UUID,
+      pid,
+      hostname,
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+function assertDevOwnsProject(
+  command: string,
+): (error: unknown) => boolean {
+  return (error) => {
+    assert(error instanceof CliDiagnosticError, String(error));
+    assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+    assert.match(
+      error.diagnostic.message,
+      new RegExp(`^${command} cannot write generated files while nextjshx dev`),
+    );
+    assert.equal(error.diagnostic.subject, DEV_SESSION_LEASE);
+    assert.match(error.diagnostic.resolution, /Stop nextjshx dev/);
+    assert.match(
+      error.diagnostic.resolution,
+      /delete \.nextjshx\/dev-session\.json/,
+    );
+    return true;
+  };
+}
+
+test("commands that write generated files refuse while nextjshx dev owns the project", async (t) => {
+  await t.test("typecheck does not publish a change that dev rejected over dev's last accepted tree", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Accepted"));
+      const runtime = runtimeFor(state);
+      // The last generation that the running dev session accepted.
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        // dev rejects every candidate after a change to nextjshx.config.json
+        // until it restarts, and keeps serving its accepted tree. Without the
+        // guard, typecheck published the new profile over that tree.
+        switchToOptimizedProfile(root);
+        const accepted = generatedTreeSnapshot(root);
+        state.requests.length = 0;
+        await assert.rejects(
+          runTypecheckCommand({ start: root, runtime }),
+          (error) => {
+            assert(assertDevOwnsProject("typecheck")(error));
+            assert(error instanceof CliDiagnosticError);
+            assert.match(
+              error.diagnostic.actual,
+              new RegExp(`pid ${process.pid} `),
+            );
+            return true;
+          },
+        );
+        // Not even Haxe ran: its one-shot build rewrites src-gen in place.
+        assert.deepEqual(state.requests, []);
+        assert.deepEqual(generatedTreeSnapshot(root), accepted);
+      } finally {
+        lease.release();
+      }
+      assert.equal(existsSync(path.join(root, DEV_SESSION_LEASE)), false);
+
+      // After dev stops, typecheck publishes the change as usual.
+      const result = await runTypecheckCommand({ start: root, runtime });
+      assert.equal(result.publication.action, "published");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("generate, clean, adopt --all, repair, and build refuse too", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Owned"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        const accepted = generatedTreeSnapshot(root);
+        const attempts: readonly (readonly [string, () => Promise<unknown>])[] =
+          [
+            ["generate", () => runGenerateCommand({ start: root, runtime })],
+            ["clean", () => runCleanCommand({ start: root, runtime })],
+            [
+              "adopt --all",
+              () =>
+                runOwnershipTransferCommand({
+                  start: root,
+                  runtime,
+                  operation: "adopt",
+                  path: null,
+                }),
+            ],
+            [
+              "repair",
+              () =>
+                runOwnershipTransferCommand({
+                  start: root,
+                  runtime,
+                  operation: "repair",
+                  path: "src/app/owned/page.tsx",
+                }),
+            ],
+            ["build", () => runBuildCommand({ start: root, runtime })],
+          ];
+        for (const [command, attempt] of attempts) {
+          state.requests.length = 0;
+          await assert.rejects(attempt(), assertDevOwnsProject(command));
+          assert.deepEqual(state.requests, [], command);
+          assert.deepEqual(generatedTreeSnapshot(root), accepted, command);
+        }
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a lease left by a dev process that no longer runs does not block typecheck", async () => {
+    const root = fixtureRoot();
+    try {
+      const exited = spawnSync(process.execPath, ["-e", ""]);
+      assert.equal(exited.status, 0);
+      writeDevSessionLease(
+        root,
+        devSessionLeaseBytes(exited.pid, os.hostname()),
+      );
+      const result = await runTypecheckCommand({
+        start: root,
+        runtime: runtimeFor(stateFor(simplePlan("Stale"))),
+      });
+      assert.equal(result.publication.action, "published");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a lease from another host or a damaged lease blocks, because nothing proves that dev stopped", async () => {
+    for (const bytes of [
+      devSessionLeaseBytes(process.pid, "another-host.invalid"),
+      "{\n",
+    ]) {
+      const root = fixtureRoot();
+      try {
+        writeDevSessionLease(root, bytes);
+        const state = stateFor(simplePlan("Unproven"));
+        await assert.rejects(
+          runTypecheckCommand({ start: root, runtime: runtimeFor(state) }),
+          assertDevOwnsProject("typecheck"),
+        );
+        assert.deepEqual(state.requests, []);
+        assert.equal(read(root, DEV_SESSION_LEASE), bytes);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
 });
 
 test("plan collection rejects locally writable control directories", async () => {
@@ -3419,6 +3935,48 @@ test("CLI emits stable machine JSON for both success and usage failure", async (
     assert.equal(blocked.error.code, "NXHX-OWNERSHIP-UNOWNED-0008");
     assert.equal(blocked.error.source, "fixture.Json.render");
     assert.deepEqual(blocked.blocked, ["src/app/json/page.tsx"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI typecheck reports its publication in the same JSON shape as generate", async () => {
+  const root = fixtureRoot();
+  try {
+    const runtime = runtimeFor(stateFor(simplePlan("Shape")));
+    const checked = await cliRun(root, ["typecheck", "--json"], runtime);
+    assert.equal(checked.exit, 0, checked.stderr);
+    const typecheck = JSON.parse(checked.stdout) as {
+      readonly result: Readonly<Record<string, unknown>> & {
+        readonly publication: Readonly<Record<string, unknown>>;
+      };
+    };
+    assert.equal(typecheck.result.publication.action, "published");
+    assert.deepEqual(typecheck.result.publication.created, [
+      "src/app/shape/page.tsx",
+    ]);
+    assert.equal("planned" in typecheck.result, false);
+
+    const generatedRun = await cliRun(
+      root,
+      ["generate", "--no-check", "--json"],
+      runtime,
+    );
+    assert.equal(generatedRun.exit, 0, generatedRun.stderr);
+    const generate = JSON.parse(generatedRun.stdout) as {
+      readonly result: {
+        readonly publication: Readonly<Record<string, unknown>>;
+      };
+    };
+    assert.deepEqual(
+      Object.keys(typecheck.result.publication).sort(),
+      Object.keys(generate.result.publication).sort(),
+    );
+
+    const human = await cliRun(root, ["typecheck"], runtime);
+    assert.equal(human.exit, 0, human.stderr);
+    assert.match(human.stdout, /^publication: unchanged$/m);
+    assert.match(human.stdout, /^unchanged \(1\)$/m);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

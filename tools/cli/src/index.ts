@@ -240,6 +240,10 @@ export {
   startManagedProcess,
 } from "./dev-process.js";
 export {
+  type DevelopmentSessionLease,
+  acquireDevelopmentSessionLease,
+} from "./dev-session-lease.js";
+export {
   type HaxeWatchPlan,
   type WatchChange,
   type WatchChangeKind,
