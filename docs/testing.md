@@ -1348,9 +1348,19 @@ publish the repaired files and update the browser without restarting Next.js.
 Finally, the test stops and restarts `nextjshx dev`. The new process imports the
 exact accepted generation, serves the page, and does not rewrite any generated
 byte. Bounded signal cleanup then stops only the compiler and Next.js processes
-that the command created. Last, the test runs `nextjshx clean` and starts dev
+that the command created. Then the test runs `nextjshx clean` and starts dev
 again. dev must publish the plan first, hand that tree to Genes, and serve the
 page.
+
+Last, the test changes the tree while dev is stopped. After a Haxe edit and
+`generate`, and again after an edit and `clean`, dev must stop with the
+`.genes` resolution; after the test follows it, dev must serve the edit. A
+Haxe error in the first publication must stop dev with the Haxe diagnostic
+and write no adapter or manifest. Ctrl-C during the Haxe build of the first
+publication must exit with 130, and the next dev must start. A deleted
+`src-gen/` and a version 2 manifest must make dev publish the plan first and
+start. A manifest of the wrong shape must stop dev with a coded diagnostic
+and stay unchanged.
 
 ### Generated snapshots
 

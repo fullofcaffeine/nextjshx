@@ -444,6 +444,156 @@ async function devSessionLease() {
   return JSON.parse(await fs.readFile(DEV_SESSION_LEASE, "utf8"));
 }
 
+// Start dev and wait until it starts Next, without waiting for Next to
+// compile a page.
+async function startDevUntilNext(label, port) {
+  startDev(port);
+  const deadline = Date.now() + 120_000;
+  while (!/\[nextjshx\] Next dev started with pid \d+/.test(output)) {
+    if (dev.exitCode !== null || dev.signalCode !== null) {
+      throw new Error(
+        `${label}: dev exited before it started Next:\n${output}`,
+      );
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`${label}: dev did not start Next within 120000ms`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function stopStartedDev(label, port) {
+  const tree = processTree(dev.pid);
+  sessionProcesses = tree;
+  const stopped = await stopDev(dev, devExit);
+  assert.equal(
+    stopped.code,
+    143,
+    `${label}: SIGTERM should produce exit 143, received ${stopped.code ?? stopped.signal}`,
+  );
+  assert.equal(
+    await devSessionLeaseExists(),
+    false,
+    `${label}: dev left its project lease`,
+  );
+  await assertDevProcessesGone(label, tree, port);
+  dev = null;
+  devExit = null;
+}
+
+// A dev start that must stop with a diagnostic before it starts Next.
+async function refusedDevStart(label) {
+  startDev(await reservePort());
+  let timer = null;
+  const exited = await Promise.race([
+    devExit,
+    new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`${label}: dev did not stop within 120000ms`)),
+        120_000,
+      );
+    }),
+  ]).finally(() => clearTimeout(timer));
+  assert.equal(
+    exited.code,
+    1,
+    `${label}: dev did not stop with a diagnostic:\n${output}`,
+  );
+  assert.doesNotMatch(output, /Next dev started/, `${label}: dev started Next`);
+  assert.equal(
+    await devSessionLeaseExists(),
+    false,
+    `${label}: a refused dev left its project lease`,
+  );
+  dev = null;
+  devExit = null;
+  return output;
+}
+
+async function runCli(label, args) {
+  const result = await runCaptured(process.execPath, [CLI, ...args], FIXTURE);
+  assert.equal(
+    result.code,
+    0,
+    `${label} failed:\n${result.stdout}${result.stderr}`,
+  );
+  return result;
+}
+
+// True while the one-shot Haxe build of dev's first publication runs below
+// root. Only that build passes the adapter-plan define; the Genes session
+// starts its own Haxe compiler later and without it.
+function firstPublicationHaxeRuns(root) {
+  const result = spawnSync(
+    "ps",
+    ["-A", "-o", "pid=", "-o", "ppid=", "-o", "args="],
+    { encoding: "utf8" },
+  );
+  if (result.status !== 0) {
+    throw new Error(`ps could not list processes: ${result.stderr}`);
+  }
+  const children = new Map();
+  const args = new Map();
+  for (const line of result.stdout.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (match !== null) {
+      const pid = Number(match[1]);
+      const ppid = Number(match[2]);
+      args.set(pid, match[3]);
+      children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+    }
+  }
+  const tree = [...(children.get(root) ?? [])];
+  for (let index = 0; index < tree.length; index += 1) {
+    tree.push(...(children.get(tree[index]) ?? []));
+  }
+  return tree.some((pid) =>
+    (args.get(pid) ?? "").includes("nextjshx.adapter-plan-output="),
+  );
+}
+
+async function adaptersPresent() {
+  const present = [];
+  for (const relative of GENERATED_ADAPTERS) {
+    try {
+      await fs.lstat(path.join(FIXTURE, relative));
+      present.push(relative);
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        throw error;
+      }
+    }
+  }
+  return present;
+}
+
+// The same adapters as a version 2 manifest, which lists no Genes file.
+function versionTwoManifest(current) {
+  const canonical = [...current.outputs]
+    .sort((left, right) =>
+      Buffer.from(left.path).compare(Buffer.from(right.path)),
+    )
+    .map((output) => `${output.path}\0${output.sha256}\n`)
+    .join("");
+  return `${JSON.stringify(
+    {
+      protocol: current.protocol,
+      version: 2,
+      generation: crypto
+        .createHash("sha256")
+        .update(`${current.outputProfileFingerprint}\n${canonical}`)
+        .digest("hex"),
+      nextVersion: current.nextVersion,
+      genesVersion: current.genesVersion,
+      outputProfile: current.outputProfile,
+      outputProfileFingerprint: current.outputProfileFingerprint,
+      outputs: current.outputs,
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 async function stopDev(child, exitPromise) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return await exitPromise;
@@ -810,8 +960,173 @@ try {
   await assertDevProcessesGone("SIGTERM after clean", cleanProcesses, cleanPort);
   dev = null;
   devExit = null;
+
+  // nxhx-s8y.1.64: stop dev, edit Haxe, run generate, start dev. generate
+  // published a newer tree, so the record of the last dev session no longer
+  // fits it, and the pinned genes-ts tooling cannot take that tree over. dev
+  // must say so and name the command that lets it start. Before the fix it
+  // stopped with "Fix the reported source or setup error".
+  const MANIFEST = path.join(FIXTURE, ".nextjshx/manifest.json");
+  const STALE_RECORD =
+    /NXHX-CLI-DEV-0010: Development cannot start because the Genes session records do not match the generated tree\./;
+  const FOLLOW_RESOLUTION =
+    /resolution: .*Stop every nextjshx dev for this project, delete the \.genes folder \(it holds only the locks and records of the dev session\), then run nextjshx dev again\./;
+  const generatedSource = originalSource.replace(
+    ORIGINAL_MARKER,
+    SECOND_MARKER,
+  );
+  await fs.writeFile(SOURCE, generatedSource, "utf8");
+  await runCli("generate after dev", ["generate", "--no-check", "--json"]);
+  const generatedTree = await lastGoodDigest();
+  const afterGenerate = await refusedDevStart("dev after generate");
+  assert.match(afterGenerate, STALE_RECORD);
+  assert.match(afterGenerate, FOLLOW_RESOLUTION);
+  assert.equal(
+    await lastGoodDigest(),
+    generatedTree,
+    "a refused dev start changed generated files",
+  );
+  // Follow the resolution: dev takes over the tree that generate published.
+  await fs.rm(path.join(FIXTURE, ".genes"), { recursive: true, force: true });
+  const generatedPort = await reservePort();
+  startDev(generatedPort);
+  await waitForDev(
+    "Next dev readiness after the resolution",
+    generatedPort,
+    120_000,
+  );
+  assert.match(output, /\[nextjshx\] verified existing generation \d+/);
+  const generatedPage = await fetch(`http://127.0.0.1:${generatedPort}/haxe`, {
+    signal: AbortSignal.timeout(20_000),
+  });
+  assert(
+    (await generatedPage.text()).includes(SECOND_MARKER),
+    "dev did not serve the tree that generate published",
+  );
+  await stopStartedDev("SIGTERM after generate", generatedPort);
+
+  // The same after clean: dev publishes the edited plan first, which makes
+  // the record of the last dev session stale too.
+  const cleanedSource = originalSource.replace(ORIGINAL_MARKER, THIRD_MARKER);
+  await fs.writeFile(SOURCE, cleanedSource, "utf8");
+  await runCli("clean after an edit", ["clean", "--json"]);
+  const afterClean = await refusedDevStart("dev after an edit and clean");
+  assert.match(afterClean, /\[nextjshx\] published the current plan first/);
+  assert.match(afterClean, STALE_RECORD);
+  assert.match(afterClean, FOLLOW_RESOLUTION);
+  await fs.rm(path.join(FIXTURE, ".genes"), { recursive: true, force: true });
+
+  // nxhx-s8y.1.65: a Haxe error in the first publication writes no adapter
+  // and no manifest. dev stops with the Haxe diagnostic.
+  await runCli("clean before a Haxe error", ["clean", "--json"]);
+  const emptyManifest = await fs.readFile(MANIFEST, "utf8");
+  const brokenCleanedSource = cleanedSource.replace(
+    "\tpublic static function render",
+    "\tpublic static final __devBroken:String = ;\n\n\tpublic static function render",
+  );
+  assert.notEqual(
+    brokenCleanedSource,
+    cleanedSource,
+    "negative edit anchor drifted",
+  );
+  await fs.writeFile(SOURCE, brokenCleanedSource, "utf8");
+  const brokenStart = await refusedDevStart(
+    "dev with a Haxe error after clean",
+  );
+  assert.match(brokenStart, /NXHX-CLI-HAXE-0003/);
+  assert.equal(await fs.readFile(MANIFEST, "utf8"), emptyManifest);
+  assert.deepEqual(await adaptersPresent(), []);
+  await fs.writeFile(SOURCE, cleanedSource, "utf8");
+
+  // nxhx-s8y.1.65: Ctrl-C during the Haxe build of the first publication
+  // exits 130, not 1 with Haxe's Sys.Break, and leaves a tree that the next
+  // dev starts from.
+  const interruptPort = await reservePort();
+  startDev(interruptPort, { ownGroup: true });
+  await eventually(
+    "the Haxe build of dev's first publication",
+    async () => {
+      if (
+        dev.exitCode !== null ||
+        /published the current plan first/.test(output)
+      ) {
+        throw new Error(
+          `the first publication ended before Ctrl-C:\n${output}`,
+        );
+      }
+      return firstPublicationHaxeRuns(dev.pid);
+    },
+    60_000,
+  );
+  const interruptedProcesses = processTree(dev.pid);
+  sessionProcesses = interruptedProcesses;
+  process.kill(-devGroup, "SIGINT");
+  const interruptedPublication = await devExit;
+  assert.equal(
+    interruptedPublication.code,
+    130,
+    `Ctrl-C during the first publication should produce exit 130, received ${interruptedPublication.code ?? interruptedPublication.signal}:\n${output}`,
+  );
+  assert.match(
+    output,
+    /\[nextjshx\] received SIGINT; stopping development processes/,
+  );
+  assert.doesNotMatch(output, /NXHX-CLI-HAXE-0003/);
+  assert.equal(
+    await devSessionLeaseExists(),
+    false,
+    "Ctrl-C left the project lease",
+  );
+  await assertDevProcessesGone(
+    "Ctrl-C during the first publication",
+    interruptedProcesses,
+    interruptPort,
+  );
+  if (!/published the current plan first/.test(output)) {
+    assert.equal(await fs.readFile(MANIFEST, "utf8"), emptyManifest);
+    assert.deepEqual(await adaptersPresent(), []);
+  }
+  dev = null;
+  devExit = null;
+  devGroup = null;
+  const afterInterruptPort = await reservePort();
+  await startDevUntilNext("dev after Ctrl-C", afterInterruptPort);
+  assert.match(output, /\[nextjshx\] verified existing generation \d+/);
+  await stopStartedDev("SIGTERM after Ctrl-C", afterInterruptPort);
+
+  // nxhx-s8y.1.64: with src-gen deleted, the manifest lists files that are
+  // gone. dev publishes the plan again first. The source did not change, so
+  // the record of the last dev session fits the new bytes.
+  await fs.rm(path.join(FIXTURE, "src-gen"), { recursive: true, force: true });
+  const deletedPort = await reservePort();
+  await startDevUntilNext("dev after src-gen was deleted", deletedPort);
+  assert.match(output, /\[nextjshx\] published the current plan first/);
+  assert.match(output, /\[nextjshx\] verified existing generation \d+/);
+  await stopStartedDev("SIGTERM after src-gen was deleted", deletedPort);
+
+  // nxhx-s8y.1.65: a version 2 manifest lists no Genes file, so dev
+  // publishes the plan first and writes version 3.
+  const currentManifest = JSON.parse(await fs.readFile(MANIFEST, "utf8"));
+  assert.equal(currentManifest.version, 3);
+  await fs.writeFile(MANIFEST, versionTwoManifest(currentManifest), "utf8");
+  const olderPort = await reservePort();
+  await startDevUntilNext("dev with a version 2 manifest", olderPort);
+  assert.match(output, /\[nextjshx\] published the current plan first/);
+  assert.match(output, /\[nextjshx\] verified existing generation \d+/);
+  await stopStartedDev("SIGTERM after a version 2 manifest", olderPort);
+  assert.equal(JSON.parse(await fs.readFile(MANIFEST, "utf8")).version, 3);
+
+  // nxhx-s8y.1.65: a manifest of the wrong shape stops dev before Haxe
+  // runs, with a coded diagnostic, and stays for inspection.
+  const wrongManifest = `${JSON.stringify({ version: 3, outputs: {} })}\n`;
+  await fs.writeFile(MANIFEST, wrongManifest, "utf8");
+  const wrongStart = await refusedDevStart("dev with a wrong-shape manifest");
+  assert.match(wrongStart, /NXHX-OWNERSHIP-MANIFEST-0001/);
+  assert.match(wrongStart, /resolution: /);
+  assert.equal(await fs.readFile(MANIFEST, "utf8"), wrongManifest);
+
   console.log(
-    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, reused the accepted generation without rewriting it, started again after clean, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
+    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);

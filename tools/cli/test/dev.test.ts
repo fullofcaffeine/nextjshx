@@ -38,6 +38,7 @@ import {
   type NextProjectDiscovery,
   type PublicationResult,
 } from "../src/index.js";
+import type { RecoveryResult } from "../src/publisher.js";
 import {
   developmentAllowedRoots,
   developmentExistingGenerationPolicy,
@@ -410,6 +411,27 @@ class ControlledSession implements DevelopmentSession<DevelopmentAdmissionDiagno
     this.#emit(Object.freeze({ kind: "failed", failure }));
   }
 
+  /** A failure before the session accepted anything, as Genes reports it. */
+  failStartup(
+    phase: "recovery" | "inventory",
+    code: string,
+    message: string,
+  ): void {
+    const failure = Object.freeze({
+      phase,
+      revision: null,
+      recoverable: false,
+      diagnostic: Object.freeze({ code, message }),
+      retained: null,
+    });
+    this.#state = Object.freeze({ kind: "blocked", failure });
+    if (!this.#firstSettled) {
+      this.#firstSettled = true;
+      this.#rejectFirst?.(new Error(message));
+    }
+    this.#emit(Object.freeze({ kind: "failed", failure }));
+  }
+
   #emit(
     event: DevelopmentEvent<DevelopmentAdmissionDiagnostic>["event"],
   ): void {
@@ -441,6 +463,10 @@ interface FakeDevState {
 function fakeRuntime(
   session: ControlledSession = new ControlledSession(),
   startingPublication: PublicationResult | null = null,
+  start: Readonly<{
+    recovery?: RecoveryResult;
+    handedOverExactTree?: boolean;
+  }> = {},
 ): FakeDevState {
   const project = projectFixture();
   const events: DevOutputEvent[] = [];
@@ -458,6 +484,7 @@ function fakeRuntime(
           },
         }),
         startingPublication,
+        ...start,
       });
     },
     startNext(): ManagedDevProcess {
@@ -754,11 +781,227 @@ test("a fatal first failure stops safely with a clear CLI diagnostic", async () 
     }),
     (error: unknown) =>
       error instanceof CliDiagnosticError &&
-      error.diagnostic.code === "NXHX-CLI-DEV-0010",
+      error.diagnostic.code === "NXHX-CLI-DEV-0010" &&
+      error.diagnostic.resolution ===
+        "Fix the reported source or setup error, then run dev again.",
   );
   assert.equal(state.nextProcesses.length, 0);
   assert.equal(session.closeCount, 1);
   // The project lease ends only after the Genes session stops publishing.
+  assert.deepEqual(state.leaseReleases, [1]);
+});
+
+test("Genes records that do not fit the tree name the command that lets dev start", async () => {
+  // Genes reports this when another command published the tree after the
+  // last dev session (nxhx-s8y.1.64), with this exact phase and code.
+  for (const handedOverExactTree of [true, false]) {
+    const session = new ControlledSession(async (active) => {
+      active.failStartup(
+        "recovery",
+        "SESSION_RECOVERY_FAILED",
+        "the accepted existing Genes output changed",
+      );
+    });
+    const state = fakeRuntime(session, null, { handedOverExactTree });
+    await assert.rejects(
+      runDevCommand({
+        start: "/fixture/app",
+        emit: (event) => state.events.push(event),
+        runtime: state.runtime,
+      }),
+      (error: unknown) => {
+        assert(error instanceof CliDiagnosticError, String(error));
+        assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+        assert.equal(error.diagnostic.subject, ".genes");
+        assert.equal(
+          error.diagnostic.actual,
+          "SESSION_RECOVERY_FAILED: the accepted existing Genes output changed",
+        );
+        assert.match(
+          error.diagnostic.resolution,
+          /Stop every nextjshx dev for this project, delete the \.genes folder/,
+        );
+        // Without an exact record of the tree, generate must write one
+        // first, or Genes finds a tree that nothing records.
+        assert.equal(
+          error.diagnostic.resolution.endsWith(
+            handedOverExactTree
+              ? "records of the dev session), then run nextjshx dev again."
+              : "records of the dev session), run nextjshx generate, then run nextjshx dev again.",
+          ),
+          true,
+          error.diagnostic.resolution,
+        );
+        return true;
+      },
+    );
+    assert.equal(state.nextProcesses.length, 0);
+    assert.deepEqual(state.leaseReleases, [1]);
+  }
+
+  // Another startup failure keeps the general resolution.
+  const inventory = new ControlledSession(async (active) => {
+    active.failStartup("inventory", "HXML_INVENTORY_FAILED", "bad HXML");
+  });
+  const state = fakeRuntime(inventory, null, { handedOverExactTree: true });
+  await assert.rejects(
+    runDevCommand({
+      start: "/fixture/app",
+      emit: (event) => state.events.push(event),
+      runtime: state.runtime,
+    }),
+    (error: unknown) =>
+      error instanceof CliDiagnosticError &&
+      error.diagnostic.subject === "/fixture/app" &&
+      !error.diagnostic.resolution.includes(".genes"),
+  );
+});
+
+test("dev says that it rolled back or finished an interrupted publication", async () => {
+  const transactionId = "22222222-2222-4222-8222-222222222222";
+  for (const [action, expected] of [
+    [
+      "rolled-back",
+      `rolled back the interrupted publication ${transactionId} before it started: the generated files are again the ones from before it`,
+    ],
+    [
+      "committed",
+      `finished the interrupted publication ${transactionId} before it started: every file of it was already written`,
+    ],
+    ["none", null],
+  ] as const) {
+    const state = fakeRuntime(
+      new ControlledSession(async (active) => {
+        active.accept("external");
+      }),
+      null,
+      {
+        recovery: Object.freeze({
+          transactionId: action === "none" ? null : transactionId,
+          action,
+        }),
+      },
+    );
+    const running = runDevCommand({
+      start: "/fixture/app",
+      emit: (event) => state.events.push(event),
+      runtime: state.runtime,
+    });
+    await eventually(() => state.nextProcesses.length === 1);
+    const lines = state.events.map((event) => event.line);
+    if (expected === null) {
+      assert.equal(
+        lines.some((line) => line.includes("interrupted publication")),
+        false,
+      );
+    } else {
+      // dev says so before Genes reports the tree that it took over.
+      const reported = lines.indexOf(expected);
+      assert.notEqual(reported, -1, lines.join("\n"));
+      assert(
+        reported <
+          lines.findIndex((line) =>
+            line.includes("verified existing generation"),
+          ),
+      );
+    }
+    state.nextProcesses[0]?.finish(0);
+    assert.equal((await running).exitCode, 0);
+  }
+});
+
+test("Ctrl-C during the synchronous first publication exits 130, not with the Haxe failure", async () => {
+  // dev's first publication runs Haxe synchronously (nxhx-s8y.1.65). Ctrl-C
+  // reaches Haxe and dev at once: Haxe fails with Sys.Break, and Node runs the
+  // signal handler of dev only after the build returns.
+  const events: DevOutputEvent[] = [];
+  let handler: ((signal: DevShutdownSignal) => void) | null = null;
+  let handled = 0;
+  const onSignal = (): void => {
+    handled += 1;
+    handler?.("SIGINT");
+  };
+  // Keep the test process alive however dev treats the signal.
+  const keepAlive = (): void => undefined;
+  process.on("SIGINT", keepAlive);
+  let started = false;
+  try {
+    const runtime: DevRuntime = Object.freeze({
+      async createSession(): Promise<never> {
+        const build = spawnSync(process.execPath, [
+          "-e",
+          "process.kill(process.ppid, 'SIGINT'); process.exit(2)",
+        ]);
+        assert.equal(build.status, 2);
+        assert.equal(handled, 0, "the signal handler ran during the build");
+        throw new CliDiagnosticError({
+          code: "NXHX-CLI-HAXE-0003",
+          message: "Haxe failed.",
+          subject: "Haxe",
+          expected: "exit 0",
+          actual: "Uncaught exception - Stdlib.Sys.Break",
+          resolution: "Fix the Haxe error.",
+        });
+      },
+      startNext(): ManagedDevProcess {
+        started = true;
+        return controlledProcess(3_000).handle;
+      },
+      signals: Object.freeze({
+        subscribe(next: (signal: DevShutdownSignal) => void): () => void {
+          handler = next;
+          process.on("SIGINT", onSignal);
+          return () => {
+            handler = null;
+            process.off("SIGINT", onSignal);
+          };
+        },
+      }),
+    });
+    const result = await runDevCommand({
+      start: "/fixture/app",
+      emit: (event) => events.push(event),
+      runtime,
+    });
+    assert.equal(result.exitCode, 130);
+    assert.equal(handled, 1);
+    assert.equal(started, false);
+    assert.deepEqual(
+      events.map((event) => event.line),
+      [
+        "received SIGINT; stopping development processes",
+        "development processes stopped",
+      ],
+    );
+  } finally {
+    process.off("SIGINT", keepAlive);
+  }
+});
+
+test("a signal while dev creates its session stops before Genes starts", async () => {
+  let startEntered = false;
+  const session = new ControlledSession(async () => {
+    startEntered = true;
+  });
+  const state = fakeRuntime(session);
+  const runtime: DevRuntime = Object.freeze({
+    ...state.runtime,
+    async createSession(options: Parameters<DevRuntime["createSession"]>[0]) {
+      const created = await state.runtime.createSession(options);
+      // The first publication succeeded, but Ctrl-C came during it.
+      state.emitSignal("SIGINT");
+      return created;
+    },
+  });
+  const result = await runDevCommand({
+    start: "/fixture/app",
+    emit: (event) => state.events.push(event),
+    runtime,
+  });
+  assert.equal(result.exitCode, 130);
+  assert.equal(startEntered, false);
+  assert.equal(state.nextProcesses.length, 0);
+  assert.equal(session.closeCount, 1);
   assert.deepEqual(state.leaseReleases, [1]);
 });
 

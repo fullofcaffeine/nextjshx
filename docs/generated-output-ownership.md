@@ -72,9 +72,18 @@ files can remain on disk, but no record lists them any more.
 
 When the manifest records no compiler output, after `clean` or in a v1 or v2
 manifest, `nextjshx dev` first publishes the current plan through the same
-transaction as `generate --no-check`. It holds its dev-session lease while it
-does so. The new v3 manifest lists every compiler file and adapter, and dev
-hands exactly that tree to the Genes session. Only then does it start Next.js.
+transaction as `generate --no-check`. It does the same when the Genes output
+folder is missing or empty. It holds its dev-session lease while it does so.
+This publication is the only write to the generated tree that dev makes
+outside its Genes session. The new v3 manifest lists every compiler file and
+adapter, and dev hands exactly that tree to the Genes session. Only then does
+it start Next.js.
+
+The Genes output folder holds only the files that the Genes compiler manifest
+lists. Any other entry in it, for example a file that someone saved there,
+stops `generate`, `typecheck`, and dev's first publication with
+`NXHX-OWNERSHIP-UNOWNED-0008`. These commands neither record nor delete that
+entry. Move it out of the folder, or delete it, and run the command again.
 
 A missing manifest means NextJsHx owns no live output. A malformed manifest is
 preserved for inspection and is never treated like a missing manifest.
