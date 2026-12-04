@@ -5,11 +5,14 @@
 // outside the repository, installed offline from packed artifacts and the npm
 // cache. See docs/dx-benchmark.md#d8-fixtures.
 //
-//   node scripts/benchmarks/d8-fixtures.mjs create --out <empty folder>
-//   node scripts/benchmarks/d8-fixtures.mjs prove [--out <empty folder>] [--keep] [--retries <n>]
+//   node scripts/benchmarks/d8-fixtures.mjs create --out <empty folder> [--network-off] [--allow-dirty]
+//   node scripts/benchmarks/d8-fixtures.mjs prove [--out <empty folder>] [--keep] [--retries <n>] [--network-off] [--allow-dirty]
 //
 // `create` packs the artifacts from the current tree and makes both fixtures.
 // `prove` also builds both and runs the shared spec against each from outside.
+// The artifacts come from the working tree, so both commands refuse a tree
+// with uncommitted changes; `--allow-dirty` is for a trial run, and the
+// provenance record then lists each change.
 
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -19,13 +22,17 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { hashFrozenFiles, MANIFEST as FREEZE_MANIFEST } from "./freeze.mjs";
+
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const D8_DIR = path.join(ROOT, "benchmarks/d8");
 export const TEMPLATE_PATH = path.join(D8_DIR, "AGENTS.template.md");
 const CLI_DIR = path.join(ROOT, "tools/cli");
 const SHOWCASE_UI_DIR = path.join(ROOT, "examples/showcase-ui");
 const PLAYWRIGHT_CLI = path.join(ROOT, "node_modules/@playwright/test/cli.js");
-const HAXE_LIBRARY_DIR = "vendor/nextjshx-haxe";
+export const HAXE_LIBRARY_DIR = "vendor/nextjshx-haxe";
+// Where the packed Haxe library carries the shipped user guides, in the archive and in the fixture.
+export const SHIPPED_DOCS_DIR = `${HAXE_LIBRARY_DIR}/docs`;
 
 // README files describe the repository (workspace commands, links into docs/,
 // the other side of the pair), so no fixture gets one; AGENTS.md replaces them.
@@ -45,11 +52,86 @@ export const FIXTURES = Object.freeze([
   }),
 ]);
 
+// The fixtures copy these frozen folders, so each file must still have its
+// hash in benchmarks/freeze.json: the twin, and the AGENTS.md template and copies.
+export const FROZEN_FIXTURE_INPUTS = Object.freeze(["benchmarks/field-ledger-ts/", "benchmarks/d8/"]);
+
+// With web access off, an agent can read only the docs that its packages ship.
+// Next.js ships its docs in node_modules/next/dist/docs/ on both sides, so the
+// packed NextJsHx Haxe library ships the NextJsHx user guides, unchanged, in
+// its docs/ folder (design-reviewer ruling, nxhx-s8y.6.12). Every tracked file
+// in docs/ must be in exactly one of the two lists below, so a new page fails
+// the check until someone decides whether it ships.
+export const SHIPPED_DOCS = Object.freeze([
+  "adapter-plan.md",
+  "adr/0001-adapter-first-app-router-integration.md",
+  "adr/0002-public-namespace-and-app-router-authoring.md",
+  "adr/0003-boundary-classification-and-import-graph-enforcement.md",
+  "adr/0004-haxe-native-react-component-authoring.md",
+  "adr/0005-server-function-security-ergonomics.md",
+  "adr/0006-haxe-native-react-hook-authoring.md",
+  "adr/0007-reviewed-npm-package-integrations.md",
+  "adr/0008-independent-output-language-and-intent-profiles.md",
+  "adr/README.md",
+  "architecture.md",
+  "binding-policy.md",
+  "bindings-and-interop.md",
+  "cache-components.md",
+  "cli.md",
+  "client-components.md",
+  "clientification-reports.md",
+  "cmdk.md",
+  "codecs.md",
+  "configuration.md",
+  "dnd-kit.md",
+  "environment-boundaries.md",
+  "generated-output-ownership.md",
+  "generated-output-publication.md",
+  "mdx-and-content.md",
+  "metadata-and-segment-config.md",
+  "mixed-language-adoption.md",
+  "nuqs.md",
+  "package-integrations.md",
+  "pages-and-layouts.md",
+  "proxy.md",
+  "radix-shadcn.md",
+  "react-flight.md",
+  "react-hooks.md",
+  "recharts.md",
+  "route-handlers.md",
+  "route-hrefs.md",
+  "route-patterns.md",
+  "route-queries.md",
+  "server-functions.md",
+  "special-files.md",
+]);
+
+// The internal pages that do not ship, and why. A page that describes the
+// benchmark or names the twin would tell the agent how it is measured.
+export const LEFT_OUT_DOCS = Object.freeze({
+  "README.md": "the repository's docs index: it links to the pages left out here",
+  "compatibility.md":
+    "repository upkeep (test lanes, the Next.js upgrade steps, sibling checkouts), and it names the benchmark twins; the app's package.json and .haxerc pin its versions",
+  "compiler-gap-inventory.md": "the maintainers' list of genes-ts compiler gaps sent upstream",
+  "dx-benchmark.md": "the benchmark record: it describes these fixtures, the twin, and the measures",
+  "dx-mistake-catalogue.md": "a frozen benchmark input, the D4 mistakes, and it names the twin",
+  "genes-extraction-review.md": "the maintainers' review of which mechanisms move to genes",
+  "genes-generator-orchestration-decision.md": "the maintainers' plan for shared genes tooling",
+  "genes-tooling-distribution.md": "how the repository gets @genes-ts/tooling; the fixture has the CLI installed",
+  "showcases.md": "the repository's showcase sites and their test lanes; none of them ships",
+  "testing.md": "the repository's test lanes, hooks, and CI; none of its commands exists in an app",
+  "todoapp-flagship.md": "a guide to Field Ledger itself, the app under test; the twin has no such guide",
+  "vision.md": "the roadmap and the benchmark targets: it describes D8 and the twin",
+});
+
 export class D8FixtureFailure extends Error {}
 
 function fail(message) {
   throw new D8FixtureFailure(message);
 }
+
+const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+const toPosix = (relative) => relative.split(path.sep).join("/");
 
 // ---------------------------------------------------------------------------
 // The AGENTS.md template
@@ -57,20 +139,26 @@ function fail(message) {
 
 const BLOCK_SLOT = /^\{\{([a-z][a-z-]*):(\d+)-(\d+)\}\}$/;
 const INLINE_SLOT = /\{\{[a-z][a-z-]*\}\}/;
+// A committed copy may start with this line, which names its author. The
+// fixture's AGENTS.md leaves it out, so the line limit does not count it.
+const AUTHOR_LINE = /^<!-- Author: \S.*\S -->$/;
 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
- * Reads the template: a leading comment that states the line limit, then
- * fixed lines, lines with inline `{{slot}}`s, and `{{slot:N-M}}` block lines.
+ * Reads the template: a leading comment that states the line and column
+ * limits, then fixed lines, lines with inline `{{slot}}`s, and `{{slot:N-M}}`
+ * block lines.
  */
 export function parseTemplate(source) {
   const header = /^<!--([\s\S]*?)-->\n/.exec(source);
   if (header === null) fail("the AGENTS.md template must start with its rules comment");
-  const limit = /at most (\d+) lines/.exec(header[1]);
+  const limit = /at most (\d+)\s+lines/.exec(header[1]);
   if (limit === null) fail("the AGENTS.md template comment must state 'at most N lines'");
+  const width = /at most (\d+)\s+columns/.exec(header[1]);
+  if (width === null) fail("the AGENTS.md template comment must state 'at most N columns'");
   const body = source.slice(header[0].length);
   if (!body.endsWith("\n")) fail("the AGENTS.md template must end with a newline");
   const lines = body.slice(0, -1).split("\n").map((text) => {
@@ -94,11 +182,17 @@ export function parseTemplate(source) {
       fail(`template slots ${line.name} and ${lines[index + 1].name} must not touch`);
     }
   });
-  return { limit: Number(limit[1]), lines };
+  return { limit: Number(limit[1]), width: Number(width[1]), lines };
 }
 
 function templateLineMatches(entry, text) {
   return entry.kind === "fixed" ? text === entry.text : entry.pattern.test(text);
+}
+
+/** The AGENTS.md that a fixture gets from a committed copy: the copy without its author line. */
+export function fixtureAgentsText(copySource) {
+  const [first, ...rest] = copySource.split("\n");
+  return AUTHOR_LINE.test(first) ? rest.join("\n") : copySource;
 }
 
 /** Returns the ways a filled copy breaks the template; an empty list means it follows it. */
@@ -106,7 +200,17 @@ export function checkFilledCopy(templateSource, copySource) {
   const template = parseTemplate(templateSource);
   const problems = [];
   if (!copySource.endsWith("\n")) problems.push("the copy must end with a newline");
-  const lines = copySource.replace(/\n$/, "").split("\n");
+  copySource
+    .replace(/\n$/, "")
+    .split("\n")
+    .forEach((text, index) => {
+      const columns = [...text].length;
+      if (columns > template.width) {
+        problems.push(`line ${index + 1} has ${columns} columns; the limit is ${template.width}`);
+      }
+    });
+  // The structure and the line limit apply to what the fixture gets: the copy without its author line.
+  const lines = fixtureAgentsText(copySource).replace(/\n$/, "").split("\n");
   if (lines.length > template.limit) {
     problems.push(`the copy has ${lines.length} lines; the limit is ${template.limit}`);
   }
@@ -168,9 +272,11 @@ function inside(parent, child) {
  * The environment for every child process. It drops GIT_* (so Git never sees
  * this worktree's index or directory), npm's per-run variables from a parent
  * `npm run` except the cache settings, and every PATH entry inside the
- * repository, so no fixture command can fall back to a repository binary.
+ * repository, so no fixture command can fall back to a repository binary. The
+ * folder of the running Node comes first on PATH, so `node`, `npm`, and every
+ * script that they start use the pinned Node.
  */
-export function cleanEnv(env = process.env, roots = repositoryRoots(), extra = {}) {
+export function cleanEnv(env = process.env, roots = repositoryRoots(), extra = {}, nodeBin = path.dirname(process.execPath)) {
   const keep = new Set(["npm_config_cache", "npm_config_userconfig"]);
   const clean = Object.fromEntries(
     Object.entries(env).filter(([name]) => {
@@ -178,10 +284,9 @@ export function cleanEnv(env = process.env, roots = repositoryRoots(), extra = {
       return !name.toLowerCase().startsWith("npm_") || keep.has(name.toLowerCase());
     }),
   );
-  const pathValue = (env.PATH ?? "")
-    .split(path.delimiter)
-    .filter((entry) => entry !== "" && !roots.some((root) => inside(root, path.resolve(entry))))
-    .join(path.delimiter);
+  const outsideRepository = (entry) => entry !== "" && !roots.some((root) => inside(root, path.resolve(entry)));
+  const entries = (env.PATH ?? "").split(path.delimiter).filter(outsideRepository);
+  const pathValue = [...new Set([nodeBin, ...entries].filter(outsideRepository))].join(path.delimiter);
   return {
     ...clean,
     PATH: pathValue,
@@ -194,8 +299,33 @@ export function cleanEnv(env = process.env, roots = repositoryRoots(), extra = {
   };
 }
 
-function run(command, args, { cwd, capture = false, env } = {}) {
-  const result = spawnSync(command, args, {
+// A macOS sandbox profile that denies the network: no connection to another
+// host and no name lookup. Child processes inherit it. It allows sockets on
+// the loopback interface, because Turbopack runs webpack loaders (the twin's
+// React Compiler) in Node processes that it reaches through a local port.
+// The offline installs, the lint, and both builds run under it with
+// --network-off; the browser spec starts the browser, so it runs outside.
+export const NETWORK_OFF_PROFILE = [
+  "(version 1)",
+  "(allow default)",
+  "(deny network*)",
+  '(allow network-bind (local ip "localhost:*"))',
+  '(allow network-inbound (local ip "localhost:*"))',
+  '(allow network-outbound (remote ip "localhost:*"))',
+].join("");
+const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+
+export function networkOffCommand(command, args, platform = process.platform) {
+  if (platform !== "darwin" || !fs.existsSync(SANDBOX_EXEC)) {
+    fail("--network-off needs macOS sandbox-exec; on another system, run the command where the OS denies the network");
+  }
+  return [SANDBOX_EXEC, ["-p", NETWORK_OFF_PROFILE, command, ...args]];
+}
+
+// Returns stdout when `capture` is set; with `stderr` too, stdout and then stderr.
+function run(command, args, { cwd, capture = false, stderr = false, env, networkOff = false } = {}) {
+  const [file, argv] = networkOff ? networkOffCommand(command, args) : [command, args];
+  const result = spawnSync(file, argv, {
     cwd,
     env: env ?? cleanEnv(),
     encoding: "utf8",
@@ -205,9 +335,12 @@ function run(command, args, { cwd, capture = false, env } = {}) {
   if (result.error !== undefined) throw result.error;
   if (result.status !== 0) {
     const where = cwd === undefined ? "" : ` in ${path.basename(cwd)}`;
-    fail(`${path.basename(command)} ${args.join(" ")}${where} exited ${result.status ?? result.signal}\n${capture ? `${result.stdout}${result.stderr}` : ""}`);
+    const network = networkOff ? " (network off)" : "";
+    fail(
+      `${path.basename(command)} ${args.join(" ")}${where}${network} exited ${result.status ?? result.signal}\n${capture ? `${result.stdout}${result.stderr}` : ""}`,
+    );
   }
-  return result.stdout ?? "";
+  return stderr ? `${result.stdout}${result.stderr}` : (result.stdout ?? "");
 }
 
 function git(args) {
@@ -263,6 +396,157 @@ function sha256(file) {
 }
 
 // ---------------------------------------------------------------------------
+// Provenance
+// ---------------------------------------------------------------------------
+
+/** The Node version that the fixtures need: the baseline in support_matrix.json. */
+export function pinnedNode(root = ROOT) {
+  const version = readJson(path.join(root, "support_matrix.json")).toolchain?.node?.baselineVersion;
+  if (typeof version !== "string") fail("support_matrix.json no longer names toolchain.node.baselineVersion");
+  return version;
+}
+
+/** Fails unless `version` is the pinned Node, so every fixture is made and built with one Node. */
+export function checkNode(version, pinned = pinnedNode()) {
+  if (version !== pinned) {
+    fail(
+      `the D8 fixtures need Node ${pinned} (toolchain.node.baselineVersion in support_matrix.json), not Node ${version}; run the command with Node ${pinned}`,
+    );
+  }
+}
+
+/**
+ * Parses `git status --porcelain=v1 -z` into { status, path } entries. A
+ * rename or copy names its old path as the next field, which is skipped.
+ */
+export function parseStatus(output) {
+  const fields = output.split("\0");
+  const changes = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (field === "") continue;
+    const status = field.slice(0, 2);
+    changes.push({ status: status.trim(), path: field.slice(3) });
+    if (status.includes("R") || status.includes("C")) index += 1;
+  }
+  return changes;
+}
+
+/**
+ * Records the source of the artifacts: the commit and its tree. The artifacts
+ * come from the working tree, so a change that is not committed fails, unless
+ * `allowDirty` is set; then each change and its SHA-256 are recorded, and the
+ * record says that the tree was not clean.
+ */
+export function sourceRecord({ allowDirty = false, status = git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]) } = {}) {
+  const changes = parseStatus(status);
+  if (changes.length > 0 && !allowDirty) {
+    const shown = changes.slice(0, 20).map((change) => `${change.status} ${change.path}`).join("\n  ");
+    fail(
+      `the working tree has ${changes.length} uncommitted changes, and the fixtures are made from the working tree. Commit or remove them first (--allow-dirty makes a trial run and records them):\n  ${shown}`,
+    );
+  }
+  const record = {
+    commit: git(["rev-parse", "HEAD"]).trim(),
+    tree: git(["rev-parse", "HEAD^{tree}"]).trim(),
+    clean: changes.length === 0,
+  };
+  if (changes.length > 0) {
+    record.changes = changes.map((change) => {
+      const file = path.join(ROOT, change.path);
+      return fs.existsSync(file) && fs.statSync(file).isFile() ? { ...change, sha256: sha256(file) } : change;
+    });
+  }
+  return record;
+}
+
+/**
+ * Lists each file of the fixtures' frozen inputs whose hash is not the one in
+ * benchmarks/freeze.json, so a fixture never copies a changed twin or AGENTS.md.
+ */
+export function frozenInputProblems(root = ROOT, manifest = readJson(path.join(root, FREEZE_MANIFEST))) {
+  const frozenPaths = new Set(Object.values(manifest.frozen ?? {}).flat());
+  const recorded = new Map((manifest.files ?? []).map((item) => [item.path, item.sha256]));
+  const problems = [];
+  for (const folder of FROZEN_FIXTURE_INPUTS) {
+    if (!frozenPaths.has(folder)) {
+      problems.push(`${folder} is not a frozen folder in ${FREEZE_MANIFEST}`);
+      continue;
+    }
+    const actual = new Map(hashFrozenFiles([folder], root).map((item) => [item.path, item.sha256]));
+    for (const [file, hash] of actual) {
+      if (!recorded.has(file)) problems.push(`not in ${FREEZE_MANIFEST}: ${file}`);
+      else if (recorded.get(file) !== hash) problems.push(`changed since the freeze: ${file}`);
+    }
+    for (const file of recorded.keys()) {
+      if (file.startsWith(folder) && !actual.has(file)) problems.push(`missing: ${file}`);
+    }
+  }
+  return problems;
+}
+
+function checkFrozenInputs() {
+  const problems = frozenInputProblems();
+  if (problems.length > 0) {
+    fail(
+      `the fixtures copy frozen files that do not match ${FREEZE_MANIFEST} (see docs/dx-benchmark.md#freeze):\n  ${problems.join("\n  ")}`,
+    );
+  }
+}
+
+/**
+ * Lists every file under `root` as { path, sha256 } (or { path, link } for a
+ * symbolic link), sorted by path, leaving out each folder named in `skip`.
+ */
+export function listTree(root, skip = new Set()) {
+  const entries = [];
+  const visit = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      const relative = toPosix(path.relative(root, absolute));
+      if (entry.isSymbolicLink()) entries.push({ path: relative, link: fs.readlinkSync(absolute) });
+      else if (entry.isDirectory()) {
+        if (!skip.has(entry.name)) visit(absolute);
+      } else if (entry.isFile()) entries.push({ path: relative, sha256: sha256(absolute) });
+      else fail(`${relative} is not a regular file, folder, or link`);
+    }
+  };
+  visit(root);
+  return entries.sort((left, right) => compareText(left.path, right.path));
+}
+
+/**
+ * The SHA-256 of a file list: of one line per file, `<sha256>  <path>` as
+ * `sha256sum` prints it (`link <target>  <path>` for a link), in byte order of
+ * the paths. So `find . -type f | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`
+ * gives the same value for a folder with no links.
+ */
+export function digestTree(entries) {
+  const listing = entries.map((entry) => `${entry.sha256 ?? `link ${entry.link}`}  ${entry.path}\n`).join("");
+  return { sha256: crypto.createHash("sha256").update(listing).digest("hex"), files: entries.length };
+}
+
+// The Haxe that lix selects in the fixture from its .haxerc.
+function haxeVersion(app) {
+  const output = run(path.join(app, "node_modules/.bin/haxe"), ["--version"], { cwd: app, capture: true, stderr: true });
+  const version = /\d+\.\d+\.\d+\S*/.exec(output);
+  if (version === null) fail(`haxe --version printed no version in field-ledger:\n${output}`);
+  return version[0];
+}
+
+/** The toolchain that made and builds the fixtures. */
+function toolchainRecord(fieldLedgerApp) {
+  const node = run("node", ["--version"], { capture: true }).trim();
+  checkNode(node.replace(/^v/, ""));
+  return {
+    node: process.versions.node,
+    npm: run("npm", ["--version"], { capture: true }).trim(),
+    haxe: haxeVersion(fieldLedgerApp),
+    os: { platform: process.platform, release: os.release(), arch: process.arch },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Packing
 // ---------------------------------------------------------------------------
 
@@ -278,7 +562,6 @@ function npmPack(directory, destination) {
     id: artifact.id,
     file: path.join(destination, artifact.filename),
     files: artifact.files.map((entry) => entry.path).sort(),
-    integrity: artifact.integrity,
   };
 }
 
@@ -325,14 +608,45 @@ function packCli(staging, destination) {
 }
 
 /**
+ * Fails unless the two docs lists in this file name every tracked page in
+ * docs/ exactly once, and name no other file.
+ */
+export function checkDocsLists(tracked = git(["ls-files", "-z", "--", "docs"]).split("\0").filter(Boolean)) {
+  const pages = tracked.map((file) => file.slice("docs/".length));
+  const shipped = new Set(SHIPPED_DOCS);
+  const problems = [];
+  for (const page of pages) {
+    const ships = shipped.has(page);
+    const leftOut = Object.hasOwn(LEFT_OUT_DOCS, page);
+    if (ships && leftOut) problems.push(`docs/${page} is in both lists`);
+    if (!ships && !leftOut) problems.push(`docs/${page} is in neither list`);
+  }
+  for (const page of [...SHIPPED_DOCS, ...Object.keys(LEFT_OUT_DOCS)]) {
+    if (!pages.includes(page)) problems.push(`docs/${page} is listed but not tracked`);
+  }
+  if (problems.length > 0) {
+    fail(
+      `put each page in SHIPPED_DOCS or LEFT_OUT_DOCS (with the reason) in scripts/benchmarks/d8-fixtures.mjs: ${problems.join("; ")}`,
+    );
+  }
+}
+
+/**
  * The Haxe library in the shape of the archive that a GitHub Release will
- * carry for lix (nxhx-s8y.4.2): haxelib.json, LICENSE, and src/.
+ * carry for lix (nxhx-s8y.4.2): haxelib.json, LICENSE, src/, and docs/ with
+ * the user guides in SHIPPED_DOCS, unchanged.
  */
 function packHaxeLibrary(staging, destination) {
+  checkDocsLists();
   const version = readJson(path.join(CLI_DIR, "package.json")).version;
   const directory = path.join(staging, "haxe");
   fs.mkdirSync(directory, { recursive: true });
   fs.cpSync(path.join(ROOT, "src"), path.join(directory, "src"), { recursive: true });
+  for (const page of SHIPPED_DOCS) {
+    const to = path.join(directory, "docs", page);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, "docs", page), to);
+  }
   fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(directory, "LICENSE"));
   writeJson(path.join(directory, "haxelib.json"), {
     name: "nextjshx",
@@ -342,8 +656,8 @@ function packHaxeLibrary(staging, destination) {
     classPath: "src/",
   });
   const file = path.join(destination, `nextjshx-haxe-${version}.tar.gz`);
-  run("tar", ["-czf", file, "-C", directory, "haxelib.json", "LICENSE", "src"], { capture: true });
-  return { id: `nextjshx-haxe@${version}`, file, version, integrity: `sha256-${sha256(file)}` };
+  run("tar", ["-czf", file, "-C", directory, "haxelib.json", "LICENSE", "src", "docs"], { capture: true });
+  return { id: `nextjshx-haxe@${version}`, file, version };
 }
 
 function extract(archive, destination, strip) {
@@ -501,7 +815,7 @@ function haxeLibraryHxml(version) {
   ].join("\n");
 }
 
-function createFieldLedger(fixture, app, artifacts) {
+function createFieldLedger(fixture, app, artifacts, { networkOff }) {
   copyTracked(fixture, app);
   fs.mkdirSync(path.join(app, "vendor"));
   fs.copyFileSync(artifacts.cli.file, path.join(app, "vendor", path.basename(artifacts.cli.file)));
@@ -528,12 +842,12 @@ function createFieldLedger(fixture, app, artifacts) {
   ].filter((name) => name !== artifacts.cli.manifest.name);
   const seed = seedFieldLedgerLock(readJson(path.join(ROOT, "package-lock.json")), manifest, roots);
   writeJson(path.join(app, "package-lock.json"), seed);
-  run("npm", ["install", "--offline", "--ignore-scripts"], { cwd: app });
+  run("npm", ["install", "--offline", "--ignore-scripts"], { cwd: app, networkOff });
 }
 
-function createTwin(fixture, app) {
+function createTwin(fixture, app, { networkOff }) {
   copyTracked(fixture, app);
-  run("npm", ["ci", "--offline", "--ignore-scripts"], { cwd: app });
+  run("npm", ["ci", "--offline", "--ignore-scripts"], { cwd: app, networkOff });
 }
 
 function removeGitMetadata(root) {
@@ -558,16 +872,59 @@ function removeGitMetadata(root) {
 // ---------------------------------------------------------------------------
 
 const SCAN_LIMIT = 32 * 1024 * 1024;
+// The only files that may be too large to read: native binaries at these
+// paths in node_modules, such as the Next.js compiler. Any other large file fails.
+const KNOWN_LARGE_BINARIES = Object.freeze([/^node_modules\/@next\/swc-[a-z0-9-]+\/next-swc\.[a-z0-9-]+\.node$/]);
+// The first bytes of a native binary: ELF, Mach-O (both byte orders), a
+// universal Mach-O, and a Windows PE file.
+const NATIVE_MAGIC = Object.freeze(
+  ["7f454c46", "cffaedfe", "feedfacf", "cafebabe", "4d5a"].map((hex) => Buffer.from(hex, "hex")),
+);
 // Generated or installed trees: absolute paths are checked there, relative ones are not.
 const RELATIVE_SCAN_SKIP = new Set(["node_modules", ".next", ".nextjshx", "src-gen", ".e2e", ".data"]);
+// The shipped docs are repository pages copied unchanged. Their code examples
+// import from an example app, such as `../../../../src-gen/`, so only their
+// absolute paths are checked.
+const RELATIVE_SCAN_SKIP_PATHS = new Set([SHIPPED_DOCS_DIR]);
+
+function isNativeBinary(file) {
+  const head = Buffer.alloc(4);
+  const descriptor = fs.openSync(file, "r");
+  try {
+    fs.readSync(descriptor, head, 0, head.length, 0);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  return NATIVE_MAGIC.some((magic) => head.subarray(0, magic.length).equals(magic));
+}
+
+// A path climbs once for each `..` segment. These patterns find a run of
+// segments at the start of a path (`../x`, `'../..'`, `..\x`, `"..\\x"` in a
+// string literal, `cd ..`) and a run of string arguments that are only
+// segments (`"..", ".."`, as in path.join or path.resolve). A `..` after a
+// name (`a/..`) is not counted.
+const CLIMB_RUN = /(?<![\w.\/\\-])(?:\.\.(?:\/|\\\\?|(?=["'`\s]|$)))+/gm;
+const CLIMB_ARGUMENTS = /(?:(["'`])(?:\.\.(?:\/|\\\\?)?)+\1\s*,\s*)+(["'`])(?:\.\.(?:\/|\\\\?)?)+\2/g;
+
+/** Returns the first relative path in `text` that climbs more than `depth` folders, or null. */
+export function climbingPath(text, depth) {
+  for (const pattern of [CLIMB_RUN, CLIMB_ARGUMENTS]) {
+    for (const match of text.matchAll(pattern)) {
+      if (match[0].split("..").length - 1 > depth) return match[0];
+    }
+  }
+  return null;
+}
 
 /**
  * Lists every way `root` reaches outside itself: a symbolic link that resolves
  * outside it, Git metadata, a file that names a forbidden folder by its
- * absolute path, or an authored file whose relative `../` path climbs above
- * the fixture. Forbidden folders are the repository and the other fixture.
+ * absolute path, an authored file whose relative path climbs above the
+ * fixture, or a file too large to scan that is not a known native binary in
+ * node_modules. Forbidden folders are the repository and the other fixture.
+ * Each known binary that is not scanned is added to `skipped`.
  */
-export function isolationProblems(root, forbidden) {
+export function isolationProblems(root, forbidden, { skipped = [] } = {}) {
   const problems = [];
   const realRoot = fs.realpathSync(root);
   const needles = [...new Set(forbidden)].map((folder) => ({
@@ -578,7 +935,7 @@ export function isolationProblems(root, forbidden) {
   const visit = (directory, authored) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const absolute = path.join(directory, entry.name);
-      const relative = path.relative(root, absolute);
+      const relative = toPosix(path.relative(root, absolute));
       if (entry.name === ".git") {
         problems.push(`${relative}: Git metadata`);
         continue;
@@ -597,14 +954,22 @@ export function isolationProblems(root, forbidden) {
         continue;
       }
       if (entry.isDirectory()) {
-        visit(absolute, authored && !RELATIVE_SCAN_SKIP.has(entry.name));
+        visit(absolute, authored && !RELATIVE_SCAN_SKIP.has(entry.name) && !RELATIVE_SCAN_SKIP_PATHS.has(relative));
         continue;
       }
       if (!entry.isFile()) {
         problems.push(`${relative}: not a regular file, folder, or link`);
         continue;
       }
-      if (fs.statSync(absolute).size > SCAN_LIMIT) continue;
+      const size = fs.statSync(absolute).size;
+      if (size > SCAN_LIMIT) {
+        if (KNOWN_LARGE_BINARIES.some((pattern) => pattern.test(relative)) && isNativeBinary(absolute)) {
+          skipped.push(relative);
+        } else {
+          problems.push(`${relative}: ${size} bytes, over the 32 MB scan limit, and not a known native binary in node_modules`);
+        }
+        continue;
+      }
       const bytes = fs.readFileSync(absolute);
       for (const needle of needles) {
         for (let at = bytes.indexOf(needle.bytes); at !== -1; at = bytes.indexOf(needle.bytes, at + 1)) {
@@ -615,14 +980,9 @@ export function isolationProblems(root, forbidden) {
         }
       }
       if (authored && !bytes.subarray(0, 8000).includes(0)) {
-        const depth = path.dirname(relative) === "." ? 0 : path.dirname(relative).split(path.sep).length;
-        for (const match of bytes.toString("utf8").matchAll(/(?<![\w.\/-])((?:\.\.\/)+)/g)) {
-          const climbs = match[1].length / 3;
-          if (climbs > depth) {
-            problems.push(`${relative}: relative path ${JSON.stringify(match[1])} climbs out of the fixture`);
-            break;
-          }
-        }
+        const depth = relative.split("/").length - 1;
+        const climb = climbingPath(bytes.toString("utf8"), depth);
+        if (climb !== null) problems.push(`${relative}: relative path ${JSON.stringify(climb)} climbs out of the fixture`);
       }
     }
   };
@@ -634,10 +994,14 @@ function checkIsolation(fixtures) {
   const roots = repositoryRoots();
   for (const fixture of fixtures) {
     const others = fixtures.filter((other) => other !== fixture).map((other) => other.app);
-    const problems = isolationProblems(fixture.app, [...roots, ...others]);
+    const skipped = [];
+    const problems = isolationProblems(fixture.app, [...roots, ...others], { skipped });
     if (problems.length > 0) {
       const shown = problems.slice(0, 20).join("\n  ");
       fail(`${fixture.name} is not isolated (${problems.length} problems):\n  ${shown}`);
+    }
+    for (const file of skipped) {
+      console.log(`[d8-fixtures] ${fixture.name}: not scanned, a known native binary over 32 MB: ${file}`);
     }
     console.log(`[d8-fixtures] ${fixture.name}: isolated (no link, path, or Git metadata reaches out)`);
   }
@@ -647,8 +1011,16 @@ function checkIsolation(fixtures) {
 // Commands
 // ---------------------------------------------------------------------------
 
-export function createFixtures(outInput) {
+export function createFixtures(outInput, { allowDirty = false, networkOff = false } = {}) {
+  checkNode(process.versions.node);
+  // Fails before any work when this system has no sandbox for --network-off.
+  if (networkOff) networkOffCommand("true", []);
+  const source = sourceRecord({ allowDirty });
+  if (!source.clean) {
+    console.log(`[d8-fixtures] WARNING: ${source.changes.length} uncommitted changes (--allow-dirty); this is a trial run`);
+  }
   checkAgentsFiles();
+  checkFrozenInputs();
   const out = prepareOut(outInput);
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-d8-pack-"));
   try {
@@ -659,36 +1031,43 @@ export function createFixtures(outInput) {
       haxe: packHaxeLibrary(staging, packs),
       showcaseUi: npmPack(SHOWCASE_UI_DIR, packs),
     };
-    for (const artifact of Object.values(artifacts)) {
-      console.log(`[d8-fixtures] packed ${artifact.id} (${artifact.integrity})`);
-    }
+    for (const artifact of Object.values(artifacts)) console.log(`[d8-fixtures] packed ${artifact.id}`);
     const fixtures = FIXTURES.map((fixture) => ({ ...fixture, app: path.join(out, fixture.name) }));
     for (const fixture of fixtures) {
       fs.mkdirSync(fixture.app);
       if (fixture.name === "field-ledger") {
-        createFieldLedger(fixture, fixture.app, artifacts);
+        createFieldLedger(fixture, fixture.app, artifacts, { networkOff });
       } else {
-        createTwin(fixture, fixture.app);
+        createTwin(fixture, fixture.app, { networkOff });
       }
-      fs.copyFileSync(path.join(D8_DIR, fixture.agents), path.join(fixture.app, "AGENTS.md"));
+      const copy = fs.readFileSync(path.join(D8_DIR, fixture.agents), "utf8");
+      fs.writeFileSync(path.join(fixture.app, "AGENTS.md"), fixtureAgentsText(copy));
       const removed = removeGitMetadata(fixture.app);
-      console.log(`[d8-fixtures] ${fixture.name}: installed offline${removed > 0 ? `; removed ${removed} Git folders` : ""}`);
+      const network = networkOff ? " with the network off" : "";
+      console.log(`[d8-fixtures] ${fixture.name}: installed offline${network}${removed > 0 ? `; removed ${removed} Git folders` : ""}`);
     }
     checkIsolation(fixtures);
-    let commit = "unknown";
-    try {
-      commit = git(["rev-parse", "HEAD"]).trim();
-    } catch {
-      // Recorded as unknown outside a Git checkout.
-    }
+    const fieldLedger = fixtures.find((fixture) => fixture.name === "field-ledger");
+    const docs = listTree(path.join(fieldLedger.app, SHIPPED_DOCS_DIR));
     writeJson(path.join(out, "d8-fixtures.json"), {
-      schemaVersion: 1,
-      sourceCommit: commit,
-      node: process.versions.node,
-      artifacts: Object.values(artifacts).map(({ id, file, integrity }) => ({ id, file: path.basename(file), integrity })),
+      schemaVersion: 2,
+      source,
+      freezeManifestSha256: sha256(path.join(ROOT, FREEZE_MANIFEST)),
+      toolchain: toolchainRecord(fieldLedger.app),
+      installedWithNetworkOff: networkOff,
+      artifacts: [
+        { id: artifacts.cli.id, in: `field-ledger/vendor/${path.basename(artifacts.cli.file)}` },
+        { id: artifacts.haxe.id, in: `field-ledger/${HAXE_LIBRARY_DIR}` },
+        { id: artifacts.showcaseUi.id, in: "field-ledger/showcase-ui" },
+      ],
+      // The user guides that the Haxe library ships; a later change needs design-reviewer sign-off.
+      docs: { in: `field-ledger/${SHIPPED_DOCS_DIR}`, ...digestTree(docs), list: docs },
+      // Each fixture as made, before any build. node_modules is left out: its lockfile fixes it.
       fixtures: fixtures.map((fixture) => ({
         name: fixture.name,
         source: fixture.source,
+        tree: digestTree(listTree(fixture.app, new Set(["node_modules"]))),
+        lockfileSha256: sha256(path.join(fixture.app, "package-lock.json")),
         agentsSha256: sha256(path.join(fixture.app, "AGENTS.md")),
       })),
     });
@@ -698,57 +1077,103 @@ export function createFixtures(outInput) {
   }
 }
 
-function runSpec(fixture, outputDir, retries) {
-  run(
-    process.execPath,
-    [
-      PLAYWRIGHT_CLI,
-      "test",
-      "--config",
-      path.join(ROOT, "playwright.config.mjs"),
-      "--output",
-      outputDir,
-      "--reporter",
-      "line",
-      "--retries",
-      String(retries),
-    ],
-    { cwd: ROOT, env: cleanEnv(process.env, repositoryRoots(), { FIELD_LEDGER_APP_DIR: fixture.app }) },
-  );
+/** Counts a Playwright JSON report: tests by outcome, and every attempt that a retry added. */
+export function summarizeSpecReport(report) {
+  const stats = report.stats ?? {};
+  let retries = 0;
+  const visit = (suite) => {
+    for (const spec of suite.specs ?? []) {
+      for (const test of spec.tests ?? []) retries += Math.max(0, (test.results ?? []).length - 1);
+    }
+    for (const child of suite.suites ?? []) visit(child);
+  };
+  for (const suite of report.suites ?? []) visit(suite);
+  return {
+    passed: stats.expected ?? 0,
+    flaky: stats.flaky ?? 0,
+    failed: stats.unexpected ?? 0,
+    skipped: stats.skipped ?? 0,
+    retries,
+  };
 }
 
-export function proveFixtures({ out, keep, retries }) {
+function runSpec(fixture, outputDir, retries) {
+  const reportFile = path.join(outputDir, "report.json");
+  fs.mkdirSync(outputDir, { recursive: true });
+  let failure;
+  try {
+    run(
+      process.execPath,
+      [
+        PLAYWRIGHT_CLI,
+        "test",
+        "--config",
+        path.join(ROOT, "playwright.config.mjs"),
+        "--output",
+        outputDir,
+        "--reporter",
+        "line,json",
+        "--retries",
+        String(retries),
+      ],
+      {
+        cwd: ROOT,
+        env: cleanEnv(process.env, repositoryRoots(), { FIELD_LEDGER_APP_DIR: fixture.app, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
+      },
+    );
+  } catch (error) {
+    failure = error;
+  }
+  const summary = fs.existsSync(reportFile) ? summarizeSpecReport(readJson(reportFile)) : undefined;
+  if (summary !== undefined) {
+    console.log(
+      `[d8-fixtures] ${fixture.name}: ${summary.passed} passed, ${summary.flaky} passed after a retry, ${summary.failed} failed; ${summary.retries} retries used of ${retries} allowed per test`,
+    );
+  }
+  return { summary, failure };
+}
+
+export function proveFixtures({ out, keep, retries, allowDirty = false, networkOff = false }) {
   const target = out ?? fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-d8-fixtures-"));
   const started = Date.now();
+  const record = { schemaVersion: 1, result: "failed", retriesAllowed: retries, networkOff, steps: [], specs: {} };
   const step = (label, action) => {
     const begin = Date.now();
     console.log(`[d8-fixtures] ${label} ...`);
     action();
-    console.log(`[d8-fixtures] ${label}: OK (${Math.round((Date.now() - begin) / 1000)} s)`);
+    const seconds = Math.round((Date.now() - begin) / 1000);
+    record.steps.push({ label, seconds });
+    console.log(`[d8-fixtures] ${label}: OK (${seconds} s)`);
   };
-  let succeeded = false;
+  let created;
   try {
-    let created;
-    step("create both fixtures", () => {
-      created = createFixtures(target);
+    step(`create both fixtures${networkOff ? " (installs with the network off)" : ""}`, () => {
+      created = createFixtures(target, { allowDirty, networkOff });
     });
     const [fieldLedger, twin] = created.fixtures;
-    step("field-ledger: npm run build (Tailwind, then nextjshx build: Haxe, typegen, tsc, next build)", () =>
-      run("npm", ["run", "build"], { cwd: fieldLedger.app }),
+    const off = networkOff ? ", network off" : "";
+    step(`field-ledger: npm run build (Tailwind, then nextjshx build: Haxe, typegen, tsc, next build${off})`, () =>
+      run("npm", ["run", "build"], { cwd: fieldLedger.app, networkOff }),
     );
-    step("field-ledger-ts: npm run lint", () => run("npm", ["run", "lint"], { cwd: twin.app }));
-    step("field-ledger-ts: npm run build (next build)", () => run("npm", ["run", "build"], { cwd: twin.app }));
+    step(`field-ledger-ts: npm run lint${networkOff ? " (network off)" : ""}`, () =>
+      run("npm", ["run", "lint"], { cwd: twin.app, networkOff }),
+    );
+    step(`field-ledger-ts: npm run build (next build${off})`, () => run("npm", ["run", "build"], { cwd: twin.app, networkOff }));
     const results = path.join(created.out, "playwright-results");
     for (const fixture of created.fixtures) {
-      step(`${fixture.name}: shared spec from outside the fixture`, () =>
-        runSpec(fixture, path.join(results, fixture.name), retries),
-      );
+      step(`${fixture.name}: shared spec from outside the fixture`, () => {
+        const { summary, failure } = runSpec(fixture, path.join(results, fixture.name), retries);
+        record.specs[fixture.name] = summary ?? null;
+        if (failure !== undefined) throw failure;
+      });
     }
     step("isolation after the builds and specs", () => checkIsolation(created.fixtures));
-    succeeded = true;
+    record.result = "passed";
     console.log(`[d8-fixtures] proved both fixtures in ${Math.round((Date.now() - started) / 1000)} s`);
   } finally {
-    if (out === undefined && !keep && succeeded) {
+    record.seconds = Math.round((Date.now() - started) / 1000);
+    if (created !== undefined) writeJson(path.join(created.out, "d8-proof.json"), record);
+    if (out === undefined && !keep && record.result === "passed") {
       fs.rmSync(target, { recursive: true, force: true });
     } else {
       console.log(`[d8-fixtures] fixtures kept in ${target}`);
@@ -756,13 +1181,17 @@ export function proveFixtures({ out, keep, retries }) {
   }
 }
 
-function parseArguments(argv) {
+export function parseArguments(argv) {
   const [command, ...rest] = argv;
-  const options = { keep: false, retries: 0 };
+  const options = { keep: false, retries: 0, allowDirty: false, networkOff: false };
   for (let index = 0; index < rest.length; index += 1) {
     const flag = rest[index];
     if (flag === "--keep") {
       options.keep = true;
+    } else if (flag === "--allow-dirty") {
+      options.allowDirty = true;
+    } else if (flag === "--network-off") {
+      options.networkOff = true;
     } else if (flag === "--out" || flag === "--retries") {
       const value = rest[index + 1];
       if (value === undefined) fail(`${flag} needs a value`);
@@ -777,10 +1206,13 @@ function parseArguments(argv) {
       fail(`unknown argument ${flag}`);
     }
   }
-  if (command === "create" && options.out === undefined) fail("create needs --out <empty folder outside the repository>");
   if (command !== "create" && command !== "prove") {
-    fail("usage: d8-fixtures.mjs create --out <dir> | prove [--out <dir>] [--keep] [--retries <n>]");
+    fail(
+      "usage: d8-fixtures.mjs create --out <dir> [--network-off] [--allow-dirty] | prove [--out <dir>] [--keep] [--retries <n>] [--network-off] [--allow-dirty]",
+    );
   }
+  if (command === "create" && options.out === undefined) fail("create needs --out <empty folder outside the repository>");
+  if (command === "create" && (options.keep || options.retries !== 0)) fail("--keep and --retries are options of prove");
   return { command, options };
 }
 
@@ -788,7 +1220,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const { command, options } = parseArguments(process.argv.slice(2));
     if (command === "create") {
-      const { out } = createFixtures(options.out);
+      const { out } = createFixtures(options.out, options);
       console.log(`[d8-fixtures] created ${FIXTURES.map((fixture) => fixture.name).join(" and ")} in ${out}`);
     } else {
       proveFixtures(options);

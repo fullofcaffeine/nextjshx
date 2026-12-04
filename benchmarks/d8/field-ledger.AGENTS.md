@@ -17,24 +17,24 @@ off: add a package with `npm install --offline`, from the npm cache only.
 - Lint: none; the Haxe compiler checks the HXX markup and its types
 - Build: `npm run build`
 - Production server: `npm start`
-- Development server: `npm run dev`; run `npm run styles` after a CSS change
+- Development server: `npm run dev`
+- Styles: `npm run styles` after a CSS edit or a new Tailwind class in Haxe
 - Generate without checks: `npm run generate`
 
 ## Layout
 
-- `haxe/todoapp/`: the app. `app/` pages and layouts, `actions/` Server
-  Actions, `cache/` cached reads, `routes/` the JSON Route Handler, `client/`
-  Client Components, `domain/` and `input/` types and decoding, `persistence/`
-  the TSV store.
-- `showcase-ui/`: shadcn/ui components (`src/`) and their Haxe externs (`haxe/`).
+- `haxe/todoapp/`: `app/` pages and layouts, `actions/` Server Actions, `cache/`
+  cached reads, `routes/` the JSON Route Handler, `client/` Client Components,
+  `domain/` and `input/` types and decoding, `persistence/` the TSV store.
+- `showcase-ui/`: shadcn/ui components (`src/`) and Haxe externs (`haxe/`).
 - `app/`: NextJsHx writes the route files listed in `.nextjshx/manifest.json`.
   `src-gen/` is the compiled Haxe. Edit the Haxe, not the generated files.
 - `styles/app.css`: the Tailwind input; `data/seed.tsv`: the seed todos.
-- `vendor/`: the packed NextJsHx CLI and the NextJsHx Haxe library.
 
 ## Rules
 
 - Keep strict typing. Do not add `Dynamic`, `cast`, or `untyped`.
 - When you finish, the type check, lint, and build must pass.
 - Next.js docs for this version are in `node_modules/next/dist/docs/`.
-- The NextJsHx Haxe API is in `vendor/nextjshx-haxe/src/`.
+- NextJsHx docs and Haxe API: `docs/` and `src/` in `vendor/nextjshx-haxe/`.
+- Decode every input at its boundary with `nextjs.codec`.

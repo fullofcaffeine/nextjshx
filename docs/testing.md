@@ -1285,7 +1285,8 @@ apps or the catalogue change.
 
 `npm run test:dx-freeze` checks that the frozen inputs of
 [the DX benchmark](dx-benchmark.md#freeze) did not change: the twins, the D4
-catalogue and its harness, and the D1 counting script and area map. It runs
+catalogue and its harness, the D1 counting script and area map, and the D8
+`AGENTS.md` template and copies. It runs
 the check of `npm run benchmark:freeze:check`. The check compares each frozen
 file with its SHA-256 in `benchmarks/freeze.json`. It names each file that is
 missing or changed, each file in a frozen folder that the manifest does not
@@ -1310,18 +1311,25 @@ pre-push unsets it before the smoke lanes.
 
 `npm run test:d8-fixtures` tests the rules of the standalone D8 fixtures in
 [the DX benchmark](dx-benchmark.md#d8-fixtures). It checks that both
-`AGENTS.md` copies follow the one template and its line limit, and that a
-changed fixed line, an unfilled slot, or a long copy fails. It checks that the
-Field Ledger standalone changes still match the example, that the starting
-lockfile keeps only what the app reaches, and that the copied sources of both
-apps stay inside their fixture. Negative controls prove that the isolation
-check rejects an outside link, an absolute repository path, a climbing `../`
-path, and Git metadata. CI runs it in the harness job.
+`AGENTS.md` copies follow the one template and its line and column limits,
+and that a changed fixed line, an unfilled slot, a long copy, or a wide line
+fails. It checks that the Field Ledger standalone changes still match the
+example, that the starting lockfile keeps only what the app reaches, that
+every page in `docs/` either ships in the Haxe archive or is left out with a
+reason, and that the copied sources of both apps stay inside their fixture.
+Negative controls prove that the isolation check rejects an outside link, an
+absolute repository path, every form of climbing relative path (`'../..'`,
+`"..", ".."`, and others), a large file that is not a known native binary, and
+Git metadata. They also prove that a dirty tree, another Node version, and a
+twin or `AGENTS.md` file that does not match `benchmarks/freeze.json` fail.
+CI runs it in the harness job.
 
 The proof, `npm run benchmark:d8:prove`, packs the artifacts, installs both
 fixtures offline, builds both, and runs the shared spec against each. It is
-in no test lane. Run it by hand when the apps, the packed packages, or the
-fixture script change.
+in no test lane, because it takes about ten minutes. The nightly CI job
+`d8-fixture-proof` runs it with `--retries 2`. Run it by hand when the apps,
+the packed packages, or the fixture script change, and on the exact commit
+before each measured D8 pass.
 
 ### Compiler-upstream changes
 

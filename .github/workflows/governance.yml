@@ -316,6 +316,60 @@ jobs:
           npm run test:architecture
           npm run lint:whitespace
 
+  d8-fixture-proof:
+    # The D8 fixture proof packs both apps, installs them offline, builds
+    # them, and runs the shared spec against each from outside. It takes about
+    # ten minutes, so it runs on the nightly schedule and on manual runs only.
+    # On a push or pull request it is skipped, so governance-result does not
+    # need it. A measured D8 pass also needs a fresh proof on its exact commit
+    # (docs/dx-benchmark.md#prove-the-fixtures).
+    name: D8 fixture proof (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 20.19.3
+          cache: npm
+
+      # The fixtures install with npm --offline, so the npm cache needs the
+      # root packages and the twin's packages, and lix needs Haxe and the
+      # Haxe libraries.
+      - name: Fill the npm and lix caches
+        run: |
+          npm ci --ignore-scripts
+          (cd benchmarks/field-ledger-ts && npm ci --ignore-scripts)
+          npx --no-install lix download
+
+      - name: Verify the runner-provided system browser
+        run: command -v google-chrome
+
+      - name: Prove both D8 fixtures, with at most two retries per spec test
+        run: npm run benchmark:d8:prove -- --retries 2 --keep --out "$RUNNER_TEMP/d8-fixtures"
+
+      - name: Record the provenance and the retries used in the workflow summary
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/d8-fixtures"
+          {
+            echo '### D8 fixture proof'
+            for record in d8-proof.json d8-fixtures.json; do
+              if test -f "$out/$record"; then
+                echo "\`$record\`:"
+                echo '```json'
+                jq 'del(.docs.list?)' "$out/$record"
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
   governance-result:
     name: Governance final result
     if: always()

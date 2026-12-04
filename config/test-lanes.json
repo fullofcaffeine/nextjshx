@@ -114,7 +114,7 @@
     },
     {
       "id": "benchmark.freeze",
-      "description": "Require every frozen DX benchmark input (the twins, the D4 catalogue and harness, the D1 counting script and area map) to match its SHA-256 in benchmarks/freeze.json, with no unlisted or outside-hidden file in a frozen folder, and a design-reviewer verdict for the manifest in the Freeze table of docs/dx-benchmark.md (pre-commit accepts pending review; pre-push smoke and CI do not), and prove that the check names each such file.",
+      "description": "Require every frozen DX benchmark input (the twins, the D4 catalogue and harness, the D1 counting script and area map, the D8 AGENTS.md template and copies) to match its SHA-256 in benchmarks/freeze.json, with no unlisted or outside-hidden file in a frozen folder, and a design-reviewer verdict for the manifest in the Freeze table of docs/dx-benchmark.md (pre-commit accepts pending review; pre-push smoke and CI do not), and prove that the check names each such file.",
       "npmScript": "test:dx-freeze",
       "owners": ["DX benchmark freeze"],
       "paths": ["benchmarks/**", "scripts/benchmarks/**", "scripts/testing/bounded-browser.mjs", "tests/e2e/todoapp-next.spec.mjs", "playwright.config.mjs", "docs/dx-mistake-catalogue.md", "docs/dx-benchmark.md"],
@@ -136,10 +136,10 @@
     },
     {
       "id": "benchmark.d8-fixtures",
-      "description": "Prove the D8 fixture rules: both AGENTS.md copies follow the one template and its line limit, the Field Ledger standalone rewrites still match the example, the copied sources of both apps pass the isolation check, and the check rejects links, paths, and Git metadata that reach the repository or the other fixture. The heavy proof (pack, offline install, both builds, the shared spec from outside) is npm run benchmark:d8:prove, outside every lane.",
+      "description": "Prove the D8 fixture rules: both AGENTS.md copies follow the one template and its line and column limits, the Field Ledger standalone rewrites still match the example, every docs page either ships in the Haxe archive or is left out with a reason, the copied sources and shipped docs pass the isolation check, and the check rejects links, every form of climbing relative path, unscanned large files, and Git metadata that reach the repository or the other fixture. It also proves the provenance rules: a dirty tree, another Node, or a twin or AGENTS.md file that no longer matches benchmarks/freeze.json fails. The heavy proof (pack, offline install, both builds, the shared spec from outside) is npm run benchmark:d8:prove, which runs in the nightly CI job only.",
       "npmScript": "test:d8-fixtures",
       "owners": ["D8 agent-outcome fixtures"],
-      "paths": ["scripts/benchmarks/d8-fixtures.mjs", "scripts/benchmarks/d8-fixtures.test.mjs", "benchmarks/d8/**", "benchmarks/field-ledger-ts/**", "examples/todoapp-next/**", "examples/showcase-ui/**"],
+      "paths": ["scripts/benchmarks/d8-fixtures.mjs", "scripts/benchmarks/d8-fixtures.test.mjs", "scripts/benchmarks/freeze.mjs", "benchmarks/freeze.json", "benchmarks/d8/**", "benchmarks/field-ledger-ts/**", "examples/todoapp-next/**", "examples/showcase-ui/**", "package.json", "package-lock.json", ".haxerc", "haxe_libraries/**", "support_matrix.json"],
       "reverseDependencies": [],
       "ring": "R1",
       "costClass": "tiny",

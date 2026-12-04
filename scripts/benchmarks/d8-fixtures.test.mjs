@@ -4,24 +4,45 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+
 import {
   checkAgentsFiles,
+  checkDocsLists,
   checkFilledCopy,
+  checkNode,
   cleanEnv,
+  climbingPath,
   copyTracked,
+  digestTree,
   FIXTURES,
+  fixtureAgentsText,
+  frozenInputProblems,
   isolationProblems,
+  LEFT_OUT_DOCS,
+  listTree,
   makeFieldLedgerStandalone,
+  NETWORK_OFF_PROFILE,
+  networkOffCommand,
+  parseArguments,
+  parseStatus,
   parseTemplate,
+  pinnedNode,
   prepareOut,
   repositoryRoots,
   seedFieldLedgerLock,
+  SHIPPED_DOCS,
+  SHIPPED_DOCS_DIR,
+  sourceRecord,
+  summarizeSpecReport,
   ROOT,
   TEMPLATE_PATH,
 } from "./d8-fixtures.mjs";
 
 const TEMPLATE = fs.readFileSync(TEMPLATE_PATH, "utf8");
 const FIELD_LEDGER = fs.readFileSync(path.join(ROOT, "benchmarks/d8/field-ledger.AGENTS.md"), "utf8");
+const TWIN = fs.readFileSync(path.join(ROOT, "benchmarks/d8/field-ledger-ts.AGENTS.md"), "utf8");
 const ROOT_DEV_DEPENDENCIES = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).devDependencies;
 
 function scratch(t) {
@@ -30,14 +51,47 @@ function scratch(t) {
   return fs.realpathSync(directory);
 }
 
-test("both committed AGENTS.md copies follow the template and its line limit", () => {
+test("both committed AGENTS.md copies follow the template and its line and column limits", () => {
   assert.doesNotThrow(() => checkAgentsFiles());
-  const { limit } = parseTemplate(TEMPLATE);
+  const { limit, width } = parseTemplate(TEMPLATE);
   assert.equal(limit, 40);
+  assert.equal(width, 80);
   for (const fixture of FIXTURES) {
     const copy = fs.readFileSync(path.join(ROOT, "benchmarks/d8", fixture.agents), "utf8");
     assert.deepEqual(checkFilledCopy(TEMPLATE, copy), [], fixture.agents);
   }
+});
+
+test("a line over the column limit breaks the template, and so does a template without the limit", () => {
+  const wide = FIELD_LEDGER.replace("- Build: `npm run build`", `- Build: \`npm run build\` ${"x".repeat(60)}`);
+  assert.match(checkFilledCopy(TEMPLATE, wide).join("\n"), /line 18 has 85 columns; the limit is 80/);
+  const before = TWIN.replace("`any`, `!`, `@ts-ignore`", "`any`, `!` assertions, `@ts-ignore`");
+  assert.match(checkFilledCopy(TEMPLATE, before).join("\n"), /has 90 columns/, "the twin line before the fix");
+  assert.throws(() => parseTemplate("<!-- at most 9 lines -->\n# x\n"), /at most N columns/);
+});
+
+test("the twin's copy names its author on a first line that the fixture leaves out and the limit does not count", () => {
+  const [first] = TWIN.split("\n");
+  assert.match(first, /^<!-- Author: claude-nextjshx:worker-d8-fixtures\b.* -->$/);
+  const fixtureText = fixtureAgentsText(TWIN);
+  assert.equal(fixtureText, TWIN.slice(first.length + 1));
+  assert.ok(fixtureText.startsWith("# Field Ledger\n"));
+  assert.equal(fixtureAgentsText(FIELD_LEDGER), FIELD_LEDGER, "a copy without an author line is copied whole");
+  // The Field Ledger copy is at the 40-line limit, so an author line would be its 41st line.
+  assert.equal(FIELD_LEDGER.split("\n").length - 1, 40);
+  assert.deepEqual(checkFilledCopy(TEMPLATE, `<!-- Author: someone -->\n${FIELD_LEDGER}`), []);
+  assert.notDeepEqual(checkFilledCopy(TEMPLATE, `<!-- Written by someone -->\n${FIELD_LEDGER}`), []);
+});
+
+test("the Field Ledger copy coaches what the twin's copy coaches, and points at the shipped docs", () => {
+  // The twin says to validate every input with zod (D8(b) counts failed boundary scenarios).
+  assert.match(TWIN, /^- Validate every input at its boundary with zod\.$/m);
+  assert.match(FIELD_LEDGER, /^- Decode every input at its boundary with `nextjs\.codec`\.$/m);
+  // A new Tailwind class in Haxe needs the styles rebuilt: the fixture's dev server does not watch them.
+  assert.match(FIELD_LEDGER, /`npm run styles` after a CSS edit or a new Tailwind class in Haxe/);
+  assert.match(FIELD_LEDGER, /`docs\/` and `src\/` in `vendor\/nextjshx-haxe\/`/);
+  assert.equal(SHIPPED_DOCS_DIR, "vendor/nextjshx-haxe/docs");
+  assert.doesNotMatch(FIELD_LEDGER, /^- `vendor\/`/m, "the layout no longer repeats the vendor rule");
 });
 
 test("a copy that changes a fixed line breaks the template", () => {
@@ -67,9 +121,10 @@ test("a copy with an unfilled or empty slot breaks the template", () => {
 });
 
 test("the template parser rejects touching block slots and a missing limit", () => {
-  assert.throws(() => parseTemplate("<!-- at most 9 lines -->\n{{a:0-1}}\n{{b:0-1}}\n"), /must not touch/);
+  const rules = "<!-- at most 9 lines, at most 80 columns -->";
+  assert.throws(() => parseTemplate(`${rules}\n{{a:0-1}}\n{{b:0-1}}\n`), /must not touch/);
   assert.throws(() => parseTemplate("<!-- no limit -->\n# x\n"), /at most N lines/);
-  assert.throws(() => parseTemplate("<!-- at most 9 lines -->\n# {{Bad}}\n"), /malformed/);
+  assert.throws(() => parseTemplate(`${rules}\n# {{Bad}}\n`), /malformed/);
 });
 
 test("the Field Ledger rewrites still match the example, and its copied sources stay inside", (t) => {
@@ -157,6 +212,81 @@ test("the isolation check rejects links, paths, and Git metadata that reach out"
   assert.match(problems, /\.git: Git metadata/);
 });
 
+test("every form of a relative path that climbs above the fixture fails, at any depth", (t) => {
+  // The design reviewer's probe: a file one folder deep that climbs two folders returned no problem.
+  const app = path.join(scratch(t), "app");
+  fs.mkdirSync(path.join(app, "lib"), { recursive: true });
+  const probes = {
+    "lib/quoted.mjs": "export const up = '../..';\n",
+    "lib/joined.mjs": 'import path from "node:path";\nexport const up = path.join(import.meta.dirname, "..", "..");\n',
+    "lib/mixed.mjs": 'export const up = path.resolve(dir, "../..", "..");\n',
+    "lib/windows.mjs": 'export const up = "..\\\\..\\\\outside";\n',
+    "lib/shell.sh": "cd ../..\n",
+    "root.sh": "cd ..\n",
+  };
+  for (const [file, text] of Object.entries(probes)) fs.writeFileSync(path.join(app, file), text);
+  const problems = isolationProblems(app, []);
+  for (const file of Object.keys(probes)) {
+    assert.ok(problems.some((problem) => problem.startsWith(`${file}: relative path`)), `${file}: ${problems.join("; ")}`);
+  }
+  assert.equal(problems.length, Object.keys(probes).length);
+  // The same files one folder deeper climb only to the fixture root, so they pass.
+  assert.equal(climbingPath(probes["lib/joined.mjs"], 2), null);
+  assert.equal(climbingPath(probes["lib/quoted.mjs"], 2), null);
+  assert.equal(climbingPath("cd ..\n", 1), null);
+  // Spread, ranges, ellipses, and a `..` after a name are not climbs.
+  assert.equal(climbingPath("const a = {...props}; for (i in 0...10) {} // Loading... a/../b, 'x..'", 0), null);
+});
+
+test("a file over 32 MB fails unless it is a known native binary in node_modules, which is reported", (t) => {
+  const app = path.join(scratch(t), "app");
+  const swc = "node_modules/@next/swc-linux-x64-gnu/next-swc.linux-x64-gnu.node";
+  const big = (file, head) => {
+    fs.mkdirSync(path.dirname(path.join(app, file)), { recursive: true });
+    fs.writeFileSync(path.join(app, file), head);
+    fs.truncateSync(path.join(app, file), 32 * 1024 * 1024 + 1);
+  };
+  big(swc, Buffer.from("7f454c46", "hex"));
+  big("node_modules/@next/swc-darwin-arm64/next-swc.darwin-arm64.node", Buffer.from("not a binary"));
+  big("node_modules/blob/data.bin", Buffer.from("7f454c46", "hex"));
+  big("data/huge.tsv", "id\ttitle\n");
+  const skipped = [];
+  const problems = isolationProblems(app, [], { skipped });
+  assert.deepEqual(skipped, [swc]);
+  assert.equal(problems.length, 3, problems.join("; "));
+  for (const file of ["next-swc.darwin-arm64.node", "node_modules/blob/data.bin", "data/huge.tsv"]) {
+    assert.ok(problems.some((problem) => problem.includes(file) && problem.includes("over the 32 MB scan limit")), file);
+  }
+});
+
+test("every page in docs/ either ships or is left out with a reason, and the shipped pages stay inside", (t) => {
+  assert.doesNotThrow(() => checkDocsLists());
+  for (const page of ["vision.md", "dx-benchmark.md", "dx-mistake-catalogue.md", "testing.md", "todoapp-flagship.md"]) {
+    assert.ok(Object.hasOwn(LEFT_OUT_DOCS, page), page);
+    assert.equal(SHIPPED_DOCS.includes(page), false, page);
+  }
+  for (const reason of Object.values(LEFT_OUT_DOCS)) assert.ok(reason.length > 20, reason);
+  const tracked = [...SHIPPED_DOCS, ...Object.keys(LEFT_OUT_DOCS)].map((page) => `docs/${page}`);
+  assert.throws(() => checkDocsLists([...tracked, "docs/new-guide.md"]), /docs\/new-guide\.md is in neither list/);
+  assert.throws(() => checkDocsLists(tracked.filter((file) => file !== "docs/cli.md")), /docs\/cli\.md is listed but not tracked/);
+  // No shipped page names the benchmark twin.
+  for (const page of SHIPPED_DOCS) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "docs", page), "utf8"), /field-ledger-ts|benchmark twin/i, page);
+  }
+  // Their code examples import from an example app (`../../../../src-gen/`), so only
+  // their absolute paths are checked where they ship; anywhere else they would fail.
+  const app = path.join(scratch(t), "field-ledger");
+  for (const folder of [SHIPPED_DOCS_DIR, "notes"]) {
+    for (const page of SHIPPED_DOCS) {
+      fs.mkdirSync(path.dirname(path.join(app, folder, page)), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, "docs", page), path.join(app, folder, page));
+    }
+  }
+  const problems = isolationProblems(app, repositoryRoots());
+  assert.notDeepEqual(problems, []);
+  assert.deepEqual(problems.filter((problem) => !problem.startsWith("notes/")), []);
+});
+
 test("--out must be an empty folder outside the repository", (t) => {
   assert.throws(() => prepareOut(path.join(ROOT, ".tmp-d8-out")), /outside the repository/);
   assert.equal(fs.existsSync(path.join(ROOT, ".tmp-d8-out")), false);
@@ -170,7 +300,7 @@ test("--out must be an empty folder outside the repository", (t) => {
   assert.throws(() => prepareOut(path.join(linked, "x")), /resolves inside/);
 });
 
-test("child processes get no GIT_* variables, npm run variables, or repository PATH entries", () => {
+test("child processes get no GIT_* variables, npm run variables, or repository PATH entries, and the pinned Node first", () => {
   const env = cleanEnv(
     {
       GIT_DIR: "/x",
@@ -179,9 +309,11 @@ test("child processes get no GIT_* variables, npm run variables, or repository P
       npm_package_name: "nextjshx",
       npm_config_cache: "/cache",
       INIT_CWD: ROOT,
-      PATH: [path.join(ROOT, "node_modules/.bin"), "/usr/bin"].join(path.delimiter),
+      PATH: [path.join(ROOT, "node_modules/.bin"), "/usr/bin", "/opt/node/bin"].join(path.delimiter),
     },
     [ROOT],
+    {},
+    "/opt/node/bin",
   );
   assert.equal(env.GIT_DIR, undefined);
   assert.equal(env.GIT_INDEX_FILE, undefined);
@@ -189,5 +321,114 @@ test("child processes get no GIT_* variables, npm run variables, or repository P
   assert.equal(env.npm_package_name, undefined);
   assert.equal(env.INIT_CWD, undefined);
   assert.equal(env.npm_config_cache, "/cache");
-  assert.equal(env.PATH, "/usr/bin");
+  assert.equal(env.PATH, ["/opt/node/bin", "/usr/bin"].join(path.delimiter));
+  const insideNode = cleanEnv({ PATH: "/usr/bin" }, [ROOT], {}, path.join(ROOT, "node_modules/.bin"));
+  assert.equal(insideNode.PATH, "/usr/bin", "a Node folder inside the repository is dropped too");
+});
+
+test("the fixtures need the pinned Node, and they fail on any other version", () => {
+  const pinned = JSON.parse(fs.readFileSync(path.join(ROOT, "support_matrix.json"), "utf8")).toolchain.node.baselineVersion;
+  assert.equal(pinnedNode(), pinned);
+  assert.doesNotThrow(() => checkNode(pinned));
+  // A review run on Node 22.22.0 passed silently before this check.
+  assert.throws(() => checkNode("22.22.0", pinned), /need Node \d+\.\d+\.\d+ \(toolchain\.node\.baselineVersion/);
+});
+
+test("a working tree with uncommitted changes fails, and --allow-dirty records each change", () => {
+  const status = " M scripts/benchmarks/d8-fixtures.mjs\0?? notes.txt\0R  new.md\0old.md\0";
+  assert.deepEqual(parseStatus(status), [
+    { status: "M", path: "scripts/benchmarks/d8-fixtures.mjs" },
+    { status: "??", path: "notes.txt" },
+    { status: "R", path: "new.md" },
+  ]);
+  assert.throws(() => sourceRecord({ status }), /3 uncommitted changes[\s\S]*M scripts\/benchmarks\/d8-fixtures\.mjs/);
+  const dirty = sourceRecord({ status, allowDirty: true });
+  assert.equal(dirty.clean, false);
+  assert.match(dirty.commit, /^[0-9a-f]{40}$/);
+  assert.match(dirty.tree, /^[0-9a-f]{40}$/);
+  const changed = dirty.changes.find((change) => change.path === "scripts/benchmarks/d8-fixtures.mjs");
+  assert.match(changed.sha256, /^[0-9a-f]{64}$/);
+  const clean = sourceRecord({ status: "" });
+  assert.deepEqual(Object.keys(clean), ["commit", "tree", "clean"]);
+  assert.equal(clean.clean, true);
+});
+
+test("the twin and the AGENTS.md files must match their hashes in benchmarks/freeze.json", () => {
+  assert.deepEqual(frozenInputProblems(), []);
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "benchmarks/freeze.json"), "utf8"));
+  const changed = structuredClone(manifest);
+  changed.files.find((item) => item.path === "benchmarks/field-ledger-ts/next.config.ts").sha256 = "0".repeat(64);
+  changed.files = changed.files.filter((item) => item.path !== "benchmarks/d8/AGENTS.template.md");
+  const problems = frozenInputProblems(ROOT, changed).join("\n");
+  assert.match(problems, /changed since the freeze: benchmarks\/field-ledger-ts\/next\.config\.ts/);
+  assert.match(problems, /not in benchmarks\/freeze\.json: benchmarks\/d8\/AGENTS\.template\.md/);
+  const unfrozen = structuredClone(manifest);
+  delete unfrozen.frozen.D8;
+  assert.match(frozenInputProblems(ROOT, unfrozen).join("\n"), /benchmarks\/d8\/ is not a frozen folder/);
+  const gone = structuredClone(manifest);
+  gone.files.push({ path: "benchmarks/d8/gone.md", sha256: "0".repeat(64) });
+  assert.match(frozenInputProblems(ROOT, gone).join("\n"), /missing: benchmarks\/d8\/gone\.md/);
+});
+
+test("the tree digest is the SHA-256 of sha256sum lines in path order", (t) => {
+  const root = scratch(t);
+  fs.mkdirSync(path.join(root, "b/node_modules/x"), { recursive: true });
+  fs.writeFileSync(path.join(root, "b/two.txt"), "two\n");
+  fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+  fs.writeFileSync(path.join(root, "b/node_modules/x/index.js"), "skipped\n");
+  fs.symlinkSync("a.txt", path.join(root, "link"));
+  const hash = (text) => crypto.createHash("sha256").update(text).digest("hex");
+  const entries = listTree(root, new Set(["node_modules"]));
+  assert.deepEqual(entries.map((entry) => entry.path), ["a.txt", "b/two.txt", "link"]);
+  const listing = `${hash("one\n")}  a.txt\n${hash("two\n")}  b/two.txt\nlink a.txt  link\n`;
+  assert.deepEqual(digestTree(entries), { sha256: hash(listing), files: 3 });
+});
+
+test("a Playwright report is counted with the retries that it used", () => {
+  const attempts = (...statuses) => ({ results: statuses.map((status) => ({ status })) });
+  const report = {
+    stats: { expected: 13, flaky: 1, unexpected: 0, skipped: 0 },
+    suites: [
+      {
+        specs: [{ tests: [attempts("passed")] }],
+        suites: [{ specs: [{ tests: [attempts("failed", "passed"), attempts("passed")] }] }],
+      },
+    ],
+  };
+  assert.deepEqual(summarizeSpecReport(report), { passed: 13, flaky: 1, failed: 0, skipped: 0, retries: 1 });
+});
+
+test("the command line takes --network-off and --allow-dirty, and rejects prove options on create", () => {
+  assert.deepEqual(parseArguments(["prove", "--retries", "2", "--network-off", "--allow-dirty"]).options, {
+    keep: false,
+    retries: 2,
+    allowDirty: true,
+    networkOff: true,
+  });
+  assert.throws(() => parseArguments(["create", "--out", "/x", "--retries", "2"]), /options of prove/);
+  assert.throws(() => parseArguments(["create"]), /create needs --out/);
+  assert.throws(() => parseArguments(["prove", "--retries", "-1"]), /whole number/);
+});
+
+test("--network-off wraps a command in a macOS sandbox that denies the network", () => {
+  assert.throws(() => networkOffCommand("npm", ["ci"], "linux"), /needs macOS sandbox-exec/);
+  if (process.platform !== "darwin") return;
+  assert.deepEqual(networkOffCommand("npm", ["ci"]), ["/usr/bin/sandbox-exec", ["-p", NETWORK_OFF_PROFILE, "npm", "ci"]]);
+  // In the sandbox, a connection to another host (a documentation address
+  // that no packet reaches) and a name lookup fail at once; a loopback socket
+  // still works, so a closed local port is refused rather than denied.
+  const probe = [
+    "const net = require('net');",
+    "const done = (label) => (error) => console.log(label, error.code);",
+    "net.connect(9, '192.0.2.1').on('error', done('remote'));",
+    "require('dns').lookup('registry.npmjs.org', (error) => done('lookup')(error));",
+    "const server = net.createServer().listen(0, '127.0.0.1', () => {",
+    "  console.log('bind ok'); server.close();",
+    "  net.connect(9, '127.0.0.1').on('error', done('loopback'));",
+    "});",
+  ].join("\n");
+  const [file, args] = networkOffCommand(process.execPath, ["-e", probe]);
+  const result = spawnSync(file, args, { encoding: "utf8", timeout: 20_000 });
+  const lines = result.stdout.trim().split("\n").sort();
+  assert.deepEqual(lines, ["bind ok", "lookup ENOTFOUND", "loopback ECONNREFUSED", "remote EPERM"], result.stderr);
 });
