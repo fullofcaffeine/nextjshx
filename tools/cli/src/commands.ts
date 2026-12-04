@@ -60,7 +60,10 @@ import {
 } from "./manifest.js";
 import { inspectNextClientArtifacts } from "./next-client-artifacts.js";
 import { formatGeneratedOutput } from "./output-formatter.js";
-import { OwnershipDiagnosticError } from "./ownership-diagnostic.js";
+import {
+  OwnershipDiagnosticError,
+  ownershipFailure,
+} from "./ownership-diagnostic.js";
 import type { PlannedGeneratedOutput } from "./ownership-preflight.js";
 import {
   type OwnershipTransferOperation,
@@ -1979,6 +1982,18 @@ function admissionDiagnostic(error: unknown): DevelopmentAdmissionDiagnostic {
       ]),
     });
   }
+  if (error instanceof OwnershipDiagnosticError) {
+    return Object.freeze({
+      code: error.diagnostic.code,
+      message: error.diagnostic.message,
+      details: Object.freeze([
+        `Target: ${error.diagnostic.target}`,
+        `Expected: ${error.diagnostic.expected}`,
+        `Actual: ${error.diagnostic.actual}`,
+        `Fix: ${error.diagnostic.resolution}`,
+      ]),
+    });
+  }
   return Object.freeze({
     code: "NXHX-CLI-DEV-0010",
     message:
@@ -2071,7 +2086,24 @@ function compilerOutputRecords(
   if (inventory === null) {
     throw new Error("Genes did not produce its required output inventory");
   }
-  assertCandidateContainsOnlyOwnedFiles(inventory);
+  try {
+    assertCandidateContainsOnlyOwnedFiles(inventory);
+  } catch (error) {
+    // NextJsHx records and publishes only what the Genes compiler manifest
+    // lists, so it never adopts or deletes a stray file here. The Genes
+    // message names the entry.
+    const folder = path.relative(root, logical).split(path.sep).join("/");
+    const detail =
+      error instanceof Error ? error.message : "an entry that is not listed";
+    ownershipFailure(
+      "NXHX-OWNERSHIP-UNOWNED-0008",
+      `${folder} holds an entry that the Genes compiler manifest does not list (${detail}).`,
+      folder,
+      "only the files that the Genes compiler manifest lists",
+      detail,
+      `${folder} holds only Genes output. Move the named file out of ${folder}, or delete it if nothing needs it, then run the command again.`,
+    );
+  }
   return Object.freeze(
     [...inventory.files, inventory.manifestFile]
       .map((file) => {
@@ -2224,16 +2256,22 @@ export async function runGenerateCommand(
  * Publish the current plan before a new `nextjshx dev` session starts, when
  * the ownership manifest records no Genes output. That is the state after
  * `clean`, which keeps the Genes output but records none of it, and the state
- * of a manifest older than version 3. Genes takes over an existing tree only
- * from an exact record of every file, and it does not publish over the
- * manifest, which it does not own. So dev runs the same transaction as
- * `generate --no-check`, as `typecheck` does: one Haxe build, then the locked
- * publisher with every ownership guard. Only the exact lease that dev holds
- * lets this writer pass the dev guard.
+ * of a manifest older than version 3. It is also the state after someone
+ * deletes the Genes output folder: the manifest still lists the files, but
+ * they are gone. Genes takes over an existing tree only from an exact record
+ * of every file, and it does not publish over the manifest, which it does not
+ * own. So dev runs the same transaction as `generate --no-check`, as
+ * `typecheck` does: one Haxe build, then the locked publisher with every
+ * ownership guard. Only the exact lease that dev holds lets this writer pass
+ * the dev guard.
  *
  * Returns null, and runs nothing, when no manifest exists (Genes then runs
  * the first build itself, as on a fresh checkout) or when the manifest
- * records the Genes output (dev then hands that exact tree to Genes).
+ * records the Genes output and the folder holds files (dev then hands that
+ * exact tree to Genes, which also checks every file). A folder that holds
+ * other files than the record lists is left alone here: an interrupted Genes
+ * publication can leave that state, and only the Genes session can finish or
+ * roll it back.
  */
 export async function publishDevelopmentStartingTree(
   options: CommandBaseOptions,
@@ -2256,10 +2294,33 @@ export async function publishDevelopmentStartingTree(
       "Preserve every live file and repair the ownership manifest explicitly.",
     );
   }
-  if (parseGeneratedOutputManifest(decoded).compilerOutputs.length > 0) {
+  if (
+    parseGeneratedOutputManifest(decoded).compilerOutputs.length > 0 &&
+    !genesOutputFolderIsMissingOrEmpty(context)
+  ) {
     return null;
   }
   return generateTransaction(context, options.runtime, false);
+}
+
+/** True only when the configured Genes output folder is absent or empty. */
+function genesOutputFolderIsMissingOrEmpty(context: ProjectContext): boolean {
+  const generatedRoot = context.discovery.configuredPaths?.generatedRoot;
+  if (generatedRoot === undefined) {
+    return false;
+  }
+  try {
+    return readdirSync(generatedRoot).length === 0;
+  } catch (error) {
+    // Any other failure (a file, a link, no access) is left to the exact
+    // checks that dev and Genes run next.
+    return (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { readonly code?: unknown }).code === "ENOENT"
+    );
+  }
 }
 
 /** One Haxe build, then one locked ownership transaction of its plan. */

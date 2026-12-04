@@ -757,7 +757,8 @@ that list again before it hands the files to Genes. Extra, missing, edited, or
 linked files are rejected.
 
 When the ownership manifest lists no compiler file, for example after
-`clean`, dev first publishes the current plan itself; see
+`clean`, or when the `src-gen/` folder is missing or empty, dev first
+publishes the current plan itself; see
 [Start after `clean`](#start-after-clean).
 
 After startup, a Haxe syntax or type error keeps the exact last working files
@@ -775,9 +776,11 @@ bundlers, positional input, invalid ports, and unknown flags fail closed.
 contain sensitive project data.
 
 Pressing Ctrl-C stops the session. The `SIGTERM` and `SIGHUP` system signals do
-the same. A Next.js exit also starts cleanup. The command stops only the Haxe
-and Next.js processes that it created. It never kills unrelated processes by
-name.
+the same. A Next.js exit also starts cleanup. After a signal, dev exits with
+130 for Ctrl-C, 143 for `SIGTERM`, and 129 for `SIGHUP`. This is also true
+when the signal comes during the first publication, while its Haxe build
+runs. The command stops only the Haxe and Next.js processes that it created.
+It never kills unrelated processes by name.
 
 `next dev` stays in the process group of `nextjshx dev`. Thus a signal to the
 whole group also stops `next dev` and its child processes. Examples are
@@ -827,7 +830,9 @@ preserve an existing package script and show the exact change.
 After `clean`, the manifest records no compiler file and no adapter, but the
 genes-ts output stays in `src-gen/`. A manifest older than version 3 also has
 no compiler-file list. In both cases, Genes cannot take over the tree, because
-no exact record lists its files.
+no exact record lists its files. The same is true when someone deletes
+`src-gen/` or empties it: the manifest still lists the files, but they are
+gone.
 
 Thus `dev` first publishes the current plan itself, as `typecheck` does. It
 runs one Haxe build and the same transaction as `generate --no-check`. The dev
@@ -835,25 +840,59 @@ terminal prints `published the current plan first` with the number of
 created, updated, and removed adapters. Then the new manifest lists every
 compiler file and adapter, and dev hands that tree to Genes as usual.
 
+Before that, dev finishes or rolls back a publication that an earlier command
+left incomplete, as `generate` does. When it does, the dev terminal says
+`rolled back the interrupted publication` or `finished the interrupted
+publication`.
+
 This publication keeps every ownership guard. dev holds its project lease, so
 no other command writes in the meantime. A file that NextJsHx does not own at
-a planned path stops dev with `NXHX-OWNERSHIP-UNOWNED-0008`. Then dev writes
-no adapter and no manifest, but, as with `typecheck`, its Haxe build has
-already rewritten `src-gen/` in place. If this Haxe build fails, dev stops
-with the Haxe diagnostic, because no working tree exists yet. Fix the source,
-then start dev again.
+a planned path stops dev with `NXHX-OWNERSHIP-UNOWNED-0008`. So does a file in
+`src-gen/` that the Genes compiler manifest does not list. Then dev writes no
+adapter and no manifest, but, as with `typecheck`, its Haxe build has already
+rewritten `src-gen/` in place. If this Haxe build fails, dev stops with the
+Haxe diagnostic, because no working tree exists yet. Fix the source, then
+start dev again. Ctrl-C during this Haxe build stops dev with exit code 130.
+The build stops before the publication, so dev writes no adapter and no
+manifest, and the next `dev` publishes the plan first again.
 
 On a fresh checkout without a manifest, dev does not do this. There, the Genes
 session runs the first build itself, and dev waits for a source fix after a
 Haxe error.
 
+### Start after another command published
+
+The Genes session keeps a record of the last tree that it accepted, in
+`.genes/`. When dev starts again, Genes continues from that record. It
+refuses a tree that differs from its record, because it cannot tell an
+authorized publication from damage. `generate`, `typecheck`, `build`, `clean`,
+`adopt`, `release`, and `repair` publish without the Genes session. So, when
+you stop dev, edit Haxe, run one of them, and start dev again, the record
+no longer fits the tree. The same happens when dev publishes the plan first
+after such an edit. The pinned genes-ts tooling has no way yet for NextJsHx to
+hand over a tree that another command published.
+
+Then dev stops with `NXHX-CLI-DEV-0010` and the subject `.genes`, before it
+starts Next. Genes changes no generated file. To continue, stop
+every `nextjshx dev` for the project, delete the `.genes` folder, and run
+`nextjshx dev` again. The folder holds only the locks and records of the dev
+session. Without a record, Genes takes over the tree from the exact list in
+the ownership manifest, as after a first `generate`. When the manifest does
+not list the live tree exactly, the resolution also tells you to run
+`nextjshx generate` first. An edit while dev is stopped is safe when you start
+dev directly: dev continues from its record and then builds the edit.
+
 ### Other commands while `dev` runs
 
-While it runs, `dev` is the only writer of the generated tree. Before it
-publishes anything, it records its process ID, host, and process start time
-in `.nextjshx/dev-session.json`. It removes that file after its session
-stops. `generate`, `typecheck`, `adopt`, `release`, `repair`, `clean`, and
-`build` read the file first. While it names a running process, they stop with
+While it runs, `dev` is the only writer of the generated tree. Inside dev,
+the Genes session writes the tree, with one exception: the first publication
+that dev makes before its Genes session starts (see
+[Start after `clean`](#start-after-clean)). That publication uses the same
+transaction as `generate --no-check`, and only the lease of this dev lets it
+write. Before it publishes anything, dev records its process ID, host, and
+process start time in `.nextjshx/dev-session.json`. It removes that file
+after its session stops. `generate`, `typecheck`, `adopt`, `release`,
+`repair`, `clean`, and `build` read the file first. While it names a running process, they stop with
 `NXHX-CLI-DEV-0010` before they run Haxe. Their one-shot Haxe build would
 rewrite the genes-ts output in place, and their publication would replace the
 adapters that dev serves. For example, after dev rejects a candidate and

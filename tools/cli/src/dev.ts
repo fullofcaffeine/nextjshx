@@ -20,7 +20,7 @@ import {
 } from "./dev-process.js";
 import type { DevelopmentSessionLease } from "./dev-session-lease.js";
 import { createNextJsHxDevelopmentSession } from "./development-session.js";
-import type { PublicationResult } from "./publisher.js";
+import type { PublicationResult, RecoveryResult } from "./publisher.js";
 import { NEXT_VERSION } from "./toolchain-identities.js";
 
 const NEXT_DEV_BOOLEAN_FLAGS = new Map<string, string>([
@@ -74,13 +74,19 @@ export interface DevRuntime {
    * that write generated files that dev owns them; dev releases it after the
    * session closes. `startingPublication` is the plan that dev published
    * first because the ownership manifest recorded no Genes output, for
-   * example after `nextjshx clean`.
+   * example after `nextjshx clean`, or the Genes output folder was missing
+   * or empty. `recovery` says whether dev first rolled
+   * back or finished an interrupted publication. `handedOverExactTree` is
+   * true when the ownership manifest recorded every live generated file, so
+   * dev gave Genes an exact record of the tree.
    */
   createSession(options: DevCommandOptions): Promise<{
     readonly project: DevelopmentProject;
     readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
     readonly lease: DevelopmentSessionLease;
     readonly startingPublication?: PublicationResult | null;
+    readonly recovery?: RecoveryResult;
+    readonly handedOverExactTree?: boolean;
   }>;
   startNext(
     project: DevelopmentProject,
@@ -387,15 +393,68 @@ function reportStartingPublication(
   friendly(
     emit,
     "published the current plan first, as nextjshx generate does, because " +
-      "the ownership manifest recorded no generated Haxe output (for " +
-      `example after nextjshx clean): ${publication.created.length} created, ` +
+      "the ownership manifest recorded no generated Haxe output, or that " +
+      "output was missing (for example after nextjshx clean): " +
+      `${publication.created.length} created, ` +
       `${publication.updated.length} updated, ` +
       `${publication.removed.length} removed`,
   );
 }
 
+function reportRecovery(
+  recovery: RecoveryResult,
+  emit: DevOutputEmitter,
+): void {
+  if (recovery.action === "none") {
+    return;
+  }
+  const transaction =
+    recovery.transactionId === null ? "" : ` ${recovery.transactionId}`;
+  friendly(
+    emit,
+    recovery.action === "rolled-back"
+      ? `rolled back the interrupted publication${transaction} before it ` +
+          "started: the generated files are again the ones from before it"
+      : `finished the interrupted publication${transaction} before it ` +
+          "started: every file of it was already written",
+  );
+}
+
+/**
+ * A Genes startup failure that says its own records (the acceptance record
+ * of the last dev session, or an interrupted update of it) do not fit the
+ * live generated tree.
+ */
+function genesRecordsDoNotFitTree(
+  failure: SessionFailure<DevelopmentAdmissionDiagnostic>,
+): boolean {
+  return (
+    failure.phase === "recovery" &&
+    failure.revision === null &&
+    failure.diagnostic.code === "SESSION_RECOVERY_FAILED"
+  );
+}
+
+/**
+ * Let Node run the handlers of signals that arrived while this process was
+ * blocked. dev's first publication runs a synchronous Haxe build, and
+ * Ctrl-C during it reaches Haxe and dev at once: Haxe fails, but Node reads
+ * the signal of dev only in the poll phase of a later event-loop turn. Two
+ * check-phase turns always contain one poll phase that starts after now.
+ */
+async function deliverPendingSignals(): Promise<void> {
+  for (let turn = 0; turn < 2; turn += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
 function signalExitCode(signal: DevShutdownSignal): number {
   return signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143;
+}
+
+interface FatalStop {
+  readonly message: string;
+  readonly failure: SessionFailure<DevelopmentAdmissionDiagnostic> | null;
 }
 
 /**
@@ -429,10 +488,15 @@ export async function runDevCommand(
     }
   });
 
-  let resolveFatal: ((error: Error) => void) | null = null;
-  const fatalPromise = new Promise<Error>((resolve) => {
+  // A closure sets the signal, so read it through a function: the compiler
+  // would otherwise keep the value that it saw before an await.
+  const pendingSignal = (): DevShutdownSignal | null => receivedSignal;
+
+  let resolveFatal: ((fatal: FatalStop) => void) | null = null;
+  const fatalPromise = new Promise<FatalStop>((resolve) => {
     resolveFatal = resolve;
   });
+  let handedOverExactTree = false;
 
   const projectRoot = (): string => project?.projectRoot ?? options.start;
   const resultForSignal = (signal: DevShutdownSignal): DevCommandResult =>
@@ -460,27 +524,105 @@ export async function runDevCommand(
     friendly(options.emit, "development processes stopped");
   };
 
+  const stopForSignal = async (
+    signal: DevShutdownSignal,
+    stopNext: boolean,
+  ): Promise<DevCommandResult> => {
+    friendly(
+      options.emit,
+      `received ${signal}; stopping development processes`,
+    );
+    await cleanup(stopNext);
+    return resultForSignal(signal);
+  };
+
+  const startupFailure = async (fatal: FatalStop): Promise<never> => {
+    await cleanup(false);
+    if (fatal.failure !== null && genesRecordsDoNotFitTree(fatal.failure)) {
+      // The pinned Genes tooling refuses a tree that another publisher wrote
+      // after its last acceptance record, and it has no way yet for a host
+      // to hand that tree over. Deleting its records is safe now: no dev
+      // runs, and the ownership manifest records the live tree exactly (or
+      // generate makes it do so), so Genes takes the tree over from that
+      // exact record, as after a first generate.
+      cliFailure(
+        "NXHX-CLI-DEV-0010",
+        "Development cannot start because the Genes session records do not match the generated tree.",
+        ".genes",
+        "Genes session records that describe the live generated tree",
+        fatal.message,
+        "A command other than dev, such as generate, typecheck, build, or " +
+          "clean, probably published this tree after the last dev session, " +
+          "and the pinned genes-ts tooling cannot take over a tree that " +
+          "another command published. Stop every nextjshx dev for this " +
+          "project, delete the .genes folder (it holds only the locks and " +
+          "records of the dev session), " +
+          (handedOverExactTree ? "" : "run nextjshx generate, ") +
+          "then run nextjshx dev again.",
+      );
+    }
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "Development cannot start because no working generated application is available.",
+      projectRoot(),
+      "a successful Haxe generation or an exact verified earlier generation",
+      fatal.message,
+      "Fix the reported source or setup error, then run dev again.",
+    );
+  };
+
   const forceExit = (): void => {
     next?.forceStop();
   };
   process.once("exit", forceExit);
 
   try {
-    const created = await runtime.createSession(options);
+    let created: Awaited<ReturnType<DevRuntime["createSession"]>>;
+    try {
+      created = await runtime.createSession(options);
+    } catch (error) {
+      // A signal during session creation wins over the failure that it
+      // caused: Ctrl-C reaches the Haxe build of dev's first publication
+      // too, and that build then fails before the publisher writes
+      // anything. createSession has already released the project lease.
+      await deliverPendingSignals();
+      const signal = pendingSignal();
+      if (signal !== null) {
+        return await stopForSignal(signal, false);
+      }
+      throw error;
+    }
     project = created.project;
     session = created.session;
     lease = created.lease;
+    handedOverExactTree = created.handedOverExactTree ?? false;
+    if (created.recovery !== undefined) {
+      reportRecovery(created.recovery, options.emit);
+    }
     const startingPublication = created.startingPublication ?? null;
     if (startingPublication !== null) {
       reportStartingPublication(startingPublication, options.emit);
     }
+    await deliverPendingSignals();
+    const signalDuringCreation = pendingSignal();
+    if (signalDuringCreation !== null) {
+      return await stopForSignal(signalDuringCreation, false);
+    }
     unsubscribeSession = session.subscribe((record) => {
       reportSessionEvent(record, options.emit);
       if (record.event.kind === "failed" && !record.event.failure.recoverable) {
-        resolveFatal?.(new Error(failureText(record.event.failure)));
+        resolveFatal?.(
+          Object.freeze({
+            message: failureText(record.event.failure),
+            failure: record.event.failure,
+          }),
+        );
       } else if (record.event.kind === "closed" && !shuttingDown) {
         resolveFatal?.(
-          new Error("the Genes development session stopped unexpectedly"),
+          Object.freeze({
+            message: "the Genes development session stopped unexpectedly",
+            failure: null,
+          }),
         );
       }
     });
@@ -490,33 +632,23 @@ export async function runDevCommand(
         () => ({ kind: "started" as const }),
         (error: unknown) => ({
           kind: "fatal" as const,
-          error:
-            error instanceof Error
-              ? error
-              : new Error("the development session could not start"),
+          fatal: Object.freeze({
+            message:
+              error instanceof Error
+                ? error.message
+                : "the development session could not start",
+            failure: null,
+          }),
         }),
       ),
       signalPromise.then((signal) => ({ kind: "signal" as const, signal })),
-      fatalPromise.then((error) => ({ kind: "fatal" as const, error })),
+      fatalPromise.then((fatal) => ({ kind: "fatal" as const, fatal })),
     ]);
     if (started.kind === "signal") {
-      friendly(
-        options.emit,
-        `received ${started.signal}; stopping development processes`,
-      );
-      await cleanup(false);
-      return resultForSignal(started.signal);
+      return await stopForSignal(started.signal, false);
     }
     if (started.kind === "fatal") {
-      await cleanup(false);
-      cliFailure(
-        "NXHX-CLI-DEV-0010",
-        "Development cannot start because no working generated application is available.",
-        projectRoot(),
-        "a successful Haxe generation or an exact verified earlier generation",
-        started.error.message,
-        "Fix the reported source or setup error, then run dev again.",
-      );
+      return await startupFailure(started.fatal);
     }
 
     const startup = await Promise.race([
@@ -524,34 +656,24 @@ export async function runDevCommand(
         () => ({ kind: "accepted" as const }),
         (error: unknown) => ({
           kind: "fatal" as const,
-          error:
-            error instanceof Error
-              ? error
-              : new Error("the first generation failed"),
+          fatal: Object.freeze({
+            message:
+              error instanceof Error
+                ? error.message
+                : "the first generation failed",
+            failure: null,
+          }),
         }),
       ),
       signalPromise.then((signal) => ({ kind: "signal" as const, signal })),
-      fatalPromise.then((error) => ({ kind: "fatal" as const, error })),
+      fatalPromise.then((fatal) => ({ kind: "fatal" as const, fatal })),
     ]);
 
     if (startup.kind === "signal") {
-      friendly(
-        options.emit,
-        `received ${startup.signal}; stopping development processes`,
-      );
-      await cleanup(false);
-      return resultForSignal(startup.signal);
+      return await stopForSignal(startup.signal, false);
     }
     if (startup.kind === "fatal") {
-      await cleanup(false);
-      cliFailure(
-        "NXHX-CLI-DEV-0010",
-        "Development cannot start because no working generated application is available.",
-        projectRoot(),
-        "a successful Haxe generation or an exact verified earlier generation",
-        startup.error.message,
-        "Fix the reported source or setup error, then run dev again.",
-      );
+      return await startupFailure(startup.fatal);
     }
 
     next = runtime.startNext(project, nextArguments, options.emit);
@@ -563,15 +685,10 @@ export async function runDevCommand(
     const terminal = await Promise.race([
       next.exit.then((result) => ({ kind: "next" as const, result })),
       signalPromise.then((signal) => ({ kind: "signal" as const, signal })),
-      fatalPromise.then((error) => ({ kind: "fatal" as const, error })),
+      fatalPromise.then((fatal) => ({ kind: "fatal" as const, fatal })),
     ]);
     if (terminal.kind === "signal") {
-      friendly(
-        options.emit,
-        `received ${terminal.signal}; stopping development processes`,
-      );
-      await cleanup(true);
-      return resultForSignal(terminal.signal);
+      return await stopForSignal(terminal.signal, true);
     }
     if (terminal.kind === "fatal") {
       await cleanup(true);
@@ -580,7 +697,7 @@ export async function runDevCommand(
         "Development stopped because the generated application can no longer be updated safely.",
         projectRoot(),
         "a recoverable source error or a safe accepted generation",
-        terminal.error.message,
+        terminal.fatal.message,
         "Fix the reported setup or filesystem problem, then run dev again.",
       );
     }

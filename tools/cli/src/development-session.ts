@@ -12,6 +12,7 @@ import {
   type ObservedExtraInput,
 } from "@genes-ts/tooling/session";
 
+import { cliFailure } from "./cli-diagnostic.js";
 import {
   admitDevelopmentCandidate,
   type CommandBaseOptions,
@@ -40,6 +41,7 @@ import {
 } from "./manifest.js";
 import {
   type PublicationResult,
+  type RecoveryResult,
   recoverGeneratedOutputPublication,
 } from "./publisher.js";
 import {
@@ -111,8 +113,13 @@ function exactExistingFile(
   const absolute = path.join(projectRoot, ...relativePath.split("/"));
   const stats = lstatSync(absolute);
   if (stats.isSymbolicLink() || !stats.isFile()) {
-    throw new Error(
-      `verified generated file is no longer a real file: ${relativePath}`,
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "Development cannot hand over a verified generated file that is no longer a real file.",
+      relativePath,
+      "a real file with the bytes that the ownership manifest records",
+      stats.isSymbolicLink() ? "a symbolic link" : "not a regular file",
+      "Something replaced the file while dev started. Remove the replacement, run nextjshx generate, then run nextjshx dev again.",
     );
   }
   const bytes = readFileSync(absolute);
@@ -129,8 +136,13 @@ function exactExistingFile(
         result.sizeBytes !== expected.sizeBytes) ||
       (expected.mode !== undefined && result.mode !== expected.mode))
   ) {
-    throw new Error(
-      `verified compiler output changed after its ownership record was written: ${relativePath}`,
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "A verified generated file changed while dev started.",
+      relativePath,
+      "the exact bytes and mode that the ownership manifest records",
+      "different bytes or mode",
+      "Another process changed generated files while dev started. Stop it, run nextjshx generate, then run nextjshx dev again.",
     );
   }
   return result;
@@ -155,8 +167,13 @@ function existingGeneration(
   if (manifest.compilerOutputs.length === 0) {
     // developmentStartingGeneration has published a manifest that records
     // the Genes output before this runs.
-    throw new Error(
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
       "The ownership manifest records no Genes output, so dev cannot hand the generated tree to the development session.",
+      manifestPath,
+      "a version 3 manifest that lists every Genes output file",
+      "no Genes output file",
+      "Run nextjshx generate, then run nextjshx dev again.",
     );
   }
   const generated = snapshotGeneratedTree(generatedRoot);
@@ -170,8 +187,22 @@ function existingGeneration(
     generatedPaths.length !== recordedPaths.length ||
     generatedPaths.some((value, index) => value !== recordedPaths[index])
   ) {
-    throw new Error(
-      "The generated Genes tree no longer matches its exact ownership record. Run nextjshx generate after you inspect the unexpected files.",
+    const extra = generatedPaths.filter(
+      (value) => !recordedPaths.includes(value),
+    );
+    const missing = recordedPaths.filter(
+      (value) => !generatedPaths.includes(value),
+    );
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "The generated Genes tree no longer matches its exact ownership record.",
+      slashPath(project.projectRoot, generatedRoot),
+      "exactly the Genes files that the ownership manifest lists",
+      [
+        ...extra.slice(0, 5).map((value) => `unexpected ${value}`),
+        ...missing.slice(0, 5).map((value) => `missing ${value}`),
+      ].join(", ") || "a different file set",
+      "Move any file that you wrote out of the Genes output folder, run nextjshx generate, then run nextjshx dev again.",
     );
   }
   const genesFiles = manifest.compilerOutputs.map((output) =>
@@ -201,23 +232,37 @@ function existingGeneration(
  * Prepare the tree that a new dev session starts from. dev runs this after it
  * claims the project and before its Genes session starts.
  *
+ * First it rolls back or finishes a NextJsHx publication that a stopped
+ * command left unfinished. `recovery` reports what it did, so dev can say so.
+ *
  * Genes takes over an existing tree only from an exact record of every file.
  * When the ownership manifest records no Genes output, for example after
- * `nextjshx clean`, dev first publishes the current plan as
- * `generate --no-check` does. Then the manifest records every Genes file and
- * adapter, and dev hands that tree to Genes like any earlier generation.
- * `publication` is that publication, or null when dev published nothing.
+ * `nextjshx clean`, or the Genes output folder is gone, dev then publishes
+ * the current plan as `generate --no-check` does. Then the manifest records
+ * every Genes file and adapter, and dev hands that tree to Genes like any
+ * earlier generation. `publication` is that publication, or null when dev
+ * published nothing.
  */
 export async function developmentStartingGeneration(
   options: CommandBaseOptions,
   project: DevelopmentProject,
   lease: DevelopmentSessionLease,
 ): Promise<{
+  readonly recovery: RecoveryResult;
   readonly publication: PublicationResult | null;
   readonly imported: ExistingGenerationPolicy | undefined;
 }> {
+  const recovered = await recoverGeneratedOutputPublication({
+    projectRoot: project.projectRoot,
+  });
   const published = await publishDevelopmentStartingTree(options, lease);
   return Object.freeze({
+    // The publication recovers again under its lock. It finds something only
+    // if a command was interrupted between the two steps.
+    recovery:
+      recovered.action === "none" && published !== null
+        ? published.recovery
+        : recovered,
     publication: published?.publication ?? null,
     imported: existingGeneration(options, project),
   });
@@ -345,6 +390,8 @@ export async function createNextJsHxDevelopmentSession(
   readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
   readonly lease: DevelopmentSessionLease;
   readonly startingPublication: PublicationResult | null;
+  readonly recovery: RecoveryResult;
+  readonly handedOverExactTree: boolean;
 }> {
   const project = resolveDevelopmentProject(options);
   // Claim the project before recovery or the session can write generated
@@ -369,13 +416,20 @@ async function createLeasedDevelopmentSession(
   readonly project: DevelopmentProject;
   readonly session: DevelopmentSession<DevelopmentAdmissionDiagnostic>;
   readonly startingPublication: PublicationResult | null;
+  readonly recovery: RecoveryResult;
+  readonly handedOverExactTree: boolean;
 }> {
-  let project = initialProject;
-  await recoverGeneratedOutputPublication({ projectRoot: project.projectRoot });
-  project = resolveDevelopmentProject(options);
+  const project = initialProject;
   if (project.sessionHxmlPath === null) {
-    throw new Error(
-      "NextJsHx dev requires the compiler-owned schema-v2 HXML. Run nextjshx setup or migrate the project configuration.",
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "NextJsHx dev requires the compiler-owned schema-v2 HXML.",
+      project.discovery.configPath === null
+        ? project.projectRoot
+        : slashPath(project.projectRoot, project.discovery.configPath),
+      "a schema-v2 nextjshx.config.json, whose session HXML NextJsHx owns",
+      "an older project configuration without a session HXML",
+      "Run nextjshx setup, which migrates a conventional schema-v1 configuration or names what blocks the migration, then run nextjshx dev again.",
     );
   }
   const initialConfig = project.discovery.config;
@@ -511,5 +565,7 @@ async function createLeasedDevelopmentSession(
     project,
     session,
     startingPublication: starting.publication,
+    recovery: starting.recovery,
+    handedOverExactTree: starting.imported !== undefined,
   });
 }

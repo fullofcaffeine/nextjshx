@@ -52,7 +52,10 @@ import {
   verifyLastGoodGeneratedTree,
 } from "../src/index.js";
 import { admitDevelopmentCandidate } from "../src/commands.js";
-import { developmentStartingGeneration } from "../src/development-session.js";
+import {
+  createNextJsHxDevelopmentSession,
+  developmentStartingGeneration,
+} from "../src/development-session.js";
 import { runProcess } from "../src/process.js";
 import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
@@ -778,7 +781,13 @@ test("generation rejects an unowned neighbor in the Genes output tree", async ()
 
     await assert.rejects(
       runGenerateCommand({ start: root, runtime, validate: false }),
-      /unowned file: native-neighbor\.ts/,
+      (error) => {
+        assert(error instanceof OwnershipDiagnosticError, String(error));
+        assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-UNOWNED-0008");
+        assert.match(error.message, /unowned file: native-neighbor\.ts/);
+        assert.match(error.diagnostic.resolution, /Move the named file/);
+        return true;
+      },
     );
     assert.equal(
       readFileSync(neighbor, "utf8"),
@@ -3550,6 +3559,269 @@ test("dev after clean publishes the plan first, as typecheck does, then hands th
     }
   });
 
+  await t.test("a deleted Genes output folder is published again first", async () => {
+    // The manifest still lists every Genes file, but the folder is gone.
+    // Before nxhx-s8y.1.64, Genes then refused to start.
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Deleted"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const recorded = read(root, MANIFEST);
+      rmSync(path.join(root, "src-gen"), { recursive: true });
+      state.requests.length = 0;
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        const starting = await startingGeneration(root, runtime, lease);
+        assert.deepEqual(
+          state.requests.map((request) => request.source),
+          ["haxe"],
+        );
+        // The same plan makes the same bytes: nothing else changed.
+        assert.equal(starting.publication?.action, "unchanged");
+        assert.equal(read(root, MANIFEST), recorded);
+        assert(existsSync(path.join(root, "src-gen/index.tsx")));
+        assert.notEqual(starting.imported?.import, undefined);
+        // An empty folder is the same case.
+        for (const entry of readdirSync(path.join(root, "src-gen"))) {
+          rmSync(path.join(root, "src-gen", entry), { recursive: true });
+        }
+        state.requests.length = 0;
+        const again = await startingGeneration(root, runtime, lease);
+        assert.equal(again.publication?.action, "unchanged");
+        assert.deepEqual(
+          state.requests.map((request) => request.source),
+          ["haxe"],
+        );
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a version 2 manifest is published as version 3 first", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Older"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const current = parseGeneratedOutputManifest(
+        JSON.parse(read(root, MANIFEST)),
+      );
+      // A version 2 manifest lists the adapters but no Genes file.
+      const canonical = current.outputs
+        .map((output) => `${output.path}\0${output.sha256}\n`)
+        .join("");
+      writeFileSync(
+        path.join(root, MANIFEST),
+        `${JSON.stringify(
+          {
+            protocol: current.protocol,
+            version: 2,
+            generation: createHash("sha256")
+              .update(`${current.outputProfileFingerprint}\n${canonical}`)
+              .digest("hex"),
+            nextVersion: current.nextVersion,
+            genesVersion: current.genesVersion,
+            outputProfile: current.outputProfile,
+            outputProfileFingerprint: current.outputProfileFingerprint,
+            outputs: current.outputs,
+          },
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      );
+      assert.deepEqual(
+        parseGeneratedOutputManifest(JSON.parse(read(root, MANIFEST)))
+          .compilerOutputs,
+        [],
+      );
+      state.requests.length = 0;
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        const starting = await startingGeneration(root, runtime, lease);
+        assert.equal(starting.publication?.action, "published");
+        assert.deepEqual(starting.publication.unchanged, [
+          "src/app/older/page.tsx",
+        ]);
+        assert.deepEqual(
+          state.requests.map((request) => request.source),
+          ["haxe"],
+        );
+        const upgraded = JSON.parse(read(root, MANIFEST)) as {
+          readonly version: unknown;
+        };
+        assert.equal(upgraded.version, 3);
+        assert.deepEqual(
+          starting.imported?.import?.genesFiles.map((file) => file.path),
+          current.compilerOutputs.map((output) => output.path),
+        );
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a Haxe failure in the first publication writes nothing", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Broken"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      await runCleanCommand({ start: root, runtime });
+      const emptyManifest = read(root, MANIFEST);
+      state.haxeExit = 1;
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        await assert.rejects(
+          startingGeneration(root, runtime, lease),
+          (error) => {
+            assert(error instanceof CliDiagnosticError, String(error));
+            assert.equal(error.diagnostic.code, "NXHX-CLI-HAXE-0003");
+            return true;
+          },
+        );
+        assert.equal(read(root, MANIFEST), emptyManifest);
+        assert.equal(
+          existsSync(path.join(root, "src/app/broken/page.tsx")),
+          false,
+        );
+        assert.equal(
+          existsSync(path.join(root, ".nextjshx/transaction.json")),
+          false,
+        );
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a manifest of the wrong shape stops dev before Haxe runs", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Shape"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      // Valid JSON, but not a manifest: it has no protocol or outputs.
+      const wrong = `${JSON.stringify({ version: 3, outputs: {} })}\n`;
+      writeFileSync(path.join(root, MANIFEST), wrong, "utf8");
+      state.requests.length = 0;
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        await assert.rejects(
+          startingGeneration(root, runtime, lease),
+          (error) => {
+            assert(error instanceof OwnershipDiagnosticError, String(error));
+            assert.equal(
+              error.diagnostic.code,
+              "NXHX-OWNERSHIP-MANIFEST-0001",
+            );
+            assert.notEqual(error.diagnostic.resolution, "");
+            return true;
+          },
+        );
+        assert.deepEqual(state.requests, []);
+        assert.equal(read(root, MANIFEST), wrong);
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a stray file in src-gen stops the first publication with a fix", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Stray"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      await runCleanCommand({ start: root, runtime });
+      const emptyManifest = read(root, MANIFEST);
+      const stray = path.join(root, "src-gen/notes.ts");
+      writeFileSync(stray, "export const notes = true;\n", "utf8");
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        await assert.rejects(
+          startingGeneration(root, runtime, lease),
+          (error) => {
+            // Before nxhx-s8y.1.65 this was NXHX-CLI-PROCESS-0002 with no
+            // resolution.
+            assert(error instanceof OwnershipDiagnosticError, String(error));
+            assert.equal(
+              error.diagnostic.code,
+              "NXHX-OWNERSHIP-UNOWNED-0008",
+            );
+            assert.equal(error.diagnostic.target, "src-gen");
+            assert.match(error.diagnostic.actual, /unowned file: notes\.ts$/);
+            assert.match(
+              error.diagnostic.resolution,
+              /^src-gen holds only Genes output\. Move the named file out of src-gen/,
+            );
+            return true;
+          },
+        );
+        assert.equal(
+          readFileSync(stray, "utf8"),
+          "export const notes = true;\n",
+        );
+        assert.equal(read(root, MANIFEST), emptyManifest);
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("dev reports a publication that it rolled back first", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Rollback"));
+      const runtime = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      // clean stops after it wrote its empty manifest, as after a crash.
+      await assert.rejects(
+        runCleanCommand({
+          start: root,
+          runtime,
+          faultInjector(point): void {
+            if (point.kind === "manifest-published") {
+              throw new PublicationCrashSimulationError(point);
+            }
+          },
+        }),
+        PublicationCrashSimulationError,
+      );
+      const lease = acquireDevelopmentSessionLease(root);
+      try {
+        const starting = await startingGeneration(root, runtime, lease);
+        assert.equal(starting.recovery.action, "rolled-back");
+        assert.notEqual(starting.recovery.transactionId, null);
+        assert.equal(
+          existsSync(path.join(root, ".nextjshx/transaction.json")),
+          false,
+        );
+        // The rollback restored the manifest that records the Genes output.
+        assert.equal(starting.publication, null);
+        assert.notEqual(starting.imported?.import, undefined);
+        const quiet = await startingGeneration(root, runtime, lease);
+        assert.equal(quiet.recovery.action, "none");
+      } finally {
+        lease.release();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   await t.test("a damaged manifest stops dev before Haxe runs", async () => {
     const root = fixtureRoot();
     try {
@@ -3580,6 +3852,30 @@ test("dev after clean publishes the plan first, as typecheck does, then hands th
       rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+test("dev on a schema-v1 project names the command that migrates it", async () => {
+  // fixtureRoot writes a schema-v1 config, which has no session HXML.
+  const root = fixtureRoot();
+  try {
+    const runtime = runtimeFor(stateFor(simplePlan("Legacy")));
+    await assert.rejects(
+      createNextJsHxDevelopmentSession({ start: root, runtime }),
+      (error) => {
+        // Before nxhx-s8y.1.65 this was a plain Error, so the CLI showed
+        // NXHX-CLI-PROCESS-0002 without a resolution.
+        assert(error instanceof CliDiagnosticError, String(error));
+        assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+        assert.equal(error.diagnostic.subject, "nextjshx.config.json");
+        assert.match(error.diagnostic.resolution, /^Run nextjshx setup/);
+        return true;
+      },
+    );
+    // dev gave the project back.
+    assert.equal(existsSync(path.join(root, DEV_SESSION_LEASE)), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("plan collection rejects locally writable control directories", async () => {
