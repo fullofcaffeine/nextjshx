@@ -1,5 +1,5 @@
 // Hidden scenarios of the placeholder task health-route (not a D8 task).
-// A name with "[boundary]" is a boundary scenario.
+// tasks.json declares each test name as a behavior or a boundary scenario.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -20,7 +20,7 @@ test('GET /api/health answers 200 with {"status":"ok"}', async () => {
   assert.deepEqual(await response.json(), { status: "ok" });
 });
 
-test("[boundary] POST /api/health is refused with 405", async () => {
+test("POST /api/health is refused with 405", async () => {
   const response = await fetch(`${app.base}/api/health`, { method: "POST" });
   assert.equal(response.status, 405);
 });

@@ -38,7 +38,7 @@ import fs from "node:fs";
  *   writeFile(relativePath: string, text: string): Promise<void>,
  * }} tools  the harness tools: `shell` runs in the OS sandbox with the network off;
  *           the file tools refuse every path outside the fixture
- * @property {{ record(call: ModelCall): { stop: boolean, reason?: "budget-cap" | "context-limit" } }} meter
+ * @property {{ record(call: ModelCall): { stop: boolean, reason?: "budget-cap" | "context-limit" | "closed" } }} meter
  *           call `record` after every model call, before acting on the answer; stop when it says so
  */
 
@@ -64,24 +64,31 @@ function stubUsage(turn, inputText, outputText) {
 }
 
 /**
- * A deterministic agent for dry runs. It reads the prompt, runs one command in
- * the sandboxed shell, writes the canned files for its task and side, if the
- * patch file has any, and says that it is done. With no canned files it makes
- * no change. It reports token usage for each turn in the Messages API shape.
+ * A deterministic agent for dry runs. It sees only what an agent sees: the
+ * prompt and the fixture. It runs one command in the sandboxed shell, finds
+ * its canned change by a text in the prompt and its side by the fixture
+ * (Field Ledger has a `nextjshx.config.json`), writes those files, and says
+ * that it is done. With no canned change it makes no change. It reports token
+ * usage for each turn in the Messages API shape.
  *
- * `patches` maps a task id to a side to `{ "<path in the fixture>": "<text>" }`.
+ * `patches` lists `{ task, promptIncludes, files: { nextjshx: {...}, twin: {...} } }`,
+ * where each side maps a path in the fixture to its text.
  */
-export function stubAgent({ patches = {}, model, fromUsage }) {
+export function stubAgent({ patches = [], model, fromUsage }) {
   return {
     name: "stub",
-    async run(session, task) {
+    async run(session) {
       let turn = 0;
       const step = (input, output) => session.meter.record(fromUsage(model, stubUsage(turn++, input, output)));
       if (step(session.prompt, "I will read AGENTS.md and check the toolchain.").stop) return { endReason: "budget-cap" };
       const probe = await session.tools.shell("node --version");
       if (step(probe.stdout + probe.stderr, "Writing the change.").stop) return { endReason: "budget-cap" };
-      const files = patches[task.id]?.[task.side] ?? {};
-      for (const [file, text] of Object.entries(files)) {
+      const role = await session.tools.readFile("nextjshx.config.json").then(
+        () => "nextjshx",
+        () => "twin",
+      );
+      const patch = patches.find((entry) => session.prompt.includes(entry.promptIncludes));
+      for (const [file, text] of Object.entries(patch?.files[role] ?? {})) {
         await session.tools.writeFile(file, text);
         if (step(file, text).stop) return { endReason: "budget-cap" };
       }
@@ -92,22 +99,27 @@ export function stubAgent({ patches = {}, model, fromUsage }) {
 }
 
 function readPatches(file) {
-  if (file === undefined) return {};
+  if (file === undefined) return [];
   const patches = JSON.parse(fs.readFileSync(file, "utf8"));
-  const valid = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const files = (value) =>
+    value !== null && typeof value === "object" && !Array.isArray(value) && Object.values(value).every((text) => typeof text === "string");
   const ok =
-    valid(patches) &&
-    Object.values(patches).every(
-      (sides) => valid(sides) && Object.values(sides).every((files) => valid(files) && Object.values(files).every((text) => typeof text === "string")),
+    Array.isArray(patches) &&
+    patches.every(
+      (entry) =>
+        typeof entry?.task === "string" &&
+        typeof entry.promptIncludes === "string" &&
+        entry.promptIncludes !== "" &&
+        ["nextjshx", "twin"].every((role) => entry.files?.[role] === undefined || files(entry.files[role])),
     );
-  if (!ok) throw new Error(`${file} must map each task id to each side to { "<path>": "<text>" }`);
+  if (!ok) throw new Error(`${file} must list { task, promptIncludes, files: { nextjshx: { "<path>": "<text>" }, twin: { ... } } }`);
   return patches;
 }
 
 /**
  * Returns the agent adapter named `name`.
  *
- * ADAPTER POINT FOR REAL AGENTS. A real adapter returns `{ name, run(session, task) }`
+ * ADAPTER POINT FOR REAL AGENTS. A real adapter returns `{ name, run(session) }`
  * like the stub, with these rules:
  *
  * - Send exactly `session.prompt`, and give the model only `session.tools`
@@ -119,8 +131,10 @@ function readPatches(file) {
  *   prices the calls itself; the adapter never reports a cost.
  * - Keep each request within `session.limits.contextTokens`.
  * - Return `{ endReason: "done" }` only when the model ends its turn and says
- *   that it is done; stop on `session.signal`.
- * - Use `task.id` and `task.side` for logging only; never show them to the model.
+ *   that it is done; stop on `session.signal`. When the session ends, the
+ *   harness closes the tools and the meter: a later call fails or stops.
+ * - The session holds only what an agent needs. The adapter learns nothing of
+ *   the task or the side beyond the prompt and the fixture.
  *
  * Two routes are open (nxhx-fpo): Claude models through the Messages API with
  * a manual tool loop, or Claude Code. Claude Code runs its own tools, so an

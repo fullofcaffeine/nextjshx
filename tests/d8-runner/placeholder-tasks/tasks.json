@@ -12,8 +12,17 @@
       "text": "health-route/task.md",
       "hidden": {
         "runner": "node-test",
-        "files": ["health-route/hidden.test.mjs"],
-        "scenarios": { "behavior": 1, "boundary": 1 }
+        "files": [
+          "health-route/hidden.test.mjs"
+        ],
+        "scenarios": {
+          "behavior": [
+            "GET /api/health answers 200 with {\"status\":\"ok\"}"
+          ],
+          "boundary": [
+            "POST /api/health is refused with 405"
+          ]
+        }
       }
     },
     {
@@ -25,8 +34,17 @@
       "text": "echo-route/task.md",
       "hidden": {
         "runner": "node-test",
-        "files": ["echo-route/hidden.test.mjs"],
-        "scenarios": { "behavior": 1, "boundary": 1 }
+        "files": [
+          "echo-route/hidden.test.mjs"
+        ],
+        "scenarios": {
+          "behavior": [
+            "GET /api/echo?text=hello answers 200 with {\"text\":\"hello\"}"
+          ],
+          "boundary": [
+            "GET /api/echo without text answers 400"
+          ]
+        }
       }
     }
   ]

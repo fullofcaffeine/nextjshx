@@ -1,10 +1,10 @@
 // A node:test reporter for the D8 hidden scenarios (docs/dx-benchmark.md#d8-runner).
-// It prints one JSON line for each finished test: its outcome and its name.
-// The runner counts the passed scenarios by class from these lines; a name
-// that contains "[boundary]" is a boundary scenario. Suites are not counted,
-// and a skipped or todo test does not pass.
+// It writes one JSON line for each finished test: its outcome and its name.
+// The runner matches the names with the scenarios that tasks.json declares.
+// Suites are not counted, and a skipped or todo test does not pass. The runner
+// sends the lines to a file, so output of the app under test cannot add one.
 //
-//   node --test --test-reporter=./d8-scenario-reporter.mjs --test-reporter-destination=stdout <files>
+//   node --test --test-reporter=./d8-scenario-reporter.mjs --test-reporter-destination=<file> <files>
 
 export default async function* d8ScenarioReporter(source) {
   for await (const event of source) {

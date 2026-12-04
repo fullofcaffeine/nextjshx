@@ -48,12 +48,15 @@ const REPORTER = path.join(ROOT, "scripts/benchmarks/d8-scenario-reporter.mjs");
 const PLAYWRIGHT_CLI = path.join(ROOT, "node_modules/@playwright/test/cli.js");
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const LOCK_PATH = path.join(os.tmpdir(), "nextjshx-d8-runner.lock");
-const RUNNER_FILES = [
+// The files that grade a run. A measured pass needs each of them, unchanged,
+// in the signed freeze manifest. The fixture script is hashed too; its own
+// provenance record covers what it makes.
+export const GRADING_FILES = Object.freeze([
   "scripts/benchmarks/d8-runner.mjs",
   "scripts/benchmarks/d8-agents.mjs",
   "scripts/benchmarks/d8-scenario-reporter.mjs",
-  "scripts/benchmarks/d8-fixtures.mjs",
-];
+]);
+const RUNNER_FILES = [...GRADING_FILES, "scripts/benchmarks/d8-fixtures.mjs"];
 
 // The interval level of the D8 rules. A target check uses the one-sided bound
 // at this level (the 10th or 90th percentile of the bootstrap values); each
@@ -211,15 +214,25 @@ export function costOfRun(calls, prices) {
 /**
  * Counts the cost of each model call as the agent works. `record` says when to
  * stop: at the budget cap, or when one call's input passes the context limit.
+ * After `close` (the session ended, for example at the time limit), `record`
+ * says stop at once. A call that still arrives was paid for, so it counts, as
+ * a late call.
  */
 export function createMeter({ prices, model, budgetUsd, contextTokens }) {
   const calls = [];
   let spent = 0;
   let stopped = null;
+  let closed = false;
+  let late = 0;
   return {
     calls,
     stopped: () => stopped,
+    lateCalls: () => late,
+    close() {
+      closed = true;
+    },
     record(call) {
+      if (closed) late += 1;
       const known = ["model", "uncachedInput", "cacheWrite", "cacheWrite1h", "cacheRead", "output"];
       if (call?.model !== model) fail(`the agent reported a call to ${call?.model}; this run uses ${model}`);
       for (const name of known.slice(1)) {
@@ -229,6 +242,7 @@ export function createMeter({ prices, model, budgetUsd, contextTokens }) {
       spent += sum(Object.values(costOfCall(call, prices)));
       if (call.uncachedInput + call.cacheWrite + call.cacheRead > contextTokens) stopped ??= "context-limit";
       if (spent >= budgetUsd) stopped ??= "budget-cap";
+      if (closed) return { stop: true, reason: "closed" };
       return stopped === null ? { stop: false } : { stop: true, reason: stopped };
     },
   };
@@ -261,11 +275,18 @@ export const ESCAPES = Object.freeze({
   ]),
 });
 
+// Haxe's own `Dynamic` and `Any` as whole identifiers, but not a field or an
+// enum value with the same name: `RouteSegmentKind.Dynamic`, `var Any = "any"`,
+// `case Any`, or `| Any` in a pattern. NextJsHx's next/dynamic binding
+// (`DynamicComponent`, `DynamicOptions`) is not an escape either.
+const haxeTypeName = (name) => new RegExp(`(?<![\\w.])(?<!\\b(?:var|final|case)\\s+)(?<!\\|\\s*)${name}(?!\\w)`, "g");
+
 const HAXE_ESCAPES = [
   ["cast", /\bcast\b/g],
   ["untyped", /\buntyped\b/g],
-  ["Dynamic", /\bDynamic\w*/g],
-  ["Any", /\bAny\b/g],
+  ["Dynamic", haxeTypeName("Dynamic")],
+  ["Dynamic", /\bDynamicAccess\b/g],
+  ["Any", haxeTypeName("Any")],
   ["Reflect", /\bReflect\s*\./g],
   ["inline JavaScript", /\bSyntax\s*\.\s*(?:code|plainCode)\b|\b__js__\b/g],
 ];
@@ -395,10 +416,30 @@ function startsMarkup(code, charBefore) {
   return word !== null && MARKUP_AFTER_WORDS.has(word[0]);
 }
 
+// A single-quoted Haxe string interpolates `${expr}`: the expression is code.
+// `$$` is a literal dollar sign; `$name` names a variable and cannot be an escape.
+function singleQuotedCode(source, start) {
+  const parts = [];
+  let index = start + 1;
+  while (index < source.length && source[index] !== "'") {
+    if (source[index] === "\\" || (source[index] === "$" && source[index + 1] === "$")) {
+      index += 2;
+    } else if (source[index] === "$" && source[index + 1] === "{") {
+      const end = skipBraces(source, index + 1);
+      parts.push(haxeCode(source.slice(index + 2, end - 1)));
+      index = end;
+    } else {
+      index += 1;
+    }
+  }
+  return { end: Math.min(index + 1, source.length), code: parts.join(" ") };
+}
+
 /**
  * Haxe source without its comments, string literals, regular expressions, and
  * the text and attribute strings of inline HXX markup. The code in each `{...}`
- * of the markup stays, so a label such as "Any priority" is not an escape.
+ * of the markup and in each `${...}` of a single-quoted string stays, so a
+ * label such as "Any priority" is not an escape, but `'${cast x}'` is.
  */
 export function haxeCode(source) {
   let out = "";
@@ -408,9 +449,13 @@ export function haxeCode(source) {
     if (isComment(source, index)) {
       index = skipComment(source, index);
       out += " ";
-    } else if (char === '"' || char === "'") {
+    } else if (char === '"') {
       index = skipQuoted(source, index);
       out += '""';
+    } else if (char === "'") {
+      const { end, code } = singleQuotedCode(source, index);
+      index = end;
+      out += `"" ${code} `;
     } else if (char === "~" && next === "/") {
       index = skipQuoted(source, index + 1);
       while (/[a-z]/.test(source[index] ?? "")) index += 1;
@@ -566,7 +611,8 @@ const CHECK_CONFIG = [
   /^haxe_libraries\//,
   /^nextjshx\.config\.json$/,
 ];
-const CHECK_SCRIPTS = Object.freeze(["typecheck", "lint", "build", "styles"]);
+// The check scripts, with the pre and post scripts that `npm run` also runs.
+const CHECK_SCRIPTS = Object.freeze(["typecheck", "lint", "build", "styles"].flatMap((name) => [name, `pre${name}`, `post${name}`]));
 
 /** The protected changes in a diff: vendor/ files, and check configuration with the check scripts. */
 export function protectedChanges(diff, packageBefore, packageAfter) {
@@ -623,20 +669,32 @@ function readOptionalJson(file) {
 // ---------------------------------------------------------------------------
 
 /**
- * Counts the passed hidden scenarios by class from the reporter's lines. A
- * scenario that did not pass, or did not run, failed. More passes than the
- * task declares is a harness fault.
+ * Counts the passed hidden scenarios by class. The task declares each
+ * scenario by name and class, and each result is matched by name. A declared
+ * scenario passes only with exactly one result, and that result passed; one
+ * that did not run failed. A result with an unknown name, or a second result
+ * for one name, is a harness fault, and the scenario does not pass. The
+ * problems are counted, not named, so a sealed name never reaches a report.
  */
 export function countScenarios(results, declared) {
-  const passed = { behavior: 0, boundary: 0 };
+  const classOf = new Map([...declared.behavior.map((name) => [name, "behavior"]), ...declared.boundary.map((name) => [name, "boundary"])]);
+  const outcomes = new Map();
+  let unknown = 0;
+  let duplicate = 0;
   for (const result of results) {
-    if (result.outcome === "pass") passed[/\[boundary\]/.test(result.name) ? "boundary" : "behavior"] += 1;
+    if (!classOf.has(result.name)) unknown += 1;
+    else if (outcomes.has(result.name)) {
+      duplicate += 1;
+      outcomes.set(result.name, "duplicate");
+    } else outcomes.set(result.name, result.outcome);
   }
-  const fault = passed.behavior > declared.behavior || passed.boundary > declared.boundary;
+  const passed = (scenarioClass) => [...classOf].filter(([name, owner]) => owner === scenarioClass && outcomes.get(name) === "pass").length;
   return {
-    behavior: { passed: Math.min(passed.behavior, declared.behavior), total: declared.behavior },
-    boundary: { passed: Math.min(passed.boundary, declared.boundary), total: declared.boundary },
-    fault,
+    behavior: { passed: passed("behavior"), total: declared.behavior.length },
+    boundary: { passed: passed("boundary"), total: declared.boundary.length },
+    unknown,
+    duplicate,
+    fault: unknown > 0 || duplicate > 0,
   };
 }
 
@@ -655,15 +713,13 @@ export function parseScenarioLines(output) {
     });
 }
 
-/** The scenarios of a Playwright JSON report; a test with the tag @boundary, or "[boundary]" in its title, is a boundary scenario. */
+/** The results of a Playwright JSON report, one for each test, named by the test's title. */
 export function playwrightScenarios(report) {
   const results = [];
   const visit = (suite) => {
     for (const spec of suite.specs ?? []) {
       for (const test of spec.tests ?? []) {
-        const tags = [...(spec.tags ?? []), ...(test.tags ?? [])].map((tag) => tag.replace(/^@/, ""));
-        const name = tags.includes("boundary") && !spec.title.includes("[boundary]") ? `[boundary] ${spec.title}` : spec.title;
-        results.push({ name, outcome: test.status === "expected" || test.status === "flaky" ? "pass" : "fail" });
+        results.push({ name: spec.title, outcome: test.status === "expected" || test.status === "flaky" ? "pass" : "fail" });
       }
     }
     for (const child of suite.suites ?? []) visit(child);
@@ -921,11 +977,16 @@ export function loadTaskSet(dir, { roots = repositoryRoots(), approved = sealedH
     const packages = task.packages ?? [];
     if (!Array.isArray(packages) || !packages.every((name) => typeof name === "string" && name !== "")) fail(`${where}.packages must list npm package names`);
     const hidden = task.hidden ?? {};
+    // Each scenario is declared by its test name, so the grader matches results by name.
     const scenarios = hidden.scenarios ?? {};
     for (const name of ["behavior", "boundary"]) {
-      if (!Number.isInteger(scenarios[name]) || scenarios[name] < 0) fail(`${where}.hidden.scenarios.${name} must be a whole number`);
+      if (!Array.isArray(scenarios[name]) || !scenarios[name].every((test) => typeof test === "string" && test.trim() !== "")) {
+        fail(`${where}.hidden.scenarios.${name} must list the test names of its scenarios`);
+      }
     }
-    if (scenarios.behavior + scenarios.boundary === 0) fail(`${where}.hidden.scenarios must declare at least one scenario`);
+    const names = [...scenarios.behavior, ...scenarios.boundary];
+    if (names.length === 0) fail(`${where}.hidden.scenarios must declare at least one scenario`);
+    if (new Set(names).size !== names.length) fail(`${where}.hidden.scenarios names a test twice`);
     let runner;
     if (hidden.runner === "node-test") {
       if (!Array.isArray(hidden.files) || hidden.files.length === 0) fail(`${where}.hidden.files must list the node:test files`);
@@ -1051,6 +1112,32 @@ export function agentProfile({ appDir, denied }) {
   ].join("");
 }
 
+/**
+ * The grading profile: the network rules of the agent's sandbox, so the
+ * agent's app runs with the network off during the checks and the specs too.
+ * No writing in the `denied` folders (the repository, the task set, and the
+ * pass folder) except the `writable` ones (the fixture and the run's scratch
+ * folder), so the app cannot change the hidden tests or another run's record.
+ * The checks read the repository's spec and the task set's hidden tests, so
+ * reading stays allowed. Chrome binds a Unix socket for its single-instance
+ * lock in the user's temporary folder (`tempDir`; it ignores TMPDIR), so Unix
+ * sockets are allowed in Chrome's and Chromium's own folders there only.
+ * Every other socket there, such as an editor's, stays out of reach.
+ */
+export function gradingProfile({ denied, writable = [], tempDir }) {
+  sandboxString(tempDir);
+  const folder = tempDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const socket = `(regex #"^${folder}/(com\\.google\\.Chrome|org\\.chromium\\.Chromium)\\.[^/]+/")`;
+  return [
+    NETWORK_OFF_PROFILE,
+    `(allow network-bind (local unix-socket ${socket}))`,
+    `(allow network-inbound (local unix-socket ${socket}))`,
+    `(allow network-outbound (remote unix-socket ${socket}))`,
+    ...denied.map((folder) => `(deny file-write* (subpath ${sandboxString(folder)}))`),
+    ...writable.map((folder) => `(allow file-write* (subpath ${sandboxString(folder)}))`),
+  ].join("");
+}
+
 function sandboxed(profile, command, args) {
   return [SANDBOX_EXEC, ["-p", profile, command, ...args]];
 }
@@ -1080,19 +1167,28 @@ function killGroup(pid) {
 
 /**
  * The harness tools: a sandboxed shell in the fixture, and file tools confined
- * to it. Each shell command runs in its own process group; `stopAll` kills
- * every group, so a server that the agent left running cannot change the
- * fixture after the session.
+ * to it. Each shell command runs in its own process group; `close` kills
+ * every group, so a background job such as a server that the agent left
+ * running cannot change the fixture after the session, and it refuses every
+ * later call. A process that leaves its group (`setsid`, a daemon that
+ * detaches) is not killed.
  */
 export function createTools({ appDir, profile, env, outputLimit = 100_000 }) {
   const root = fs.realpathSync(appDir);
   const groups = new Set();
+  let closed = false;
+  const open = () => {
+    if (closed) fail("the session is over: the harness closed its tools");
+  };
   return {
-    stopAll() {
+    /** Ends the session: kills each command's process group, and refuses every later call. */
+    close() {
+      closed = true;
       for (const pid of groups) killGroup(pid);
       groups.clear();
     },
     shell(command, { timeoutMs = 10 * 60_000 } = {}) {
+      open();
       return new Promise((resolve) => {
         const [file, argv] = sandboxed(profile, "/bin/bash", ["-c", command]);
         const child = spawn(file, argv, { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -1113,9 +1209,11 @@ export function createTools({ appDir, profile, env, outputLimit = 100_000 }) {
       });
     },
     async readFile(relative) {
+      open();
       return fs.readFileSync(resolveInside(root, relative), "utf8");
     },
     async writeFile(relative, text) {
+      open();
       const target = resolveInside(root, relative);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       resolveInside(root, relative);
@@ -1250,28 +1348,29 @@ function runCommand(command, args, { cwd, env, profile, timeoutMs, log }) {
 
 const MINUTE = 60_000;
 
-function npmCheck(script, { app, env, logs, name }) {
+// Every check runs under the grading profile with the agent's allowlisted
+// environment, so the agent's app never has the network or the runner's own
+// variables, such as an API key. `grading` is { profile, env }.
+function npmCheck(script, { app, grading, logs, name }) {
   if (script === null) return { applicable: false };
-  const result = runCommand("npm", ["run", script], { cwd: app, env, profile: NETWORK_OFF_PROFILE, timeoutMs: 30 * MINUTE, log: logs && path.join(logs, `${name}.log`) });
+  const result = runCommand("npm", ["run", script], { cwd: app, ...grading, timeoutMs: 30 * MINUTE, log: logs && path.join(logs, `${name}.log`) });
   return { passed: result.passed, seconds: result.seconds, ...(result.timedOut ? { timedOut: true } : {}), ...(result.startFailed ? { startFailed: true } : {}) };
 }
 
-// The browser specs run outside the sandbox and start the agent's app, so they
-// get the agent's allowlisted environment: the app never sees the runner's own
-// variables, such as an API key.
-function specEnv(env, extra) {
+function withChrome(env, extra) {
   const chrome = process.env.NEXTJSHX_CHROME === undefined ? {} : { NEXTJSHX_CHROME: process.env.NEXTJSHX_CHROME };
   return { ...env, ...chrome, ...extra };
 }
 
-function existingTests({ app, env, logs, scratch, retries }) {
+function existingTests({ app, grading, logs, scratch, retries }) {
   const reportFile = path.join(scratch, "spec-report.json");
   const result = runCommand(
     process.execPath,
     [PLAYWRIGHT_CLI, "test", "--config", path.join(ROOT, "playwright.config.mjs"), "--output", path.join(scratch, "playwright"), "--reporter", "line,json", "--retries", String(retries)],
     {
       cwd: ROOT,
-      env: specEnv(env, { FIELD_LEDGER_APP_DIR: app, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
+      profile: grading.profile,
+      env: withChrome(grading.env, { FIELD_LEDGER_APP_DIR: app, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
       timeoutMs: 45 * MINUTE,
       log: logs && path.join(logs, "existing-tests.log"),
     },
@@ -1280,37 +1379,49 @@ function existingTests({ app, env, logs, scratch, retries }) {
   return { passed: result.passed && summary !== null && summary.failed === 0, seconds: result.seconds, summary, ...(result.startFailed ? { startFailed: true } : {}) };
 }
 
-function hiddenScenarios({ task, side, app, env, logs, scratch }) {
-  const declared = task.hidden.scenarios;
+// The hidden tests run from the task set and write only into the run's scratch
+// folder: the reporter writes to a file there, so the app's own output cannot
+// add a result line, and Playwright puts its output there too.
+function hiddenScenarios({ task, side, app, grading, logs, scratch }) {
   const vars = { D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app };
   let results = [];
   let startFailed = false;
   const log = logs && path.join(logs, "hidden-scenarios.log");
   if (task.hidden.runner === "node-test") {
+    const lines = path.join(scratch, "hidden-scenarios.jsonl");
     const run = runCommand(
       process.execPath,
-      ["--test", `--test-reporter=${REPORTER}`, "--test-reporter-destination=stdout", ...task.hidden.files],
-      { cwd: path.dirname(task.hidden.files[0]), env: { ...env, ...vars }, profile: NETWORK_OFF_PROFILE, timeoutMs: 30 * MINUTE, log },
+      ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${lines}`, ...task.hidden.files],
+      { cwd: path.dirname(task.hidden.files[0]), profile: grading.profile, env: { ...grading.env, ...vars }, timeoutMs: 30 * MINUTE, log },
     );
     startFailed = run.startFailed;
-    results = parseScenarioLines(run.stdout);
+    results = fs.existsSync(lines) ? parseScenarioLines(fs.readFileSync(lines, "utf8")) : [];
   } else {
     const reportFile = path.join(scratch, "hidden-report.json");
-    const run = runCommand(process.execPath, [PLAYWRIGHT_CLI, "test", "--config", task.hidden.config, "--reporter", "json", "--retries", "0"], {
+    const output = path.join(scratch, "hidden-playwright");
+    const run = runCommand(process.execPath, [PLAYWRIGHT_CLI, "test", "--config", task.hidden.config, "--output", output, "--reporter", "json", "--retries", "0"], {
       cwd: path.dirname(task.hidden.config),
-      env: specEnv(env, { ...vars, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
+      profile: grading.profile,
+      env: withChrome(grading.env, { ...vars, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
       timeoutMs: 45 * MINUTE,
       log,
     });
     startFailed = run.startFailed;
     results = fs.existsSync(reportFile) ? playwrightScenarios(readJson(reportFile)) : [];
   }
-  const counted = countScenarios(results, declared);
+  const counted = countScenarios(results, task.hidden.scenarios);
   return { ...counted, fault: counted.fault || startFailed };
 }
 
 function allFailed(declared) {
-  return { behavior: { passed: 0, total: declared.behavior }, boundary: { passed: 0, total: declared.boundary }, fault: false, notRun: "the build failed" };
+  return {
+    behavior: { passed: 0, total: declared.behavior.length },
+    boundary: { passed: 0, total: declared.boundary.length },
+    unknown: 0,
+    duplicate: 0,
+    fault: false,
+    notRun: "the build failed",
+  };
 }
 
 function createRunFixtures(fixtures, { trial, log }) {
@@ -1321,11 +1432,86 @@ function createRunFixtures(fixtures, { trial, log }) {
 }
 
 /**
- * One run: fresh fixtures in the run's own folder, the agent in the sandbox,
- * then the grading. Returns the run record; it names no file and no log for
- * a sealed task.
+ * What the agent changed, read before any check writes into the fixture, and
+ * then the checks. The checks run under the grading profile: the network rules
+ * of the agent's sandbox, no writing outside the fixture and the run's scratch
+ * folder, and Unix sockets only in Chrome's own temporary folders.
  */
-export async function runOne({ task, side, index, taskSet, agent, prices, options, freeze, runsDir, expectedSource = null }) {
+function inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, env, denied, scratch, logs, options }) {
+  const after = listTree(app, GENERATED_DIRS);
+  const diff = diffTrees(before, after);
+  const asMadePaths = new Set(before.map((entry) => entry.path));
+  // Only regular files are read; a link is a change, but not a source file.
+  const regularFiles = (entries) => new Set(entries.filter((entry) => entry.sha256 !== undefined).map((entry) => entry.path));
+  const [regularBefore, regularAfter] = [regularFiles(before), regularFiles(after)];
+  const scanned = escapeScanPaths(
+    [...diff.added, ...diff.changed].filter((file) => regularAfter.has(file)),
+    generatedRouteFiles(app, asMadePaths),
+  );
+  const escapes = addedEscapes(
+    scanned.map((file) => ({
+      path: file,
+      before: regularBefore.has(file) ? fs.readFileSync(path.join(asMade, file), "utf8") : null,
+      after: fs.readFileSync(path.join(app, file), "utf8"),
+    })),
+  );
+  const guarded = protectedChanges(diff, packageBefore, readOptionalJson(path.join(app, "package.json")));
+  const nodeModules = nodeModulesProblems(modulesBefore, listNodeModules(app), lockBefore, readOptionalJson(path.join(app, "package-lock.json")));
+
+  // The build runs first: `nextjshx typecheck` checks the generated tree that the build writes,
+  // and it refuses a Field Ledger fixture where nothing was generated yet (NXHX-CLI-TYPECHECK-0006).
+  const grading = {
+    profile: gradingProfile({ denied, writable: [fs.realpathSync(app), fs.realpathSync(scratch)], tempDir: fs.realpathSync(os.tmpdir()) }),
+    env,
+  };
+  const sideChecks = SIDES[side];
+  const checks = { build: npmCheck(sideChecks.build, { app, grading, logs, name: "build" }) };
+  checks.typecheck = npmCheck(sideChecks.typecheck, { app, grading, logs, name: "typecheck" });
+  checks.lint = npmCheck(sideChecks.lint, { app, grading, logs, name: "lint" });
+  if (checks.build.passed) {
+    checks.existingTests = existingTests({ app, grading, logs, scratch, retries: options.specRetries });
+    checks.hidden = hiddenScenarios({ task, side, app, grading, logs, scratch });
+  } else {
+    checks.existingTests = { passed: false, notRun: "the build failed" };
+    checks.hidden = allFailed(task.hidden.scenarios);
+  }
+  const harnessFaults = Object.entries(checks)
+    .filter(([, check]) => check.startFailed)
+    .map(([name]) => `${name} could not start`);
+  if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
+  return { diff, escapes, guarded, nodeModules, checks, harnessFaults };
+}
+
+/** The verdict of a run whose grading failed in the harness: it counts, and it is not clean. */
+export function harnessFailureVerdict({ endReason, capHit }) {
+  const defects = [];
+  if (endReason !== "done" && endReason !== "budget-cap") defects.push("not-done");
+  if (capHit || endReason === "budget-cap") defects.push("budget-cap");
+  return { clean: false, defects: [...defects, "harness-fault"] };
+}
+
+/** The grading result of a run whose grading failed in the harness: nothing passed, and the failure is a harness fault. */
+export function failedGrading(task, failure) {
+  const notRun = { passed: false, notRun: "the harness failed" };
+  return {
+    diff: { added: [], changed: [], removed: [] },
+    escapes: { total: 0, byKind: {}, files: [] },
+    guarded: { vendor: [], checkConfig: [] },
+    nodeModules: [],
+    checks: { build: notRun, typecheck: notRun, lint: notRun, existingTests: notRun, hidden: { ...allFailed(task.hidden.scenarios), notRun: "the harness failed" } },
+    harnessFaults: [`the harness failed after the agent: ${failure}`],
+    failed: true,
+  };
+}
+
+/**
+ * One run: fresh fixtures in the run's own folder, the agent in the sandbox,
+ * then the grading. Returns the run record; for a sealed task it names no
+ * file and keeps no log. Every run that reached the agent counts: when the
+ * harness fails after the agent, the run is recorded with its cost as a
+ * harness fault.
+ */
+export async function runOne({ task, side, index, order, taskSet, agent, prices, options, freeze, runsDir, expectedSource = null }) {
   const sealed = taskSet.sealed;
   const runDir = path.join(runsDir, `${task.label}-${side}-${index}`);
   const fixtures = path.join(runDir, "fixtures");
@@ -1335,7 +1521,6 @@ export async function runOne({ task, side, index, taskSet, agent, prices, option
   for (const folder of [runDir, logs, scratch]) fs.mkdirSync(folder, { recursive: true });
   const seconds = {};
   const started = Date.now();
-  const harnessFaults = [];
 
   seconds.fixtures = createRunFixtures(fixtures, { trial: options.trial, log: path.join(logs, "fixtures.log") });
   const record = readJson(path.join(fixtures, "d8-fixtures.json"));
@@ -1370,8 +1555,10 @@ export async function runOne({ task, side, index, taskSet, agent, prices, option
     ],
   });
 
-  // The agent. The harness enforces the time limit itself, and it stops every
-  // process that the agent started before it reads the fixture.
+  // The agent gets only what an agent needs: the prompt, the fixture folder,
+  // the limits, the tools, and the meter. The harness enforces the time limit,
+  // and when the session ends it closes the tools (which kills the process
+  // group of each shell command) and the meter.
   const meter = createMeter({ prices, model: options.model, budgetUsd: options.budgetUsd, contextTokens: options.contextTokens });
   const tools = createTools({ appDir: app, profile, env });
   const agentStarted = Date.now();
@@ -1387,70 +1574,31 @@ export async function runOne({ task, side, index, taskSet, agent, prices, option
       tools,
       meter,
     };
-    result = await Promise.race([agent.run(session, { id: task.id, side }), timedOut]);
+    result = await Promise.race([agent.run(session), timedOut]);
   } catch (error) {
     result = { endReason: "error", error: error.message };
   } finally {
-    tools.stopAll();
+    tools.close();
+    meter.close();
   }
   seconds.agent = Math.round((Date.now() - agentStarted) / 1000);
   const endReason = meter.stopped() ?? result?.endReason ?? "error";
-  const cost = costOfRun(meter.calls, prices);
 
-  // What the agent changed, before any check writes into the fixture.
-  const after = listTree(app, GENERATED_DIRS);
-  const diff = diffTrees(before, after);
-  const asMadePaths = new Set(before.map((entry) => entry.path));
-  // Only regular files are read; a link is a change, but not a source file.
-  const regularFiles = (entries) => new Set(entries.filter((entry) => entry.sha256 !== undefined).map((entry) => entry.path));
-  const [regularBefore, regularAfter] = [regularFiles(before), regularFiles(after)];
-  const scanned = escapeScanPaths(
-    [...diff.added, ...diff.changed].filter((file) => regularAfter.has(file)),
-    generatedRouteFiles(app, asMadePaths),
-  );
-  const escapes = addedEscapes(
-    scanned.map((file) => ({
-      path: file,
-      before: regularBefore.has(file) ? fs.readFileSync(path.join(asMade, file), "utf8") : null,
-      after: fs.readFileSync(path.join(app, file), "utf8"),
-    })),
-  );
-  const guarded = protectedChanges(diff, packageBefore, readOptionalJson(path.join(app, "package.json")));
-  const nodeModules = nodeModulesProblems(modulesBefore, listNodeModules(app), lockBefore, readOptionalJson(path.join(app, "package-lock.json")));
-
-  // The checks, with the network off; the specs start a browser, so they run outside the sandbox.
-  // The build runs first: `nextjshx typecheck` checks the generated tree that the build writes,
-  // and it refuses a Field Ledger fixture where nothing was generated yet (NXHX-CLI-TYPECHECK-0006).
   const gradingStarted = Date.now();
-  const sideChecks = SIDES[side];
-  const checkLogs = sealed ? undefined : logs;
-  const checks = { build: npmCheck(sideChecks.build, { app, env, logs: checkLogs, name: "build" }) };
-  checks.typecheck = npmCheck(sideChecks.typecheck, { app, env, logs: checkLogs, name: "typecheck" });
-  checks.lint = npmCheck(sideChecks.lint, { app, env, logs: checkLogs, name: "lint" });
-  if (checks.build.passed) {
-    checks.existingTests = existingTests({ app, env, logs: checkLogs, scratch, retries: options.specRetries });
-    checks.hidden = hiddenScenarios({ task, side, app, env, logs: checkLogs, scratch });
-  } else {
-    checks.existingTests = { passed: false, notRun: "the build failed" };
-    checks.hidden = allFailed(task.hidden.scenarios);
+  let graded;
+  try {
+    graded = inspectAndGrade({ task, side, app, asMade, before, modulesBefore, lockBefore, packageBefore, env, denied, scratch, logs: sealed ? undefined : logs, options });
+  } catch (error) {
+    graded = failedGrading(task, sealed ? "an error (not shown for a sealed task)" : error.message);
   }
-  for (const [name, check] of Object.entries(checks)) {
-    if (check.startFailed) harnessFaults.push(`${name} could not start`);
-  }
-  if (checks.hidden.fault) harnessFaults.push("the hidden scenarios reported more passes than the task declares, or could not start");
   seconds.grading = Math.round((Date.now() - gradingStarted) / 1000);
-
-  const verdict = gradeRun({
-    endReason,
-    capHit: cost.cost.total >= options.budgetUsd,
-    checks,
-    hidden: checks.hidden,
-    escapes,
-    vendor: guarded.vendor,
-    nodeModules,
-    checkConfig: guarded.checkConfig,
-    harnessFaults,
-  });
+  // The cost counts every call, also one that arrived after the session closed.
+  const cost = costOfRun(meter.calls, prices);
+  const capHit = cost.cost.total >= options.budgetUsd;
+  const { diff, escapes, guarded, nodeModules, checks, harnessFaults } = graded;
+  const verdict = graded.failed
+    ? harnessFailureVerdict({ endReason, capHit })
+    : gradeRun({ endReason, capHit, checks, hidden: checks.hidden, escapes, vendor: guarded.vendor, nodeModules, checkConfig: guarded.checkConfig, harnessFaults });
   seconds.total = Math.round((Date.now() - started) / 1000);
 
   const runRecord = {
@@ -1460,9 +1608,10 @@ export async function runOne({ task, side, index, taskSet, agent, prices, option
     side,
     role: SIDES[side].role,
     run: index,
+    order,
     endReason,
     ...(result?.error !== undefined && !sealed ? { error: result.error } : {}),
-    capHit: cost.cost.total >= options.budgetUsd,
+    capHit,
     clean: verdict.clean,
     defects: verdict.defects,
     checks,
@@ -1473,6 +1622,7 @@ export async function runOne({ task, side, index, taskSet, agent, prices, option
     changes: { added: diff.added.length, changed: diff.changed.length, removed: diff.removed.length },
     harnessFaults,
     calls: meter.calls.length,
+    lateCalls: meter.lateCalls(),
     tokens: cost.tokens,
     cost: Object.fromEntries(Object.entries(cost.cost).map(([name, value]) => [name, round(value)])),
     listeningBefore: listening,
@@ -1501,14 +1651,53 @@ export async function runOne({ task, side, index, taskSet, agent, prices, option
 // The report
 // ---------------------------------------------------------------------------
 
-function notMeasuredBecause(meta, runs) {
+// The bootstrap of every measured pass: a fixed seed and resample count, so
+// no one can pick the seed that gives the best interval.
+export const BOOTSTRAP = Object.freeze({ seed: 1, resamples: 10_000 });
+
+const listenerKey = (entry) => `${entry.proto} ${entry.address} ${entry.port}`;
+
+/** The runs of a pass that had a reachable listener that the host's listener baseline does not list. */
+export function runsBeyondBaseline(runs, baseline) {
+  const known = new Set((baseline?.listeners ?? []).map(listenerKey));
+  return runs.filter((run) => (run.listeningBefore ?? []).some((entry) => !known.has(listenerKey(entry))));
+}
+
+/** The expected runs (task, side, run number) that a pass has no record of. */
+export function missingRuns(meta, runs) {
+  const done = new Set(runs.map((run) => `${run.task} ${run.side} ${run.run}`));
+  return (meta.cells ?? []).flatMap((cell) =>
+    Array.from({ length: meta.runsPerCell }, (_, at) => `${cell.task} ${cell.side} ${at + 1}`).filter((key) => !done.has(key)),
+  );
+}
+
+/**
+ * Every reason why a pass is not a D8 measurement. A pass is measured only
+ * when this list is empty: so the report fails closed.
+ */
+export function notMeasuredBecause(meta, runs, bootstrapSettings = meta.bootstrap ?? {}) {
   const reasons = [];
   if (meta.taskSet.kind === "placeholder") reasons.push("the tasks are placeholders that test the runner; they are not D8 tasks");
   if (meta.taskSet.kind === "open") reasons.push("the open tasks are for development; D8 is measured on the sealed set");
   if (meta.agent.name === "stub") reasons.push("the agent is the deterministic stub, not a model");
   if (!meta.prices.verified) reasons.push("the prices are not verified");
-  if (meta.fixtures.source?.clean !== true) reasons.push("the fixtures come from a tree with uncommitted changes (a trial)");
+  if (meta.fixtures?.source?.clean !== true) reasons.push("the fixtures come from a tree with uncommitted changes (a trial), or no run made fixtures");
   if (runs.some((run) => run.defects.includes("harness-fault"))) reasons.push("a run has a harness fault; the design reviewer decides on a rerun");
+  if (meta.finished === undefined) reasons.push("the pass did not finish");
+  const missing = missingRuns(meta, runs);
+  if ((meta.cells ?? []).length === 0 || missing.length > 0) {
+    reasons.push(`${missing.length} of ${(meta.cells ?? []).length * (meta.runsPerCell ?? 0)} expected runs are missing (a task, a side, or a run did not run)`);
+  }
+  const beyond = runsBeyondBaseline(runs, meta.listenerBaseline);
+  if (beyond.length > 0) {
+    const baseline = meta.listenerBaseline ? "the recorded listener baseline does not list" : "no listener baseline was recorded for";
+    reasons.push(`${beyond.length} runs had reachable listeners that ${baseline}; the agent could reach them through loopback`);
+  }
+  const notFrozen = meta.runner?.notFrozen ?? ["(the runner files were not checked)"];
+  if (notFrozen.length > 0) reasons.push(`these runner files are not in the signed freeze manifest: ${notFrozen.join(", ")}`);
+  if (bootstrapSettings.seed !== BOOTSTRAP.seed || bootstrapSettings.resamples !== BOOTSTRAP.resamples) {
+    reasons.push(`the bootstrap must use seed ${BOOTSTRAP.seed} and ${BOOTSTRAP.resamples} resamples, not seed ${bootstrapSettings.seed} and ${bootstrapSettings.resamples}`);
+  }
   return reasons;
 }
 
@@ -1526,19 +1715,25 @@ function totalsByRole(runs) {
   );
 }
 
-/** The D8 report: the pass's settings, the statistics with intervals, the targets, the totals, and the runs. */
-export function buildReport(meta, runs, { resamples = 10_000, seed = 1 } = {}) {
+/**
+ * The D8 report: the pass's settings, the statistics with intervals, the
+ * targets, the totals, and the runs. For a sealed set it holds totals and
+ * defect classes only: no run rows and no list of the task cells.
+ */
+export function buildReport(meta, runs, { resamples = meta.bootstrap?.resamples ?? BOOTSTRAP.resamples, seed = meta.bootstrap?.seed ?? BOOTSTRAP.seed } = {}) {
   const stats = bootstrap(runs, { resamples, seed });
-  const reasons = notMeasuredBecause(meta, runs);
+  const reasons = notMeasuredBecause(meta, runs, { seed, resamples });
+  const sealed = meta.taskSet.kind === "sealed";
+  const { cells, ...sealedMeta } = meta;
   return {
     schemaVersion: 1,
     measured: reasons.length === 0,
     notMeasuredBecause: reasons,
-    meta,
+    meta: sealed ? sealedMeta : meta,
     statistics: stats,
     targets: targetChecks(stats),
     totals: totalsByRole(runs),
-    runs,
+    ...(sealed ? {} : { runs }),
   };
 }
 
@@ -1566,6 +1761,8 @@ export function renderMarkdown(report) {
     `| Prompt template SHA-256 | \`${meta.prompt.templateSha256}\` |`,
     `| Limits per run | budget $${meta.limits.budgetUsd}, context ${meta.limits.contextTokens} tokens, time ${meta.limits.timeoutMinutes} minutes |`,
     `| Runs per task and side | ${meta.runsPerCell} |`,
+    `| Listener baseline | ${meta.listenerBaseline ? `${meta.listenerBaseline.listeners.length} listeners, SHA-256 \`${meta.listenerBaseline.sha256.slice(0, 12)}\`` : "none recorded"} |`,
+    `| Runner files frozen | ${meta.runner?.notFrozen === undefined ? "not checked" : meta.runner.notFrozen.length === 0 ? "yes" : `no: ${meta.runner.notFrozen.join(", ")}`} |`,
     `| Prices | ${meta.prices.date}, ${meta.prices.verified ? `verified on ${meta.prices.verifiedOn} by ${meta.prices.verifiedBy}` : "**unverified**"}; ${meta.prices.source} |`,
     `| Fixtures | commit \`${fixtures.source?.commit?.slice(0, 12)}\`, clean: ${fixtures.source?.clean}, freeze manifest \`${fixtures.freezeManifestSha256?.slice(0, 12)}\`, Node ${fixtures.toolchain?.node} |`,
     `| Shared spec retries | ${meta.specRetries} |`,
@@ -1613,11 +1810,16 @@ export function renderMarkdown(report) {
     lines.push("", "Added escapes by kind:", "", "| Escape | NextJsHx | Twin |", "| --- | --- | --- |");
     for (const kind of escapeKinds) lines.push(`| ${kind} | ${totals.nextjshx.escapes[kind] ?? 0} | ${totals.twin.escapes[kind] ?? 0} |`);
   }
-  lines.push("", "## Runs", "", "| Task | Side | Run | End | Clean | Defects | Hidden scenarios passed | Cost | Listening ports before |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+  if (runs === undefined) {
+    // A sealed set: totals and defect classes only.
+    lines.push("", "The report of a sealed task set has no run rows: it gives totals and defect classes only.", "");
+    return lines.join("\n");
+  }
+  lines.push("", "## Runs", "", "| Task | Side | Run | Order | End | Clean | Defects | Hidden scenarios passed | Cost | Listening ports before |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
   for (const run of runs) {
     const hidden = run.checks.hidden;
     lines.push(
-      `| ${run.task} | ${run.side} | ${run.run} | ${run.endReason} | ${run.clean ? "yes" : "no"} | ${run.defects.join(", ") || "none"} | ${hidden.behavior.passed}/${hidden.behavior.total} behavior, ${hidden.boundary.passed}/${hidden.boundary.total} boundary | ${usd(run.cost.total)} | ${run.listeningBefore.length} |`,
+      `| ${run.task} | ${run.side} | ${run.run} | ${run.order ?? "n/a"} | ${run.endReason} | ${run.clean ? "yes" : "no"} | ${run.defects.join(", ") || "none"} | ${hidden.behavior.passed}/${hidden.behavior.total} behavior, ${hidden.boundary.passed}/${hidden.boundary.total} boundary | ${usd(run.cost.total)} | ${run.listeningBefore.length} |`,
     );
   }
   lines.push("");
@@ -1635,6 +1837,51 @@ function writeReport(out, meta, runs, options) {
 // Commands
 // ---------------------------------------------------------------------------
 
+/** The grading files that are not in the freeze manifest with their current SHA-256. */
+export function unfrozenGradingFiles(root = ROOT, manifest = readJson(path.join(root, FREEZE_MANIFEST))) {
+  const frozen = new Map((manifest.files ?? []).map((item) => [item.path, item.sha256]));
+  return GRADING_FILES.filter((file) => frozen.get(file) !== sha256File(path.join(root, file)));
+}
+
+/**
+ * The host's listener baseline: the reachable listeners that the owner
+ * accepted for a measured pass on this host, as `netstat` showed them. Given
+ * with --listener-baseline; any other reachable listener before a run means
+ * that the pass is not measured.
+ */
+export function readListenerBaseline(file) {
+  if (file === undefined) return null;
+  const text = fs.readFileSync(file, "utf8");
+  const value = JSON.parse(text);
+  const entry = (item) => typeof item?.proto === "string" && typeof item.address === "string" && Number.isInteger(item.port);
+  if (value?.schemaVersion !== 1 || !Array.isArray(value.listeners) || !value.listeners.every(entry)) {
+    fail(`${file} must have schemaVersion 1 and a listeners list of { proto, address, port }`);
+  }
+  return { sha256: sha256Text(text), listeners: value.listeners.map(({ proto, address, port }) => ({ proto, address, port })) };
+}
+
+/**
+ * The order of the runs: task by task and run by run, both sides each time.
+ * The side that goes first alternates, and the seed picks where it starts, so
+ * neither side always runs first.
+ */
+export function runOrder(tasks, { runs, seed, sides }) {
+  const order = [];
+  tasks.forEach((task, taskIndex) => {
+    const pair = PAIRS[task.pair];
+    for (let index = 1; index <= runs; index += 1) {
+      const both = (taskIndex + index + seed) % 2 === 0 ? [pair.nextjshx, pair.twin] : [pair.twin, pair.nextjshx];
+      for (const side of both.filter((name) => sides === undefined || sides.includes(name))) order.push({ task, side, index });
+    }
+  });
+  return order;
+}
+
+/** Refuses the options that would keep sealed material on disk: --keep keeps the agent's work and the hidden results. */
+export function checkSealedOptions(taskSet, options) {
+  if (taskSet.sealed && options.keep) fail("--keep would keep the agent's work and the hidden results of a sealed task; it is refused for a sealed set");
+}
+
 /** Runs every task on both sides of its pair, `runs` times each, one run at a time, and writes the report. */
 export async function runPass(options) {
   if (process.platform !== "darwin" || !fs.existsSync(SANDBOX_EXEC)) {
@@ -1644,41 +1891,50 @@ export async function runPass(options) {
   const prices = checkPrices(readJson(PRICES_PATH));
   if (!Object.hasOwn(prices.models, options.model)) fail(`--model ${options.model} has no row in benchmarks/d8-prices.json`);
   const taskSet = loadTaskSet(options.tasks);
+  checkSealedOptions(taskSet, options);
   const agent = createAgent(options.agent, { patchesFile: options.stubPatches, model: options.model, fromUsage: fromAnthropicUsage });
   const freeze = freezeState();
   if (freeze.problems.length > 0) fail(`the strict freeze check fails: ${freeze.problems.join("; ")}`);
+  const listenerBaseline = readListenerBaseline(options.listenerBaseline);
+  const bootstrapSettings = { seed: options.seed ?? BOOTSTRAP.seed, resamples: options.resamples ?? BOOTSTRAP.resamples };
   takeLock();
   try {
     const out = prepareOut(options.out);
     const runsDir = path.join(out, "runs");
     fs.mkdirSync(runsDir);
     const meta = {
-      runner: Object.fromEntries(RUNNER_FILES.map((file) => [file, sha256File(path.join(ROOT, file))])),
+      runner: { files: Object.fromEntries(RUNNER_FILES.map((file) => [file, sha256File(path.join(ROOT, file))])), notFrozen: unfrozenGradingFiles() },
       started: new Date().toISOString(),
       taskSet: { kind: taskSet.kind, tasks: taskSet.tasks.length, digest: taskSet.digest.sha256, ...(taskSet.sealed ? {} : { ids: taskSet.tasks.map((task) => task.id) }) },
+      cells: taskSet.tasks.flatMap((task) => [PAIRS[task.pair].nextjshx, PAIRS[task.pair].twin].map((side) => ({ task: task.label, side }))),
       agent: { name: agent.name, model: options.model },
       prompt: { templateSha256: sha256Text(PROMPT_TEMPLATE) },
       limits: { budgetUsd: options.budgetUsd, contextTokens: options.contextTokens, timeoutMinutes: options.timeoutMinutes },
       runsPerCell: options.runs,
       sides: options.sides ?? "both",
       specRetries: options.specRetries,
+      bootstrap: bootstrapSettings,
+      listenerBaseline,
       prices: { date: prices.date, source: prices.source, verified: prices.verified, verifiedOn: prices.verifiedOn, verifiedBy: prices.verifiedBy, rates: prices.models[options.model] },
       fixtures: null,
     };
+    writeJson(path.join(out, "meta.json"), meta);
+    const order = runOrder(taskSet.tasks, { runs: options.runs, seed: bootstrapSettings.seed, sides: options.sides });
     const runs = [];
-    for (const task of taskSet.tasks) {
-      const pair = PAIRS[task.pair];
-      for (const side of [pair.nextjshx, pair.twin].filter((name) => options.sides === undefined || options.sides.includes(name))) {
-        for (let index = 1; index <= options.runs; index += 1) {
-          const expectedSource = meta.fixtures?.source ?? null;
-          const run = await runOne({ task, side, index, taskSet, agent, prices, options, freeze, runsDir, expectedSource });
-          const { source, freezeManifestSha256, toolchain } = run.fixture;
-          meta.fixtures ??= { source, freezeManifestSha256, toolchain };
-          runs.push(run);
-          writeJson(path.join(out, "meta.json"), meta);
-          const verdict = run.clean ? "clean" : `not clean (${run.defects.join(", ")})`;
-          console.log(`[d8-runner] ${run.task} ${side} run ${index}: ${verdict}; ${usd(run.cost.total)}; ${run.seconds.total} s`);
-        }
+    for (const [position, { task, side, index }] of order.entries()) {
+      const expectedSource = meta.fixtures?.source ?? null;
+      const run = await runOne({ task, side, index, order: position + 1, taskSet, agent, prices, options, freeze, runsDir, expectedSource });
+      const { source, freezeManifestSha256, toolchain } = run.fixture;
+      meta.fixtures ??= { source, freezeManifestSha256, toolchain };
+      runs.push(run);
+      writeJson(path.join(out, "meta.json"), meta);
+      // The hidden tests run from the task set; nothing may change it during a pass.
+      if (digestTree(listTree(taskSet.dir)).sha256 !== taskSet.digest.sha256) fail("the task set changed during the pass; its tree digest is no longer the one at the start");
+      if (taskSet.sealed) {
+        console.log(`[d8-runner] run ${position + 1} of ${order.length} finished`);
+      } else {
+        const verdict = run.clean ? "clean" : `not clean (${run.defects.join(", ")})`;
+        console.log(`[d8-runner] ${run.task} ${side} run ${index}: ${verdict}; ${usd(run.cost.total)}; ${run.seconds.total} s`);
       }
     }
     meta.finished = new Date().toISOString();
@@ -1720,6 +1976,7 @@ const VALUE_FLAGS = Object.freeze({
   "--timeout-minutes": "timeoutMinutes",
   "--resamples": "resamples",
   "--seed": "seed",
+  "--listener-baseline": "listenerBaseline",
 });
 const NUMBERS = Object.freeze({
   budgetUsd: (value) => value > 0,
@@ -1731,11 +1988,14 @@ const NUMBERS = Object.freeze({
   seed: (value) => Number.isInteger(value) && value >= 0,
 });
 const USAGE =
-  "usage: d8-runner.mjs run --tasks <dir> --out <dir> --agent stub --model <id> --budget-usd <n> --context-tokens <n> [--runs <n>] [--sides <a,b>] [--trial] [--keep] [--stub-patches <file>] [--spec-retries <n>] [--timeout-minutes <n>] [--resamples <n>] [--seed <n>] | report --out <dir> [--resamples <n>] [--seed <n>]";
+  "usage: d8-runner.mjs run --tasks <dir> --out <dir> --agent stub --model <id> --budget-usd <n> --context-tokens <n> [--runs <n>] [--sides <a,b>] [--trial] [--keep] [--stub-patches <file>] [--spec-retries <n>] [--timeout-minutes <n>] [--listener-baseline <file>] [--resamples <n>] [--seed <n>] | report --out <dir> [--resamples <n>] [--seed <n>]";
 
+// --seed and --resamples have no default here: a pass uses BOOTSTRAP, and a
+// rebuilt report uses the pass's own settings. Any other value is allowed for
+// a look at the data, but the report then says that it is not a measurement.
 export function parseArguments(argv) {
   const [command, ...rest] = argv;
-  const options = { runs: 1, specRetries: 0, timeoutMinutes: 60, resamples: 10_000, seed: 1, trial: false, keep: false };
+  const options = { runs: 1, specRetries: 0, timeoutMinutes: 60, trial: false, keep: false };
   for (let index = 0; index < rest.length; index += 1) {
     const flag = rest[index];
     if (flag === "--trial") options.trial = true;

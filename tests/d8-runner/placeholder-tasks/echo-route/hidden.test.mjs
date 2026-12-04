@@ -1,5 +1,5 @@
 // Hidden scenarios of the placeholder task echo-route (not a D8 task).
-// A name with "[boundary]" is a boundary scenario.
+// tasks.json declares each test name as a behavior or a boundary scenario.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -20,7 +20,7 @@ test('GET /api/echo?text=hello answers 200 with {"text":"hello"}', async () => {
   assert.deepEqual(await response.json(), { text: "hello" });
 });
 
-test("[boundary] GET /api/echo without text answers 400", async () => {
+test("GET /api/echo without text answers 400", async () => {
   const response = await fetch(`${app.base}/api/echo`);
   assert.equal(response.status, 400);
 });

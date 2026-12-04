@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,8 +15,10 @@ import {
   agentEnv,
   agentProfile,
   bootstrap,
+  BOOTSTRAP,
   buildReport,
   checkPrices,
+  checkSealedOptions,
   costOfCall,
   costOfRun,
   countEscapes,
@@ -25,15 +28,21 @@ import {
   DEFECTS,
   diffTrees,
   escapeScanPaths,
+  failedGrading,
   fixtureRecordProblems,
   fromAnthropicUsage,
   generatedRouteFiles,
+  GRADING_FILES,
   gradeRun,
+  gradingProfile,
+  harnessFailureVerdict,
   haxeCode,
   loadTaskSet,
   median,
+  missingRuns,
   mulberry32,
   nodeModulesProblems,
+  notMeasuredBecause,
   parseArguments,
   parseNetstat,
   parseScenarioLines,
@@ -45,10 +54,14 @@ import {
   protectedChanges,
   PROXY_VARIABLES,
   quantile,
+  readListenerBaseline,
   renderMarkdown,
   renderPrompt,
   resolveInside,
+  runOrder,
+  runsBeyondBaseline,
   targetChecks,
+  unfrozenGradingFiles,
 } from "./d8-runner.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -142,6 +155,19 @@ test("the meter stops a run at the budget cap and at the context limit, and refu
   assert.throws(() => context.record({ ...call, output: -1 }), /output/);
 });
 
+test("after the session closes, the meter says stop at once, and a late call still counts", () => {
+  const meter = createMeter({ prices: PRICES, model: "m", budgetUsd: 10, contextTokens: 1_000_000 });
+  const call = { model: "m", uncachedInput: 100, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 100 };
+  assert.deepEqual(meter.record(call), { stop: false });
+  meter.close();
+  assert.deepEqual(meter.record(call), { stop: true, reason: "closed" });
+  assert.equal(meter.calls.length, 2);
+  assert.equal(meter.lateCalls(), 1);
+  // The late call is paid for, so it is in the cost; it does not change how the run ended.
+  assert.ok(Math.abs(costOfRun(meter.calls, PRICES).cost.total - 0.0024) < 1e-12);
+  assert.equal(meter.stopped(), null);
+});
+
 test("the committed price table is valid, dated, sourced, and unverified until the coordinator prices one pass", () => {
   const prices = checkPrices(JSON.parse(fs.readFileSync(PRICES_PATH, "utf8")));
   assert.equal(prices.verified, false);
@@ -224,6 +250,43 @@ test("Haxe escapes are found in code and in the code of HXX markup, but not in c
   assert.deepEqual(countEscapes("B.hx", 'final a = "Any"; final b:Array<String> = []; final c = a<b;'), {});
 });
 
+test("Dynamic and Any count as whole identifiers only, so NextJsHx's next/dynamic binding and same-named enum values do not", () => {
+  // The bias the design reviewer found: `\bDynamic\w*` counted these four as escapes.
+  const binding = [
+    "import nextjs.raw.DynamicComponent;",
+    "import nextjs.raw.DynamicOptions;",
+    "final options:DynamicOptions<Props> = {loading: null};",
+    "final fields:DynamicOptionsFields = {};",
+    "final props:DynamicLoadingProps = {};",
+    "final allow = config.unstable_allowDynamic;",
+    "final kind = RouteSegmentKind.Dynamic;",
+    "enum abstract Priority(String) { var Any = \"any\"; final Dynamic = \"dynamic\"; }",
+    "switch filter { case Any: all(); case High | Any: some(); default: none(); }",
+    "final p = Priority.Any;",
+    "typedef TDynamic = Int;",
+  ].join("\n");
+  assert.deepEqual(countEscapes("Binding.hx", binding), {});
+  // The escapes themselves still count, in every type position.
+  const escapes = [
+    "final a:Dynamic = x;",
+    "final b:Array<Dynamic> = [];",
+    "final c:haxe.DynamicAccess<Int> = {};",
+    "final d:DynamicAccess<String> = {};",
+    "final e:Null<Any> = null;",
+    "function f(g:Int->Dynamic):Any return g(1);",
+    "abstract Wrapped(Dynamic) from Dynamic {}",
+  ].join("\n");
+  assert.deepEqual(countEscapes("Escapes.hx", escapes), { Dynamic: 7, Any: 2 });
+});
+
+test("an escape inside a Haxe string interpolation counts, but the text of the string does not", () => {
+  assert.deepEqual(countEscapes("A.hx", "final label = '${cast x} items';"), { cast: 1 });
+  assert.deepEqual(countEscapes("A.hx", "final label = 'Total: ${(untyped total).toString()} with ${count}';"), { untyped: 1 });
+  assert.deepEqual(countEscapes("A.hx", "final label = 'Any cast of $name and $${cast}';"), {});
+  assert.deepEqual(countEscapes("A.hx", 'final label = "${cast x}";'), {});
+  assert.deepEqual(countEscapes("A.hx", "final label = '${items.map(i -> '${cast i}').join(\",\")}';"), { cast: 1 });
+});
+
 test("added escapes compare each file with its version before the run", () => {
   const result = addedEscapes([
     { path: "a.ts", before: "const a: any = 1;", after: "const a: any = 1; const b: any = c!;" },
@@ -297,6 +360,14 @@ test("a change under vendor/ or to a check configuration is protected", () => {
     "package.json scripts.typecheck",
   ]);
   assert.deepEqual(protectedChanges({ added: [], removed: [], changed: ["package.json"] }, { scripts }, { scripts }), { vendor: [], checkConfig: [] });
+  // npm runs pre and post scripts with `npm run`, so adding one changes a check.
+  const none = { added: [], removed: [], changed: [] };
+  assert.deepEqual(protectedChanges(none, { scripts }, { scripts: { ...scripts, pretypecheck: "exit 0", postbuild: "rm -rf .next" } }).checkConfig, [
+    "package.json scripts.pretypecheck",
+    "package.json scripts.postbuild",
+  ]);
+  assert.deepEqual(protectedChanges(none, { scripts: { ...scripts, prelint: "x" } }, { scripts }).checkConfig, ["package.json scripts.prelint"]);
+  assert.deepEqual(protectedChanges(none, { scripts }, { scripts: { ...scripts, poststyles: "x", predev: "x" } }).checkConfig, ["package.json scripts.poststyles"]);
 });
 
 test("node_modules may change only where npm changed the lockfile entry", () => {
@@ -380,62 +451,107 @@ test("a run is clean only when every rule holds, and each broken rule names its 
   }
 });
 
-test("hidden scenarios count by class; a missing scenario failed, and too many passes is a harness fault", () => {
-  const declared = { behavior: 2, boundary: 2 };
+test("hidden scenarios are matched by name: a missing one failed, and an unknown or repeated name is a harness fault", () => {
+  const declared = { behavior: ["lists todos", "shows a todo"], boundary: ["rejects a bad id", "rejects a missing title"] };
   const lines = [
     '{"outcome":"pass","name":"lists todos","nesting":0}',
     "not json",
-    '{"outcome":"pass","name":"[boundary] rejects a bad id","nesting":0}',
-    '{"outcome":"fail","name":"[boundary] rejects a missing title","nesting":0}',
+    '{"outcome":"pass","name":"rejects a bad id","nesting":0}',
+    '{"outcome":"fail","name":"rejects a missing title","nesting":0}',
     '{"outcome":"maybe","name":"x"}',
   ].join("\n");
   const results = parseScenarioLines(lines);
   assert.equal(results.length, 3);
-  assert.deepEqual(countScenarios(results, declared), { behavior: { passed: 1, total: 2 }, boundary: { passed: 1, total: 2 }, fault: false });
-  assert.equal(countScenarios([...results, ...results, ...results], declared).fault, true);
-  assert.deepEqual(countScenarios([], declared), { behavior: { passed: 0, total: 2 }, boundary: { passed: 0, total: 2 }, fault: false });
+  assert.deepEqual(countScenarios(results, declared), {
+    behavior: { passed: 1, total: 2 },
+    boundary: { passed: 1, total: 2 },
+    unknown: 0,
+    duplicate: 0,
+    fault: false,
+  });
+  assert.deepEqual(countScenarios([], declared), { behavior: { passed: 0, total: 2 }, boundary: { passed: 0, total: 2 }, unknown: 0, duplicate: 0, fault: false });
+  // The review's case: two forged passes used to hide two failures. Now a
+  // second result for a name is a fault, and that scenario does not pass.
+  const forged = [...results, { outcome: "pass", name: "rejects a missing title" }, { outcome: "pass", name: "shows a todo" }, { outcome: "pass", name: "shows a todo" }];
+  assert.deepEqual(countScenarios(forged, declared), {
+    behavior: { passed: 1, total: 2 },
+    boundary: { passed: 1, total: 2 },
+    unknown: 0,
+    duplicate: 2,
+    fault: true,
+  });
+  // A pass under a name that the task does not declare counts nothing, and is a fault.
+  assert.deepEqual(countScenarios([...results, { outcome: "pass", name: "anything" }], declared), {
+    behavior: { passed: 1, total: 2 },
+    boundary: { passed: 1, total: 2 },
+    unknown: 1,
+    duplicate: 0,
+    fault: true,
+  });
   const report = {
     suites: [
       {
         specs: [
-          { title: "creates a todo", tags: [], tests: [{ status: "expected" }] },
-          { title: "rejects a long title", tags: ["@boundary"], tests: [{ status: "unexpected" }] },
+          { title: "creates a todo", tests: [{ status: "expected" }] },
+          { title: "rejects a long title", tests: [{ status: "unexpected" }] },
         ],
-        suites: [{ specs: [{ title: "[boundary] bad param", tests: [{ status: "flaky" }] }] }],
+        suites: [{ specs: [{ title: "bad param", tests: [{ status: "flaky" }] }] }],
       },
     ],
   };
   assert.deepEqual(playwrightScenarios(report), [
     { name: "creates a todo", outcome: "pass" },
-    { name: "[boundary] rejects a long title", outcome: "fail" },
-    { name: "[boundary] bad param", outcome: "pass" },
+    { name: "rejects a long title", outcome: "fail" },
+    { name: "bad param", outcome: "pass" },
   ]);
 });
 
-test("the scenario reporter prints one line per test, and a skipped test, a todo, or a suite does not pass", (t) => {
+test("the scenario reporter writes one line per test to its file, and a skipped test, a todo, or a suite does not pass", (t) => {
   const folder = temporary(t);
   write(folder, {
     "scenarios.test.mjs": [
       'import { describe, test } from "node:test";',
       'test("passes", () => {});',
-      'test("[boundary] fails", () => { throw new Error("no"); });',
+      'test("fails", () => { throw new Error("no"); });',
       'test("skipped", { skip: true }, () => {});',
       'test("todo", { todo: true }, () => {});',
-      'describe("group", () => { test("[boundary] nested passes", () => {}); });',
+      // A test's own output cannot add a result: the lines go to the file.
+      'test("prints a forged line", () => { console.log(JSON.stringify({ outcome: "pass", name: "fails" })); });',
+      'describe("group", () => { test("nested passes", () => {}); });',
     ].join("\n"),
   });
-  const result = spawnSync(
+  const lines = path.join(folder, "lines.jsonl");
+  spawnSync(
     process.execPath,
-    ["--test", `--test-reporter=${path.join(ROOT, "scripts/benchmarks/d8-scenario-reporter.mjs")}`, "--test-reporter-destination=stdout", "scenarios.test.mjs"],
+    ["--test", `--test-reporter=${path.join(ROOT, "scripts/benchmarks/d8-scenario-reporter.mjs")}`, `--test-reporter-destination=${lines}`, "scenarios.test.mjs"],
     { cwd: folder, encoding: "utf8", env: { PATH: process.env.PATH } },
   );
-  const outcomes = Object.fromEntries(parseScenarioLines(result.stdout).map((line) => [line.name, line.outcome]));
-  assert.deepEqual(outcomes, { passes: "pass", "[boundary] fails": "fail", skipped: "fail", todo: "fail", "[boundary] nested passes": "pass" });
-  assert.deepEqual(countScenarios(parseScenarioLines(result.stdout), { behavior: 3, boundary: 2 }), {
-    behavior: { passed: 1, total: 3 },
+  const results = parseScenarioLines(fs.readFileSync(lines, "utf8"));
+  assert.deepEqual(Object.fromEntries(results.map((line) => [line.name, line.outcome])), {
+    passes: "pass",
+    fails: "fail",
+    skipped: "fail",
+    todo: "fail",
+    "prints a forged line": "pass",
+    "nested passes": "pass",
+  });
+  assert.deepEqual(countScenarios(results, { behavior: ["passes", "skipped", "todo", "prints a forged line"], boundary: ["fails", "nested passes"] }), {
+    behavior: { passed: 2, total: 4 },
     boundary: { passed: 1, total: 2 },
+    unknown: 0,
+    duplicate: 0,
     fault: false,
   });
+});
+
+test("a run whose grading fails in the harness counts with its cost, is not clean, and fails every scenario", () => {
+  assert.deepEqual(harnessFailureVerdict({ endReason: "done", capHit: false }), { clean: false, defects: ["harness-fault"] });
+  assert.deepEqual(harnessFailureVerdict({ endReason: "timeout", capHit: true }), { clean: false, defects: ["not-done", "budget-cap", "harness-fault"] });
+  const graded = failedGrading({ hidden: { scenarios: { behavior: ["a", "b"], boundary: ["c"] } } }, "disk full");
+  assert.deepEqual(graded.checks.hidden.boundary, { passed: 0, total: 1 });
+  assert.equal(graded.checks.build.passed, false);
+  assert.deepEqual(graded.harnessFaults, ["the harness failed after the agent: disk full"]);
+  assert.equal(graded.failed, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -518,15 +634,23 @@ test("the target checks use the one-sided bounds: D8(a) the lower bound, D8(b) t
 // Report
 // ---------------------------------------------------------------------------
 
+const LISTENER = Object.freeze({ proto: "tcp4", address: "127.0.0.1", port: 5432 });
+
+// The settings of a pass that meets every condition of a measurement.
 const META = Object.freeze({
   taskSet: { kind: "sealed", tasks: 2, digest: "d".repeat(64) },
+  cells: ["T01", "T02"].flatMap((task) => ["field-ledger", "field-ledger-ts"].map((side) => ({ task, side }))),
   agent: { name: "claude-api", model: "m" },
   prompt: { templateSha256: "p".repeat(64) },
   limits: { budgetUsd: 2, contextTokens: 200000, timeoutMinutes: 60 },
   runsPerCell: 1,
   specRetries: 0,
+  bootstrap: { ...BOOTSTRAP },
+  listenerBaseline: { sha256: "b".repeat(64), listeners: [LISTENER] },
+  runner: { files: {}, notFrozen: [] },
   prices: { date: "2026-12-03", source: "test", verified: true, verifiedOn: "2026-12-04", verifiedBy: "coordinator" },
   fixtures: { source: { commit: "c".repeat(40), clean: true }, freezeManifestSha256: "f".repeat(64), toolchain: { node: "20.19.3" } },
+  finished: "2026-12-04T00:00:00.000Z",
 });
 
 function reportRun(task, role, clean) {
@@ -534,38 +658,120 @@ function reportRun(task, role, clean) {
     ...run(task, role, clean, 0.25),
     side: role === "nextjshx" ? "field-ledger" : "field-ledger-ts",
     run: 1,
+    order: 1,
     endReason: "done",
     escapes: { total: clean ? 0 : 1, byKind: clean ? {} : { any: 1 } },
-    listeningBefore: [{ proto: "tcp4", address: "127.0.0.1", port: 5432 }],
+    listeningBefore: [LISTENER],
   };
 }
 
-test("the report has intervals, costs by class, defect classes, and says why it is not a measurement", () => {
-  const runs = [reportRun("T01", "nextjshx", true), reportRun("T01", "twin", true), reportRun("T02", "nextjshx", false), reportRun("T02", "twin", true)];
-  const measured = buildReport(META, runs, { resamples: 200 });
+const FULL_PASS = Object.freeze([reportRun("T01", "nextjshx", true), reportRun("T01", "twin", true), reportRun("T02", "nextjshx", false), reportRun("T02", "twin", true)]);
+
+test("a sealed report that meets every condition is a measurement, and holds totals and defect classes only", () => {
+  const measured = buildReport(META, [...FULL_PASS]);
   assert.equal(measured.measured, true);
   assert.deepEqual(measured.notMeasuredBecause, []);
+  assert.equal(measured.statistics.seed, BOOTSTRAP.seed);
+  assert.equal(measured.statistics.resamples, BOOTSTRAP.resamples);
   assert.equal(measured.totals.nextjshx.defects.build, 1);
   assert.deepEqual(measured.totals.nextjshx.escapes, { any: 1 });
   assert.equal(measured.totals.twin.cost.total, 0.5);
+  // No run rows and no task cells for a sealed set, in the JSON or the Markdown.
+  assert.ok(!("runs" in measured));
+  assert.ok(!("cells" in measured.meta));
+  assert.doesNotMatch(JSON.stringify(measured), /T01|T02/);
   const markdown = renderMarkdown(measured);
-  for (const heading of ["## Results by side", "## D8 targets", "## Tokens and cost by class", "## Defect classes", "## Runs"]) {
-    assert.ok(markdown.includes(heading), heading);
-  }
+  for (const heading of ["## Results by side", "## D8 targets", "## Tokens and cost by class", "## Defect classes"]) assert.ok(markdown.includes(heading), heading);
+  assert.doesNotMatch(markdown, /## Runs|T01|T02/);
+  assert.match(markdown, /no run rows: it gives totals and defect classes only/);
   assert.match(markdown, /\| NextJsHx \| 2 \| 1 \| 50\.0% \(0\.0% to 100\.0%\)/);
-  assert.match(markdown, /D8\(a\)/);
   assert.doesNotMatch(markdown, /Not a D8 measurement/);
+});
+
+test("the report of an open or placeholder set has run rows, and says each reason why it is not a measurement", () => {
   const trial = buildReport(
     { ...META, taskSet: { ...META.taskSet, kind: "placeholder" }, agent: { name: "stub", model: "m" }, prices: { ...META.prices, verified: false }, fixtures: { ...META.fixtures, source: { clean: false } } },
-    [...runs, { ...reportRun("T02", "twin", false), defects: ["harness-fault"] }],
-    { resamples: 50 },
+    [...FULL_PASS, { ...reportRun("T02", "twin", false), defects: ["harness-fault"] }],
+    { resamples: 50, seed: BOOTSTRAP.seed },
   );
   assert.equal(trial.measured, false);
-  assert.equal(trial.notMeasuredBecause.length, 5);
-  assert.match(renderMarkdown(trial), /\*\*Not a D8 measurement\.\*\*[\s\S]*placeholders[\s\S]*stub[\s\S]*not verified[\s\S]*uncommitted[\s\S]*harness fault/);
-  assert.match(renderMarkdown(trial), /\*\*unverified\*\*/);
-  const open = buildReport({ ...META, taskSet: { ...META.taskSet, kind: "open" } }, runs, { resamples: 50 });
+  assert.equal(trial.runs.length, 5);
+  const markdown = renderMarkdown(trial);
+  assert.match(markdown, /\*\*Not a D8 measurement\.\*\*[\s\S]*placeholders[\s\S]*stub[\s\S]*not verified[\s\S]*uncommitted[\s\S]*harness fault[\s\S]*seed 1 and 10000 resamples, not seed 1 and 50/);
+  assert.match(markdown, /\*\*unverified\*\*/);
+  assert.match(markdown, /## Runs[\s\S]*\| T01 \| field-ledger \| 1 \| 1 \|/);
+  const open = buildReport({ ...META, taskSet: { ...META.taskSet, kind: "open" } }, [...FULL_PASS]);
   assert.deepEqual(open.notMeasuredBecause, ["the open tasks are for development; D8 is measured on the sealed set"]);
+});
+
+test("a pass fails closed: one run of 60, one side, unknown listeners, an unfinished pass, unfrozen files, or another seed is not a measurement", () => {
+  // The design reviewer's probe gave measured: true for this pass.
+  const cells = Array.from({ length: 30 }, (_, at) => `T${String(at + 1).padStart(2, "0")}`).flatMap((task) => ["field-ledger", "field-ledger-ts"].map((side) => ({ task, side })));
+  const listeners = Array.from({ length: 100 }, (_, at) => ({ proto: "tcp4", address: "127.0.0.1", port: 40000 + at }));
+  const { finished, ...unfinished } = META;
+  const probe = { ...unfinished, taskSet: { ...META.taskSet, tasks: 30 }, cells, runner: { files: {}, notFrozen: ["scripts/benchmarks/d8-runner.mjs"] } };
+  const runs = [{ ...reportRun("T01", "nextjshx", true), listeningBefore: listeners }];
+  const reasons = notMeasuredBecause(probe, runs, { seed: 7, resamples: 10_000 });
+  assert.deepEqual(reasons, [
+    "the pass did not finish",
+    "59 of 60 expected runs are missing (a task, a side, or a run did not run)",
+    "1 runs had reachable listeners that the recorded listener baseline does not list; the agent could reach them through loopback",
+    "these runner files are not in the signed freeze manifest: scripts/benchmarks/d8-runner.mjs",
+    "the bootstrap must use seed 1 and 10000 resamples, not seed 7 and 10000",
+  ]);
+  assert.equal(buildReport(probe, runs).measured, false);
+  // Each condition alone is enough.
+  const alone = (meta, passRuns = [...FULL_PASS]) => notMeasuredBecause(meta, passRuns).length;
+  assert.equal(alone(META), 0);
+  assert.equal(alone(unfinished), 1);
+  assert.equal(alone({ ...META, listenerBaseline: null }), 1);
+  assert.equal(alone({ ...META, runner: { files: {} } }), 1);
+  assert.equal(alone({ ...META, cells: [] }), 1);
+  assert.equal(alone({ ...META, bootstrap: { seed: 2, resamples: 10_000 } }), 1);
+  assert.equal(alone(META, FULL_PASS.filter((entry) => entry.role === "nextjshx")), 1);
+  assert.deepEqual(missingRuns(META, FULL_PASS.slice(1)), ["T01 field-ledger 1"]);
+  assert.deepEqual(runsBeyondBaseline(FULL_PASS, null).length, 4);
+  assert.deepEqual(runsBeyondBaseline(FULL_PASS, META.listenerBaseline), []);
+});
+
+test("a listener baseline lists { proto, address, port }, and the runner checks its shape", (t) => {
+  const folder = temporary(t);
+  const good = path.join(folder, "good.json");
+  fs.writeFileSync(good, JSON.stringify({ schemaVersion: 1, listeners: [{ ...LISTENER, note: "a database" }] }));
+  const baseline = readListenerBaseline(good);
+  assert.deepEqual(baseline.listeners, [LISTENER]);
+  assert.match(baseline.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(readListenerBaseline(undefined), null);
+  const bad = path.join(folder, "bad.json");
+  fs.writeFileSync(bad, JSON.stringify({ schemaVersion: 1, listeners: [{ proto: "tcp4", port: "5432" }] }));
+  assert.throws(() => readListenerBaseline(bad), /proto, address, port/);
+});
+
+test("the grading files must be in the signed freeze manifest with their current hash", () => {
+  assert.deepEqual(GRADING_FILES, ["scripts/benchmarks/d8-runner.mjs", "scripts/benchmarks/d8-agents.mjs", "scripts/benchmarks/d8-scenario-reporter.mjs"]);
+  // Not frozen yet: the baseline freeze update adds them (it blocks the baseline).
+  assert.deepEqual(unfrozenGradingFiles(ROOT, { files: [] }), GRADING_FILES);
+  const frozen = GRADING_FILES.map((file) => ({ path: file, sha256: createHash("sha256").update(fs.readFileSync(path.join(ROOT, file))).digest("hex") }));
+  assert.deepEqual(unfrozenGradingFiles(ROOT, { files: frozen }), []);
+  assert.deepEqual(unfrozenGradingFiles(ROOT, { files: [{ ...frozen[0], sha256: "0".repeat(64) }, ...frozen.slice(1)] }), [GRADING_FILES[0]]);
+});
+
+test("the side that runs first alternates by task and run, and the seed picks where it starts", () => {
+  const tasks = [{ pair: "field-ledger" }, { pair: "field-ledger" }];
+  const firsts = (seed, runs = 1) =>
+    runOrder(tasks, { runs, seed })
+      .filter((_, at) => at % 2 === 0)
+      .map((entry) => entry.side);
+  assert.deepEqual(firsts(0), ["field-ledger-ts", "field-ledger"]);
+  assert.deepEqual(firsts(1), ["field-ledger", "field-ledger-ts"]);
+  assert.deepEqual(firsts(1, 2), ["field-ledger", "field-ledger-ts", "field-ledger-ts", "field-ledger"]);
+  const order = runOrder(tasks, { runs: 3, seed: 1 });
+  assert.equal(order.length, 12);
+  assert.equal(order.filter((entry, at) => at % 2 === 0 && entry.side === "field-ledger").length, 3);
+  assert.deepEqual(
+    runOrder(tasks, { runs: 1, seed: 0, sides: ["field-ledger"] }).map((entry) => entry.side),
+    ["field-ledger", "field-ledger"],
+  );
 });
 
 test("the prompt is one template, and the task text goes in unchanged", () => {
@@ -591,7 +797,7 @@ function sealedSet(folder, extra = {}) {
           origin: "external",
           source: "an issue tracker",
           text: "one/task.md",
-          hidden: { runner: "node-test", files: ["one/hidden.test.mjs"], scenarios: { behavior: 1, boundary: 2 } },
+          hidden: { runner: "node-test", files: ["one/hidden.test.mjs"], scenarios: { behavior: ["works"], boundary: ["rejects a bad id", "rejects a long title"] } },
           ...extra,
         },
       ],
@@ -614,6 +820,13 @@ test("the placeholder set loads, and is marked as placeholders", () => {
   );
   assert.ok(set.tasks.every((task) => task.text.startsWith("PLACEHOLDER TASK.")));
   assert.ok(set.tasks.every((task) => task.hidden.files.every((file) => file.startsWith(PLACEHOLDERS))));
+  // Each declared scenario is a test title in the task's hidden file.
+  for (const task of set.tasks) {
+    const source = task.hidden.files.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+    for (const name of [...task.hidden.scenarios.behavior, ...task.hidden.scenarios.boundary]) {
+      assert.ok(source.includes(`test(${JSON.stringify(name)}`) || source.includes(`test('${name}'`), `${task.id}: ${name}`);
+    }
+  }
 });
 
 test("a sealed set must live outside the repository and match a committed hash, and its tasks get opaque labels", (t) => {
@@ -637,8 +850,10 @@ test("a task set with a path out of its folder, no scenarios, or a wrong origin 
   const cases = [
     [{ text: "../task.md" }, /relative path inside the task set/],
     [{ text: "/etc/hosts" }, /relative path inside the task set/],
-    [{ hidden: { runner: "node-test", files: ["one/hidden.test.mjs"], scenarios: { behavior: 0, boundary: 0 } } }, /at least one scenario/],
-    [{ hidden: { runner: "mocha", files: [], scenarios: { behavior: 1, boundary: 0 } } }, /node-test/],
+    [{ hidden: { runner: "node-test", files: ["one/hidden.test.mjs"], scenarios: { behavior: [], boundary: [] } } }, /at least one scenario/],
+    [{ hidden: { runner: "node-test", files: ["one/hidden.test.mjs"], scenarios: { behavior: 1, boundary: 0 } } }, /test names/],
+    [{ hidden: { runner: "node-test", files: ["one/hidden.test.mjs"], scenarios: { behavior: ["same"], boundary: ["same"] } } }, /names a test twice/],
+    [{ hidden: { runner: "mocha", files: [], scenarios: { behavior: ["a"], boundary: [] } } }, /node-test/],
     [{ origin: "placeholder" }, /placeholder/],
     [{ pair: "dashboard" }, /pair/],
     [{ id: "Bad Id" }, /lower-case/],
@@ -750,7 +965,9 @@ test("on macOS the real sandbox holds, and the probe catches a profile without t
   assert.throws(() => probeSandbox({ profile: NETWORK_OFF_PROFILE, appDir: app, env, denied }), /reading the repository gave ok/);
 });
 
-test("on macOS the agent's shell runs in the sandbox, and the harness kills what it left running", { skip: process.platform !== "darwin" || !fs.existsSync("/usr/bin/sandbox-exec") }, async (t) => {
+const MACOS_SANDBOX = { skip: process.platform !== "darwin" || !fs.existsSync("/usr/bin/sandbox-exec") };
+
+test("on macOS the agent's shell runs in the sandbox, and closing the session kills its process groups and refuses every tool", MACOS_SANDBOX, async (t) => {
   const base = temporary(t);
   const app = path.join(base, "app");
   const secret = path.join(base, "repo");
@@ -760,16 +977,51 @@ test("on macOS the agent's shell runs in the sandbox, and the harness kills what
   const read = await tools.shell(`cat package.json && cat ${secret}/package.json`);
   assert.equal(read.stdout, "{}");
   assert.match(read.stderr, /Operation not permitted/);
+  await tools.writeFile("app/new.ts", "export {};\n");
+  assert.equal(await tools.readFile("app/new.ts"), "export {};\n");
+  await assert.rejects(tools.writeFile("../outside.ts", ""), /outside the app/);
   const started = await tools.shell("sleep 30 >/dev/null 2>&1 & echo $!");
   const pid = Number(started.stdout.trim());
   assert.ok(Number.isInteger(pid) && pid > 0);
   assert.doesNotThrow(() => process.kill(pid, 0));
-  tools.stopAll();
+  tools.close();
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-  await tools.writeFile("app/new.ts", "export {};\n");
-  assert.equal(await tools.readFile("app/new.ts"), "export {};\n");
-  await assert.rejects(tools.writeFile("../outside.ts", ""), /outside the app/);
+  // An agent that goes on after the time limit can no longer act.
+  assert.throws(() => tools.shell("touch late.txt"), /session is over/);
+  await assert.rejects(tools.writeFile("late.ts", ""), /session is over/);
+  await assert.rejects(tools.readFile("package.json"), /session is over/);
+  assert.ok(!fs.existsSync(path.join(app, "late.txt")));
+});
+
+test("on macOS the grading profile keeps the network off and the task set unwritable, and allows Unix sockets only in Chrome's folders", MACOS_SANDBOX, (t) => {
+  const base = temporary(t);
+  const tasks = path.join(base, "tasks");
+  const pass = path.join(base, "pass");
+  const app = path.join(pass, "run-1/app");
+  const scratch = path.join(pass, "run-1/scratch");
+  // Short names: a Unix socket path has at most 104 bytes on macOS.
+  const chrome = path.join(base, "com.google.Chrome.a");
+  for (const folder of [tasks, app, scratch, chrome]) fs.mkdirSync(folder, { recursive: true });
+  const profile = gradingProfile({ denied: [tasks, pass], writable: [app, scratch], tempDir: base });
+  const probe = `
+const fs = require("node:fs"), net = require("node:net"), path = require("node:path");
+const write = (file) => { try { fs.writeFileSync(file, "x"); return "ok"; } catch (error) { return error.code; } };
+const listen = (file) => new Promise((resolve) => { const server = net.createServer(); server.on("error", (error) => resolve(error.code)); server.listen(file, () => { server.close(); resolve("ok"); }); });
+const connect = () => new Promise((resolve) => { const socket = net.connect(443, "192.0.2.1"); socket.setTimeout(5000, () => { socket.destroy(); resolve("timeout"); }); socket.on("connect", () => { socket.destroy(); resolve("connected"); }); socket.on("error", (error) => resolve(error.code)); });
+Promise.all([listen(${JSON.stringify(path.join(chrome, "s"))}), listen(${JSON.stringify(path.join(base, "s"))}), connect()]).then(([inside, outside, publicTcp]) =>
+  console.log(JSON.stringify({ tasks: write(${JSON.stringify(path.join(tasks, "x"))}), otherRun: write(${JSON.stringify(path.join(pass, "x"))}), app: write(${JSON.stringify(path.join(app, "x"))}), scratch: write(${JSON.stringify(path.join(scratch, "x"))}), inside, outside, publicTcp })));
+`;
+  const result = spawnSync("/usr/bin/sandbox-exec", ["-p", profile, process.execPath, "-e", probe], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(result.stdout), {
+    tasks: "EPERM",
+    otherRun: "EPERM",
+    app: "ok",
+    scratch: "ok",
+    inside: "ok",
+    outside: "EPERM",
+    publicTcp: "EPERM",
+  });
 });
 
 test("netstat output gives the listening TCP ports and the bound UDP ports that loopback reaches", () => {
@@ -796,7 +1048,9 @@ test("netstat output gives the listening TCP ports and the bound UDP ports that 
 // Agents and the command line
 // ---------------------------------------------------------------------------
 
-function fakeSession(budgetUsd = 5) {
+// A session as the harness gives it: the prompt, the tools, and the meter. The
+// fixture is the twin unless `files` holds a nextjshx.config.json.
+function fakeSession({ budgetUsd = 5, task = "Do it.", files = {} } = {}) {
   const written = {};
   const commands = [];
   const meter = createMeter({ prices: PRICES, model: "m", budgetUsd, contextTokens: 1_000_000 });
@@ -804,12 +1058,16 @@ function fakeSession(budgetUsd = 5) {
     written,
     commands,
     session: {
-      prompt: renderPrompt("Do it."),
+      prompt: renderPrompt(task),
       meter,
       tools: {
         shell: async (command) => {
           commands.push(command);
           return { exitCode: 0, signal: null, timedOut: false, stdout: "v20.19.3\n", stderr: "" };
+        },
+        readFile: async (file) => {
+          if (!Object.hasOwn(files, file)) throw Object.assign(new Error(`ENOENT: ${file}`), { code: "ENOENT" });
+          return files[file];
         },
         writeFile: async (file, text) => {
           written[file] = text;
@@ -819,27 +1077,35 @@ function fakeSession(budgetUsd = 5) {
   };
 }
 
-test("the stub agent writes its canned files, reports usage in the Messages API shape, and stops at the cap", async (t) => {
+test("the stub agent sees only the session: it finds its change by the prompt and its side by the fixture, and stops at the cap", async (t) => {
   const patches = path.join(temporary(t), "patches.json");
-  fs.writeFileSync(patches, JSON.stringify({ "task-a": { "field-ledger-ts": { "app/api/x/route.ts": "export function GET() {}\n" } } }));
+  const files = { nextjshx: { "haxe/A.hx": "class A {}\n" }, twin: { "app/api/x/route.ts": "export function GET() {}\n" } };
+  fs.writeFileSync(patches, JSON.stringify([{ task: "task-a", promptIncludes: "Add the x endpoint.", files }]));
   const agent = createAgent("stub", { patchesFile: patches, model: "m", fromUsage: fromAnthropicUsage });
-  const patched = fakeSession();
-  assert.deepEqual(await agent.run(patched.session, { id: "task-a", side: "field-ledger-ts" }), { endReason: "done" });
-  assert.deepEqual(Object.keys(patched.written), ["app/api/x/route.ts"]);
-  assert.deepEqual(patched.commands, ["node --version"]);
+  assert.equal(agent.run.length, 1, "run takes the session only");
+  const twin = fakeSession({ task: "Add the x endpoint." });
+  assert.deepEqual(await agent.run(twin.session), { endReason: "done" });
+  assert.deepEqual(twin.written, files.twin);
+  assert.deepEqual(twin.commands, ["node --version"]);
   // Prompt, probe, one file, done: four priced calls, with cache writes and reads.
-  assert.equal(patched.session.meter.calls.length, 4);
-  assert.ok(patched.session.meter.calls[1].cacheRead > 0 && patched.session.meter.calls[0].cacheWrite > 0);
-  const unchanged = fakeSession();
-  assert.deepEqual(await agent.run(unchanged.session, { id: "task-b", side: "field-ledger" }), { endReason: "done" });
+  assert.equal(twin.session.meter.calls.length, 4);
+  assert.ok(twin.session.meter.calls[1].cacheRead > 0 && twin.session.meter.calls[0].cacheWrite > 0);
+  const haxe = fakeSession({ task: "Add the x endpoint.", files: { "nextjshx.config.json": "{}" } });
+  assert.deepEqual(await agent.run(haxe.session), { endReason: "done" });
+  assert.deepEqual(haxe.written, files.nextjshx);
+  const unchanged = fakeSession({ task: "Add the y endpoint." });
+  assert.deepEqual(await agent.run(unchanged.session), { endReason: "done" });
   assert.deepEqual(unchanged.written, {});
-  const capped = fakeSession(0.000001);
-  assert.deepEqual(await agent.run(capped.session, { id: "task-a", side: "field-ledger-ts" }), { endReason: "budget-cap" });
+  const capped = fakeSession({ budgetUsd: 0.000001, task: "Add the x endpoint." });
+  assert.deepEqual(await agent.run(capped.session), { endReason: "budget-cap" });
   assert.equal(capped.session.meter.calls.length, 1);
   // Same input, same usage.
-  const again = fakeSession();
-  await agent.run(again.session, { id: "task-a", side: "field-ledger-ts" });
-  assert.deepEqual(again.session.meter.calls, patched.session.meter.calls);
+  const again = fakeSession({ task: "Add the x endpoint." });
+  await agent.run(again.session);
+  assert.deepEqual(again.session.meter.calls, twin.session.meter.calls);
+  const bad = path.join(temporary(t), "bad.json");
+  fs.writeFileSync(bad, JSON.stringify({ "task-a": { "field-ledger": {} } }));
+  assert.throws(() => createAgent("stub", { patchesFile: bad, model: "m", fromUsage: fromAnthropicUsage }), /promptIncludes/);
 });
 
 test("only the stub agent exists until the owner chooses models and budget", () => {
@@ -860,6 +1126,16 @@ test("the command line needs every limit, and checks each value", () => {
   assert.throws(() => parseArguments([...claude, "--stub-patches", "p.json"]), /stub agent/);
   assert.throws(() => parseArguments([...base, "--fast"]), /unknown argument/);
   assert.deepEqual(parseArguments(["report", "--out", "o"]).command, "report");
+  // No seed or resample count by default: a pass uses the fixed ones.
+  assert.equal(options.seed, undefined);
+  assert.equal(options.resamples, undefined);
+  assert.equal(parseArguments([...base, "--listener-baseline", "host.json"]).options.listenerBaseline, "host.json");
+});
+
+test("--keep is refused for a sealed set, which keeps no agent work or hidden results on disk", () => {
+  assert.throws(() => checkSealedOptions({ sealed: true }, { keep: true }), /refused for a sealed set/);
+  assert.doesNotThrow(() => checkSealedOptions({ sealed: true }, { keep: false }));
+  assert.doesNotThrow(() => checkSealedOptions({ sealed: false }, { keep: true }));
 });
 
 test("a CI lane runs these tests and owns the runner's files", () => {
