@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "set": "placeholder",
+  "note": "PLACEHOLDER TASKS. They test the D8 runner (npm run benchmark:d8:dry-run) and are not D8 tasks. The design reviewer writes the open and sealed sets (nxhx-s8y.6.2).",
+  "tasks": [
+    {
+      "id": "health-route",
+      "pair": "field-ledger",
+      "kind": "feature",
+      "origin": "placeholder",
+      "source": "written for the D8 runner's dry run",
+      "text": "health-route/task.md",
+      "hidden": {
+        "runner": "node-test",
+        "files": [
+          "health-route/hidden.test.mjs"
+        ],
+        "scenarios": {
+          "behavior": [
+            "GET /api/health answers 200 with {\"status\":\"ok\"}"
+          ],
+          "boundary": [
+            "POST /api/health is refused with 405"
+          ]
+        }
+      }
+    },
+    {
+      "id": "echo-route",
+      "pair": "field-ledger",
+      "kind": "feature",
+      "origin": "placeholder",
+      "source": "written for the D8 runner's dry run",
+      "text": "echo-route/task.md",
+      "hidden": {
+        "runner": "node-test",
+        "files": [
+          "echo-route/hidden.test.mjs"
+        ],
+        "scenarios": {
+          "behavior": [
+            "GET /api/echo?text=hello answers 200 with {\"text\":\"hello\"}"
+          ],
+          "boundary": [
+            "GET /api/echo without text answers 400"
+          ]
+        }
+      }
+    }
+  ]
+}

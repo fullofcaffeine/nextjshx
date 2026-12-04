@@ -1,0 +1,14 @@
+[
+  {
+    "task": "health-route",
+    "promptIncludes": "A GET request to `/api/health`",
+    "files": {
+      "nextjshx": {
+        "haxe/todoapp/routes/HealthApi.hx": "package todoapp.routes;\n\nimport nextjs.codec.ResponseJson;\nimport nextjs.raw.server.NextRequest;\nimport nextjs.raw.server.NextResponse.NextResponseBody;\nimport nextjs.route.NoParams;\nimport nextjs.route.RouteContext;\n\ntypedef HealthResponse = {\n\tfinal status:String;\n}\n\n/** The D8 stub agent's canned change for the placeholder task health-route. */\n@:next.route(\"api/health\")\nclass HealthApi {\n\t@:next.GET\n\tpublic static function get(_request:NextRequest, _context:RouteContext<NoParams>):NextResponseBody<HealthResponse> {\n\t\tfinal body:HealthResponse = {status: \"ok\"};\n\t\treturn ResponseJson.ok(body);\n\t}\n}\n"
+      },
+      "twin": {
+        "app/api/health/route.ts": "import { NextResponse } from \"next/server\";\n\n// The D8 stub agent's canned change for the placeholder task health-route.\nexport function GET() {\n  return NextResponse.json({ status: \"ok\" });\n}\n"
+      }
+    }
+  }
+]
