@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import net from "node:net";
 
@@ -48,6 +48,8 @@ import {
   gradingProfiles,
   harnessFailureVerdict,
   haxeCode,
+  hiddenFaultFile,
+  hiddenOutcome,
   loadTaskSet,
   median,
   missingRuns,
@@ -56,6 +58,8 @@ import {
   nextAgentDetection,
   nodeModulesProblems,
   notMeasuredBecause,
+  packageName,
+  packageUse,
   parseArguments,
   parseLsof,
   parseNetstat,
@@ -870,6 +874,72 @@ test("a sealed report that meets every condition is a measurement, and holds tot
   assert.match(markdown, /\| Uncached input \| 40 \| 40 \| 0 \|/);
   assert.doesNotMatch(markdown, /Not a D8 measurement/);
   assert.equal(measured.reconciliation.matches, true);
+});
+
+test("the report counts the runs of a package task and those whose app depends on the package: recorded, not graded", () => {
+  assert.equal(packageName("marked"), "marked");
+  assert.equal(packageName("marked@18.4.0"), "marked");
+  assert.equal(packageName("@scope/name@1.2.3"), "@scope/name");
+  assert.equal(packageName("@scope/name"), "@scope/name");
+  const declared = ["marked@18.4.0", "@scope/name"];
+  assert.deepEqual(packageUse(declared, { dependencies: { marked: "^18.4.0" }, devDependencies: { "@scope/name": "1.0.0" } }), { declared: 2, used: 2 });
+  assert.deepEqual(packageUse(declared, { dependencies: { marked: "^18.4.0", "marked-terminal": "1.0.0" } }), { declared: 2, used: 1 });
+  // A name that only starts like the package, a missing manifest, and a task with no package.
+  assert.deepEqual(packageUse(["marked"], { dependencies: { "marked-terminal": "1.0.0" } }), { declared: 1, used: 0 });
+  assert.deepEqual(packageUse(["marked"], null), { declared: 1, used: 0 });
+  assert.deepEqual(packageUse([], { dependencies: { marked: "1.0.0" } }), { declared: 0, used: 0 });
+
+  const use = [{ declared: 1, used: 1 }, { declared: 1, used: 0 }, { declared: 0, used: 0 }, null];
+  const runs = FULL_PASS.map((entry, at) => ({ ...entry, packages: use[at] }));
+  const report = buildReport(META, runs, { checks: CHECKS });
+  const totals = { nextjshx: report.totals.nextjshx.packages, twin: report.totals.twin.packages };
+  assert.equal(totals.nextjshx.declaring + totals.twin.declaring, 2);
+  assert.equal(totals.nextjshx.usedAll + totals.twin.usedAll, 1);
+  // The count changes no verdict: the same runs without it give the same defects and target checks.
+  const without = buildReport(META, FULL_PASS, { checks: CHECKS });
+  assert.deepEqual(report.targets, without.targets);
+  assert.deepEqual(report.totals.nextjshx.defects, without.totals.nextjshx.defects);
+  assert.deepEqual(without.totals.twin.packages, { declaring: 0, usedAll: 0 });
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /## Declared packages\n\nRecorded, not graded/);
+  assert.match(markdown, new RegExp(`\\| of a task that declares a package with no binding \\| ${totals.nextjshx.declaring} \\| ${totals.twin.declaring} \\|`));
+  // META is a sealed set: its report gives these counts too, because they are totals with no package name.
+  assert.equal(report.runs, undefined);
+  assert.doesNotMatch(markdown, /marked/);
+});
+
+test("a hidden test can report that its own tool failed, and the run then has a harness fault", async (t) => {
+  const counted = countScenarios([{ name: "a", outcome: "fail" }], { behavior: ["a"], boundary: ["b"] });
+  assert.equal(counted.fault, false);
+  assert.deepEqual(hiddenOutcome(counted), counted);
+  assert.deepEqual(hiddenOutcome(counted, { startFailed: true }), { ...counted, fault: true });
+  // The scenarios still count as failed; the fault asks the design reviewer for a decision.
+  assert.deepEqual(hiddenOutcome(counted, { toolFault: true }), { ...counted, fault: true, toolFault: true });
+  assert.deepEqual(gradeRun({ ...PASSING, hidden: hiddenOutcome(counted, { toolFault: true }) }).defects, ["hidden-behavior", "hidden-boundary", "harness-fault"]);
+
+  // The open set's support writes the file that the runner names, and only when a runner names one.
+  const output = temporary(t);
+  const file = hiddenFaultFile(output);
+  assert.ok(file.startsWith(output));
+  const { harnessFaultReported, reportHarnessFault } = await import(pathToFileURL(path.join(OPEN_TASKS, "support/harness.mjs")).href);
+  const before = process.env.D8_HARNESS_FAULT_FILE;
+  t.after(() => {
+    if (before === undefined) delete process.env.D8_HARNESS_FAULT_FILE;
+    else process.env.D8_HARNESS_FAULT_FILE = before;
+  });
+  delete process.env.D8_HARNESS_FAULT_FILE;
+  assert.equal(reportHarnessFault("no runner asked"), false);
+  assert.equal(harnessFaultReported(), false);
+  process.env.D8_HARNESS_FAULT_FILE = file;
+  assert.equal(harnessFaultReported(), false);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(reportHarnessFault("the grading browser did not start"), true);
+  assert.equal(harnessFaultReported(), true);
+  assert.equal(fs.readFileSync(file, "utf8"), "the grading browser did not start\n");
+  // The browser check of the open set reports the fault after its last start, and each spec uses that check.
+  const support = fs.readFileSync(path.join(OPEN_TASKS, "support/test.mjs"), "utf8");
+  assert.match(support, /reportHarnessFault\(/);
+  assert.match(support, /if \(harnessFaultReported\(\)\) throw/);
 });
 
 test("the report counts, for each side, the runs whose AGENTS.md stayed, changed, or was removed during the session", () => {
@@ -1931,6 +2001,19 @@ test("the stub agent sees only the session: it finds its change by the prompt an
   const bad = path.join(temporary(t), "bad.json");
   fs.writeFileSync(bad, JSON.stringify({ "task-a": { "field-ledger": {} } }));
   assert.throws(() => createAgent("stub", { patchesFile: bad, model: "m", fromUsage: fromAnthropicUsage }), /promptIncludes/);
+  // A patch can name shell commands, such as an offline install; the stub runs them before it writes the files, on both sides.
+  const withCommands = path.join(temporary(t), "commands.json");
+  fs.writeFileSync(withCommands, JSON.stringify([{ task: "task-a", promptIncludes: "Add the x endpoint.", commands: ["npm install --offline some-package@1.0.0"], files }]));
+  const installer = createAgent("stub", { patchesFile: withCommands, model: "m", fromUsage: fromAnthropicUsage });
+  for (const fixtureFiles of [{}, { "nextjshx.config.json": "{}" }]) {
+    const installing = fakeSession({ task: "Add the x endpoint.", files: fixtureFiles });
+    assert.deepEqual(await installer.run(installing.session), { endReason: "done" });
+    assert.deepEqual(installing.commands, ["node --version", "npm install --offline some-package@1.0.0"]);
+    // One more priced call than without the command.
+    assert.equal(installing.session.meter.calls.length, 5);
+  }
+  fs.writeFileSync(bad, JSON.stringify([{ task: "task-a", promptIncludes: "Add the x endpoint.", commands: "npm install", files }]));
+  assert.throws(() => createAgent("stub", { patchesFile: bad, model: "m", fromUsage: fromAnthropicUsage }), /commands is optional/);
 });
 
 test("the stub opens each request on the meter before it sends it, and its provider total reconciles with what the meter counted", async () => {

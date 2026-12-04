@@ -10,9 +10,14 @@
 // What: the worker gives each start a short time limit, and it opens and
 // closes one context as a check. A browser that fails either step is closed,
 // and the worker starts another one, at most three in all. The app under
-// test has no part in this check.
+// test has no part in this check. When the third start fails too, the worker
+// reports a harness fault to the runner (support/harness.mjs), so the failed
+// scenarios of that run do not count as the agent's without a decision. Each
+// later test of the run then fails at once and does not try three more starts.
 
 import { test as base } from "@playwright/test";
+
+import { harnessFaultReported, reportHarnessFault } from "./harness.mjs";
 
 const START_MS = 30_000;
 const ANSWER_MS = 20_000;
@@ -43,12 +48,15 @@ async function startBrowser(type, options) {
 export const test = base.extend({
   browser: [
     async ({ playwright, browserName, headless, channel, launchOptions }, use) => {
+      if (harnessFaultReported()) throw new Error("the grading browser did not start earlier in this run; see the harness fault");
       let browser;
       for (let start = 1; browser === undefined; start += 1) {
         try {
           browser = await startBrowser(playwright[browserName], { ...launchOptions, headless, channel });
         } catch (error) {
-          if (start === STARTS) throw error;
+          if (start < STARTS) continue;
+          reportHarnessFault(`the grading browser did not start or did not answer in ${STARTS} starts: ${error.message.split("\n")[0]}`);
+          throw error;
         }
       }
       await use(browser);
