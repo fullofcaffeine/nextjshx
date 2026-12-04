@@ -527,6 +527,7 @@ def validate_hook_wiring() -> None:
                 'node "$ROOT_DIR/scripts/testing/test-lanes.mjs" check-staged',
                 'bash "$ROOT_DIR/scripts/lint/hx_format_guard.sh" --tool-only',
                 'bash "$ROOT_DIR/scripts/lint/local_path_guard_staged.sh"',
+                'node "$ROOT_DIR/scripts/compat/support-matrix.mjs" check-staged',
                 'bash "$ROOT_DIR/scripts/lint/whitespace_guard.sh" --staged',
                 'jq empty "$json_file"',
                 'bash "$ROOT_DIR/scripts/security/run-gitleaks.sh" --staged',

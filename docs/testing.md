@@ -114,6 +114,17 @@ bad whitespace, validates staged JSON, scans staged bytes for secrets, and runs
 only the `hook` lanes that own the staged paths. An unknown or cross-cutting
 path runs every `hook` lane. It does not start Next servers or browsers.
 
+Pre-commit also checks every staged file, whatever lane owns it, for a copy of
+the pinned Next version
+(`node scripts/compat/support-matrix.mjs check-staged`). The
+`support.matrix` lane runs the same rule on every tracked file, but it does not
+own `docs/` or most scripts, so a version number in prose or a code comment
+would otherwise reach a commit. A script imports `NEXT_VERSION`, and prose says
+"the pinned Next release". The paths in `UNMANAGED_VERSION_PATHS` in
+`scripts/compat/next-version.mjs` may hold the number, and so may the managed
+copies that `npm run next:sync-version` rewrites. Control 6 of
+`npm run test:support-matrix` proves the check.
+
 **Pre-push** scans every reachable Git revision and the decoded Beads history
 for secrets, runs `scripts/ci/check_security_tooling.py` (pins, hook wiring,
 and machine-local paths in tracked files), and runs `npm run test:smoke`.

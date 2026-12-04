@@ -64,6 +64,11 @@ fi
 echo "[pre-commit] Rejecting machine-local absolute paths..."
 bash "$ROOT_DIR/scripts/lint/local_path_guard_staged.sh"
 
+# Every staged path, not only those of the support.matrix lane: a Next version
+# number in prose or a comment would go stale on the next bump.
+echo "[pre-commit] Rejecting unmanaged copies of the pinned Next version..."
+node "$ROOT_DIR/scripts/compat/support-matrix.mjs" check-staged
+
 echo "[pre-commit] Checking staged whitespace..."
 bash "$ROOT_DIR/scripts/lint/whitespace_guard.sh" --staged
 
