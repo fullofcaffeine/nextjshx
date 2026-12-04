@@ -1573,7 +1573,9 @@ measurement" when one fails:
   example through `/opt/.devin` (checked at the pass start: the pass stops;
   see [`next dev` and `AGENTS.md`](#agentsmd));
 - the pinned Node and filled npm and lix caches (the fixtures stop without
-  them);
+  them). The npm cache also holds each package that a task declares in
+  `tasks[].packages`. For the open set, run `npm cache add marked@18.4.0`
+  (see [The open task set](#the-open-task-set));
 - a toolchain that the agent's user cannot write, where possible: Node, the
   browser, the Playwright browser cache, and the package-manager folders on
   `PATH` (such as Homebrew's). The sandbox already refuses those writes
@@ -1598,7 +1600,10 @@ measurement" when one fails:
    also stops when the record has no hashes of the Haxe libraries in the lix
    cache, or when its source tree or those hashes differ from the first
    run's: a pass uses one tree and one lix cache. It
-   also checks that the fixture matches the tree hash in its record.
+   also checks that the fixture matches the tree hash in its record. For a
+   bug-fix task with a seeded defect, it then applies the side's patch to
+   the fixture (see "A seeded defect" in [Task sets](#task-sets)). A patch
+   that does not apply stops the pass before any agent runs.
 3. **Confinement.** The agent's shell runs under a `sandbox-exec` profile:
    - the network profile of the fixture proof: no connection to another
      host, no name lookup, and sockets on the loopback interface only;
@@ -1760,8 +1765,9 @@ measurement" when one fails:
      write.
    - **The hidden scenarios.** The runner starts the task's app itself, with
      `next start` on a free loopback port, under the agent's profile, and
-     waits until it answers. Then the hidden tests run from the task set
-     under the hidden-test profile: the spec's profile, but they may read
+     waits until it answers. Then the hidden tests run from the task set,
+     with the runner's Playwright (see [Task sets](#task-sets)), under the
+     hidden-test profile: the spec's profile, but they may read
      the task set, and they write only the fixture, their own scratch
      folder, and their own temporary folder (where their browser binds its
      socket). Their results go to the scratch folder (`node:test`) or to
@@ -1964,8 +1970,8 @@ A pass is a D8 measurement only when none of these holds. The report says
 - the freeze manifest is not signed (the strict check fails, or its last row
   has no verdict);
 - a grading file (`d8-runner.mjs`, `d8-agents.mjs`,
-  `d8-scenario-reporter.mjs`) is not in the signed freeze manifest with the
-  hash that it had in the pass and has now;
+  `d8-scenario-reporter.mjs`, `d8-hidden-modules.mjs`) is not in the signed
+  freeze manifest with the hash that it had in the pass and has now;
 - the metered tokens were not reconciled with the provider's usage for the
   pass's key, or a token class differs;
 - the bootstrap does not use the fixed seed and resample count.
@@ -2004,11 +2010,12 @@ A task set is a folder with a `tasks.json`:
 | `tasks[].hidden.config` | `playwright`: the Playwright configuration |
 | `tasks[].hidden.scenarios` | `{ "behavior": [names], "boundary": [names] }`: each scenario, by its test name |
 | `tasks[].hidden.apps` | optional: the apps that the runner starts for the hidden tests, `[{ "name", "env" }]`; by default one, `[{ "name": "app" }]` |
+| `tasks[].seed` | optional, for a `bug-fix` task only: the seeded defect, `{ "nextjshx": "<patch>", "twin": "<patch>" }`, one patch for each side (see "A seeded defect" below) |
 
 Each path is relative and stays inside the task set. The hidden tests run
 from the task set, outside the fixture, with `D8_APP_DIR` (and
-`FIELD_LEDGER_APP_DIR`), `D8_SIDE`, `D8_ROLE`, and `D8_HARNESS_FAULT_FILE`
-set.
+`FIELD_LEDGER_APP_DIR`), `D8_SIDE`, `D8_ROLE`, `D8_HARNESS_FAULT_FILE`, and
+`D8_GRADING_BROWSER` set.
 
 **A fault of the tests' own tools.** A scenario that did not pass counts as
 failed. When a tool of the hidden tests fails, for example the grading
@@ -2018,6 +2025,83 @@ browser does not start, a hidden test writes the reason to the file that
 reviewer decides on a rerun. The file is in the hidden tests' scratch
 folder. No profile that runs the agent's code can write there, so the app
 cannot make the file.
+
+The runner deletes that scratch folder after the run. So the run record
+keeps the first line of the reason, at most 300 characters, in
+`checks.hidden.toolFaultReason`. In that line, the fixture, the scratch
+folder, the temporary folder, the repository, and the home folder are
+replaced by placeholders, such as `<fixture>` and `~`. The runner reads
+only a regular file there, not a link. A sealed report has no run rows, so
+the line stays in the run record of the pass folder.
+
+**A rerun after a fault of the tests' own tools.** The app cannot write the
+fault file, but it can still cause the fault: the agent's app runs on the
+same host during the hidden tests, and an app that takes all the processor
+time or memory can starve the grading browser until it does not start. So a
+rerun needs the design reviewer's reading of the reason in the run record.
+The reviewer confirms the harness fault, and so the rerun, only when the
+reason shows a fault of the tool and not a host that the app overloaded.
+
+**A task set outside the repository.** A sealed set lives outside the
+repository, so Node finds no `@playwright/test` above its files (checked on
+2026-12-04 with a copy of the open set). The runner starts the hidden tests'
+Node with `--import` of
+[`scripts/benchmarks/d8-hidden-modules.mjs`](../scripts/benchmarks/d8-hidden-modules.mjs),
+and Playwright's workers inherit that option. That module resolves
+`@playwright/test` and `playwright`, with their subpaths, from the
+repository: the copy that runs the tests. Playwright refuses a second copy
+of itself, and the grading must not use a copy that a task set brings. No
+other import changes, and no sandbox profile changes: the hidden-test
+profile already reads the repository. The module covers ES modules (`.mjs`),
+as the open set uses. It is a grading file, so the freeze manifest lists it
+for a measured pass. `D8_GRADING_BROWSER` names the grading browser: the
+shared spec's browser, whose digest the runner checks, and the only
+executable that may check in with the Launch Services daemon. So a sealed
+set's configuration can use `executablePath: process.env.D8_GRADING_BROWSER`
+and needs no list of browsers of its own. A test of the runner runs a
+Playwright set and a `node:test` set from a folder outside the repository,
+under the hidden-test profile on macOS, and Playwright without the module
+fails there as the negative control.
+
+**A seeded defect.** A bug-fix task needs a defect that both apps of the
+pair have before the run (see [The sealed task set](#the-sealed-task-set)).
+When the apps have none, `tasks[].seed` gives one patch for each side, and
+the runner applies it to the fixture before the session:
+
+- **The patch.** A unified diff of text files, as `git diff` writes it, with
+  `a/` and `b/` before the paths. It may add, change, and remove files. It
+  may not rename or copy a file, change a binary file, or name a path
+  outside the app, in `node_modules`, or in `.git`. The loader reads both
+  patches, so a patch in the wrong form stops the pass at its start.
+- **Exact or not at all.** After the fixture matches the tree hash in its
+  record, the runner applies the side's patch. Each hunk must match exactly
+  at its own line: no search for another place and no fuzz. So a patch for
+  another version of the app does not apply. The runner computes every new
+  file before it writes one, so a patch that does not apply changes
+  nothing, and it stops the pass before any agent runs. The patch may not
+  change what grades the run: `AGENTS.md`, `vendor/`, a check
+  configuration, or a check script.
+- **Hidden from the agent.** The prompt and the session do not change. The
+  fixture has no Git history, and no patch, backup, or reject file stays.
+  The times of the files would still show which files changed last, so the
+  runner then makes every authored file new, in path order, and gives each
+  its own access and modification times. A file that the patch adds gets
+  the newest time of the fixture's files, and each folder gets its own
+  times back. So no seeded file has a newer time, change time, creation
+  time, or file number than the other authored files. A folder that the
+  patch adds is still new on disk, with a newer file number, so a seed
+  should add files only in folders that the app has. `node_modules` does
+  not change. The runner then checks that the fixture differs from the one
+  as made in exactly the files of the patch, each with its new text.
+- **Graded from the seeded app.** The escape scan and the checks of
+  `vendor/`, `node_modules`, and the check configuration compare the agent's
+  work with the seeded fixture, so the seed itself counts as the app before
+  the run.
+- **Recorded.** The run record has `seed`: the SHA-256 of the side's patch,
+  the numbers of added, changed, and removed files, the tree digest of the
+  seeded fixture, and, except for a sealed task, the paths. A run without a
+  seed has `"seed": null`. For a sealed task, a patch that does not apply
+  stops the pass with a message that names no file.
 
 **Declared packages.** The runner does not check that an agent used a
 package of `tasks[].packages`: D8 grades behavior, and an agent may write
@@ -2130,9 +2214,10 @@ The hidden tests follow these rules. The sealed set uses them too.
   app's fault. So the worker writes the reason to the file that the runner
   names in `D8_HARNESS_FAULT_FILE` (`support/harness.mjs`). The runner then
   gives the run the defect `harness-fault`, and the design reviewer decides
-  on a rerun. The failed scenarios stay in the run record. The file is in
-  the hidden tests' scratch folder, which the app cannot write, so an app
-  cannot ask for a rerun. Each later test of that run fails at once. A check
+  on a rerun after reading that reason, which the run record keeps (see
+  [Task sets](#task-sets)). The failed scenarios stay in the run record. The
+  file is in the hidden tests' scratch folder, which the app cannot write,
+  so an app cannot ask for a rerun. Each later test of that run fails at once. A check
   with a browser that never starts gave the fault after 97 seconds.
 - **Red before the task.** Every scenario fails on the fixture as made, on
   both sides. A boundary scenario that only checks a refusal would pass on an
@@ -2358,14 +2443,24 @@ generator.
    The table below then gets the seed and each pick. The owner, and later
    anyone who has the sealed set, checks that `shasum -a 256 candidates.txt`
    gives the committed hash, and that no candidate is in the list twice.
+
+   Nobody needs to trust the picks in the table. A test of the runner
+   (`npm run test:d8-runner`, with
+   [`scripts/benchmarks/d8-draw.mjs`](../scripts/benchmarks/d8-draw.mjs))
+   computes every pick again from the row's seed, labels, and counts, and
+   each replacement from the pick before it. So a row with a wrong pick
+   fails CI. The same test checks the module against a known vector that
+   `shasum` and Python computed, and checks that the command above gives the
+   same picks.
 5. **The work.** The reviewer then writes the text, the hidden tests, and a
    reference solution for each side, outside the repository. Every scenario
    must fail on the fixture as made and pass on both references, and both
    references must be clean runs.
 6. **A replacement.** A task leaves the set only for a fault of its own: a
    text that can be read in two ways, a test that the references show to be
-   wrong, or a conflict with the shared spec. The next candidate of the same
-   place in the list replaces it (after the last one, the first).
+   wrong, a conflict with the shared spec, or a leak (its text or a hidden
+   test reached the loop, for example in a log). The next candidate of the
+   same place in the list replaces it (after the last one, the first).
 
    A replacement changes the result of the draw. With two candidates, it
    gives exactly the candidate that the draw did not pick. So the reviewer
@@ -2373,10 +2468,12 @@ generator.
    task. The owner confirms that the fault is the task's own. Only then
    does the replacement count, and the table below gets a row for it: the
    date, the label of the place, the class of the fault (`unclear text`,
-   `wrong test`, or `shared-spec conflict`), the new pick, and the words
-   "confirmed by the owner". The row names no task. The owner checks these
-   rows at the approval too, as the owner checks the seed. A fixed text or
-   test of the same task is not a replacement, and it needs no row.
+   `wrong test`, `shared-spec conflict`, or `leaked`), the new pick, and the
+   words "confirmed by the owner". The row names no task. The owner checks
+   these rows at the approval too, as the owner checks the seed. A
+   replacement changes the set, so the set gets a new tree digest, and the
+   owner approves the set again (see "Sealing" below). A fixed text or test
+   of the same task is not a replacement, and it needs no row.
 
    When a place has no candidate left, steps 1 to 4 run again for that
    place, with a new commitment and a new seed. A task that is hard, or not
@@ -2392,7 +2489,24 @@ blocks cannot change after the seed exists.
 
 **The draw record.** No list is committed yet. Each commitment gets a row,
 and each replacement gets a row. The last column is empty until the owner
-checked the row at the approval:
+checked the row at the approval. The test of step 4 reads the cells in these
+forms (backticks are allowed):
+
+- **A commitment.** "What" is `commitment`. The places cell names each
+  block with the candidate count of each of its places, from place 1, and
+  joins the blocks with `;`, for example
+  `field-ledger-a: 2 3 2 2 2; field-ledger-b: 2 2 2 2 2`. A new draw of one
+  place names the place, for example `field-ledger-a/3: 2`. Each place has
+  at least two candidates. The hash is 64 lower-case hexadecimal
+  characters. The seed and the picks stay empty until the owner gives the
+  seed. The seed is then 32 lower-case hexadecimal characters, as
+  `openssl rand -hex 16` gives them. The picks cell has the same form as the
+  places cell, with one pick for each place, and `keep: <pick>` for the
+  block draw.
+- **A replacement.** "What" is
+  `replacement, <class>, confirmed by the owner`, with one class of step 6.
+  The places, hash, and seed cells stay empty. The picks cell gives the new
+  pick of one place, for example `field-ledger-a/3: 1`.
 
 | Date | What | Blocks, and candidates of each place | SHA-256 of `candidates.txt` | Seed (random, from the owner, after the commit of this row) | Picks | Checked by the owner |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2406,11 +2520,12 @@ proof is the owner's check of the seed and of each replacement row.
 
 **The bug fix.** A bug-fix task needs one defect that both apps of a pair
 have before the run. The reviewer looks for a real one first. When a pair
-has none, the task needs a seeded defect: one change for each side that the
-runner applies to the fixture before the session. The runner cannot do that
-today; `tasks.json` has no such field. A defect that only one app has is not
-a task. It is a difference between the apps, and it goes to the loop as a
-bug.
+has none, the task needs a seeded defect: one patch for each side in
+`tasks[].seed`, which the runner applies to the fixture before the session
+and hides from the agent (see "A seeded defect" in [Task sets](#task-sets)).
+Both references must fix the seeded app, and every scenario must fail on
+the seeded fixture. A defect that only one app has is not a task. It is a
+difference between the apps, and it goes to the loop as a bug.
 
 **Sealing.** The reviewer builds the set in a folder outside the repository
 and reports only its tree digest, the number of tasks of each kind and
@@ -2418,8 +2533,10 @@ origin, and the number of scenarios of each class. The owner gets the list
 from the reviewer, not through the loop. The owner checks the rows of the
 draw record against the owner's own copy of the seed, and approves. Then
 `benchmarks/d8-sealed-tasks.json` gets the digest, the date, and the owner's
-name. When a sealed text or test reaches the loop, for example in a log, the
-reviewer replaces that task, and the set gets a new digest.
+name. When a sealed text or test reaches the loop, for example in a log, that
+task leaves the set as step 6 says, with the class `leaked`: the owner
+confirms the leak, the draw record gets its row, and the owner approves the
+set with its new digest again.
 
 **Open points before the sealing.**
 
@@ -2431,12 +2548,6 @@ reviewer replaces that task, and the set gets a new digest.
   until the port exists, each block still meets the rules above, and the
   block draw above, made before the first run, says which block stays when a
   Learn dashboard block replaces the other for the release.
-- **Playwright outside the repository.** A hidden test must use the grading
-  browser, so it is a Playwright test, and it imports `@playwright/test`.
-  Node resolves that import from the folder of the test. A sealed set is
-  outside the repository, so the import fails there (checked on 2026-12-04
-  with a copy of the open set). The runner needs a way to give a task set
-  the repository's Playwright.
 - **Where the sealed set is kept.** The loop's agents run as the same user as
   the reviewer, so a folder on the development host does not keep the set
   from them. The owner names the place, for example an encrypted archive

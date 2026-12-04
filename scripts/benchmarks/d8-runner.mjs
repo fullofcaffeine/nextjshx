@@ -48,6 +48,9 @@ export const PRICES_PATH = path.join(ROOT, "benchmarks/d8-prices.json");
 // The SHA-256 tree digest of each approved sealed task set. Only these hashes are committed.
 export const SEALED_HASHES_PATH = path.join(ROOT, "benchmarks/d8-sealed-tasks.json");
 const REPORTER = path.join(ROOT, "scripts/benchmarks/d8-scenario-reporter.mjs");
+// Preloaded in the hidden tests' Node: `@playwright/test` resolves from the
+// repository, also for a task set outside it.
+const HIDDEN_MODULES = path.join(ROOT, "scripts/benchmarks/d8-hidden-modules.mjs");
 const PLAYWRIGHT_CLI = path.join(ROOT, "node_modules/@playwright/test/cli.js");
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const LOCK_PATH = path.join(os.tmpdir(), "nextjshx-d8-runner.lock");
@@ -63,6 +66,7 @@ export const GRADING_FILES = Object.freeze([
   "scripts/benchmarks/d8-runner.mjs",
   "scripts/benchmarks/d8-agents.mjs",
   "scripts/benchmarks/d8-scenario-reporter.mjs",
+  "scripts/benchmarks/d8-hidden-modules.mjs",
 ]);
 const RUNNER_FILES = [...GRADING_FILES, "scripts/benchmarks/d8-fixtures.mjs"];
 
@@ -1276,6 +1280,19 @@ export function loadTaskSet(dir, { roots = repositoryRoots(), approved = sealedH
     } else {
       fail(`${where}.hidden.runner must be "node-test" or "playwright"`);
     }
+    // A bug-fix task can seed its defect: one patch for each side, which the runner applies before the session.
+    let seed;
+    if (task.seed !== undefined) {
+      if (task.kind !== "bug-fix") fail(`${where}.seed is for a bug-fix task only`);
+      const given = task.seed !== null && typeof task.seed === "object" && !Array.isArray(task.seed) ? Object.keys(task.seed).sort(compareText) : [];
+      if (given.join(",") !== ROLES.join(",")) fail(`${where}.seed must give one patch for each side: { "nextjshx": "<patch>", "twin": "<patch>" }`);
+      seed = Object.fromEntries(
+        ROLES.map((role) => {
+          const text = fs.readFileSync(taskPath(real, task.seed[role], `${where}.seed.${role}`), "utf8");
+          return [role, { sha256: sha256Text(text), changes: parseSeedPatch(text, `${where}.seed.${role}`) }];
+        }),
+      );
+    }
     return {
       id: task.id,
       label: set.set === "sealed" ? `T${String(index + 1).padStart(2, "0")}` : task.id,
@@ -1285,9 +1302,244 @@ export function loadTaskSet(dir, { roots = repositoryRoots(), approved = sealedH
       packages,
       text: fs.readFileSync(taskPath(real, task.text, `${where}.text`), "utf8"),
       hidden: { ...runner, apps, scenarios: { behavior: scenarios.behavior, boundary: scenarios.boundary } },
+      ...(seed === undefined ? {} : { seed }),
     };
   });
   return { dir: real, kind: set.set, sealed: set.set === "sealed", digest, tasks };
+}
+
+// ---------------------------------------------------------------------------
+// Seeded defects
+// ---------------------------------------------------------------------------
+
+// The folders that a seed patch cannot reach: the installed packages, and Git metadata, which a fixture never has.
+const SEED_REFUSED_FOLDERS = new Set(["node_modules", ".git"]);
+
+// One path of a `---` or `+++` line: null for /dev/null, else the path after `prefix` (a/ or b/).
+function seedPatchPath(raw, prefix, where) {
+  const name = raw.split("\t")[0];
+  if (name === "/dev/null") return null;
+  if (!name.startsWith(prefix)) fail(`${where} names ${JSON.stringify(name)}; a seed patch names its files as git diff does, ${prefix}<path>`);
+  const file = name.slice(prefix.length);
+  const segments = file.split("/");
+  if (file.startsWith('"') || file.includes("\\") || segments.some((segment) => segment === "" || segment === "." || segment === ".." || SEED_REFUSED_FOLDERS.has(segment))) {
+    fail(`${where} names ${JSON.stringify(name)}, which is not a plain relative path in the app outside node_modules`);
+  }
+  return file;
+}
+
+/**
+ * Reads a seed patch: a unified diff of text files, as `git diff` writes it,
+ * with `a/` and `b/` before the paths. Gives one change for each file, `{
+ * path, create, remove, hunks }`; each hunk has its old start line and its old
+ * and new lines, each with its line feed (the last line of a file without one
+ * has none). A rename, a copy, a binary change, or a file named twice is
+ * refused, and so is a hunk whose lines do not match its header.
+ */
+export function parseSeedPatch(text, where = "the seed patch") {
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  const changes = [];
+  let change = null;
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (/^(?:rename|copy) (?:from|to) |^Binary files |^GIT binary patch/.test(line)) fail(`${where} may change text files only: no rename, copy, or binary change`);
+    if (line.startsWith("--- ") && (lines[index + 1] ?? "").startsWith("+++ ")) {
+      const from = seedPatchPath(line.slice(4), "a/", where);
+      const to = seedPatchPath(lines[index + 1].slice(4), "b/", where);
+      if (from === null && to === null) fail(`${where} has a file header with /dev/null on both sides`);
+      if (from !== null && to !== null && from !== to) fail(`${where} renames ${from}; a seed patch may change text files only`);
+      change = { path: to ?? from, create: from === null, remove: to === null, hunks: [] };
+      if (changes.some((entry) => entry.path === change.path)) fail(`${where} names ${change.path} twice`);
+      changes.push(change);
+      index += 2;
+      continue;
+    }
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    index += 1;
+    // A hunk line after the lines that its header counts: the patch is corrupt, as git apply says.
+    if (header === null && /^[ +-]/.test(line)) fail(`${where} has a hunk line outside a hunk, after line ${index - 1}: the line counts of a header are wrong`);
+    // Other lines (diff --git, index, file modes) say nothing that the hunks do not.
+    if (header === null) continue;
+    if (change === null) fail(`${where} has a hunk before its first file header`);
+    const counts = { old: header[2] === undefined ? 1 : Number(header[2]), new: header[4] === undefined ? 1 : Number(header[4]) };
+    const hunk = { oldStart: Number(header[1]), oldLines: [], newLines: [] };
+    let previous = null;
+    // "\ No newline at end of file" takes the line feed off the line before it.
+    const noNewline = () => {
+      if (previous === null) fail(`${where}: a hunk of ${change.path} starts with "\\ No newline at end of file"`);
+      for (const list of previous) list[list.length - 1] = list.at(-1).replace(/\n$/, "");
+    };
+    while (hunk.oldLines.length < counts.old || hunk.newLines.length < counts.new) {
+      if (index >= lines.length) fail(`${where}: a hunk of ${change.path} ends before its header's line counts`);
+      const body = lines[index];
+      index += 1;
+      if (body.startsWith("\\")) {
+        noNewline();
+        continue;
+      }
+      // An empty line is an empty context line whose leading space an editor removed.
+      const kind = body === "" ? " " : body[0];
+      const sides = { " ": [hunk.oldLines, hunk.newLines], "-": [hunk.oldLines], "+": [hunk.newLines] }[kind];
+      if (sides === undefined) fail(`${where}: a hunk of ${change.path} has a line that starts with neither a space, "-", nor "+"`);
+      for (const list of sides) list.push(`${body.slice(1)}\n`);
+      previous = sides;
+      if (hunk.oldLines.length > counts.old || hunk.newLines.length > counts.new) fail(`${where}: a hunk of ${change.path} has more lines than its header counts`);
+    }
+    while ((lines[index] ?? "").startsWith("\\")) {
+      noNewline();
+      index += 1;
+    }
+    change.hunks.push(hunk);
+  }
+  if (changes.length === 0) fail(`${where} changes no file`);
+  for (const entry of changes) if (entry.hunks.length === 0) fail(`${where} names ${entry.path} with no hunk`);
+  return changes;
+}
+
+const splitLines = (text) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+
+/**
+ * Applies the hunks of one file to its text. Each hunk must match exactly at
+ * its own line, shifted only by the hunks before it: no search for another
+ * place and no fuzz, so a patch for another version of the app fails.
+ */
+export function applyHunks(text, hunks, where) {
+  const lines = splitLines(text);
+  let shift = 0;
+  for (const hunk of hunks) {
+    // A hunk that only adds lines starts after its old line; any other starts at it.
+    const at = (hunk.oldLines.length === 0 ? hunk.oldStart : hunk.oldStart - 1) + shift;
+    const found = lines.slice(at, at + hunk.oldLines.length);
+    if (at < 0 || at > lines.length || found.length !== hunk.oldLines.length || found.some((line, offset) => line !== hunk.oldLines[offset])) {
+      fail(`${where} does not apply: its hunk at line ${hunk.oldStart} does not match the fixture there`);
+    }
+    lines.splice(at, hunk.oldLines.length, ...hunk.newLines);
+    shift += hunk.newLines.length - hunk.oldLines.length;
+  }
+  return lines.join("");
+}
+
+// The regular files and the folders of a fixture outside node_modules, in path order. Links are left out.
+function authoredNodes(root) {
+  const nodes = [];
+  const visit = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory() && entry.name !== "node_modules") {
+        nodes.push({ path: absolute, folder: true });
+        visit(absolute);
+      } else if (entry.isFile()) {
+        nodes.push({ path: absolute, folder: false });
+      }
+    }
+  };
+  visit(root);
+  return nodes.sort((left, right) => compareText(left.path, right.path));
+}
+
+/**
+ * Applies the seeded defect of a bug-fix task to a fixture before the
+ * session, and leaves no trace of it that the agent could see. `seed` is the
+ * side's entry of `task.seed` (loadTaskSet). Every hunk must apply before any
+ * file changes. The patch may not change what grades the run: AGENTS.md,
+ * vendor/, a check configuration, or a check script.
+ *
+ * The prompt and the session do not change, and the fixture has no Git
+ * history. No patch, backup, or reject file stays. The times of a file would
+ * still show which files changed last, so the runner then makes every
+ * authored file new, in path order, and gives it back its own access and
+ * modification times. A file that the patch adds gets the newest time of the
+ * fixture's files, and each folder gets its own times back. So the seeded
+ * files have no newer time, change time, creation time, or file number than
+ * the others. A folder that the patch adds is still new on disk (a newer file
+ * number), so a seed should add files in folders that the app has.
+ * node_modules does not change.
+ *
+ * Gives the run record's entry (the patch's SHA-256, the counts, the tree
+ * digest after the seed, and the paths) and the fixture's listing after it.
+ */
+export function seedFixture(app, seed) {
+  const root = fs.realpathSync(app);
+  const skip = new Set(["node_modules"]);
+  const before = listTree(root, skip);
+  // The new text of every file first: nothing changes when one hunk does not apply.
+  const texts = new Map();
+  for (const change of seed.changes) {
+    const target = resolveInside(root, change.path);
+    const exists = fs.existsSync(target);
+    if (exists && !fs.lstatSync(target).isFile()) fail(`the seed patch changes ${change.path}, which is not a regular file`);
+    if (change.create === exists) fail(`the seed patch ${change.create ? "adds" : "changes"} ${change.path}, which ${exists ? "is already" : "is not"} in the fixture`);
+    const text = applyHunks(exists ? fs.readFileSync(target, "utf8") : "", change.hunks, `the seed patch of ${change.path}`);
+    if (change.remove && text !== "") fail(`the seed patch removes ${change.path} but leaves text in it`);
+    texts.set(change.path, change.remove ? null : text);
+  }
+  const planned = {
+    added: seed.changes.filter((change) => change.create).map((change) => change.path),
+    removed: seed.changes.filter((change) => change.remove).map((change) => change.path),
+    changed: seed.changes.filter((change) => !change.create && !change.remove).map((change) => change.path),
+  };
+  const packageBefore = readOptionalJson(path.join(root, "package.json"));
+  let packageAfter = packageBefore;
+  if (texts.has("package.json")) {
+    try {
+      packageAfter = JSON.parse(texts.get("package.json") ?? "null");
+    } catch {
+      packageAfter = null;
+    }
+  }
+  const guarded = protectedChanges(planned, packageBefore, packageAfter);
+  const grading = [...guarded.vendor, ...guarded.checkConfig, ...touched(planned).filter((file) => file === "AGENTS.md")];
+  if (grading.length > 0) fail(`the seed patch changes what grades the run: ${grading.join(", ")}`);
+
+  const nodes = authoredNodes(root);
+  const times = new Map([root, ...nodes.map((node) => node.path)].map((file) => {
+    const stat = fs.lstatSync(file);
+    return [file, [stat.atimeMs / 1000, stat.mtimeMs / 1000]];
+  }));
+  const newest = Math.max(...nodes.filter((node) => !node.folder).map((node) => times.get(node.path)[1]));
+  for (const [file, text] of texts) {
+    const target = path.join(root, file);
+    if (text === null) {
+      fs.rmSync(target);
+    } else {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, text);
+    }
+  }
+  // Every authored file is made new, in path order, with its own times; then the folders, deepest first.
+  const after = authoredNodes(root);
+  for (const node of after.filter((entry) => !entry.folder)) {
+    const { mode } = fs.statSync(node.path);
+    const data = fs.readFileSync(node.path);
+    fs.rmSync(node.path);
+    fs.writeFileSync(node.path, data);
+    fs.chmodSync(node.path, mode & 0o7777);
+    fs.utimesSync(node.path, ...(times.get(node.path) ?? [newest, newest]));
+  }
+  for (const folder of [...after.filter((entry) => entry.folder).map((entry) => entry.path).reverse(), root]) {
+    fs.utimesSync(folder, ...(times.get(folder) ?? [newest, newest]));
+  }
+
+  // The fixture now differs from the one as made in exactly the files of the patch, each with its new text.
+  const listing = listTree(root, skip);
+  const diff = diffTrees(before, listing);
+  const byPath = new Map(listing.map((entry) => [entry.path, entry.sha256]));
+  const sorted = (diffLike) => Object.fromEntries(["added", "removed", "changed"].map((name) => [name, [...diffLike[name]].sort(compareText)]));
+  const wrongText = [...texts].filter(([file, text]) => text !== null && byPath.get(file) !== sha256Text(text)).map(([file]) => file);
+  if (canonicalJson(sorted(diff)) !== canonicalJson(sorted(planned)) || wrongText.length > 0) {
+    fail(`seeding the defect changed other files than its patch names, or a file did not get its new text: ${[...touched(diff), ...wrongText].join(", ")}`);
+  }
+  const record = {
+    patchSha256: seed.sha256,
+    added: planned.added.length,
+    changed: planned.changed.length,
+    removed: planned.removed.length,
+    treeSha256: digestTree(listing).sha256,
+    files: touched(planned),
+  };
+  return { record, listing };
 }
 
 // ---------------------------------------------------------------------------
@@ -2155,8 +2407,9 @@ function withChrome(env, extra) {
 }
 
 // Playwright with its JSON report on stdout: no file that the app could replace.
-function runPlaywright({ config, cwd, output, retries, profile, env, log }) {
-  const run = runCommand(process.execPath, [PLAYWRIGHT_CLI, "test", "--config", config, "--output", output, "--reporter", "json", "--retries", String(retries)], {
+// `preload` gives Node options before the CLI, such as the hidden tests' --import.
+function runPlaywright({ config, cwd, output, retries, profile, env, log, preload = [] }) {
+  const run = runCommand(process.execPath, [...preload, PLAYWRIGHT_CLI, "test", "--config", config, "--output", output, "--reporter", "json", "--retries", String(retries)], {
     cwd,
     profile,
     env: withChrome(env, {}),
@@ -2198,27 +2451,91 @@ export function hiddenFaultFile(output) {
   return path.join(output, HIDDEN_FAULT_FILE);
 }
 
+// The longest reason that the run record keeps from the fault file.
+const FAULT_REASON_LIMIT = 300;
+
+/**
+ * What a hidden test wrote to the fault file: null when there is no file,
+ * else the first line of the reason, at most 300 characters. The runner
+ * deletes the hidden tests' scratch folder after the run, so the run record
+ * keeps this line for the design reviewer, who reads it before a rerun.
+ * `replace` lists [folder, placeholder] pairs, such as the fixture and the
+ * home folder, so that the line holds no absolute path of the host.
+ */
+export function hiddenFaultReason(file, replace = []) {
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile()) return "the fault file is not a regular file";
+  const buffer = Buffer.alloc(4096);
+  const handle = fs.openSync(file, "r");
+  let length;
+  try {
+    length = fs.readSync(handle, buffer, 0, buffer.length, 0);
+  } finally {
+    fs.closeSync(handle);
+  }
+  let line = buffer.subarray(0, length).toString("utf8").split("\n")[0].trim();
+  for (const [folder, placeholder] of [...replace].sort((left, right) => right[0].length - left[0].length)) {
+    if (folder !== "") line = line.split(folder).join(placeholder);
+  }
+  if (line === "") return "the fault file gives no reason";
+  return line.length <= FAULT_REASON_LIMIT ? line : `${line.slice(0, FAULT_REASON_LIMIT)} [cut]`;
+}
+
 /**
  * The outcome of the hidden tests from the counted scenarios. It is a harness
  * fault when a result has an unknown or a repeated name, when the tests could
  * not start, or when a hidden test reported that a tool of its own failed
- * (`toolFault`: the fault file exists). A scenario that did not pass still
- * counts as failed; the fault tells the design reviewer that the run needs a
- * decision on a rerun, so a browser that did not start is not the agent's.
+ * (`toolFaultReason`: the first line of the fault file, from
+ * hiddenFaultReason, or null when there is no file). A scenario that did not
+ * pass still counts as failed. The fault tells the design reviewer that the
+ * run needs a decision on a rerun; the reviewer reads the reason first,
+ * because the agent's app runs on the same host and could starve the browser.
  */
-export function hiddenOutcome(counted, { startFailed = false, toolFault = false } = {}) {
-  return { ...counted, fault: counted.fault || startFailed || toolFault, ...(toolFault ? { toolFault: true } : {}) };
+export function hiddenOutcome(counted, { startFailed = false, toolFaultReason = null } = {}) {
+  const toolFault = toolFaultReason !== null;
+  return { ...counted, fault: counted.fault || startFailed || toolFault, ...(toolFault ? { toolFault: true, toolFaultReason } : {}) };
+}
+
+/**
+ * Runs a task's hidden tests under `profile` and gives the run and the
+ * scenario results. The hidden tests' Node preloads d8-hidden-modules.mjs
+ * (Playwright's workers inherit the option), so `@playwright/test` and
+ * `playwright` resolve from the repository: the copy that runs the tests,
+ * also for a sealed set outside the repository. The node:test reporter writes
+ * its lines to a file in `output`; Playwright gives its report on stdout.
+ */
+export function runHiddenTests({ task, profile, env, output, log }) {
+  const preload = ["--import", pathToFileURL(HIDDEN_MODULES).href];
+  if (task.hidden.runner === "node-test") {
+    const lines = path.join(output, "hidden-scenarios.jsonl");
+    const run = runCommand(process.execPath, [...preload, "--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${lines}`, ...task.hidden.files], {
+      cwd: path.dirname(task.hidden.files[0]),
+      profile,
+      env,
+      timeoutMs: 30 * MINUTE,
+      log,
+    });
+    return { run, results: fs.existsSync(lines) ? parseScenarioLines(fs.readFileSync(lines, "utf8")) : [] };
+  }
+  const { run, report } = runPlaywright({ config: task.hidden.config, cwd: path.dirname(task.hidden.config), output: path.join(output, "playwright"), retries: 0, profile, env, log, preload });
+  return { run, results: report === null ? [] : playwrightScenarios(report) };
 }
 
 /**
  * The hidden scenarios. The runner starts the task's apps under the agent's
- * profile and gives the hidden tests their URLs (D8_BASE_URL, D8_APPS). The
- * hidden tests run from the task set under the hidden-test profile and write
- * only the fixture, `output`, and their temporary folder, which no profile
- * that runs the agent's code can reach. The node:test reporter writes its
- * lines to a file in `output`; Playwright gives its report on stdout.
+ * profile and gives the hidden tests their URLs (D8_BASE_URL, D8_APPS) and
+ * the grading browser (D8_GRADING_BROWSER: the shared spec's browser, whose
+ * digest the runner checks, and the only one that the hidden-test profile
+ * lets start). The hidden tests run from the task set under the hidden-test
+ * profile and write only the fixture, `output`, and their temporary folder,
+ * which no profile that runs the agent's code can reach.
  */
-async function hiddenScenarios({ task, side, app, profiles, envs, logs, output }) {
+async function hiddenScenarios({ task, side, app, profiles, envs, logs, output, browser }) {
   fs.mkdirSync(output, { recursive: true });
   const apps = await startApps({ app, apps: task.hidden.apps, profile: profiles.app, env: envs.agent, logFile: logs && path.join(logs, "hidden-apps.log") });
   let outcome;
@@ -2228,36 +2545,19 @@ async function hiddenScenarios({ task, side, app, profiles, envs, logs, output }
       outcome = { ...allFailed(task.hidden.scenarios, "an app did not start"), apps: "not started" };
     } else {
       const faultFile = hiddenFaultFile(output);
-      const vars = { ...apps.env, D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app, D8_HARNESS_FAULT_FILE: faultFile };
-      const log = logs && path.join(logs, "hidden-scenarios.log");
-      let results;
-      let run;
-      if (task.hidden.runner === "node-test") {
-        const lines = path.join(output, "hidden-scenarios.jsonl");
-        run = runCommand(process.execPath, ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${lines}`, ...task.hidden.files], {
-          cwd: path.dirname(task.hidden.files[0]),
-          profile: profiles.hidden,
-          env: { ...envs.hidden, ...vars },
-          timeoutMs: 30 * MINUTE,
-          log,
-        });
-        results = fs.existsSync(lines) ? parseScenarioLines(fs.readFileSync(lines, "utf8")) : [];
-      } else {
-        const playwright = runPlaywright({
-          config: task.hidden.config,
-          cwd: path.dirname(task.hidden.config),
-          output: path.join(output, "playwright"),
-          retries: 0,
-          profile: profiles.hidden,
-          env: { ...envs.hidden, ...vars },
-          log,
-        });
-        run = playwright.run;
-        results = playwright.report === null ? [] : playwrightScenarios(playwright.report);
-      }
+      const vars = { ...apps.env, D8_APP_DIR: app, D8_SIDE: side, D8_ROLE: SIDES[side].role, FIELD_LEDGER_APP_DIR: app, D8_HARNESS_FAULT_FILE: faultFile, D8_GRADING_BROWSER: browser };
+      const { run, results } = runHiddenTests({ task, profile: profiles.hidden, env: { ...envs.hidden, ...vars }, output, log: logs && path.join(logs, "hidden-scenarios.log") });
       survived = run.survived;
       const counted = countScenarios(results, task.hidden.scenarios);
-      outcome = hiddenOutcome(counted, { startFailed: run.startFailed === true, toolFault: fs.existsSync(faultFile) });
+      const placeholders = [
+        [app, "<fixture>"],
+        [fs.realpathSync(app), "<fixture>"],
+        [output, "<scratch>"],
+        [profiles.temp.hidden, "<temp>"],
+        [ROOT, "<repository>"],
+        [os.homedir(), "~"],
+      ];
+      outcome = hiddenOutcome(counted, { startFailed: run.startFailed === true, toolFaultReason: hiddenFaultReason(faultFile, placeholders) });
     }
   } finally {
     survived = !(await apps.stop()) || survived;
@@ -2397,7 +2697,7 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
     checkToolchain(toolchain.sha256, toolchain.files);
     checks.existingTests = existingTests({ app, profile: profiles.spec, env: envs.spec, logs, output: path.join(profiles.scratch.spec, "playwright"), retries: options.specRetries });
     checkToolchain(toolchain.sha256, toolchain.files);
-    checks.hidden = await hiddenScenarios({ task, side, app, profiles, envs, logs, output: profiles.scratch.hidden });
+    checks.hidden = await hiddenScenarios({ task, side, app, profiles, envs, logs, output: profiles.scratch.hidden, browser: toolchain.files.browser });
   } else {
     checks.existingTests = { passed: false, notRun: "the build failed" };
     checks.hidden = allFailed(task.hidden.scenarios);
@@ -2410,7 +2710,11 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
       .filter(([, check]) => check.survived)
       .map(([name]) => `a process of ${name} outlived the kill of its process group`),
   ];
-  if (checks.hidden.toolFault) harnessFaults.push("the hidden tests reported that a tool of their own failed, such as the grading browser, so their failed scenarios are not the agent's");
+  if (checks.hidden.toolFault) {
+    harnessFaults.push(
+      "the hidden tests reported that a tool of their own failed, such as the grading browser; the design reviewer reads their reason (checks.hidden.toolFaultReason) before deciding on a rerun, because the agent's app runs on the same host",
+    );
+  }
   else if (checks.hidden.fault) harnessFaults.push("the hidden tests reported an unknown or a repeated scenario name, or could not start");
   if (agentRules !== null) harnessFaults.push(agentRules);
   if (!devOutput.removed) harnessFaults.push("the runner could not remove the output of next dev (.next/dev) before the grading");
@@ -2497,9 +2801,22 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   if (refused.length > 0) fail(`the runner refuses these fixtures: ${refused.join("; ")}`);
   for (const other of Object.keys(SIDES).filter((name) => name !== side)) fs.rmSync(path.join(fixtures, other), { recursive: true, force: true });
   const app = path.join(fixtures, side);
-  const before = listTree(app, new Set(["node_modules"]));
+  const asRecorded = listTree(app, new Set(["node_modules"]));
   const expected = record.fixtures.find((fixture) => fixture.name === side);
-  if (digestTree(before).sha256 !== expected.tree.sha256) fail(`${side} does not match the tree hash in its fixture record`);
+  if (digestTree(asRecorded).sha256 !== expected.tree.sha256) fail(`${side} does not match the tree hash in its fixture record`);
+  // A bug-fix task with a seeded defect: the side's patch goes into the fixture
+  // before anything reads it, so the agent's work and the escape scan start
+  // from the seeded app. seedFixture hides it from the agent.
+  let seeded = null;
+  if (task.seed !== undefined) {
+    try {
+      seeded = seedFixture(app, task.seed[SIDES[side].role]);
+    } catch (error) {
+      if (!sealed || !(error instanceof D8RunnerFailure)) throw error;
+      fail("the seeded defect of a sealed task does not apply to the fixture (no names for a sealed task); the design reviewer checks it with the sealed set");
+    }
+  }
+  const before = seeded === null ? asRecorded : seeded.listing;
   fs.cpSync(app, asMade, { recursive: true, verbatimSymlinks: true, filter: (source) => path.basename(source) !== "node_modules" });
   const modulesBefore = listNodeModules(app);
   const lockBefore = readOptionalJson(path.join(app, "package-lock.json"));
@@ -2645,6 +2962,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
     agentsMd: graded.agentsMd ?? null,
     // Recorded, not graded: how many of the task's declared packages the app depends on after the run (null when the grading failed).
     packages: graded.packages ?? null,
+    // The seeded defect of a bug-fix task, applied before the session, or null. A sealed run names no file.
+    seed: seeded === null ? null : sealed ? (({ files, ...counts }) => counts)(seeded.record) : seeded.record,
     // Whether the fixture held the output of next dev, which the runner removed before the grading (null when the grading failed).
     devOutput: graded.devOutput ?? null,
     harnessFaults,

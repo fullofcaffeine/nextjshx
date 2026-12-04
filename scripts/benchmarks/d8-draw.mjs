@@ -1,0 +1,151 @@
+// The draw of the sealed D8 tasks (docs/dx-benchmark.md#the-sealed-task-set).
+//
+// Why: the design reviewer writes the candidates, so the reviewer must not
+// also pick among them. The owner's random seed picks one candidate for each
+// place. The owner checks the hash and the seed of each row against the
+// owner's own copy, but a wrong pick in the table would still pass that
+// check. So a test of the D8 runner recomputes every pick of the draw record
+// table with this module, and a row with a wrong pick fails CI.
+//
+// What: a pick is the SHA-256 of the seed, one line feed, and the label, read
+// as one integer, modulo the place's candidate count. A replacement takes the
+// next candidate of the same place (after the last, the first).
+
+import crypto from "node:crypto";
+
+// The fault classes for which a task leaves the sealed set (step 6 of the draw).
+export const FAULT_CLASSES = Object.freeze(["unclear text", "wrong test", "shared-spec conflict", "leaked"]);
+
+/** The pick of the place `label` that has `count` candidates: 0 is the place's first candidate in the list. */
+export function drawPick(seed, label, count) {
+  if (!Number.isInteger(count) || count < 1) throw new Error(`a place needs at least one candidate, not ${count}`);
+  const hex = crypto.createHash("sha256").update(`${seed}\n${label}`).digest("hex");
+  return Number(BigInt(`0x${hex}`) % BigInt(count));
+}
+
+const BLOCK = "[a-z0-9]+(?:-[a-z0-9]+)*";
+const ENTRY_NAME = new RegExp(`^(${BLOCK})(?:/([1-9]\\d*))?$`);
+
+/**
+ * Reads a cell of places or picks: entries joined by `;`, each a name, a
+ * colon, and numbers. A block name (`field-ledger-a: 2 3 2 2 2`) gives one
+ * number for each of its places in order, from place 1; a place label
+ * (`field-ledger-a/3: 2`) gives one number, and so does `keep`. Gives a Map
+ * from each label to its number, or a problem.
+ */
+export function readDrawCell(cell) {
+  const values = new Map();
+  for (const entry of cell.split(";").map((part) => part.trim())) {
+    const match = /^([^:\s]+):((?:\s+\d+)+)$/.exec(entry);
+    const name = match === null ? null : ENTRY_NAME.exec(match[1]);
+    if (name === null) return { problem: `"${entry}" is not "<block or label>: <numbers>"` };
+    const numbers = match[2].trim().split(/\s+/).map(Number);
+    const onePlace = name[2] !== undefined || name[1] === "keep";
+    if (onePlace && numbers.length !== 1) return { problem: `"${entry}" names one place, so it gives one number` };
+    const labels = onePlace ? [match[1]] : numbers.map((_, at) => `${name[1]}/${at + 1}`);
+    for (const [at, label] of labels.entries()) {
+      if (values.has(label)) return { problem: `"${label}" appears twice` };
+      values.set(label, numbers[at]);
+    }
+  }
+  return { values };
+}
+
+/**
+ * The rows of the draw record table in the Markdown of docs/dx-benchmark.md:
+ * the table whose header starts with `| Date | What |`. Backticks are left
+ * out of each cell.
+ */
+export function drawTableRows(markdown) {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((line) => line.startsWith("| Date | What | Blocks"));
+  if (start === -1) throw new Error("the draw record table is missing: no line starts with | Date | What | Blocks");
+  const rows = [];
+  for (let index = start + 2; index < lines.length && lines[index].startsWith("|"); index += 1) {
+    const cells = lines[index].split("|").slice(1, -1).map((cell) => cell.replaceAll("`", "").trim());
+    rows.push({ line: index + 1, cells });
+  }
+  return rows;
+}
+
+const sameLabels = (left, right) => [...left.keys()].sort().join(",") === [...right.keys()].sort().join(",");
+
+/**
+ * Every problem of the draw record table: a cell in the wrong form, or a pick
+ * that the seed does not give. A commitment row has the places and their
+ * candidate counts, the SHA-256 of candidates.txt, and, once the owner gave
+ * it, the seed (32 hexadecimal characters, from `openssl rand -hex 16`) and
+ * one pick for each place (with `keep` for the block draw). A replacement row
+ * has the fault class, the words "confirmed by the owner", and the new pick
+ * of one place, which is the next candidate after that place's pick.
+ */
+export function drawRecordProblems(rows) {
+  const problems = [];
+  // The current pick and the candidate count of each place, from the rows so far.
+  const places = new Map();
+  for (const { line, cells } of rows) {
+    const at = `the draw record row of line ${line}`;
+    if (cells.length !== 7) {
+      problems.push(`${at} has ${cells.length} cells, not 7`);
+      continue;
+    }
+    const [date, what, counts, hash, seed, picks] = cells;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push(`${at}: the date must be YYYY-MM-DD`);
+    if (what === "commitment") {
+      const read = readDrawCell(counts);
+      if (read.problem !== undefined) {
+        problems.push(`${at}: the places: ${read.problem}`);
+        continue;
+      }
+      if ([...read.values].some(([label, count]) => label === "keep" || count < 2)) problems.push(`${at}: each place needs at least two candidates, and keep is not a place`);
+      if (!/^[0-9a-f]{64}$/.test(hash)) problems.push(`${at}: the SHA-256 of candidates.txt must be 64 lower-case hexadecimal characters`);
+      if (seed === "") {
+        if (picks !== "") problems.push(`${at}: picks need the seed`);
+        continue;
+      }
+      if (!/^[0-9a-f]{32}$/.test(seed)) {
+        problems.push(`${at}: the seed must be 32 lower-case hexadecimal characters, as openssl rand -hex 16 gives`);
+        continue;
+      }
+      const chosen = readDrawCell(picks);
+      if (chosen.problem !== undefined) {
+        problems.push(`${at}: the picks: ${chosen.problem}`);
+        continue;
+      }
+      const drawn = new Map(chosen.values);
+      drawn.delete("keep");
+      if (!sameLabels(drawn, read.values)) problems.push(`${at}: the picks must name exactly the places of the row`);
+      for (const [label, count] of read.values) {
+        const expected = drawPick(seed, label, count);
+        if (drawn.has(label) && drawn.get(label) !== expected) problems.push(`${at}: the pick of ${label} is ${drawn.get(label)}, but the seed gives ${expected}`);
+        places.set(label, { count, pick: expected });
+      }
+      if (chosen.values.has("keep") && chosen.values.get("keep") !== drawPick(seed, "keep", 2)) {
+        problems.push(`${at}: the pick of keep is ${chosen.values.get("keep")}, but the seed gives ${drawPick(seed, "keep", 2)}`);
+      }
+    } else if (what.startsWith("replacement")) {
+      const fault = /^replacement, (.+), confirmed by the owner$/.exec(what);
+      if (fault === null || !FAULT_CLASSES.includes(fault[1])) {
+        problems.push(`${at}: a replacement says "replacement, <class>, confirmed by the owner", with one class of ${FAULT_CLASSES.join(", ")}`);
+      }
+      if (counts !== "" || hash !== "" || seed !== "") problems.push(`${at}: a replacement has no places, hash, or seed of its own`);
+      const chosen = readDrawCell(picks);
+      if (chosen.problem !== undefined || chosen.values.size !== 1) {
+        problems.push(`${at}: a replacement gives the new pick of one place, "<label>: <pick>"`);
+        continue;
+      }
+      const [[label, pick]] = chosen.values;
+      const place = places.get(label);
+      if (place === undefined) {
+        problems.push(`${at}: ${label} has no pick in an earlier row`);
+        continue;
+      }
+      const expected = (place.pick + 1) % place.count;
+      if (pick !== expected) problems.push(`${at}: the new pick of ${label} is ${pick}, but the next candidate is ${expected}`);
+      places.set(label, { ...place, pick: expected });
+    } else {
+      problems.push(`${at}: the second cell must be "commitment" or "replacement, <class>, confirmed by the owner"`);
+    }
+  }
+  return problems;
+}
