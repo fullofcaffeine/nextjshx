@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "set": "placeholder",
+  "note": "PLACEHOLDER TASKS. They test the D8 runner (npm run benchmark:d8:dry-run) and are not D8 tasks. The design reviewer writes the open and sealed sets (nxhx-s8y.6.2).",
+  "tasks": [
+    {
+      "id": "health-route",
+      "pair": "field-ledger",
+      "kind": "feature",
+      "origin": "placeholder",
+      "source": "written for the D8 runner's dry run",
+      "text": "health-route/task.md",
+      "hidden": {
+        "runner": "node-test",
+        "files": ["health-route/hidden.test.mjs"],
+        "scenarios": { "behavior": 1, "boundary": 1 }
+      }
+    },
+    {
+      "id": "echo-route",
+      "pair": "field-ledger",
+      "kind": "feature",
+      "origin": "placeholder",
+      "source": "written for the D8 runner's dry run",
+      "text": "echo-route/task.md",
+      "hidden": {
+        "runner": "node-test",
+        "files": ["echo-route/hidden.test.mjs"],
+        "scenarios": { "behavior": 1, "boundary": 1 }
+      }
+    }
+  ]
+}

@@ -157,6 +157,28 @@
       "expansion": "none"
     },
     {
+      "id": "benchmark.d8-runner",
+      "description": "Prove the D8 runner rules without a model or a fixture: the cost of each token class from the price table and the budget and context stops, the escape scan of both sides (TypeScript through the compiler, Haxe without comments, strings, or HXX text) with look-alike negatives, the vendor/, node_modules, and check-configuration guards, the clean-run grading and its defect classes, the hidden-scenario count and its reporter, the bootstrap that resamples tasks and the target bounds, the report, the task-set and sealed-hash rules, the refusal of trial fixtures and an unsigned freeze, the allowlisted agent environment, the file-tool confinement, and on macOS a real sandbox probe with a negative control and the sandboxed shell, which cannot read a denied folder and whose leftover processes the harness kills. The dry run with the stub agent (npm run benchmark:d8:dry-run) makes fixtures and builds, so it is in no lane.",
+      "npmScript": "test:d8-runner",
+      "owners": ["D8 agent-outcome runner"],
+      "paths": ["scripts/benchmarks/d8-runner.mjs", "scripts/benchmarks/d8-agents.mjs", "scripts/benchmarks/d8-scenario-reporter.mjs", "scripts/benchmarks/d8-runner.test.mjs", "scripts/benchmarks/d8-fixtures.mjs", "scripts/benchmarks/freeze.mjs", "benchmarks/d8-prices.json", "benchmarks/d8-sealed-tasks.json", "tests/d8-runner/**", "package.json"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 120,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:d8-runner",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "docs.general",
       "description": "Keep ordinary prose on a declared fast path while executable and claim-bearing documents retain their specific owners.",
       "npmScript": "test:loop:validate",

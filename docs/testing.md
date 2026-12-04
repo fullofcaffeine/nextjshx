@@ -1331,6 +1331,21 @@ in no test lane, because it takes about ten minutes. The nightly CI job
 the packed packages, or the fixture script change, and on the exact commit
 before each measured D8 pass.
 
+`npm run test:d8-runner` (lane `benchmark.d8-runner`, in the CI harness job)
+tests the rules of [the D8 runner](dx-benchmark.md#d8-runner) without a model
+or a fixture: the cost of each token class and the budget and context stops,
+the escape scan of both sides with look-alike negatives (JSX text, HXX markup
+text, comments, and strings), the `vendor/`, `node_modules`, and
+check-configuration guards, the grading and each defect class, the hidden
+scenario count and its reporter, the bootstrap that resamples tasks and the
+target bounds, the report, the task-set and sealed-hash rules, the refusal
+of a trial fixture record and an unsigned freeze, the allowlisted agent
+environment, and the file-tool confinement. On macOS it also runs a real
+sandbox probe, with a profile that lacks the read denial as the negative
+control, and checks that the agent's shell cannot read a denied folder and
+that the harness kills a process that the shell left running. The dry run, `npm run benchmark:d8:dry-run`, makes four sets of
+fixtures and builds them, so it is in no lane.
+
 ### Compiler-upstream changes
 
 If a fixture exposes a genes-ts compiler gap, first reduce it to a generic,

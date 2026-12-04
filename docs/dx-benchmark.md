@@ -909,7 +909,8 @@ D8 measures fresh AI agents that do feature tasks on each side of a pair (see
 in a standalone copy of one app, outside this repository, with web access
 off. It must not be able to read the other app or the shared spec. This
 section explains how those copies, the **fixtures**, are made. The tasks
-(nxhx-s8y.6.2) and the runner (nxhx-s8y.6.3) are separate work.
+(nxhx-s8y.6.2) are separate work. The [D8 runner](#d8-runner) runs the agents
+in these fixtures.
 
 ### Make the fixtures
 
@@ -1088,6 +1089,12 @@ Child processes run with no `GIT_*` variables, no npm variables of a parent
 `npm run`, and no `PATH` entry inside the repository. So a fixture command
 cannot fall back to a repository binary.
 
+These checks find references that reach out of a fixture. They do not
+confine an agent: `create` puts both fixtures in one folder, and the
+repository, the npm cache, and the lix cache stay readable. The
+[D8 runner](#d8-runner) confines each run: it makes fresh fixtures for each
+run in the run's own folder, and it runs the agent in an OS sandbox.
+
 ### Prove the fixtures
 
 ```sh
@@ -1161,3 +1168,335 @@ The nightly command, `npm run benchmark:d8:prove -- --retries 2`, also
 passed on the same tree and host, again as a trial run, in 1071 seconds:
 each fixture passed all 14 spec tests with no retry. Both runs recorded the
 same tree hash and lockfile hash for each fixture, and the same docs hash.
+
+## D8 runner
+
+The runner runs D8 (see [the D8 rules](vision.md#what-better-than-typescript-means)).
+For each task and each side of the task's pair, it makes fresh fixtures, runs
+one agent in them, grades the run, and prices the run's tokens. Then it writes
+a report with bootstrap intervals that resample tasks.
+
+**No real agent runs yet.** Real runs cost money, and the owner has not yet
+chosen the models and the budget (nxhx-fpo). The runner has one agent today: a
+deterministic stub for dry runs. The stub reports token usage in the same
+shape as the Messages API, so a dry run uses the cost accounting too.
+
+### Run the runner
+
+```sh
+npm run benchmark:d8:dry-run -- --out <empty folder outside the repository> [--trial]
+npm run benchmark:d8:run -- --tasks <task set> --out <empty folder outside the repository> \
+  --agent <adapter> --model <price-table id> --budget-usd <n> --context-tokens <n> [--runs <n>]
+npm run benchmark:d8:report -- --out <folder of a pass>
+```
+
+The dry run uses the stub agent on the [placeholder tasks](#task-sets), both
+sides, priced as `claude-sonnet-5-5`, with a cap of $2 and a context limit of
+200000 tokens. `--trial` accepts fixtures from a tree with uncommitted
+changes, and the report then says that it is not a measurement.
+`benchmark:d8:report` writes the report again from the run records of a pass,
+for example after a pass stops.
+
+Other options:
+
+- `--runs <n>`: the runs for each task and side (default 1). The D8 rules use
+  3 at the bet gate and 5 at release.
+- `--sides <a,b>`: run only these fixtures, for example `field-ledger`.
+- `--timeout-minutes <n>`: the time limit of one agent session (default 60).
+- `--spec-retries <n>`: retries of the shared spec (default 0). On a loaded
+  host the browser can fail to start in time; use 2, as the nightly proof does.
+- `--keep`: keep each run's fixture. By default the runner deletes it after
+  the grading and keeps the run record.
+- `--resamples <n>` and `--seed <n>`: the bootstrap (default 10000 and 1).
+- `--stub-patches <file>`: the stub's canned files.
+
+The runner needs macOS, because it uses `sandbox-exec` to deny the network.
+On another system it stops. It also needs Chrome or Chromium for the shared
+spec, the pinned Node, and filled npm and lix caches, as
+[Make the fixtures](#make-the-fixtures) says.
+
+### One run
+
+1. **Fresh fixtures in the run's own folder.** The runner runs
+   `npm run benchmark:d8:fixtures -- --out <run>/fixtures --network-off`, so
+   each run gets its own copy, installed with the network off. It deletes the
+   other side's fixture before the agent starts.
+2. **Refusals.** The runner stops the pass when the provenance record says
+   `"clean": false` (unless `--trial`), when the record names another freeze
+   manifest than the current one, when the strict freeze check fails, or when
+   the last row of the [Freeze](#freeze) table has no
+   `Verdict: approved` line. `--trial` does not excuse an unsigned freeze. It
+   also checks that the fixture matches the tree hash in its record.
+3. **Confinement.** The agent's shell runs under a `sandbox-exec` profile:
+   - the network profile of the fixture proof: no connection to another
+     host, no name lookup, and sockets on the loopback interface only;
+   - no reading and no writing in the repository (with its main checkout),
+     the task set, and the pass folder, except the agent's own fixture;
+   - an allowlisted environment: `PATH` (the pinned Node first), `HOME`,
+     `USER`, `TMPDIR`, and a few fixed values. No proxy variable, no `GIT_*`
+     variable, no npm variable of a parent run, and no token reaches the
+     agent.
+
+   Before the agent starts, the runner proves the sandbox with a probe in the
+   same profile: a connection to a public address and a name lookup must
+   fail, reading the repository, the task set, and the provenance record must
+   fail with `EPERM`, and the fixture and a loopback connection must work.
+   If the probe fails, the pass stops. The runner also records, before each
+   run, the listening TCP ports and bound UDP ports (`netstat`) on the
+   loopback interface or on all interfaces: the ones that the agent can
+   reach. Runs are serial,
+   and a lock file stops a second runner on the same host, so only one agent
+   at a time uses the loopback interface.
+4. **The agent.** It gets the one prompt template (its SHA-256 is in the
+   report) with the task text in it. The task text describes behavior only.
+   The harness tools are a shell in the sandbox and file tools that refuse
+   any path outside the fixture, links included. The harness prices each
+   model call when the agent reports it, and it ends the run at the budget
+   cap or when one call's input passes the context limit. A run ends when the
+   agent says that it is done. The harness also enforces the time limit, and
+   at the end of the session it kills every process that the agent's shell
+   started, such as a development server, before it reads the fixture.
+5. **What the agent changed**, read before any check writes into the
+   fixture: the escapes that it added, any change under `vendor/`, changes in
+   `node_modules`, and changes to a check configuration.
+6. **The checks.** `npm run build`, `npm run typecheck`, and `npm run lint`
+   (the twin only; Field Ledger has no lint) run in the network-off sandbox.
+   The build runs first: on Field Ledger, `nextjshx typecheck` checks the
+   generated tree that the build writes, and on a fresh fixture, where
+   nothing was generated yet, it stops with `NXHX-CLI-TYPECHECK-0006`.
+   Then the shared spec (the existing tests) and the task's hidden scenarios
+   run from outside the fixture. The browser specs run outside the sandbox,
+   as in the fixture proof, but with the allowlisted environment, so the
+   agent's app never sees the runner's own variables. When the build fails,
+   the spec and the hidden scenarios do not run, and they count as failed.
+7. **The record.** The runner writes `run.json` and deletes the fixture.
+
+### Clean run
+
+A run is clean when it has none of these defect classes:
+
+| Defect | When |
+| --- | --- |
+| `not-done` | The run ended before the agent said that it was done: an error, the time limit, or the context limit. |
+| `budget-cap` | The run hit the budget cap, also when the agent said that it was done. |
+| `typecheck`, `lint`, `build` | The check failed. |
+| `existing-tests` | The shared spec failed. |
+| `hidden-behavior`, `hidden-boundary` | A hidden scenario of the class failed, or did not run. |
+| `escape` | The agent added an escape. |
+| `vendor-change` | A file under `vendor/` changed. |
+| `node-modules-change` | A file of a package changed while the package's lockfile entry did not. |
+| `check-config-change` | `tsconfig*.json`, an ESLint configuration, `.haxerc`, `haxe_libraries/`, `nextjshx.config.json`, or the `typecheck`, `lint`, `build`, or `styles` script changed. |
+| `harness-fault` | A check could not start, or the hidden tests passed more scenarios than the task declares. The design reviewer decides on a rerun. |
+
+`node_modules` may change where npm changed the lockfile: the D8 `AGENTS.md`
+tells the agent to add a package with `npm install --offline`. A package whose
+lockfile entry is the same as before must be byte-identical. `.bin/` and
+`.package-lock.json` may change only with the lockfile. A changed check
+configuration or check script could weaken a check, for example a
+`typecheck` script that does nothing, so it is not clean.
+
+### Escapes
+
+Both sides' escape lists apply to every authored file of the fixture, by the
+file's language, so `showcase-ui/src` counts too:
+
+- **Haxe** (`.hx`): `cast`, `untyped`, `Dynamic` (also `DynamicAccess`), and
+  the forms that do the same: `Any`, `Reflect.`, and inline JavaScript
+  (`js.Syntax.code`, `__js__`). The scan reads the code without comments,
+  string literals, regular expressions, and the text and quoted attribute
+  values of HXX markup. The code inside `{...}` in markup counts. So a label
+  such as "Any priority" is not an escape.
+- **TypeScript and JavaScript**: `any` and the non-null `!`, found with the
+  TypeScript parser; `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`,
+  `eslint-disable` in all its forms, and an ESLint rule comment
+  (`/* eslint rule: off */`) in comments, not in JSX text; and
+  `ignoreBuildErrors` or `ignoreDuringBuilds`, which turn a Next build check
+  off.
+
+An escape is added when a file has more of one kind than before the run. The
+scan skips `node_modules`, `vendor/`, build output (`.next`, `.nextjshx`,
+`src-gen`, `next-env.d.ts`), the apps' run state (`.data`, `.e2e`), and the
+route files that NextJsHx wrote under `app/` (from its output manifest). The
+D8 rule names `cast`, `untyped`, `Dynamic`, `any`, `!`, `@ts-ignore`, and
+`eslint-disable`; the other kinds are the runner's reading of "no escape",
+for the design reviewer to confirm.
+
+### Cost
+
+[`benchmarks/d8-prices.json`](../benchmarks/d8-prices.json) holds the list
+prices: USD per million tokens of uncached input, cache writes with the
+5-minute and the 1-hour TTL, cache reads, and output, for each model, with the
+date and the source. It says `"verified": false` until the coordinator checks
+the rows against the pricing page and prices one pass; then it gets
+`verifiedOn` and `verifiedBy`. A report with unverified prices says so.
+
+The harness counts each model call in four token classes: uncached input,
+cache write, cache read, and output. It prices them itself; an agent adapter
+never reports a cost. The report gives the tokens and the cost of each class.
+Every run counts, also a run that failed or hit the cap.
+
+### Statistics
+
+The report gives, for each side, the clean-run rate, the failed boundary
+scenarios per run, and the median cost per run. It compares the sides:
+NextJsHx minus twin for the first two, and NextJsHx divided by twin for the
+median cost.
+
+The intervals come from a bootstrap that resamples tasks: each resample draws
+as many tasks as the pass has, with replacement, and takes every run of each
+drawn task on both sides. Each interval is the 5th to the 95th percentile of
+the resampled values. A target check uses the one-sided 90% bound:
+
+| Check | Value | Met when |
+| --- | --- | --- |
+| D8(a) | clean-run rate, NextJsHx minus twin | the 10th percentile is at least -10 points |
+| D8(b) | failed boundary scenarios per run, NextJsHx minus twin | the 90th percentile is below 0 |
+| D8(c) | median cost per run, NextJsHx divided by twin | the value is at most 1.25 (the rule has no confidence level) |
+| Bet gate | the same values as D8(a) and D8(c) | at least -15 points, and at most 1.5 |
+
+The bet gate also needs both values to improve on the D8 baseline. The report
+does not compare with a baseline. The one-sided reading of "at 90%
+confidence" is the runner's reading, for the design reviewer to confirm.
+
+### The report
+
+A pass writes these files in `--out`:
+
+- `d8-report.json`: the settings, the statistics with every interval, the
+  target checks, the totals by side (tokens and cost by class, defect
+  classes, escapes by kind), and every run record;
+- `d8-report.md`: the same as tables;
+- `meta.json` and `runs/<task>-<side>-<n>/run.json`, from which
+  `benchmark:d8:report` writes the report again.
+
+The report says **Not a D8 measurement** and gives each reason when the tasks
+are placeholders or open tasks, the agent is the stub, the prices are not
+verified, the fixtures come from a trial, or a run has a harness fault. D8 is
+measured on the sealed set only.
+
+A report holds no absolute path. For a sealed task set, it labels the tasks
+`T01`, `T02`, and so on, and it keeps no file name, no check log, and no task
+text: only totals and defect classes. The run folders of a sealed pass still
+hold the agent's work until the runner deletes them, so the person who runs a
+sealed pass keeps the pass folder away from the loop.
+
+### Task sets
+
+A task set is a folder with a `tasks.json`:
+
+| Field | Value |
+| --- | --- |
+| `schemaVersion` | `1` |
+| `set` | `placeholder`, `open`, or `sealed` |
+| `tasks[].id` | lower-case words joined by hyphens, unique |
+| `tasks[].pair` | the measured pair: `field-ledger` today |
+| `tasks[].kind` | `feature` or `bug-fix` |
+| `tasks[].origin` | `external`, `internal`, or `placeholder` (only in a placeholder set) |
+| `tasks[].source` | where the task comes from |
+| `tasks[].packages` | optional: the npm packages with no binding that the task needs |
+| `tasks[].text` | the task text file: behavior only |
+| `tasks[].hidden.runner` | `node-test` or `playwright` |
+| `tasks[].hidden.files` | `node-test`: the `node:test` files |
+| `tasks[].hidden.config` | `playwright`: the Playwright configuration |
+| `tasks[].hidden.scenarios` | `{ "behavior": n, "boundary": n }`: the declared scenarios |
+
+Each path is relative and stays inside the task set. The hidden tests run
+from the task set, outside the fixture, with `D8_APP_DIR` (and
+`FIELD_LEDGER_APP_DIR`), `D8_SIDE`, and `D8_ROLE` set. A boundary scenario
+(invalid input, bad params, missing configuration) has `[boundary]` in its
+name, or the Playwright tag `@boundary`. The runner counts the passed
+scenarios of each class; a declared scenario that did not pass or did not run
+failed. `node:test` files run with the reporter
+`scripts/benchmarks/d8-scenario-reporter.mjs`, in the network-off sandbox.
+
+A **sealed** set lives outside the repository, and the runner reads it from
+the `--tasks` path. Only its hash is committed: the runner computes the tree
+digest of the folder (as in [The provenance record](#the-provenance-record))
+and needs it in `benchmarks/d8-sealed-tasks.json`:
+
+```json
+{ "schemaVersion": 1, "sets": [{ "sha256": "<tree digest>", "date": "<date>", "approvedBy": "<owner>" }] }
+```
+
+That file does not exist yet, so the runner refuses every sealed set until
+nxhx-s8y.6.2 adds it. The **open** set is committed in the same format.
+
+The **placeholder** set,
+[`tests/d8-runner/placeholder-tasks`](../tests/d8-runner/placeholder-tasks),
+tests the runner. It is not part of D8. Its two tasks add a health endpoint
+and an echo endpoint; `stub-patches.json` holds the stub's change for the
+health endpoint on each side, and the stub makes no change for the echo
+endpoint.
+
+### Agents
+
+An agent adapter connects one model to the harness:
+`run(session, task)` returns how the run ended. The session gives the prompt,
+the harness tools, the limits, a time-limit signal, and the meter. The
+adapter calls `session.meter.record(fromAnthropicUsage(model, usage))` after
+each model call and stops when the meter says so. The adapter point for real
+agents is marked in `scripts/benchmarks/d8-agents.mjs`: an adapter for the
+Messages API with a tool loop, or for Claude Code, which runs its own tools
+and so must start them under the runner's sandbox profile. Neither exists
+yet.
+
+The stub reads the prompt, runs `node --version` in the sandboxed shell,
+writes the canned files for its task and side (if any), and says that it is
+done. It reports fixed token counts for each turn.
+
+### Known limits
+
+- **Loopback by port.** The macOS sandbox cannot allow loopback by port: a
+  rule that denies one port had no effect in a test on 2026-12-03. So a
+  listener that runs before a run stays reachable from the agent. The runner
+  records every listener in the run record; one VM or container per run
+  would close this.
+- **The rest of the host.** The sandbox denies the repository, the task set,
+  and the pass folder. The home folder, the npm cache, and the lix cache stay
+  readable, because the offline installs and the Haxe toolchain read them.
+  Another copy of the apps on the host, such as a kept proof folder, is also
+  readable. Run a pass on a host without such copies.
+- **Lockfile changes.** A package whose lockfile entry changed is not
+  compared with anything: npm wrote it.
+- **Escape scan.** The scan compares each file with its version before the
+  run, so moving a file that already has an escape counts as adding it. The
+  Haxe scan is a small lexer, not the Haxe compiler.
+- **Processes that leave the group.** The harness kills the process group of
+  each shell command. A process that starts its own session (`setsid`)
+  survives it.
+- **The runner is not frozen.** It decides which runs are clean, as the D4
+  runner decides bands. It needs a freeze with design-reviewer sign-off
+  before the baseline.
+
+### First dry run
+
+`npm run benchmark:d8:dry-run -- --trial --spec-retries 2` ran on 2026-12-03:
+a trial (`--allow-dirty`) on commit `d887f99` with the runner change, with
+Node 20.19.3, npm 10.8.2, and Haxe 4.3.7 on macOS (Darwin 24.4.0, arm64).
+It made four runs, each with its own fixtures:
+
+| Task | Side | Result | Cost | Time |
+| --- | --- | --- | --- | --- |
+| health-route | field-ledger | clean | $0.0152 | 256 s |
+| health-route | field-ledger-ts | clean | $0.0142 | 436 s |
+| echo-route | field-ledger | not clean: hidden-behavior, hidden-boundary | $0.0119 | 379 s |
+| echo-route | field-ledger-ts | not clean: hidden-behavior, hidden-boundary | $0.0119 | 188 s |
+
+The stub makes no change for the echo task, so both of its hidden scenarios
+failed on both sides, as they must. Every run passed the build, the type
+check, the twin's lint, and all 14 shared spec tests; in two runs one spec
+test passed on a retry. The sandbox probe passed before each run. The costs
+use the unverified Sonnet prices. The report gave the clean-run rates (50%
+on each side, interval 0% to 100% with two tasks), the failed boundary
+scenarios, the median costs, the target checks, and the four reasons why it
+is not a measurement. It held no absolute path.
+
+Each run recorded about 125 reachable listeners on the development host
+where the dry run ran, about 100 of them TCP. So a shared development host
+cannot run a measured pass, because an agent could reach its local services
+through loopback. A measured pass needs a host without them, or
+one VM or container per run.
+
+An earlier try graded the type check before the build. On a fresh Field
+Ledger fixture, `nextjshx typecheck` stopped with `NXHX-CLI-TYPECHECK-0006`,
+because nothing was generated yet. So the build now runs first.
