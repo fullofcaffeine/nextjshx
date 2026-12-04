@@ -695,7 +695,11 @@ in-place edit to `app/page.tsx` (nxhx-f34.6.10). With the pinned Next release,
 the same kind of test saw each of 60 edits to a page, an imported module, and a
 generated module, both in place and by atomic rename, and `npm run test:dev`
 passed its Haxe edit, failure, and recovery steps under Turbopack on macOS.
-macOS now uses the same default as the other platforms. Webpack has a known
+The original failure no longer reproduces, even on the older Next pin, and
+its cause is unknown, so no Next release is credited with a fix. macOS now
+uses the same default as the other platforms. CI runs only on Linux, so run
+`npm run test:dev` on macOS for every Next upgrade to catch a return of the
+problem. Webpack has a known
 difference for MDX: `@next/mdx` makes webpack check an App Router `page.mdx` as
 a Client Component (see
 [MDX and portable content](mdx-and-content.md#metadata-for-an-mdx-page)).
