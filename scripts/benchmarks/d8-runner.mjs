@@ -805,6 +805,19 @@ export function diffTrees(before, after) {
 
 const touched = (diff) => [...diff.added, ...diff.removed, ...diff.changed].sort(compareText);
 
+/**
+ * What happened to the fixture's AGENTS.md, the agent's instructions, during
+ * the session: "unchanged", "changed", or "removed". The run records it and
+ * does not grade it. The fixture's copy comes from a frozen file, so a change
+ * means that the instructions moved during the run: the agent edited them, or
+ * `next dev` added its agent rules block, which the run environment should
+ * prevent (see agentEnv).
+ */
+export function agentsMdChange(diff) {
+  if (diff.removed.includes("AGENTS.md")) return "removed";
+  return diff.changed.includes("AGENTS.md") ? "changed" : "unchanged";
+}
+
 // The files that decide what the checks check. Changing one can weaken a check.
 const CHECK_CONFIG = [
   /^tsconfig(?:\.[\w-]+)?\.json$/,
@@ -1309,7 +1322,10 @@ export const PROXY_VARIABLES = Object.freeze(
 /**
  * The environment of the agent's shell and of the checks: an allowlist, so no
  * token, proxy variable, GIT_* variable, or npm variable of a parent run
- * reaches the agent. The pinned Node comes first on PATH.
+ * reaches the agent. The pinned Node comes first on PATH. No variable that
+ * tells Next.js that an AI agent runs it (such as CLAUDECODE or AI_AGENT)
+ * reaches it either, so `next dev` does not add its agent rules block to the
+ * fixture's AGENTS.md on either side.
  */
 export function agentEnv(env = process.env, { roots = repositoryRoots(), nodeBin = path.dirname(process.execPath), exists = fs.existsSync, tempDir, npmCache } = {}) {
   const outside = (entry) => !roots.some((root) => inside(root, entry));
@@ -2505,6 +2521,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
       ? { vendor: guarded.vendor.length, checkConfig: guarded.checkConfig.length, nodeModules: nodeModules.length }
       : { vendor: guarded.vendor, checkConfig: guarded.checkConfig, nodeModules: nodeModules.slice(0, 50), nodeModulesCount: nodeModules.length },
     changes: { added: diff.added.length, changed: diff.changed.length, removed: diff.removed.length },
+    // Recorded, not graded: whether the agent's instructions changed during the session (null when the grading failed).
+    agentsMd: graded.failed ? null : agentsMdChange(diff),
     harnessFaults,
     calls: meter.calls.length,
     lateCalls: meter.lateCalls(),

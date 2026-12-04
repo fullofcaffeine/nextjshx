@@ -16,6 +16,7 @@ import {
   addedEscapes,
   agentEnv,
   agentProfile,
+  agentsMdChange,
   authoredChanges,
   bootstrap,
   BOOTSTRAP,
@@ -1194,6 +1195,46 @@ test("the agent's environment is an allowlist: no proxy, Git, npm-run, or token 
   assert.ok(PROXY_VARIABLES.includes("https_proxy") && PROXY_VARIABLES.includes("NO_PROXY"));
   // A grading phase gets its own temporary folder, and the browser puts its single-instance socket there.
   assert.deepEqual(phaseEnv(env, "/run-temp/spec"), { ...env, TMPDIR: "/run-temp/spec", MAC_CHROMIUM_TMPDIR: "/run-temp/spec" });
+});
+
+test("next dev finds no AI agent in the agent's environment, so it leaves the fixture's AGENTS.md as the freeze made it", () => {
+  // When Next.js's own detector reports an agent, `next dev` adds its agent
+  // rules block to AGENTS.md. Ask that detector, from the pinned Next.js.
+  const detector = path.join(ROOT, "node_modules/next/dist/compiled/@vercel/detect-agent");
+  const script = `require(${JSON.stringify(detector)}).determineAgent().then((result) => console.log(JSON.stringify(result)))`;
+  const detect = (env) => {
+    const result = spawnSync(process.execPath, ["-e", script], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const parent = {
+    PATH: "/usr/bin:/bin",
+    HOME: os.homedir(),
+    USER: "agent",
+    AI_AGENT: "claude-code",
+    CLAUDECODE: "1",
+    CLAUDE_CODE: "1",
+    CODEX_SANDBOX: "seatbelt",
+    CODEX_THREAD_ID: "thread",
+    CURSOR_AGENT: "1",
+    CURSOR_TRACE_ID: "trace",
+    GEMINI_CLI: "1",
+    OPENCODE_CLIENT: "1",
+    REPL_ID: "repl",
+  };
+  // The control: an agent's shell has such variables, and the detector sees them.
+  assert.equal(detect(parent).isAgent, true);
+  const env = agentEnv(parent, { roots: [ROOT], tempDir: os.tmpdir(), npmCache: path.join(os.tmpdir(), "npm") });
+  // A host with the file /opt/.devin is detected as Devin whatever the environment holds.
+  assert.deepEqual(detect(env), { isAgent: false }, "Next.js detects an AI agent in the runner's environment");
+});
+
+test("the run records whether the fixture's AGENTS.md changed during the session", () => {
+  assert.equal(agentsMdChange({ added: ["app/page.tsx"], removed: [], changed: ["haxe/Page.hx"] }), "unchanged");
+  assert.equal(agentsMdChange({ added: [], removed: [], changed: ["AGENTS.md"] }), "changed");
+  assert.equal(agentsMdChange({ added: [], removed: ["AGENTS.md"], changed: [] }), "removed");
+  // Only the fixture's own AGENTS.md counts, not one in a folder.
+  assert.equal(agentsMdChange({ added: ["lib/AGENTS.md"], removed: [], changed: ["docs/AGENTS.md"] }), "unchanged");
 });
 
 // The top-level forms of a sandbox profile, such as `(deny file-write*)`.
