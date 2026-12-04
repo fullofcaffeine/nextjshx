@@ -434,6 +434,9 @@ function humanTypecheck(result: TypecheckCommandResult): string {
     "typecheck: passed",
     `project: ${result.projectRoot}`,
     `recovery: ${result.recovery.action}`,
+    ...(result.firstGeneration === "created"
+      ? ["first generation: created (no ownership manifest existed)"]
+      : []),
     ...linesForChanges(result.planned),
     `next typegen: ${result.nextTypegen}`,
     `strict TypeScript: ${result.typescript}`,
