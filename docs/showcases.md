@@ -156,6 +156,7 @@ drift back to noisier TSX.
 | Responsive production-browser proof | ✓ | ✓ | ✓ | ✓ |  |
 | No missing or repeated React list key under `next dev` | ✓ | ✓ | ✓ | ✓ |  |
 | Every route answers under webpack `next dev` |  |  |  | ✓ |  |
+| Production build with `nextjshx build -- --webpack` | ✓ |  |  |  |  |
 
 The `next dev` key check covers the first render of each prerendered route,
 on the server and in Chrome. The commerce bag lines appear only after a click,
@@ -165,9 +166,15 @@ Ledger is not a showcase. Its key check is in the `todo.dev` lane (see
 
 Field Atlas also runs once under webpack `next dev`, because `@next/mdx`
 compiles MDX through a webpack rule that Turbopack does not use. The pass
-requests each prerendered route and needs HTTP 200, with no browser. It
-guards the metadata of the MDX page, which must live in a Haxe layout (see
+requests each prerendered route and needs HTTP 200, with no browser. It also
+needs the dispatch page's `<title>`, which comes from the metadata of a Haxe
+layout because the MDX page cannot hold it (see
 [MDX and portable content](mdx-and-content.md#metadata-for-an-mdx-page)).
+
+The landing site, the cheapest to build, is built a second time with
+`nextjshx build -- --webpack`, so the CLI's build gate is tested with both
+bundlers. A bare `nextjshx build` or `nextjshx dev` uses Next's default,
+Turbopack, and the lane checks the bundler that Next names when it starts.
 
 ## JSX-safe Next component names
 

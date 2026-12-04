@@ -20,9 +20,9 @@ export const NEXT_UPSTREAM_COMMIT =
  * Next.js contracts that this CLI has reviewed, keyed by capability.
  *
  * Each entry names the exact Next release whose public behavior was reviewed
- * for that capability. Version gates in the adapter renderer and the dev
- * command read this table instead of repeating a version literal, so a Next
- * upgrade changes `NEXT_VERSION` once. Give a capability its own literal only
+ * for that capability. Version gates in the adapter renderer read this table
+ * instead of repeating a version literal, so a Next upgrade changes
+ * `NEXT_VERSION` once. Give a capability its own literal only
  * when a review deliberately keeps it on a different release.
  */
 export const REVIEWED_NEXT_CAPABILITIES = Object.freeze({
@@ -34,11 +34,6 @@ export const REVIEWED_NEXT_CAPABILITIES = Object.freeze({
   stableSegmentConfig: NEXT_VERSION,
   /** `"use cache"` directives on exported cached functions. */
   cachedFunctionDirective: NEXT_VERSION,
-  /**
-   * macOS dev default to webpack, because Turbopack file updates were not
-   * reliable there for the reviewed release. An explicit bundler flag wins.
-   */
-  macosWebpackDevDefault: NEXT_VERSION,
 });
 
 export type ReviewedNextCapability = keyof typeof REVIEWED_NEXT_CAPABILITIES;

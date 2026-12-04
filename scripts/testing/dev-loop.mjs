@@ -514,10 +514,18 @@ try {
   const port = await reservePort();
   startDev(port);
   // This one bound includes both the initial Haxe generation and Next's lazy
-  // cold route compilation. The macOS pin uses the supported webpack fallback;
-  // browser/CSS observations remain at 30 s with no retries, while Haxe
-  // generation admission and the accepted-generation restart are bounded below.
+  // cold route compilation. Browser/CSS observations remain at 30 s with no
+  // retries, while Haxe generation admission and the accepted-generation
+  // restart are bounded below.
   await waitForDev("Next dev readiness", port, 180_000);
+  // startDev passes no bundler flag. Next names its bundler in the ready line,
+  // so this proves that a bare `nextjshx dev` uses Next's default, Turbopack,
+  // on every platform, and that every edit below goes through Turbopack.
+  assert.match(
+    output,
+    /^\[next\] .*Next\.js \S+ \(Turbopack\)$/m,
+    `a bare nextjshx dev did not start Next with Turbopack:\n${output}`,
+  );
 
   const executablePath = await browserExecutable();
   // Every browser lifecycle step has a deadline, so a stuck Chrome fails with

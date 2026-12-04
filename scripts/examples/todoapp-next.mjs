@@ -1656,8 +1656,8 @@ async function devProof() {
   run(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "runtime"]);
   const createdLinks = await linkWorkspaceDependencies();
   const port = await reservePort();
-  // Turbopack is chosen explicitly: the CLI defaults to webpack on macOS only.
-  const args = [CLI_BIN, "dev", "--", "--turbopack", "-H", "127.0.0.1", "-p", String(port)];
+  // No bundler flag, as a user runs it: Next's default, Turbopack, applies.
+  const args = [CLI_BIN, "dev", "--", "-H", "127.0.0.1", "-p", String(port)];
   const child = spawn(process.execPath, args, {
     cwd: EXAMPLE,
     env: {
@@ -1698,6 +1698,8 @@ async function devProof() {
       "become ready",
       300_000,
     );
+    // Next names its bundler when it starts.
+    assert.match(output, /Next\.js \S+ \(Turbopack\)/, `a bare nextjshx dev did not use Turbopack:\n${output}`);
     for (const [index, page] of DEV_PAGES.entries()) {
       const response = await fetch(`http://127.0.0.1:${port}${page}`, {
         headers: { accept: "text/html" },

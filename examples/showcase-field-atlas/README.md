@@ -82,9 +82,9 @@ npm run build --workspace @nextjshx/showcase-field-atlas
 
 - MDX is executable source; use it only for trusted content.
 - External content belongs behind a decoder and a closed model.
-- Do not export `metadata` from `page.mdx`. With webpack, which a bare
-  `nextjshx dev` uses on macOS, the pinned Next release rejects it and says the
-  page is a `"use client"` module. `SoilSignalsLayout.hx` holds the dispatch
+- Do not export `metadata` from `page.mdx`. With webpack, which you choose
+  with `nextjshx dev -- --webpack`, the pinned Next release rejects it and says
+  the page is a `"use client"` module. `SoilSignalsLayout.hx` holds the dispatch
   metadata instead, and that works with both bundlers.
 - The maintained Recharts subset intentionally omits declarations that expose
   broad host types.

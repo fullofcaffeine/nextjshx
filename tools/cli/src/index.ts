@@ -225,7 +225,7 @@ export {
   type DevRuntime,
   type DevShutdownSignal,
   type DevSignalSource,
-  nextDevProcessArguments,
+  nextDevProcessRequest,
   runDevCommand,
   validatedNextDevArguments,
 } from "./dev.js";

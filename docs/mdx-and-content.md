@@ -116,10 +116,12 @@ You are attempting to export "metadata" from a component marked with "use client
 The file has no `"use client"` directive, and NextJsHx does not compile it.
 A plain Next.js app with only `@next/mdx`, a root layout, and one `page.mdx`
 that exports `metadata` fails in the same way with `next build --webpack`, and
-builds with Turbopack. On macOS a bare `nextjshx dev` uses webpack with the
-pinned Next release (see [the CLI guide](cli.md)), so this error can appear
-before any production build. The Field Atlas showcase lane serves its MDX page
-with webpack `next dev` to keep the layout pattern working.
+builds with Turbopack. A bare `nextjshx dev` or `nextjshx build` uses
+Turbopack, Next's default, on every platform. You meet this error only after
+you choose webpack with `-- --webpack` (see [the CLI guide](cli.md#what-dev-owns)),
+and then it can appear in `next dev` before any production build. The Field
+Atlas showcase lane serves its MDX page with webpack `next dev` and checks the
+page title from the Haxe layout, to keep the layout pattern working.
 
 ## Untrusted or remote content
 
@@ -179,4 +181,5 @@ text, malformed remote data, and an incomplete-renderer compile failure.
 
 `npm run test:showcase:field-atlas` builds the Field Atlas MDX page for
 production and checks its title in Chrome. It also serves every Field Atlas
-route with `nextjshx dev`, once with Turbopack and once with webpack.
+route with `nextjshx dev`, once with Turbopack and once with webpack. The
+webpack pass also checks the `<title>` of the MDX page.
