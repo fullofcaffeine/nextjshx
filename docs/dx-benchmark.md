@@ -871,7 +871,7 @@ says how.
 | 2026-12-03 | `13210a9bc0c1f9f6a646b769dc80981866c3990face04bfbf58bfd90fdc62dbc` | `22ed1f9` | The freeze: 163 files. | Changes requested 569ec6d by claude-fable-5-2. |
 | 2026-12-03 | `13d31a5f1a2c14aa2b99753d924f7bbed5cba1ef9e2ceaf3f9334a1cf3dae4d9` | `569ec6d` | `dx-tokens.mjs` now applies the excluded-primitive rule itself. 163 files. | Verdict: approved b245237253428cbb2eeabd6cab474a120a013ced by claude-fable-5-2 |
 | 2026-12-04 | `368a68f24ccb5a63ac01a7298b4361cb7a3c374ce91ff6023890af83ec7c32bc` | `0beafd1` | Adds D8: `benchmarks/d8/` (the `AGENTS.md` template and both copies, as nxhx-s8y.6.13 changed them: a column limit, an author line for the twin's copy, and a decode rule and docs pointer for Field Ledger), and the Field Ledger twin, already frozen. Fixes the manifest description, which said "in the same commit" (nxhx-s8y.6.11 item 5). No other frozen file changed. 166 files. | Changes requested 148652c by claude-fable-5-2. |
-| 2026-12-04 | `aca7ff6a2de2b4d5125356c0a166f447c08025dbdd5d9a316e332fcc9afa7329` | `148652c` | The twin's `AGENTS.md` copy names its true author, the D8 fixture worker, working from the twin's README. 166 files. | pending review |
+| 2026-12-04 | `aca7ff6a2de2b4d5125356c0a166f447c08025dbdd5d9a316e332fcc9afa7329` | `148652c` | The twin's `AGENTS.md` copy names its true author, the D8 fixture worker, working from the twin's README. 166 files. | Verdict: approved 6aac898a6c5ad9b37089a7cf841f6a8ce88a876d by claude-fable-5-2 |
 
 ## D8 fixtures
 
