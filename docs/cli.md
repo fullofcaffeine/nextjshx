@@ -53,7 +53,12 @@ NextJsHx Haxe-library capabilities, then creates or validates:
 `.genes/` holds the locks and recovery records of the genes-ts dev session.
 genes-ts sets that path, and the first `nextjshx dev` creates the folder.
 Setup adds each missing entry once, below a comment, and keeps every
-existing line of `.gitignore`.
+existing line of `.gitignore`. An existing line counts when it names the
+same folder with or without a `/` at the start or the end, such as the
+`/.next/` line of create-next-app. As in Git, the last line that names a
+folder decides. When that line is a negation, such as `!.genes/`, setup
+keeps it, adds nothing for that folder, and says so in its report. New
+lines use the line endings of the existing file, LF or CRLF.
 
 Setup does not ignore the generated adapters. They sit beside native routes
 in the App Router directory, and their paths change when the Haxe plan
@@ -85,6 +90,23 @@ after the dev session stops. It removes every adapter that NextJsHx owns.
 The genes-ts output in `src-gen/` stays, and the next `dev` publishes the
 adapters again before it starts; see
 [Start after `clean`](#start-after-clean).
+
+Ignored adapters can stay on disk after `.nextjshx/` is gone, for example
+when you delete that folder by hand. Then `git status` is clean, because Git
+ignores both. But NextJsHx no longer owns the adapters, so `typecheck`,
+`generate`, `build`, and `dev` stop with `NXHX-OWNERSHIP-UNOWNED-0008`. To
+recover, do one of these in the app folder (in this repository, the example
+folder):
+
+- Run `nextjshx adopt --all`, as the diagnostic says. It owns each adapter
+  whose bytes equal its planned adapter and creates the missing ones; see
+  [Committed adapters](#committed-adapters). If an old adapter differs from
+  its planned adapter, the command names it and writes nothing. Delete that
+  file and run the command again.
+- Run `git clean -fdX` to delete every file that Git ignores in the folder,
+  and then run `typecheck` or `dev`. This also deletes `.next/`, `src-gen/`,
+  `.genes/`, and any other ignored file, such as a local `node_modules/`.
+  Run `git clean -ndX` first: it lists the files and deletes nothing.
 
 Application config contains source roots, Next capabilities, and output policy;
 it cannot override compiler-owned Genes defines, planner installation, output

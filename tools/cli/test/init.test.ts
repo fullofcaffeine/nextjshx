@@ -265,6 +265,115 @@ test("setup adds .genes/ once to an existing .gitignore and keeps its content", 
   }
 });
 
+test("setup accepts each spelling of an ignored folder and adds no copy", () => {
+  const root = fixtureRoot();
+  try {
+    // create-next-app writes `/.next/`. With or without a leading or a
+    // trailing `/`, each line ignores the folder at the app root.
+    const gitignore = path.join(root, ".gitignore");
+    const authored = [
+      "/node_modules",
+      "/.next/",
+      "/.nextjshx",
+      "src-gen",
+      ".genes   ",
+      "",
+    ].join("\n");
+    writeFileSync(gitignore, authored, "utf8");
+    const result = runInitCommand({ start: root, runtime: runtime([]) });
+    assert.deepEqual(
+      result.files.find((file) => file.path === ".gitignore"),
+      {
+        path: ".gitignore",
+        action: "unchanged",
+        reason: "all generated and dev-session folders are ignored",
+      },
+    );
+    assert.equal(readFileSync(gitignore, "utf8"), authored);
+
+    // Git keeps leading spaces, so ` .next/` names another folder.
+    writeFileSync(gitignore, "/.next/\n .nextjshx/\n", "utf8");
+    const second = runInitCommand({ start: root, runtime: runtime([]) });
+    assert.equal(
+      second.files.find((file) => file.path === ".gitignore")?.reason,
+      "added .nextjshx/, src-gen/, .genes/",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("setup keeps a negation in .gitignore and says that it added nothing for it", () => {
+  const root = fixtureRoot();
+  try {
+    const gitignore = path.join(root, ".gitignore");
+    // The last line that names a folder decides, as in Git: `!` keeps
+    // `.genes/` visible, and `src-gen` ignores the folder again.
+    const authored = [
+      ".genes/",
+      "# This team commits its dev-session records",
+      "!/.genes",
+      "!src-gen/",
+      "src-gen",
+      "",
+    ].join("\n");
+    writeFileSync(gitignore, authored, "utf8");
+    const first = runInitCommand({ start: root, runtime: runtime([]) });
+    assert.deepEqual(
+      first.files.find((file) => file.path === ".gitignore"),
+      {
+        path: ".gitignore",
+        action: "updated",
+        reason:
+          "added .next/, .nextjshx/; kept the negation !/.genes, so Git does not ignore .genes/",
+      },
+    );
+    const updated = `${authored}\n# NextJsHx generated and transactional output\n.next/\n.nextjshx/\n`;
+    assert.equal(readFileSync(gitignore, "utf8"), updated);
+
+    const second = runInitCommand({ start: root, runtime: runtime([]) });
+    assert.deepEqual(
+      second.files.find((file) => file.path === ".gitignore"),
+      {
+        path: ".gitignore",
+        action: "unchanged",
+        reason:
+          "kept the negation !/.genes, so Git does not ignore .genes/; all other generated and dev-session folders are ignored",
+      },
+    );
+    assert.equal(second.action, "unchanged");
+    assert.equal(readFileSync(gitignore, "utf8"), updated);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("setup writes new .gitignore lines with the line endings of the file", () => {
+  const root = fixtureRoot();
+  try {
+    const gitignore = path.join(root, ".gitignore");
+    // No line break at the end: setup ends the last line first.
+    writeFileSync(gitignore, "node_modules/\r\n/.next/", "utf8");
+    runInitCommand({ start: root, runtime: runtime([]) });
+    assert.equal(
+      readFileSync(gitignore, "utf8"),
+      [
+        "node_modules/",
+        "/.next/",
+        "",
+        "# NextJsHx generated and transactional output",
+        ".nextjshx/",
+        "src-gen/",
+        "# Locks and recovery records of the genes-ts dev session",
+        ".genes/",
+        "",
+      ].join("\r\n"),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("setup supports a workspace-contained sibling Haxe source root without claiming the workspace", () => {
   const workspace = mkdtempSync(
     path.join(os.tmpdir(), "nextjshx-setup-workspace-"),

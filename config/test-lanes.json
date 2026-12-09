@@ -1285,6 +1285,28 @@
       "expansion": "none"
     },
     {
+      "id": "example.adapter-ignores",
+      "description": "Prove the check that keeps the adapter list in each example's .gitignore exact, in temporary Git repositories: the exact block and CRLF line endings pass; text after the block, a second block header, a nested negation, a force-added adapter, and a committed rule that hides a tracked file fail, and each Git failure names its rule; a personal rule in .git/info/exclude does not fail it.",
+      "npmScript": "test:adapter-ignores",
+      "owners": ["example adapter ignore lists"],
+      "paths": ["scripts/examples/adapter-ignores.mjs", "scripts/examples/adapter-ignores.test.mjs"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:adapter-ignores",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "example.mixed.source",
       "description": "Validate mixed-adoption source ownership and precise Haxe/native boundaries without building Next.",
       "npmScript": "test:example:mixed-adoption:source",

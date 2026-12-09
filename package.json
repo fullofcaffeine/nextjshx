@@ -107,6 +107,7 @@
     "test:snapshots:update": "node scripts/testing/snapshots.mjs update",
     "test:package-shape": "node scripts/testing/package-shape.mjs",
     "test:compiler-gaps": "node scripts/testing/compiler-gaps.mjs",
+    "test:adapter-ignores": "node --test scripts/examples/adapter-ignores.test.mjs",
     "test:example:mixed-adoption:source": "node scripts/examples/mixed-adoption.mjs source",
     "test:example:mixed-adoption": "node scripts/examples/mixed-adoption.mjs verify",
     "audit:examples:haxe": "node scripts/examples/audit-haxe-teaching.mjs",
