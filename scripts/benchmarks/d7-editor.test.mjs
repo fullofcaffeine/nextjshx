@@ -102,7 +102,8 @@ test("the report states exactly what each question expects", () => {
   assert.equal(expectedOf("hxx.hover.prop"), `ClassField \`href\`: EitherType<String, LinkUrlObject>, declared at ${LINK_PROPS}:35:2-35:50`);
   assert.equal(expectedOf("hxx.completion.prop"), "a list with ClassField `recordTitle`");
   assert.equal(expectedOf("hxx.definition.expr"), `${TODO}:8:8-8:12`);
-  assert.equal(expectedOf("control.definition.function"), "haxe/todoapp/persistence/TodoStore.hx:47:1-49:1");
+  assert.equal(expectedOf("control.definition.function"), "haxe/todoapp/persistence/TodoStore.hx:47:10-47:13");
+  assert.equal(expectedOf("hxx.definition.local-tag"), "haxe/todoapp/app/TodoDetailPage.hx:74:9-74:20");
 });
 
 test("an edited buffer goes in `contents`, with the cursor in the edited text", () => {
@@ -201,6 +202,19 @@ test("definition works only at the expected file and range", () => {
   assert.equal(judgeDefinition(null, target).works, false);
 });
 
+test("definition expects the declared name, not the wider range that genes-ts cause 5 gives", () => {
+  // `find`: genes-ts (Async) answers the whole function; the session without Async answers the name.
+  const store = "haxe/todoapp/persistence/TodoStore.hx";
+  const find = targetOf("control.definition.function");
+  assert.equal(judgeDefinition([{ file: store, range: range(46, 0, 48, 1) }], find).works, false);
+  assert.equal(judgeDefinition([{ file: store, range: range(46, 9, 46, 13) }], find).works, true);
+  // A local variable: genes-ts answers the whole statement; a project without genes-ts answers the name.
+  const detail = "haxe/todoapp/app/TodoDetailPage.hx";
+  const probe = targetOf("hxx.definition.local-tag");
+  assert.equal(judgeDefinition([{ file: detail, range: range(73, 2, 73, 53) }], probe).works, false);
+  assert.equal(judgeDefinition([{ file: detail, range: range(73, 8, 73, 20) }], probe).works, true);
+});
+
 test("a compiler error is a failure, with the message relative to the example", () => {
   const query = byId("hxx.hover.tag");
   const direct = `${EXAMPLE}${path.sep}haxe/A.hx:75: lines 75-89 : jsx() expects a string literal\n`;
@@ -260,7 +274,11 @@ test("the report is a Markdown table with one row per question and a count per g
     example: "examples/todoapp-next",
     haxe: "4.3.7",
     hxml: "build.hxml",
-    results: [entry("control.one", "control", true), entry("hxx.one", "hxx", false, { edited: true, offset: 7 })],
+    results: [
+      entry("control.one", "control", true, { blocker: "shown only when the answer fails" }),
+      entry("control.two", "control", false, { blocker: "genes-ts cause 5" }),
+      entry("hxx.one", "hxx", false, { edited: true, offset: 7, blocker: null }),
+    ],
   };
   const request = '{"jsonrpc":"2.0","id":1,"method":<method>,"params":{"file":<file>,"offset":<code points>}}';
   assert.equal(
@@ -272,9 +290,10 @@ test("the report is a Markdown table with one row per question and a count per g
       "| Question | Position (offset) | Expected | Result | Answer |",
       "| --- | --- | --- | --- | --- |",
       "| control.one: what control.one | `haxe/A.hx:1:2` (1) | a list with Local `a\\|b` | works | answer |",
+      "| control.two: what control.two | `haxe/A.hx:1:2` (1) | a list with Local `a\\|b` | fails | answer (known blocker: genes-ts cause 5) |",
       "| hxx.one: what hxx.one | `haxe/A.hx:1:2` (7, edited buffer) | a list with Local `a\\|b` | fails | answer |",
       "",
-      "control: 1 of 1 work",
+      "control: 1 of 2 work",
       "",
       "hxx: 0 of 1 work",
       "",
@@ -290,16 +309,57 @@ test("the options are --json, --hxml <file>, and --record <file>", () => {
   assert.throws(() => parseArgs(["--fast"]), D7EditorFailure);
 });
 
-test("the recorded answers still give 0 of 14 HXX questions and 5 of 6 controls", () => {
+/** Strings that hold a machine-local path anywhere: POSIX or Windows absolute, home-relative, or a file URL. */
+function localPaths(strings) {
+  const patterns = [
+    /(?:^|[\s"'`(=:,;[{<])\/[\w.@-]+\//, // a POSIX absolute path with two or more segments
+    /(?:^|[^\w])[A-Za-z]:[\\/]/, // C:\... or C:/...
+    /\\\\[\w.$-]+\\/, // \\server\share
+    /(?:^|[\s"'`(=:,;[{<])~[\\/]/, // ~/...
+    /\$HOME\b|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%/i,
+    /\bfile:\/\//i,
+  ];
+  return strings.filter((value) => patterns.some((pattern) => pattern.test(value)));
+}
+
+test("the local-path check finds a path anywhere in a string", () => {
+  // Built from parts, so that the repository's own local-path guard does not reject this file.
+  const posix = (...parts) => ["", ...parts].join("/");
+  const windows = (drive, ...parts) => [`${drive}:`, ...parts].join("\\");
+  const local = [
+    posix("Users", "someone", "haxe", "A.hx"),
+    `error: ${posix("home", "someone", "work", "A.hx")}:1: characters 1-2 : Unknown identifier : X`,
+    `see (${posix("private", "tmp", "x", "A.hx")})`,
+    windows("C", "work", "A.hx"),
+    `at d:${posix("work", "A.hx")}:3`,
+    "\\\\server\\share\\A.hx",
+    "cache in ~/haxe/haxe_libraries",
+    "$HOME/haxe",
+    "%USERPROFILE%\\haxe",
+    `file://${posix("tmp", "A.hx")}`,
+  ];
+  assert.deepEqual(localPaths(local), local);
+  const relative = [
+    "../../src/nextjs/raw/components/Link.hx",
+    "haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal",
+    "@:abi",
+    "Class<nextjs.raw.components.Link>",
+    "(?id:String) -> Bool",
+    "a / b",
+  ];
+  assert.deepEqual(localPaths(relative), []);
+});
+
+test("the recorded answers still give 0 of 14 HXX questions and 4 of 6 controls", () => {
+  const again = "Field Ledger, genes-ts, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
   const text = fs.readFileSync(RECORDING, "utf8");
   const recording = JSON.parse(text);
   const ids = QUERIES.map((query) => query.id);
-  assert.deepEqual(Object.keys(recording.answers), ids, "one answer per question; record again");
-  assert.equal(formatRecording(recording), text, "the recording is in the format that --record writes");
+  assert.deepEqual(Object.keys(recording.answers), ids, `one answer per question. ${again}`);
+  assert.equal(formatRecording(recording), text, `the recording is not in the format that --record writes. ${again}`);
   const strings = [];
   JSON.stringify(recording, (key, value) => (typeof value === "string" && strings.push(value), value));
-  const local = strings.filter((value) => path.isAbsolute(value) || /^[A-Za-z]:\\/.test(value));
-  assert.deepEqual(local, [], "no local path");
+  assert.deepEqual(localPaths(strings), [], "the recording holds a machine-local path");
 
   const report = runQuestions({
     ask: (request, query) => answerOutput(recording.answers[query.id]),
@@ -308,13 +368,22 @@ test("the recorded answers still give 0 of 14 HXX questions and 5 of 6 controls"
   });
   const failing = report.results.filter((entry) => !entry.works).map((entry) => entry.id);
   const hxx = ids.filter((id) => id.startsWith("hxx."));
-  assert.deepEqual(failing, ["control.definition.parameter", ...hxx]);
+  const controls = ["control.definition.function", "control.definition.parameter"];
+  assert.deepEqual(failing, [...controls, ...hxx], again);
   const table = formatReport(report);
-  assert.ok(table.endsWith("\ncontrol: 5 of 6 work\n\nhxx: 0 of 14 work\n"), table);
+  assert.ok(table.endsWith("\ncontrol: 4 of 6 work\n\nhxx: 0 of 14 work\n"), `${again}\n${table}`);
+  // Both failing controls fail because of genes-ts cause 5, and the report says so.
+  for (const id of controls) {
+    const entry = report.results.find((result) => result.id === id);
+    assert.match(entry.blocker, /^genes-ts cause 5, /, id);
+    assert.ok(table.includes(`${entry.actual} (known blocker: ${entry.blocker}) |`), id);
+  }
+  const find = report.results.find((entry) => entry.id === "control.definition.function");
+  assert.equal(find.actual, "haxe/todoapp/persistence/TodoStore.hx:47:1-49:1", again);
   const hover = report.results.find((entry) => entry.id === "control.hover.field");
-  assert.equal(hover.actual, `ClassField \`completed\`: Bool, declared at ${TODO}:6:2-6:22`);
-  assert.equal(hover.actual, hover.expected);
+  assert.equal(hover.actual, `ClassField \`completed\`: Bool, declared at ${TODO}:6:2-6:22`, again);
+  assert.equal(hover.actual, hover.expected, again);
   const error = report.results.find((entry) => entry.id === "hxx.hover.expr");
   const message = "haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal";
-  assert.equal(error.actual, `error: ${message}`);
+  assert.equal(error.actual, `error: ${message}`, again);
 });

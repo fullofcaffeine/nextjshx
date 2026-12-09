@@ -67,19 +67,25 @@ export class D7EditorFailure extends Error {}
  * - hover: the `type`, item `kind`, and `name` of the answer, and the
  *   `declaration` span that the answer must give as the symbol position;
  * - definition: the `location` span that the answer must point at.
+ * `blocker`, when given, names a known defect that makes the question fail
+ * today; the report shows it next to a failing answer.
  *
  * A span is a text in a file: `at` occurs once in `file`; `from` (default:
  * all of `at`) occurs once in `at` and starts the span; the span ends at the
  * end of `from`, or with `through`, at the end of the first `through` after
  * the start.
  *
- * Each HXX expectation is what the compiler answers for the same symbol in
- * plain Haxe code. That was checked on 2026-12-04 through an edited buffer
- * with plain references (`Link`, `FailureProbe`, `todo.title`,
- * `(null : LinkComponentProps).href`, ...) in the same function. A definition
- * points at the name of a field, type, or parameter, at the whole declaration
- * of a local variable, and at the whole module-level function `find`. A hover
- * gives the whole declaration of the field, type, or variable.
+ * Each expectation is what the compiler answers for the same symbol in plain
+ * Haxe code, checked on 2026-12-04. A definition points at the declared name;
+ * a hover gives the whole declaration of the field or type. For the fields and
+ * types, the Field Ledger session gives these answers through an edited buffer
+ * with plain references (`Link`, `todo.title`,
+ * `(null : LinkComponentProps).href`, ...). For a function, a parameter, or a
+ * local variable, it does not: genes-ts drops their name positions (cause 5
+ * in docs/dx-benchmark.md), so the session answers the whole function, `[null]`,
+ * or the whole statement. Those expectations come from plain Haxe without that
+ * defect: the Field Ledger session without `genes.js.Async` (function and
+ * parameter), and a project without genes-ts (local variable).
  */
 export const QUERIES = Object.freeze([
   {
@@ -136,7 +142,8 @@ export const QUERIES = Object.freeze([
     file: DETAIL,
     at: "find(params.id);\n\t\treturn",
     delta: 1,
-    expect: { location: { file: "haxe/todoapp/persistence/TodoStore.hx", at: "function find(", through: "\n}" } },
+    expect: { location: { file: "haxe/todoapp/persistence/TodoStore.hx", at: "function find(", from: "find" } },
+    blocker: "genes-ts cause 5, the Async macro drops the function name position",
   },
   {
     id: "control.definition.parameter",
@@ -147,6 +154,7 @@ export const QUERIES = Object.freeze([
     at: "todo.completed ?",
     delta: 1,
     expect: { location: { file: DETAIL, at: "static function renderTodo(todo:Todo)", from: "todo" } },
+    blocker: "genes-ts cause 5, the Async macro drops the parameter name position",
   },
   {
     id: "hxx.completion.tag",
@@ -273,7 +281,9 @@ export const QUERIES = Object.freeze([
     file: DETAIL,
     at: "<FailureProbe recordTitle",
     delta: 3,
-    expect: { location: { file: DETAIL, at: "final FailureProbe = FailureRecoveryProbe.client();" } },
+    expect: {
+      location: { file: DETAIL, at: "final FailureProbe = FailureRecoveryProbe.client();", from: "FailureProbe" },
+    },
   },
   {
     id: "hxx.definition.prop",
@@ -574,7 +584,7 @@ export function answerOutput(recorded) {
 }
 
 const RECORDING_DESCRIPTION =
-  "Compiler answers to the D7 editor questions (docs/dx-benchmark.md#d7-editor-support), written by npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json. Each answer keeps only the parts that the verdicts read, with files relative to examples/todoapp-next. npm run test:d7-editor judges these answers again without Haxe. Record again when genes-ts, the HXX macros, the questions, or a Field Ledger file that a question points at changes.";
+  "Compiler answers to the D7 editor questions (docs/dx-benchmark.md#d7-editor-support), written by npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json. Each answer keeps only the parts that the verdicts read, with files relative to examples/todoapp-next. npm run test:d7-editor judges these answers again without Haxe. Record again when genes-ts, the HXX macros, or the questions change, or when a Field Ledger file that an answer points at changes, such as Todo.hx, TodoStore.hx, or TodoDetailPage.hx.";
 
 /** The text of a recording file, with one answer per line so that a new recording gives a readable diff. */
 export function formatRecording({ recorded, haxe, hxml, answers }) {
@@ -630,6 +640,7 @@ export function runQuestions({ ask, haxe, hxml }) {
       expected: prepared.expected,
       works: verdict.works,
       actual: verdict.actual,
+      blocker: query.blocker ?? null,
       milliseconds: Date.now() - started,
     };
   });
@@ -665,7 +676,8 @@ export function formatReport(report) {
   ];
   for (const entry of report.results) {
     const position = `\`${entry.location}\` (${entry.offset}${entry.edited ? ", edited buffer" : ""})`;
-    const cells = [`${entry.id}: ${entry.what}`, position, entry.expected, entry.works ? "works" : "fails", entry.actual];
+    const known = !entry.works && entry.blocker ? ` (known blocker: ${entry.blocker})` : "";
+    const cells = [`${entry.id}: ${entry.what}`, position, entry.expected, entry.works ? "works" : "fails", entry.actual + known];
     lines.push(`| ${cells.map((cell) => cell.replaceAll("|", "\\|")).join(" | ")} |`);
   }
   for (const group of ["control", "hxx"]) {

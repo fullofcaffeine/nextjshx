@@ -1458,19 +1458,27 @@ in the request's `contents`. It also checks that the verdicts are exact. A
 completion list works only when it holds an item of the expected kind and
 name. A hover works only when it gives the expected type, item kind, name,
 and declaration position. A definition works only at the expected file and
-range. A compiler error is a failure. Look-alike answers fail: a hover on the
-markup string (also a `String`) and the generated `TodoListPage.href` (also a
-field called `href`). Last, it replays the recorded compiler answers in
-`benchmarks/d7-editor-answers.json` through the same code as the measurement,
-and through the report. They must still give 0 of 14 HXX questions and 5 of 6
-controls. CI runs it in the harness job.
+range, which is the declared name. A compiler error is a failure. Look-alike
+answers fail: a hover on the markup string (also a `String`), the generated
+`TodoListPage.href` (also a field called `href`), and the wider definition
+ranges that genes-ts gives today for a function and a local variable. Last,
+it replays the recorded compiler answers in
+`benchmarks/d7-editor-answers.json` through the same code as the
+measurement, and through the report. They must still give 0 of 14 HXX
+questions and 4 of 6 controls, and the report must name genes-ts cause 5 as
+the known blocker of both failing controls. The recording must hold no
+machine-local path anywhere in a string. CI runs it in the harness job.
 
 The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
 compiler session that `nextjshx generate` writes, and it takes about a minute.
 It is in no test lane. Run it by hand when genes-ts, the HXX macros, or the
 questions change. Add `-- --record benchmarks/d7-editor-answers.json` to save
 the new answers for the replay, and update the expected counts in the test
-when they change.
+when they change. Record again also after an edit to a Field Ledger file
+that a recorded answer points at, such as `haxe/todoapp/domain/Todo.hx`
+(the hover on `completed`) or `haxe/todoapp/persistence/TodoStore.hx` (the
+definition of `find`). The replay then fails with that command in its
+message.
 
 ### DX benchmark freeze evidence
 
