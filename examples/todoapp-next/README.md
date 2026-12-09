@@ -155,6 +155,14 @@ The first use of each NextJsHx annotation includes an adjacent teaching comment.
   compatibility bridge, not a general escape from strict checking.
 - Next Cache Components reject redundant `dynamicParams`/`revalidate` exports;
   NextJsHx diagnoses these combinations before adapter publication.
+- Keep the readable `operation:instanceId:sequence` start of each mutation id
+  in `client/MutationHook.hx`, although the random UUID alone makes the id
+  unique. The frozen D4 mistakes M07 and M20 in `benchmarks/dx-mistakes/`
+  patch that Hook: M20 uses `instanceId` and `sequence`, and M07's patch has
+  the `sequence` line as context. See "The mistake folders" in
+  [the DX benchmark](../../docs/dx-benchmark.md#the-mistake-folders).
+  The Hook's comment says only "other tooling", because the D8 fixture
+  copies the Hook and must not name the benchmark.
 
 ## Evidence
 

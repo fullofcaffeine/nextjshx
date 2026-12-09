@@ -42,10 +42,9 @@ private extern class OnlineNavigator {
  * a phone that opens `http://192.168.1.20:3000`, has no `randomUUID`. There,
  * each change (a new note, Complete, Delete, or a reorder) throws
  * `crypto.randomUUID is not a function`, and Next shows its error page.
- * The app has no fallback on purpose: the TypeScript twin makes the same
- * call, so both apps behave the same. To try the app on another device,
- * serve it over HTTPS, for example with `next dev --experimental-https`, or
- * through an HTTPS tunnel.
+ * The app adds no fallback. To try the app on another device, serve it over
+ * HTTPS, for example with `next dev --experimental-https`, or through an
+ * HTTPS tunnel.
  */
 @:native("crypto")
 private extern class WebCrypto {
@@ -77,14 +76,13 @@ class MutationHook {
 	 * Each new submission gets a new `mutationId`. The server keeps every id
 	 * that it applied and answers a repeated id as "Already committed", so the
 	 * id must never repeat for a different change. The random UUID at its end
-	 * makes it unique across page reloads, tabs, and visitors. The readable
-	 * start (operation, React id, submission number) helps a person who reads
-	 * the receipt file, and the frozen D4 benchmark needs it: mistakes M07 and
-	 * M20 in `benchmarks/dx-mistakes/` patch this Hook. M20 uses `instanceId`
-	 * and `sequence` to build its own id, and M07's patch needs the `sequence`
-	 * line as context. So keep those two lines while the D4 patches are
-	 * frozen. "Retry safely" sends the saved submission again with its
-	 * original id, so the server applies one change at most once.
+	 * makes it unique across page reloads, tabs, and visitors, but it needs a
+	 * secure context (see `WebCrypto`). The readable start,
+	 * `operation:instanceId:sequence`, helps a person who reads the receipt
+	 * file. Other tooling depends on that shape and on the `instanceId` and
+	 * `sequence` lines below, so keep them. "Retry safely" sends the saved
+	 * submission again with its original id, so the server applies one change
+	 * at most once.
 	 */
 	@:next.hook
 	public static function useTodoMutation(action:TodoServerMutation, operation:TodoMutationOperation, readyMessage:String,

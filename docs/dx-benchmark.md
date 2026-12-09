@@ -1463,6 +1463,17 @@ folder, and link in each fixture, `node_modules` included:
 - no `.git` entry may remain. The command removes any that npm installs, and
   the check runs after that.
 
+Before it packs anything, the command also fails if an app file that a
+fixture copies names the benchmark. It reads each text file that Git tracks
+in `examples/todoapp-next` and `benchmarks/field-ledger-ts`, less the
+READMEs that the fixtures leave out and the npm lockfile. A line fails if it
+has `twin`, `benchmark`, `freeze` (but not `Object.freeze`), `frozen`, a
+benchmark file name such as `dx-mistakes`, or a measure name from `D1` to
+`D8`. Such a line tells the agent that its app is measured, and the
+fixtures leave out the docs pages that say so for the same reason. The
+check came after a Field Ledger comment named the twin and the D4 mistakes
+(review of 31ac30f).
+
 Child processes run with no `GIT_*` variables, no npm variables of a parent
 `npm run`, and no `PATH` entry inside the repository. So a fixture command
 cannot fall back to a repository binary.
