@@ -4,8 +4,10 @@ package nextjshx.adapter;
 import haxe.io.Path;
 import haxe.io.Bytes;
 import haxe.macro.Context;
-import haxe.macro.Expr.Position;
+import haxe.macro.Expr;
 import haxe.macro.PositionTools;
+import haxe.macro.Type.ClassType;
+import haxe.macro.Type.ModuleType;
 #if nextjshx_genes_compiler_data
 import genes.tooling.CompilerData.writeUtf8;
 #end
@@ -56,7 +58,13 @@ private typedef RegisteredIntent = {
  *
  * How: the registry stores data only. It never evaluates a Haxe field, renders
  * an adapter, or mutates the App Router tree. Publication and ownership remain
- * separate tooling phases.
+ * separate tooling phases. A Haxe compilation server (`haxe --wait`, which
+ * editors use) keeps the typed modules of earlier requests and runs build
+ * macros only for the modules that it types again, so a kept class registers
+ * nothing. The finalization pass therefore also writes each registration as
+ * metadata on the class that made it, which a kept class keeps, and reads the
+ * metadata of every class that registered nothing in this request. A fresh
+ * build reads no metadata, so its plan and diagnostics do not change.
  */
 class AdapterPlanRegistry {
 	#if macro
@@ -64,8 +72,15 @@ class AdapterPlanRegistry {
 	public static inline final COMPILER_DATA_ID:String = "nextjshx.adapter-plan";
 	static inline final COMPILER_DATA_DEFINE:String = "genes.tooling.compiler-data";
 
+	/** Class metadata that keeps one registration of the class for a later request; see `keepRegistrations`. */
+	static inline final INTENT_METADATA:String = ":nextjshx.adapterIntent";
+
 	static var installed:Bool = false;
 	static var registrations:Array<AdapterIntentRegistration> = [];
+
+	/** The registrations of this request by the class whose macro made them; see `classKey`. */
+	static var classRegistrations = new Map<String, Array<AdapterIntentRegistration>>();
+
 	static var generation:Int = 0;
 	static var projectRoot:String = "";
 
@@ -86,8 +101,7 @@ class AdapterPlanRegistry {
 		return leftBytes.length - rightBytes.length;
 	}
 
-	static function canonicalKind(value:AdapterKind, position:Position):AdapterKind {
-		final name:String = value;
+	static function kindNamed(name:String):Null<AdapterKind> {
 		return switch name {
 			case "page": AdapterKind.Page;
 			case "layout": AdapterKind.Layout;
@@ -102,10 +116,18 @@ class AdapterPlanRegistry {
 			case "cache-function": AdapterKind.CacheFunction;
 			case "proxy": AdapterKind.Proxy;
 			case "mdx-components": AdapterKind.MdxComponents;
-			case _:
-				fail("NXHX-PLAN-KIND-0001", 'Unsupported adapter kind "$name".', position);
-				AdapterKind.Page;
+			case _: null;
 		};
+	}
+
+	static function canonicalKind(value:AdapterKind, position:Position):AdapterKind {
+		final name:String = value;
+		final kind = kindNamed(name);
+		if (kind == null) {
+			fail("NXHX-PLAN-KIND-0001", 'Unsupported adapter kind "$name".', position);
+			return AdapterKind.Page;
+		}
+		return kind;
 	}
 
 	static function normalizedSlashes(value:String):String {
@@ -300,8 +322,251 @@ class AdapterPlanRegistry {
 		FileSystem.createDirectory(directory);
 	}
 
-	static function preparePlan(toolchain:AdapterToolchain):String {
-		final values = [for (registration in registrations) canonicalIntent(registration)];
+	static function classKey(type:ClassType):String {
+		return '${type.module}\x00${type.name}';
+	}
+
+	static function textExpr(value:String, position:Position):Expr {
+		return {expr: EConst(CString(value, DoubleQuotes)), pos: position};
+	}
+
+	/** `null`; it marks a missing import alias, or it carries only its position. */
+	static function nullExpr(position:Position):Expr {
+		return {expr: EConst(CIdent("null")), pos: position};
+	}
+
+	static function flagExpr(value:Bool, position:Position):Expr {
+		return {expr: EConst(CIdent(value ? "true" : "false")), pos: position};
+	}
+
+	static function listExpr(values:Array<Expr>, position:Position):Expr {
+		return {expr: EArrayDecl(values), pos: position};
+	}
+
+	static function configExpr(value:AdapterConfigValue, position:Position):Expr {
+		final call = (name:String, argument:Expr) -> ({expr: ECall({expr: EConst(CIdent(name)), pos: position}, [argument]), pos: position} : Expr);
+		return switch value {
+			case StringValue(text): call("StringValue", textExpr(text, position));
+			case IntegerValue(number): call("IntegerValue", {expr: EConst(CInt(Std.string(number))), pos: position});
+			case BooleanValue(flag): call("BooleanValue", flagExpr(flag, position));
+			case StringArrayValue(texts): call("StringArrayValue", listExpr([for (text in texts) textExpr(text, position)], position));
+		};
+	}
+
+	/** The metadata parameters of one registration; `markedIntent` reads them back. */
+	static function intentMark(registration:AdapterIntentRegistration):Array<Expr> {
+		final position = registration.metadataPosition;
+		final text = (value:String) -> textExpr(value, position);
+		final sideEffectImports = registration.sideEffectImports == null ? [] : registration.sideEffectImports;
+		return [
+			text(registration.kind),
+			text(registration.sourceType),
+			text(registration.sourceField),
+			nullExpr(registration.typePosition),
+			nullExpr(registration.fieldPosition),
+			nullExpr(registration.metadataPosition),
+			text(registration.segmentPath),
+			text(registration.targetPath),
+			text(registration.implementation.modulePath),
+			text(registration.implementation.symbol),
+			listExpr([for (value in sideEffectImports) text(value)], position),
+			listExpr([
+				for (value in registration.imports)
+					listExpr([
+						text(value.modulePath),
+						text(value.symbol),
+						value.alias == null ? nullExpr(position) : text(value.alias),
+						flagExpr(value.typeOnly, position)
+					], position)
+			], position),
+			listExpr([for (value in registration.directives) text(value)], position),
+			listExpr([
+				for (value in registration.exports)
+					listExpr([
+						text(value.kind),
+						text(value.name),
+						text(value.sourceField),
+						text(value.signature)
+					], position)
+			], position),
+			listExpr([
+				for (value in registration.config)
+					listExpr([text(value.name), configExpr(value.value, position)], position)
+			], position)
+		];
+	}
+
+	/** The values of a metadata list, or `null` for a list of another shape. */
+	static function markedList<T>(value:Expr, read:Expr->Null<T>):Null<Array<T>> {
+		switch value.expr {
+			case EArrayDecl(entries):
+				final result:Array<T> = [];
+				for (entry in entries) {
+					final decoded = read(entry);
+					if (decoded == null) {
+						return null;
+					}
+					result.push(decoded);
+				}
+				return result;
+			case _:
+				return null;
+		}
+	}
+
+	static function markedText(value:Expr):Null<String> {
+		return switch value.expr {
+			case EConst(CString(text, _)): text;
+			case _: null;
+		};
+	}
+
+	static function markedImport(value:Expr):Null<AdapterImport> {
+		return switch value.expr {
+			case EArrayDecl([
+				{expr: EConst(CString(modulePath, _))},
+				{expr: EConst(CString(symbol, _))},
+				{expr: EConst(CIdent("null"))},
+				{expr: EConst(CIdent(flag = "true" | "false"))}
+			]):
+				new AdapterImport(modulePath, symbol, null, flag == "true");
+			case EArrayDecl([
+				{expr: EConst(CString(modulePath, _))},
+				{expr: EConst(CString(symbol, _))},
+				{expr: EConst(CString(alias, _))},
+				{expr: EConst(CIdent(flag = "true" | "false"))}
+			]):
+				new AdapterImport(modulePath, symbol, alias, flag == "true");
+			case _: null;
+		};
+	}
+
+	static function markedExport(value:Expr):Null<AdapterExport> {
+		return switch value.expr {
+			case EArrayDecl([
+				{expr: EConst(CString(kind = "default" | "named", _))},
+				{expr: EConst(CString(name, _))},
+				{expr: EConst(CString(sourceField, _))},
+				{expr: EConst(CString(signature, _))}
+			]):
+				new AdapterExport(kind == "default" ? AdapterExportKind.Default : AdapterExportKind.Named, name, sourceField, signature);
+			case _: null;
+		};
+	}
+
+	static function markedConfigValue(value:Expr):Null<AdapterConfigValue> {
+		return switch value.expr {
+			case ECall({expr: EConst(CIdent("StringValue"))}, [{expr: EConst(CString(text, _))}]):
+				StringValue(text);
+			case ECall({expr: EConst(CIdent("IntegerValue"))}, [{expr: EConst(CInt(digits, _))}]):
+				final number = Std.parseInt(digits);
+				number == null ? null : IntegerValue(number);
+			case ECall({expr: EConst(CIdent("BooleanValue"))}, [{expr: EConst(CIdent(flag = "true" | "false"))}]):
+				BooleanValue(flag == "true");
+			case ECall({expr: EConst(CIdent("StringArrayValue"))}, [texts]):
+				final values = markedList(texts, markedText);
+				values == null ? null : StringArrayValue(values);
+			case _: null;
+		};
+	}
+
+	static function markedConfig(value:Expr):Null<AdapterConfig> {
+		return switch value.expr {
+			case EArrayDecl([{expr: EConst(CString(name, _))}, configValue]):
+				final decoded = markedConfigValue(configValue);
+				decoded == null ? null : new AdapterConfig(name, decoded);
+			case _: null;
+		};
+	}
+
+	/** The registration that `intentMark` wrote, or `null` for metadata of another shape, which this class did not write. */
+	static function markedIntent(entry:MetadataEntry):Null<AdapterIntentRegistration> {
+		return switch entry.params {
+			case [
+				{expr: EConst(CString(kindName, _))},
+				{expr: EConst(CString(sourceType, _))},
+				{expr: EConst(CString(sourceField, _))},
+				{pos: typePosition},
+				{pos: fieldPosition},
+				{pos: metadataPosition},
+				{expr: EConst(CString(segmentPath, _))},
+				{expr: EConst(CString(targetPath, _))},
+				{expr: EConst(CString(implementationModule, _))},
+				{expr: EConst(CString(implementationSymbol, _))},
+				sideEffectImportList,
+				importList,
+				directiveList,
+				exportList,
+				configList
+			]:
+				final kind = kindNamed(kindName);
+				final sideEffectImports = markedList(sideEffectImportList, markedText);
+				final imports = markedList(importList, markedImport);
+				final directives = markedList(directiveList, markedText);
+				final exports = markedList(exportList, markedExport);
+				final config = markedList(configList, markedConfig);
+				if (kind == null || sideEffectImports == null || imports == null || directives == null || exports == null || config == null) {
+					null;
+				} else {
+					{
+						kind: kind,
+						sourceType: sourceType,
+						sourceField: sourceField,
+						typePosition: typePosition,
+						fieldPosition: fieldPosition,
+						metadataPosition: metadataPosition,
+						segmentPath: segmentPath,
+						targetPath: targetPath,
+						implementation: new AdapterImplementation(implementationModule, implementationSymbol),
+						sideEffectImports: sideEffectImports,
+						imports: imports,
+						directives: directives,
+						exports: exports,
+						config: config
+					};
+				}
+			case _: null;
+		};
+	}
+
+	/**
+	 * Writes the registrations of this request on their classes and returns the
+	 * registrations of the classes that a compilation server kept.
+	 *
+	 * The first after-typing call receives every type of the compilation, also
+	 * the kept ones. A kept class registered nothing in this request, so its
+	 * metadata from the request that typed it is read. The metadata is written
+	 * here, after typing, and not by `register`: a build macro that calls
+	 * `register` may still change the metadata of its class later from an
+	 * older copy, which would drop the new entry.
+	 */
+	static function keepRegistrations(types:Array<ModuleType>):Array<AdapterIntentRegistration> {
+		final kept:Array<AdapterIntentRegistration> = [];
+		for (moduleType in types) {
+			switch moduleType {
+				case TClassDecl(reference):
+					final owner = reference.get();
+					final registered = classRegistrations.get(classKey(owner));
+					if (registered != null) {
+						for (registration in registered) {
+							owner.meta.add(INTENT_METADATA, intentMark(registration), registration.metadataPosition);
+						}
+					} else {
+						for (entry in owner.meta.extract(INTENT_METADATA)) {
+							final registration = markedIntent(entry);
+							if (registration != null) {
+								kept.push(registration);
+							}
+						}
+					}
+				case _:
+			}
+		}
+		return kept;
+	}
+
+	static function preparePlan(toolchain:AdapterToolchain, planned:Array<AdapterIntentRegistration>):String {
+		final values = [for (registration in planned) canonicalIntent(registration)];
 		values.sort((left, right) -> {
 			final target = compareString(left.intent.targetPath, right.intent.targetPath);
 			if (target != 0) {
@@ -346,13 +611,15 @@ class AdapterPlanRegistry {
 			requireText(haxeVersion, "Haxe version", Context.currentPos()), requireText(genesTsVersion, "genes-ts version", Context.currentPos()),
 			requireText(nextVersion, "Next.js version", Context.currentPos()));
 		registrations = [];
+		classRegistrations = new Map<String, Array<AdapterIntentRegistration>>();
 		installed = true;
 		generation++;
 		final currentGeneration = generation;
 		var prepared:Null<String> = null;
-		Context.onAfterTyping(_ -> {
+		Context.onAfterTyping(types -> {
 			if (prepared == null && currentGeneration == generation) {
-				prepared = preparePlan(toolchain);
+				// This request's registrations keep their order; a fresh build adds none.
+				prepared = preparePlan(toolchain, registrations.concat(keepRegistrations(types)));
 			}
 		});
 		Context.onAfterGenerate(() -> {
@@ -372,13 +639,20 @@ class AdapterPlanRegistry {
 		});
 	}
 
-	/** Registers one typed intent from a NextJsHx declaration build macro. */
+	/**
+	 * Registers one typed intent from a NextJsHx declaration build macro.
+	 *
+	 * The class that the macro builds keeps the intent for a later request of a
+	 * compilation server; see `keepRegistrations`. A macro that registers
+	 * outside a class, such as an initialization macro, runs again in every
+	 * request.
+	 */
 	public static function register(registration:AdapterIntentRegistration):Void {
 		if (!installed) {
 			fail("NXHX-PLAN-INSTALL-0001", "The adapter-plan registry was not installed. Add the NextJsHx plan macro before typing annotated declarations.",
 				registration.metadataPosition);
 		}
-		registrations.push({
+		final copy:AdapterIntentRegistration = {
 			kind: registration.kind,
 			sourceType: registration.sourceType,
 			sourceField: registration.sourceField,
@@ -393,7 +667,18 @@ class AdapterPlanRegistry {
 			directives: registration.directives.copy(),
 			exports: registration.exports.copy(),
 			config: registration.config.copy()
-		});
+		};
+		registrations.push(copy);
+		final owner = Context.getLocalClass();
+		if (owner != null) {
+			final key = classKey(owner.get());
+			final registered = classRegistrations.get(key);
+			if (registered == null) {
+				classRegistrations.set(key, [copy]);
+			} else {
+				registered.push(copy);
+			}
+		}
 	}
 	#end
 }

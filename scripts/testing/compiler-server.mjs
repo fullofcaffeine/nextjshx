@@ -1,33 +1,52 @@
 #!/usr/bin/env node
 /**
  * Builds through one shared Haxe compilation server, as an editor does, and
- * requires the verdict of a fresh build.
+ * requires the verdict and the plans of a fresh build.
  *
  * Why: the Haxe extension of VS Code keeps one compilation server
  * (`haxe --wait`). It sends every completion, hover, and file-change notice to
  * that server, and a build can use it too (`haxe --connect`). The server keeps
  * the typed modules of earlier requests and types again only the modules that
  * changed. Build macros run only for the modules that are typed again, so a
- * NextJsHx check that reads only what build macros recorded in the current
- * request sees part of the program. Once, a completion request inside the
- * async `render` of the Field Ledger detail page made the next build through
- * the same server fail with a wrong NXHX-CACHE-SUSPENSE-0008: the page was
- * typed again, but its `@:next.loading` declaration came from the cache.
- * What: two sequences, each on its own server on a free loopback port.
+ * NextJsHx check or plan that reads only what build macros recorded in the
+ * current request sees part of the program. Once, a completion request inside
+ * the async `render` of the Field Ledger detail page made the next build
+ * through the same server fail with a wrong NXHX-CACHE-SUSPENSE-0008: the page
+ * was typed again, but its `@:next.loading` declaration came from the cache.
+ * The adapter plan and the environment boundary audit had the same fault: a
+ * build after a `server/invalidate` notice planned only some of the Field
+ * Ledger adapters, a build of the unchanged source planned none, and a
+ * client-only module could call a server-only module from the server without
+ * NXHX-BOUNDARY-IMPORT-0002.
+ * What: four sequences, each on its own server on a free loopback port.
  * - Field Ledger (examples/todoapp-next) with its real compiler file
  *   (.nextjshx/toolchain/nextjshx.hxml): a build, the D7 completion request
  *   `control.completion.toplevel` (inside `render`, from
  *   scripts/benchmarks/d7-editor.mjs), a build, a `server/invalidate` notice
- *   for the page file (what the editor sends after an edit), and a build. Each
- *   build must pass, as a fresh build of the unchanged source does.
- * - The negative control, the cache-boundaries fixture page
+ *   for the page file (what the editor sends after an edit), a build, and one
+ *   more build of the unchanged source. Each build must pass, as a fresh build
+ *   of the unchanged source does, and must write the adapter plan and the
+ *   boundary report of a fresh build without a server, byte for byte. The
+ *   builds name both files with the defines that `nextjshx build` uses.
+ * - The page-layouts and metadata-segment fixtures, whose adapter plans hold
+ *   what the Field Ledger plan lacks: CSS imports and every kind of segment
+ *   config value. A first and an unchanged build through the server must
+ *   write the plan of a fresh build, byte for byte.
+ * - The Suspense negative control, the cache-boundaries fixture page
  *   `NativeLoadingPage`: its handwritten loading.tsx is the only file that
  *   covers it. With the file, a build passes. Without the file, the next build
  *   reuses every typed module and must still report the error of a fresh
  *   build without a server. With the file again, a build passes.
- * The builds use `--no-output`: the check runs after typing, and no
- * generated code is written. A passing build still writes the adapter plan
- * that its compiler file names, in an ignored folder.
+ * - The boundary negative control, the environment-boundaries fixture: a
+ *   build of the positive modules passes and leaves the server-only module
+ *   `ServerSecrets` in the server. The next build adds the client-only module
+ *   `ClientServerOnly`, which calls it, and must report the exact
+ *   NXHX-BOUNDARY-IMPORT-0002 line of a fresh build without a server,
+ *   although `ServerSecrets` comes from the server. The positive build then
+ *   passes again.
+ * The builds use `--no-output`: the checks run after typing, and no
+ * generated code is written. A passing build still writes the plans that its
+ * defines or its compiler file name, in ignored folders.
  * How: `npm run test:compiler-server`. Each server runs in its own process
  * group, which the script stops when it ends, also after a failure.
  */
@@ -59,6 +78,23 @@ const FIXTURE_BUILD = Object.freeze([
 const FIXTURE_APP = path.join(ROOT, "tests/cache-boundaries/next-app/app");
 const NATIVE_LOADING = path.join(FIXTURE_APP, "accepted-suspense-native/[id]/loading.tsx");
 const SUSPENSE_CODE = "NXHX-CACHE-SUSPENSE-0008";
+/** The plans of a Field Ledger build, in an ignored folder; `nextjshx build` names its plans with the same defines. */
+const PLAN_FOLDER = ".nextjshx/compiler-server";
+const PLANS = Object.freeze([
+  { name: "adapter plan", define: "nextjshx.adapter-plan-output", file: `${PLAN_FOLDER}/adapter-plan.json`, list: "intents" },
+  { name: "boundary report", define: "nextjshx.boundary-plan-output", file: `${PLAN_FOLDER}/boundary-plan.json`, list: "boundaries" },
+]);
+const PLAN_DEFINES = Object.freeze(PLANS.flatMap((plan) => ["-D", `${plan.define}=${plan.file}`]));
+/** Fixture plans with the shapes that the Field Ledger plan lacks: CSS imports and every segment config value kind. */
+const FIXTURE_PLANS = Object.freeze([
+  { build: "tests/page-layouts/build-positive.hxml", plan: "tests/page-layouts/.tmp/plan.json" },
+  { build: "tests/metadata-segment/build-positive.hxml", plan: "tests/metadata-segment/.tmp/plan.json" },
+]);
+// Both boundary builds have the case define, so they share one cache in the server.
+const BOUNDARY_CASE = Object.freeze(["-D", "environment_boundary_case=client-server-only"]);
+const BOUNDARY_POSITIVE = Object.freeze(["tests/environment-boundaries/build-typescript.hxml", ...BOUNDARY_CASE, "--no-output"]);
+const BOUNDARY_NEGATIVE = Object.freeze(["tests/environment-boundaries/build-negative.hxml", ...BOUNDARY_CASE]);
+const BOUNDARY_CODE = "NXHX-BOUNDARY-IMPORT-0002";
 const READY_TIMEOUT_MS = 60_000;
 const STOP_TIMEOUT_MS = 10_000;
 const COMPILE_TIMEOUT_MS = 600_000;
@@ -189,35 +225,101 @@ function prepareToolchain() {
   }
 }
 
+/** Builds with a new compiler process, without a server: the oracle of a server build. */
+function freshBuild(cwd, args) {
+  const result = spawnSync(HAXE, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: COMPILE_TIMEOUT_MS });
+  if (result.error !== undefined) throw result.error;
+  return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+}
+
+function removePlans() {
+  for (const plan of PLANS) fs.rmSync(path.join(EXAMPLE, plan.file), { force: true });
+}
+
+/** Reads the plans that the last build wrote; each one must exist and hold its list. */
+function readPlans(label) {
+  return PLANS.map((plan) => {
+    const file = path.join(EXAMPLE, plan.file);
+    if (!fs.existsSync(file)) throw new CompilerServerFailure(`${label} wrote no ${plan.name} (${plan.file})`);
+    const text = fs.readFileSync(file, "utf8");
+    const entries = JSON.parse(text)[plan.list];
+    assert(Array.isArray(entries), `${plan.file} has no ${plan.list} list`);
+    return { plan, text, entries: entries.length };
+  });
+}
+
+function assertPlansMatch(label, fresh) {
+  readPlans(label).forEach((written, index) => {
+    const expected = fresh[index];
+    if (written.text !== expected.text) {
+      const { name, list } = written.plan;
+      throw new CompilerServerFailure(
+        `${label} must write the ${name} of a fresh build; it has ${written.entries} ${list}, a fresh build ${expected.entries}`,
+      );
+    }
+  });
+}
+
 async function fieldLedger() {
   // The compiler-owned session that `nextjshx` commands and editors share.
   const { discoverNextProject, ensureCompilerToolchain } = await import(pathToFileURL(CLI_INDEX).href);
   ensureCompilerToolchain(discoverNextProject(EXAMPLE));
-  const build = [TOOLCHAIN_HXML, "--no-output"];
+  const build = [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--no-output"];
   const query = QUERIES.find((entry) => entry.id === COMPLETION);
   assert(query !== undefined, `scripts/benchmarks/d7-editor.mjs lost the question ${COMPLETION}`);
   assert.equal(query.file, DETAIL, `${COMPLETION} must ask inside the render function of ${DETAIL}`);
   const { request } = prepareQuery(query, (file) => fs.readFileSync(path.resolve(EXAMPLE, file), "utf8"));
   const invalidate = { jsonrpc: "2.0", id: 2, method: "server/invalidate", params: { file: DETAIL } };
+  // The oracle: a fresh build without a server writes the plans of the whole program.
+  removePlans();
+  assertBuildPasses(freshBuild(EXAMPLE, build), "A fresh Field Ledger build");
+  const freshPlans = readPlans("A fresh Field Ledger build");
+  for (const { plan, entries } of freshPlans) {
+    assert(entries > 0, `The ${plan.name} of a fresh Field Ledger build must not be empty`);
+  }
   const server = await startServer(EXAMPLE);
+  const serverBuild = (label) => {
+    removePlans();
+    assertBuildPasses(compile(server, EXAMPLE, build, label), label);
+    assertPlansMatch(label, freshPlans);
+  };
+  const display = (request, label) =>
+    assertAnswered(compile(server, EXAMPLE, [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--display", JSON.stringify(request)], label), label);
   try {
-    assertBuildPasses(compile(server, EXAMPLE, build, "Field Ledger build"), "The first Field Ledger build");
-    assertAnswered(
-      compile(server, EXAMPLE, [TOOLCHAIN_HXML, "--display", JSON.stringify(request)], `completion ${COMPLETION}`),
-      `The completion request ${COMPLETION}`,
-    );
-    assertBuildPasses(
-      compile(server, EXAMPLE, build, "Field Ledger build after the completion request"),
-      "The Field Ledger build after the completion request",
-    );
-    assertAnswered(
-      compile(server, EXAMPLE, [TOOLCHAIN_HXML, "--display", JSON.stringify(invalidate)], `server/invalidate ${DETAIL}`),
-      `The server/invalidate notice for ${DETAIL}`,
-    );
-    assertBuildPasses(
-      compile(server, EXAMPLE, build, `Field Ledger build after ${DETAIL} changed`),
-      `The Field Ledger build after ${DETAIL} changed`,
-    );
+    serverBuild("The first Field Ledger build");
+    display(request, `The completion request ${COMPLETION}`);
+    serverBuild("The Field Ledger build after the completion request");
+    display(invalidate, `The server/invalidate notice for ${DETAIL}`);
+    serverBuild(`The Field Ledger build after ${DETAIL} changed`);
+    serverBuild("The Field Ledger build of the unchanged source");
+  } finally {
+    await server.stop();
+    removePlans();
+  }
+}
+
+/** Builds one fixture, fresh when `server` is null, and returns the adapter plan that it wrote. */
+function buildFixturePlan(server, { build, plan }, label) {
+  const file = path.join(ROOT, plan);
+  fs.rmSync(file, { force: true });
+  assertBuildPasses(server === null ? freshBuild(ROOT, [build]) : compile(server, ROOT, [build], label), label);
+  if (!fs.existsSync(file)) throw new CompilerServerFailure(`${label} wrote no adapter plan (${plan})`);
+  return fs.readFileSync(file, "utf8");
+}
+
+async function fixturePlans() {
+  // The oracle: a fresh build of each fixture without a server.
+  const fresh = FIXTURE_PLANS.map((fixture) => buildFixturePlan(null, fixture, `A fresh build of ${fixture.build}`));
+  const server = await startServer(ROOT);
+  try {
+    for (const round of ["first", "unchanged"]) {
+      FIXTURE_PLANS.forEach((fixture, index) => {
+        const label = `The ${round} build of ${fixture.build}`;
+        if (buildFixturePlan(server, fixture, label) !== fresh[index]) {
+          throw new CompilerServerFailure(`${label} must write the adapter plan of a fresh build (${fixture.plan})`);
+        }
+      });
+    }
   } finally {
     await server.stop();
   }
@@ -272,11 +374,41 @@ async function negativeControl() {
   }
 }
 
+function boundaryLine(output) {
+  return output.split("\n").find((line) => line.includes(BOUNDARY_CODE)) ?? null;
+}
+
+async function boundaryControl() {
+  // The oracle: a fresh build of the negative case without a server.
+  const fresh = freshBuild(ROOT, BOUNDARY_NEGATIVE);
+  const expected = boundaryLine(fresh.output);
+  assert.equal(fresh.status, 1, "A fresh build of the client-server-only boundary case must fail");
+  assert(expected?.includes("environment_boundaries.positive.ServerSecrets"), `unexpected fresh failure:\n${shown(fresh.output)}`);
+  const server = await startServer(ROOT);
+  try {
+    assertBuildPasses(compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build"), "The boundary build of the positive modules");
+    const negative = compile(server, ROOT, BOUNDARY_NEGATIVE, "boundary build with ClientServerOnly");
+    if (negative.status !== 1 || boundaryLine(negative.output) !== expected) {
+      throw new CompilerServerFailure(
+        `The boundary build with ClientServerOnly must fail as a fresh build does:\n${expected}\nIt exited ${negative.status}:\n${shown(negative.output)}`,
+      );
+    }
+    assertBuildPasses(
+      compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build again"),
+      "The boundary build of the positive modules again",
+    );
+  } finally {
+    await server.stop();
+  }
+}
+
 async function main() {
   prepareToolchain();
   await fieldLedger();
+  await fixturePlans();
   await negativeControl();
-  console.log("[compiler-server] every build through a shared server gave the verdict of a fresh build");
+  await boundaryControl();
+  console.log("[compiler-server] every build through a shared server gave the verdict and the plans of a fresh build");
 }
 
 try {
