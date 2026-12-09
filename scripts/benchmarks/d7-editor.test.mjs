@@ -588,7 +588,7 @@ test("the local-path check finds a path anywhere in a string", () => {
 });
 
 test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4 of 6 controls in each", async () => {
-  const again = "Field Ledger, genes-ts, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
+  const again = "Field Ledger, genes-ts, the NextJsHx macros, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
   const text = fs.readFileSync(RECORDING, "utf8");
   const recording = JSON.parse(text);
   const ids = QUERIES.map((query) => query.id);
@@ -639,14 +639,19 @@ test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4
   assert.equal(parameter.warm.actual, parameter.expected, again);
   assert.equal(hover.warm.actual, hover.expected, again);
   // Cause 6 decides all 14 warm HXX answers. The server types the markup without the inline-markup macro, so
-  // jsx() never runs, and 11 questions get the error of a markup literal that no macro processed.
-  const markup = "error: Markup literals must be processed by a macro";
-  const atBuildEntry = ["hxx.completion.expr-field", "hxx.completion.expr-field-typing", "hxx.hover.expr"];
-  for (const id of hxx.filter((id) => !atBuildEntry.includes(id))) assert.equal(entry(id).warm.actual, markup, `${id}. ${again}`);
-  // The other three ask at offsets 2367 to 2369, inside offsets 2319 to 2409: the span of the @:build entry that
-  // genes-ts Async.hx adds to every type. They answer from that entry, so they change when that entry moves.
-  assert.deepEqual(atBuildEntry.map((id) => entry(id).offset), [2369, 2367, 2368], again);
-  assert.equal(entry("hxx.hover.expr").warm.actual, "Metadata `@:build`: no type", again);
-  const metadata = "195 items (Metadata); lacks ClassField `note`";
-  for (const id of atBuildEntry.slice(0, 2)) assert.equal(entry(id).warm.actual, metadata, `${id}. ${again}`);
+  // jsx() never runs. Haxe then answers from a metadata entry whose position holds the cursor. It compares only
+  // the offsets, also for a position in another file.
+  // - NextJsHx keeps two marks on the page class for a warm server (nxhx-s8y.1.72). The boundary dependencies
+  //   mark has the position of the whole class, so every completion gets the 195 compiler metadata names. The
+  //   adapter intent mark holds `null` with that position, so a hover types `null` and a definition finds no
+  //   location. Before these marks, 11 of these questions got "Markup literals must be processed by a macro".
+  // - The hover in `{todo.title}` asks at offset 2368, inside offsets 2319 to 2409: the span of the @:build entry
+  //   that genes-ts Async.hx adds to every type. It answers from that entry, so it changes when that entry moves.
+  const warmHxx = {
+    completion: (query) => `195 items (Metadata); lacks ${query.expect.kind} \`${query.expect.name}\``,
+    hover: (query) => (query.id === "hxx.hover.expr" ? "Metadata `@:build`: no type" : "Literal `null`: Null<TMono>"),
+    definition: () => "no location ([])",
+  };
+  for (const query of hxx.map(byId)) assert.equal(entry(query.id).warm.actual, warmHxx[query.kind](query), `${query.id}. ${again}`);
+  assert.equal(entry("hxx.hover.expr").offset, 2368, again);
 });
