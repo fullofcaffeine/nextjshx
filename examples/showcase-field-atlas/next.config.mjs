@@ -18,10 +18,12 @@ const withMDX = createMDX({
 });
 
 export default withMDX({
-  // Keep dev runs clean: no AGENTS.md when an AI agent runs `next dev`.
+  // Keep dev runs clean: otherwise `next dev` writes its agent rules into
+  // AGENTS.md each time it starts, for a person, an AI agent, or CI.
   agentRules: false,
   experimental: {
-    // Keep builds offline: no npm upgrade check when an AI agent runs them.
+    // Keep runs offline and clean: no npm upgrade check, and no upgrade
+    // instructions that `next dev` writes into AGENTS.md each time it starts.
     agentUpgrade: false,
     useTypeScriptCli: false,
   },
