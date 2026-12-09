@@ -1450,19 +1450,35 @@ apps or the catalogue change.
 D7 editor questions in
 [the DX benchmark](dx-benchmark.md#d7-editor-support) without Haxe. It checks
 that a cursor offset counts code points, as Haxe does, and that every
-question still finds its cursor text, its edit, and its expected definition
-in the current Field Ledger files. It checks that each question kind
+question still finds its cursor text, its edit, and its expected text in the
+current Field Ledger files. It checks that each question kind
 (completion, hover, definition) has a plain Haxe control and HXX questions
 about a tag, a prop, and an expression. It checks that an edited buffer goes
-in the request's `contents`. It also checks the verdicts: a completion list
-works only when it holds the expected item, a hover only when it names the
-expected type or field, a definition only at the expected file and line, and
-a compiler error is a failure. CI runs it in the harness job.
+in the request's `contents`. It also checks that the verdicts are exact. A
+completion list works only when it holds an item of the expected kind and
+name. A hover works only when it gives the expected type, item kind, name,
+and declaration position. A definition works only at the expected file and
+range, which is the declared name. A compiler error is a failure. Look-alike
+answers fail: a hover on the markup string (also a `String`), the generated
+`TodoListPage.href` (also a field called `href`), and the wider definition
+ranges that genes-ts gives today for a function and a local variable. Last,
+it replays the recorded compiler answers in
+`benchmarks/d7-editor-answers.json` through the same code as the
+measurement, and through the report. They must still give 0 of 14 HXX
+questions and 4 of 6 controls, and the report must name genes-ts cause 5 as
+the known blocker of both failing controls. The recording must hold no
+machine-local path anywhere in a string. CI runs it in the harness job.
 
 The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
 compiler session that `nextjshx generate` writes, and it takes about a minute.
 It is in no test lane. Run it by hand when genes-ts, the HXX macros, or the
-questions change.
+questions change. Add `-- --record benchmarks/d7-editor-answers.json` to save
+the new answers for the replay, and update the expected counts in the test
+when they change. Record again also after an edit to a Field Ledger file
+that a recorded answer points at, such as `haxe/todoapp/domain/Todo.hx`
+(the hover on `completed`) or `haxe/todoapp/persistence/TodoStore.hx` (the
+definition of `find`). The replay then fails with that command in its
+message.
 
 ### DX benchmark freeze evidence
 
