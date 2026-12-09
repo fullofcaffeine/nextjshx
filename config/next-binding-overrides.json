@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-overrides.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:254d3df35d8f91131b016297549e182fe76b4618dd5f35f9ccb2d02ae98d139a",
+  "reviewedSurfaceHash": "sha256:6aea66a5b69a01207ec60d8a91e7ab7ba7ac4d9ec131706ade2ff7f15ac87313",
   "bootstrapReview": {
     "bead": "nxhx-f34.3.2",
     "reason": "Bootstrap the declaration IR and one mechanically provable literal-union binding before the broader B03-B05 binding work.",
@@ -22,7 +22,7 @@
       "id": "next-config-any",
       "module": "next",
       "export": "NextConfig",
-      "expectedSignatureHash": "sha256:f365dc1de3cab30d55a3875e4fd94cae47e6e0446e2a7047da462c7aa7f6c90a",
+      "expectedSignatureHash": "sha256:970a7b972a7bb46a2e2c810b5aa982b82046a37e6f813bc10cfb76d76be27b64",
       "action": "map-any-to-genes-unknown",
       "expectedOccurrences": 1,
       "reason": "Next preserves an open plugin/configuration escape hatch here; Haxe callers must cross a named Unknown boundary rather than receive implicit Dynamic.",
@@ -279,6 +279,16 @@
       ],
       "bead": "nxhx-o40.1",
       "reason": "Adopt Next 16.4.6, the latest 16.4 patch, because npm audit marks Next 16.0.0 through 16.4.4 critical. NextConfig adds optional fields, a deprecated-options group, and experimental options, and drops the undocumented appNewScrollHandler and unstable_eager values, without changing the curated Haxe subset. cacheLife keeps a string profile while CacheLifeProfiles is not augmented, which matches the unaugmented contract the Haxe CacheLifeProfile binding targets. getImageProps moves to a new internal declaration file with an unchanged signature. ServerRuntime and the curated AppRouterInstance extern change only their version comments; the prefetch options type still exposes the unexported PrefetchKind enum. All strict fixtures remain independently verified."
+    },
+    {
+      "fromIrHash": "sha256:0f85d9614ca770e4e26201655491126e2c3aae9ea12d1eba17dd1e2653646498",
+      "toIrHash": "sha256:e918de24803519b5d129ca97406e92f3df060e44f4f1f9c9700865f5de553d5b",
+      "classifications": [
+        "behavioral-review-required",
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.1.6",
+      "reason": "Adopt Next 16.5.1, the first patch of the 16.5 line. NextConfig adds optional fields (top-level instrumentationInject; experimental goRoutes, imgOptSafeMode, prepareNavigation, hydrationChangeEvent, externalBrowserRuntime, turbopackMinifyBeforeChunking, turbopackFileTracingForDev, turbopackDetectGlobalVirtualStore, and more turbopackChunking sizes) and removes experimental.lockDistDir; no NextJsHx config sets a removed key, and the empty structural Haxe NextConfig keeps Next's type as the strict TypeScript oracle. next/image turns the ImageProps type alias into an interface with the same members, and the Image component now names ImageProps instead of repeating it, so the curated Haxe Image props do not change. refresh, updateTag, and revalidateTag only gain client-cache documentation (revalidateTag with expire 0 in a Server Action now also refreshes the client like updateTag); NextJsHx cache guidance makes no claim that conflicts. PrefetchOptions.kind becomes an optional documented string union instead of the unexported PrefetchKind enum, and AppRouterInstance gains the experimental experimental_prepare; the curated AppRouterInstance extern keeps its one-argument prefetch, and its comment now gives the current reason. ServerRuntime changes only its version comment. All strict fixtures remain independently verified."
     }
   ]
 }

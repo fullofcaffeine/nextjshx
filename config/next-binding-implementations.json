@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-implementations.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:254d3df35d8f91131b016297549e182fe76b4618dd5f35f9ccb2d02ae98d139a",
+  "reviewedSurfaceHash": "sha256:6aea66a5b69a01207ec60d8a91e7ab7ba7ac4d9ec131706ade2ff7f15ac87313",
   "implementations": [
     {
       "id": "b03-compat-router",
@@ -31,7 +31,7 @@
         },
         {
           "export": "NextConfig",
-          "expectedSignatureHash": "sha256:f365dc1de3cab30d55a3875e4fd94cae47e6e0446e2a7047da462c7aa7f6c90a"
+          "expectedSignatureHash": "sha256:970a7b972a7bb46a2e2c810b5aa982b82046a37e6f813bc10cfb76d76be27b64"
         },
         {
           "export": "ResolvingMetadata",
@@ -248,7 +248,7 @@
         },
         {
           "export": "ImageProps",
-          "expectedSignatureHash": "sha256:7c266d2c9afe01ee0dd2f918a84fc56d50cb2b8615fa2e7c6f2bd88b83c1c266"
+          "expectedSignatureHash": "sha256:0a47c23cc178054887bb880797d5ccd9d5d3d7eff02817bf95a3aa0cf864682b"
         },
         {
           "export": "StaticImageData",
@@ -256,7 +256,7 @@
         },
         {
           "export": "default",
-          "expectedSignatureHash": "sha256:e7f86fbe5b4fb537465ab1ac1728c95a3b0b7169b865e049d12832b4981b5a6b"
+          "expectedSignatureHash": "sha256:ac246227e5c99d5c031bd28fd3ee3b2ed65b560978ab5827a614d4c6b5582910"
         },
         {
           "export": "getImageProps",

@@ -1,6 +1,3 @@
 # D4 mistake patches are `git diff` output. Their context lines start with a space, so a blank line
 # or a tab-indented Haxe line looks like a whitespace error to `git diff --check`.
 benchmarks/dx-mistakes/**/*.patch -whitespace
-# Real client-reference manifests that Next wrote, kept byte for byte. The JSON form ends with a
-# blank line, which `git diff --check` reports as a blank line at the end of the file.
-tools/cli/test/fixtures/client-reference-manifests/** -whitespace

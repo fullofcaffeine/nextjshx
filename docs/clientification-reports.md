@@ -103,13 +103,13 @@ Next version, rejects evidence when watched Haxe, generated, App Router, or
 identity inputs are newer than that build, reads regular files only, and reads
 client-reference manifests as data, never by running them.
 
-Turbopack writes each manifest as a small JavaScript file in one of two
-shapes. The 16.4 line assigns one JSON object. The 16.5 line declares tables of
-shared strings and chunk lists and builds the object with two small helper
-functions. The reader accepts only these two templates, line by line, and
-evaluates the table references and helper calls itself. A manifest in any
-other shape, for example a webpack manifest or a template from a later Next
-release, makes all byte evidence `unavailable` with
+With the pinned Next release, Turbopack writes each manifest as a small
+JavaScript file that declares tables of shared strings and chunk lists and
+builds the object with two small helper functions. The reader accepts only
+this template, line by line, and evaluates the table references and helper
+calls itself. A manifest in any other shape, for example the single JSON
+assignment of earlier Next releases, a webpack manifest, or a template from a
+later Next release, makes all byte evidence `unavailable` with
 `NXHX-BOUNDARY-MANIFEST-0006`, which names the file and the first place where
 it left the template. The same code covers a manifest file that is larger
 than 32 MiB, nests deeper than 32 levels, or decodes past one of two bounds:

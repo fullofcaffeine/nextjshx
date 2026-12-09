@@ -7,16 +7,15 @@
  * build output to inspect it, so it accepts only the exact shapes that Next
  * writes and decodes them with a closed grammar.
  *
- * What: two shapes, both written by Turbopack.
- * - JSON form (the 16.4 line): a fixed first line, then
- *   `globalThis.__RSC_MANIFEST[<json string>] = <json object>;`.
- * - Compact form (the 16.5 line, `client_reference_manifest.rs` and
- *   `chunk_tables.rs` in Next's `crates/next-core`): an arrow-function wrapper
- *   that declares string and list tables (`p0`, `s`, `r`, `l`), two fixed
- *   factories (`e`, `n`), and `const m = <object>;`, then assigns `m`. Values
- *   are JSON literals, table references (`s[i]`, `l[i]`), runs (`r(a,b,...)`),
- *   and factory calls (`e(id,chunks)`, `n(id,chunks,!0)`).
- * Any other line, helper, identifier, or expression is an unsupported shape.
+ * What: the compact form that Turbopack writes for the pinned Next release
+ * (`client_reference_manifest.rs` and `chunk_tables.rs` in Next's
+ * `crates/next-core`): an arrow-function wrapper that declares string and
+ * list tables (`p0`, `s`, `r`, `l`), two fixed factories (`e`, `n`), and
+ * `const m = <object>;`, then assigns `m`. Values are JSON literals, table
+ * references (`s[i]`, `l[i]`), runs (`r(a,b,...)`), and factory calls
+ * (`e(id,chunks)`, `n(id,chunks,!0)`). Any other shape, the JSON assignment of
+ * earlier releases and the webpack form included, and any other line, helper,
+ * identifier, or expression, is an unsupported shape.
  *
  * How: the decoder checks each line against the template, parses expressions
  * with a small recursive parser, and evaluates table references and factory
@@ -37,7 +36,6 @@ export type ManifestObject = { readonly [key: string]: ManifestValue };
 export type ClientReferenceManifestDecoding =
   | {
       readonly status: "decoded";
-      readonly form: "turbopack-json" | "turbopack-compact";
       /** The page key, such as `/leaf/page`. */
       readonly entry: string;
       readonly manifest: ManifestObject;
@@ -48,12 +46,8 @@ export type ClientReferenceManifestDecoding =
       readonly detail: string;
     };
 
-// JSON form, as Turbopack writes it for the 16.4 line.
-const JSON_FIRST_LINE = "globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};";
-const JSON_ASSIGNMENT_PREFIX = "globalThis.__RSC_MANIFEST[";
-
-// Compact form, as Turbopack writes it for the 16.5 line. These lines are
-// copied byte for byte from the generator; a changed byte is a new shape.
+// The compact form, as Turbopack writes it. These lines are copied byte for
+// byte from the generator; a changed byte is a new shape.
 const COMPACT_FIRST_LINE = "(() => {";
 const COMPACT_LAST_LINE = "})();";
 const RUNS_DECLARATION =
@@ -95,7 +89,7 @@ export interface ManifestDecodingLimits {
 }
 
 /**
- * A real compact manifest holds a few thousand values, and its JSON form is
+ * A real compact manifest holds a few thousand values, and a JSON encoding is
  * 10 to 30 times larger (chunk_tables.rs); these bounds leave wide room.
  */
 export const MANIFEST_DECODING_LIMITS: ManifestDecodingLimits = Object.freeze({
@@ -135,25 +129,11 @@ interface Tables {
   readonly strings: readonly string[];
   readonly lists: readonly (readonly ManifestValue[])[];
   readonly listSizes: readonly ListSize[];
-  /** `s[i]` and `l[i]` are allowed only in the compact form. */
-  readonly references: boolean;
   /** `r(...)` is allowed only after its `const r` line. */
   readonly runs: boolean;
   /** Factory calls are allowed only in the manifest expression. */
   readonly factories: boolean;
   readonly budget: Budget;
-}
-
-function jsonOnly(budget: Budget): Tables {
-  return {
-    strings: [],
-    lists: [],
-    listSizes: [],
-    references: false,
-    runs: false,
-    factories: false,
-    budget,
-  };
 }
 
 /** Takes `count` values from the budget, or fails before anything is built. */
@@ -375,28 +355,24 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
       return false;
     case "null":
       return null;
-    case "s":
-      if (tables.references) {
-        expect(cursor, "[");
-        const index = tableIndex(cursor, tables.strings.length, "s");
-        const value = tables.strings[index] ?? shapeError(cursor, "a string of s");
-        chargeCharacters(cursor, tables.budget, value.length);
-        return value;
-      }
-      break;
-    case "l":
-      if (tables.references) {
-        expect(cursor, "[");
-        const index = tableIndex(cursor, tables.lists.length, "l");
-        // A shared list costs its full size at each reference, as in a JSON copy.
-        const size = tables.listSizes[index] ?? shapeError(cursor, "a list of l");
-        charge(cursor, tables.budget, size.values);
-        chargeCharacters(cursor, tables.budget, size.characters);
-        return tables.lists[index] ?? shapeError(cursor, "a list of l");
-      }
-      break;
+    case "s": {
+      expect(cursor, "[");
+      const index = tableIndex(cursor, tables.strings.length, "s");
+      const value = tables.strings[index] ?? shapeError(cursor, "a string of s");
+      chargeCharacters(cursor, tables.budget, value.length);
+      return value;
+    }
+    case "l": {
+      expect(cursor, "[");
+      const index = tableIndex(cursor, tables.lists.length, "l");
+      // A shared list costs its full size at each reference, as in a JSON copy.
+      const size = tables.listSizes[index] ?? shapeError(cursor, "a list of l");
+      charge(cursor, tables.budget, size.values);
+      chargeCharacters(cursor, tables.budget, size.characters);
+      return tables.lists[index] ?? shapeError(cursor, "a list of l");
+    }
     case "r":
-      if (tables.references && tables.runs) {
+      if (tables.runs) {
         expect(cursor, "(");
         return parseRuns(cursor, tables);
       }
@@ -414,8 +390,9 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
   cursor.index = start;
   const allowed = [
     "a JSON value",
-    ...(tables.references ? ["s[i]", "l[i]"] : []),
-    ...(tables.references && tables.runs ? ["r(...)"] : []),
+    "s[i]",
+    "l[i]",
+    ...(tables.runs ? ["r(...)"] : []),
     ...(tables.factories ? ["e(...)", "n(...)"] : []),
   ];
   return shapeError(
@@ -498,19 +475,6 @@ function parseManifest(cursor: Cursor, tables: Tables): ManifestObject {
   return value;
 }
 
-function decodeJsonForm(lines: readonly string[], budget: Budget): ClientReferenceManifestDecoding {
-  if (lines.length !== 2) {
-    throw new ManifestShapeError(`the JSON form has 2 lines, found ${lines.length}`);
-  }
-  const cursor = lineCursor(lines, 1);
-  const entry = parseAssignmentEntry(cursor, JSON_ASSIGNMENT_PREFIX);
-  expect(cursor, "] = ");
-  const manifest = parseManifest(cursor, jsonOnly(budget));
-  expect(cursor, ";");
-  expectEnd(cursor);
-  return Object.freeze({ status: "decoded", form: "turbopack-json", entry, manifest });
-}
-
 interface ListTable {
   readonly lists: readonly (readonly ManifestValue[])[];
   readonly sizes: readonly ListSize[];
@@ -520,7 +484,7 @@ interface ListTable {
 function parseLists(cursor: Cursor, strings: readonly string[], runs: boolean, budget: Budget): ListTable {
   expect(cursor, "const l = [");
   // `l` cannot refer to its own entries, so the list table is empty here.
-  const tables: Tables = { strings, lists: [], listSizes: [], references: true, runs, factories: false, budget };
+  const tables: Tables = { strings, lists: [], listSizes: [], runs, factories: false, budget };
   const lists: (readonly ManifestValue[])[] = [];
   const sizes: ListSize[] = [];
   do {
@@ -574,7 +538,6 @@ function decodeCompactForm(lines: readonly string[], budget: Budget): ClientRefe
     strings,
     lists: table.lists,
     listSizes: table.sizes,
-    references: true,
     runs,
     factories: true,
     budget,
@@ -601,7 +564,7 @@ function decodeCompactForm(lines: readonly string[], budget: Budget): ClientRefe
   if (index + 1 !== lines.length) {
     throw new ManifestShapeError(`line ${index + 2}: expected the end of the file after ${JSON.stringify(COMPACT_LAST_LINE)}`);
   }
-  return Object.freeze({ status: "decoded", form: "turbopack-compact", entry, manifest });
+  return Object.freeze({ status: "decoded", entry, manifest });
 }
 
 /** Decodes a client-reference manifest without executing any of it. */
@@ -618,14 +581,11 @@ export function decodeClientReferenceManifest(
   const budget: Budget = { limits, remaining: limits.maxValues, characters: limits.maxCharacters };
   try {
     const lines = contentLines(source);
-    if (lines[0] === JSON_FIRST_LINE) {
-      return decodeJsonForm(lines, budget);
-    }
     if (lines[0] === COMPACT_FIRST_LINE) {
       return decodeCompactForm(lines, budget);
     }
     throw new ManifestShapeError(
-      `line 1: expected ${JSON.stringify(JSON_FIRST_LINE)} or ${JSON.stringify(COMPACT_FIRST_LINE)}`,
+      `line 1: expected ${JSON.stringify(COMPACT_FIRST_LINE)}`,
     );
   } catch (error) {
     if (error instanceof ManifestShapeError) {

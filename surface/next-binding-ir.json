@@ -15,7 +15,7 @@
   "packages": {
     "next": {
       "name": "next",
-      "version": "16.4.6"
+      "version": "16.5.1"
     },
     "typescript": {
       "importName": "typescript",
@@ -23,7 +23,7 @@
       "version": "6.0.2"
     }
   },
-  "surfaceHash": "sha256:254d3df35d8f91131b016297549e182fe76b4618dd5f35f9ccb2d02ae98d139a",
+  "surfaceHash": "sha256:6aea66a5b69a01207ec60d8a91e7ab7ba7ac4d9ec131706ade2ff7f15ac87313",
   "exports": [
     {
       "module": "globalThis",
@@ -203,7 +203,7 @@
       "priority": "P0",
       "kind": "type",
       "stability": "stable",
-      "signatureHash": "sha256:f365dc1de3cab30d55a3875e4fd94cae47e6e0446e2a7047da462c7aa7f6c90a",
+      "signatureHash": "sha256:970a7b972a7bb46a2e2c810b5aa982b82046a37e6f813bc10cfb76d76be27b64",
       "haxeTypePath": "nextjs.raw.NextConfig",
       "exposure": "raw-only",
       "fixture": "tests/next-surface/fixtures.json#p0-core-types",
@@ -213,9 +213,9 @@
           "path": "dist/server/config-shared.d.ts",
           "syntaxKind": "InterfaceDeclaration",
           "declaredName": "NextConfig",
-          "declarationHash": "sha256:36d06f9422fa1397f11bc0dcb359b6ff22f5dcee1e2bb63f2db0cb138c90f668",
+          "declarationHash": "sha256:6348f66a15f94bc4cd6b27fe45e71da669760d45c9fa529b160e0a7fd4cfd6c3",
           "documentationHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "normalizedText": "export interface NextConfig {\n    allowedDevOrigins?: string[];\n    exportPathMap?: (defaultMap: ExportPathMap, ctx: {\n        dev: boolean;\n        dir: string;\n        outDir: string | null;\n        distDir: string;\n        buildId: string;\n    }) => Promise<ExportPathMap> | ExportPathMap;\n    i18n?: I18NConfig | null;\n    typescript?: TypeScriptConfig;\n    typedRoutes?: boolean;\n    headers?: () => Promise<Header[]> | Header[];\n    rewrites?: () => Promise<Rewrite[] | {\n        beforeFiles?: Rewrite[];\n        afterFiles?: Rewrite[];\n        fallback?: Rewrite[];\n    }> | Rewrite[] | {\n        beforeFiles?: Rewrite[];\n        afterFiles?: Rewrite[];\n        fallback?: Rewrite[];\n    };\n    redirects?: () => Promise<Redirect[]> | Redirect[];\n    excludeDefaultMomentLocales?: boolean;\n    webpack?: NextJsWebpackConfig | null;\n    trailingSlash?: boolean;\n    env?: Record<string, string | undefined>;\n    distDir?: string;\n    cleanDistDir?: boolean;\n    assetPrefix?: string;\n    cacheHandler?: string | undefined;\n    adapterPath?: string;\n    cacheHandlers?: {\n        default?: string;\n        remote?: string;\n        static?: string;\n        [handlerName: string]: string | undefined;\n    };\n    cacheMaxMemorySize?: number;\n    useFileSystemPublicRoutes?: boolean;\n    generateBuildId?: () => string | null | Promise<string | null>;\n    generateEtags?: boolean;\n    pageExtensions?: string[];\n    instrumentationClientInject?: string[];\n    compress?: boolean;\n    poweredByHeader?: boolean;\n    images?: ImageConfig;\n    devIndicators?: false | {\n        position?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';\n    };\n    onDemandEntries?: {\n        maxInactiveAge?: number;\n        pagesBufferLength?: number;\n    };\n    deploymentId?: string;\n    supportsImmutableAssets?: boolean;\n    basePath?: string;\n    sassOptions?: {\n        implementation?: string;\n        [key: string]: any;\n    };\n    productionBrowserSourceMaps?: boolean;\n    reactCompiler?: boolean | ReactCompilerOptions;\n    reactProductionProfiling?: boolean;\n    reactStrictMode?: boolean | null;\n    reactMaxHeadersLength?: number;\n    httpAgentOptions?: {\n        keepAlive?: boolean;\n    };\n    staticPageGenerationTimeout?: number;\n    crossOrigin?: 'anonymous' | 'use-credentials';\n    compiler?: {\n        reactRemoveProperties?: boolean | {\n            properties?: string[];\n        };\n        relay?: {\n            src: string;\n            artifactDirectory?: string;\n            language?: 'typescript' | 'javascript' | 'flow';\n            eagerEsModules?: boolean;\n        };\n        removeConsole?: boolean | {\n            exclude?: string[];\n        };\n        styledComponents?: boolean | StyledComponentsConfig;\n        emotion?: boolean | EmotionConfig;\n        styledJsx?: boolean | {\n            useLightningcss?: boolean;\n        };\n        define?: Record<string, string | number | boolean>;\n        defineServer?: Record<string, string | number | boolean>;\n        runAfterProductionCompile?: (metadata: {\n            projectDir: string;\n            distDir: string;\n        }) => Promise<void>;\n    };\n    output?: 'standalone' | 'export';\n    transpilePackages?: string[];\n    turbopack?: TurbopackOptions;\n    skipMiddlewareUrlNormalize?: boolean;\n    skipProxyUrlNormalize?: boolean;\n    skipTrailingSlashRedirect?: boolean;\n    modularizeImports?: Record<string, {\n        transform: string | Record<string, string>;\n        preventFullImport?: boolean;\n        skipDefaultConversion?: boolean;\n    }>;\n    logging?: LoggingConfig | false;\n    enablePrerenderSourceMaps?: boolean;\n    cacheComponents?: boolean;\n    partialPrefetching?: boolean;\n    cacheLife?: {\n        [profile: string]: {\n            stale?: number;\n            revalidate?: number;\n            expire?: number;\n        };\n    };\n    expireTime?: number;\n    agentRules?: boolean;\n    deprecated?: DeprecatedConfig;\n    experimental?: ExperimentalConfig;\n    bundlePagesRouterDependencies?: boolean;\n    serverExternalPackages?: string[];\n    outputFileTracingRoot?: string;\n    outputFileTracingExcludes?: Record<string, string[]>;\n    outputFileTracingIncludes?: Record<string, string[]>;\n    outputHashSalt?: string;\n    watchOptions?: {\n        pollIntervalMs?: number;\n    };\n    htmlLimitedBots?: RegExp;\n}",
+          "normalizedText": "export interface NextConfig {\n    allowedDevOrigins?: string[];\n    exportPathMap?: (defaultMap: ExportPathMap, ctx: {\n        dev: boolean;\n        dir: string;\n        outDir: string | null;\n        distDir: string;\n        buildId: string;\n    }) => Promise<ExportPathMap> | ExportPathMap;\n    i18n?: I18NConfig | null;\n    typescript?: TypeScriptConfig;\n    typedRoutes?: boolean;\n    headers?: () => Promise<Header[]> | Header[];\n    rewrites?: () => Promise<Rewrite[] | {\n        beforeFiles?: Rewrite[];\n        afterFiles?: Rewrite[];\n        fallback?: Rewrite[];\n    }> | Rewrite[] | {\n        beforeFiles?: Rewrite[];\n        afterFiles?: Rewrite[];\n        fallback?: Rewrite[];\n    };\n    redirects?: () => Promise<Redirect[]> | Redirect[];\n    excludeDefaultMomentLocales?: boolean;\n    webpack?: NextJsWebpackConfig | null;\n    trailingSlash?: boolean;\n    env?: Record<string, string | undefined>;\n    distDir?: string;\n    cleanDistDir?: boolean;\n    assetPrefix?: string;\n    cacheHandler?: string | undefined;\n    adapterPath?: string;\n    cacheHandlers?: {\n        default?: string;\n        remote?: string;\n        static?: string;\n        [handlerName: string]: string | undefined;\n    };\n    cacheMaxMemorySize?: number;\n    useFileSystemPublicRoutes?: boolean;\n    generateBuildId?: () => string | null | Promise<string | null>;\n    generateEtags?: boolean;\n    pageExtensions?: string[];\n    instrumentationClientInject?: string[];\n    instrumentationInject?: string[];\n    compress?: boolean;\n    poweredByHeader?: boolean;\n    images?: ImageConfig;\n    devIndicators?: false | {\n        position?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';\n    };\n    onDemandEntries?: {\n        maxInactiveAge?: number;\n        pagesBufferLength?: number;\n    };\n    deploymentId?: string;\n    supportsImmutableAssets?: boolean;\n    basePath?: string;\n    sassOptions?: {\n        implementation?: string;\n        [key: string]: any;\n    };\n    productionBrowserSourceMaps?: boolean;\n    reactCompiler?: boolean | ReactCompilerOptions;\n    reactProductionProfiling?: boolean;\n    reactStrictMode?: boolean | null;\n    reactMaxHeadersLength?: number;\n    httpAgentOptions?: {\n        keepAlive?: boolean;\n    };\n    staticPageGenerationTimeout?: number;\n    crossOrigin?: 'anonymous' | 'use-credentials';\n    compiler?: {\n        reactRemoveProperties?: boolean | {\n            properties?: string[];\n        };\n        relay?: {\n            src: string;\n            artifactDirectory?: string;\n            language?: 'typescript' | 'javascript' | 'flow';\n            eagerEsModules?: boolean;\n        };\n        removeConsole?: boolean | {\n            exclude?: string[];\n        };\n        styledComponents?: boolean | StyledComponentsConfig;\n        emotion?: boolean | EmotionConfig;\n        styledJsx?: boolean | {\n            useLightningcss?: boolean;\n        };\n        define?: Record<string, string | number | boolean>;\n        defineServer?: Record<string, string | number | boolean>;\n        runAfterProductionCompile?: (metadata: {\n            projectDir: string;\n            distDir: string;\n        }) => Promise<void>;\n    };\n    output?: 'standalone' | 'export';\n    transpilePackages?: string[];\n    turbopack?: TurbopackOptions;\n    skipMiddlewareUrlNormalize?: boolean;\n    skipProxyUrlNormalize?: boolean;\n    skipTrailingSlashRedirect?: boolean;\n    modularizeImports?: Record<string, {\n        transform: string | Record<string, string>;\n        preventFullImport?: boolean;\n        skipDefaultConversion?: boolean;\n    }>;\n    logging?: LoggingConfig | false;\n    enablePrerenderSourceMaps?: boolean;\n    cacheComponents?: boolean;\n    partialPrefetching?: boolean;\n    cacheLife?: {\n        [profile: string]: {\n            stale?: number;\n            revalidate?: number;\n            expire?: number;\n        };\n    };\n    expireTime?: number;\n    agentRules?: boolean;\n    deprecated?: DeprecatedConfig;\n    experimental?: ExperimentalConfig;\n    bundlePagesRouterDependencies?: boolean;\n    serverExternalPackages?: string[];\n    outputFileTracingRoot?: string;\n    outputFileTracingExcludes?: Record<string, string[]>;\n    outputFileTracingIncludes?: Record<string, string[]>;\n    outputHashSalt?: string;\n    watchOptions?: {\n        pollIntervalMs?: number;\n    };\n    htmlLimitedBots?: RegExp;\n}",
           "typeConstructs": [
             "AnyKeyword",
             "ArrayType",
@@ -590,7 +590,7 @@
           "syntaxKind": "FunctionDeclaration",
           "declaredName": "refresh",
           "declarationHash": "sha256:0ac5209ebe50a02e42ba57ab03114b4552bd4b1c7a8c3fb7f00b9378ffe02b6a",
-          "documentationHash": "sha256:710da79b8879df2db4c07487655d56c1dda3ab7b7f8b2e87fa37effcba597e31",
+          "documentationHash": "sha256:780b1e99dbedf73e5b397fb1b537f9d4bf9c00da3d11dd84ddcd6ae27c15f254",
           "normalizedText": "export declare function refresh(): void;",
           "typeConstructs": [
             "VoidKeyword"
@@ -671,7 +671,7 @@
           "syntaxKind": "FunctionDeclaration",
           "declaredName": "revalidateTag",
           "declarationHash": "sha256:3f91fe4c869e25338f453a7927b2dfc5e02f3a36b283530e568d1d50d8f65f77",
-          "documentationHash": "sha256:dca1e073188989ed98fb3529373a71d8250d3b2c7d914d8d4d760cd975f5ffa1",
+          "documentationHash": "sha256:6817159479ef18b55f7158f5bd6c9c2fedfe21f41237ded442eaa9b4c5cff594",
           "normalizedText": "export declare function revalidateTag(tag: string, profile: string | CacheLifeConfig): undefined;",
           "typeConstructs": [
             "StringKeyword",
@@ -875,7 +875,7 @@
           "syntaxKind": "FunctionDeclaration",
           "declaredName": "updateTag",
           "declarationHash": "sha256:14127dce83aa85322f66a1f2e49c99a50ee0f9ddeacadc65d7c0f5b89c22ab73",
-          "documentationHash": "sha256:29aefa62aec0e4bb21acbb6705a51404cc9efefa3598d0d3d2c4124dcc7e812f",
+          "documentationHash": "sha256:53b99f4a89470190253b3d643d4a1b43bf0c48b6c1ae856a220f4c0eeba4753f",
           "normalizedText": "export declare function updateTag(tag: string): undefined;",
           "typeConstructs": [
             "StringKeyword",
@@ -1156,7 +1156,7 @@
       "priority": "P0",
       "kind": "type",
       "stability": "stable",
-      "signatureHash": "sha256:7c266d2c9afe01ee0dd2f918a84fc56d50cb2b8615fa2e7c6f2bd88b83c1c266",
+      "signatureHash": "sha256:0a47c23cc178054887bb880797d5ccd9d5d3d7eff02817bf95a3aa0cf864682b",
       "haxeTypePath": "nextjs.raw.components.ImageProps",
       "exposure": "raw-and-semantic",
       "fixture": "tests/next-surface/fixtures.json#p0-components",
@@ -1164,21 +1164,20 @@
         {
           "package": "next",
           "path": "dist/shared/lib/get-img-props.d.ts",
-          "syntaxKind": "TypeAliasDeclaration",
+          "syntaxKind": "InterfaceDeclaration",
           "declaredName": "ImageProps",
-          "declarationHash": "sha256:700dfe389cad7be115e5b0ebe36aea84516b3df97fe61e1ea03d8665fbc8aaf6",
+          "declarationHash": "sha256:eb511bf018fc7130161b68af93e65ba3e8cde08cd329cc57db945cf30df07fe2",
           "documentationHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "normalizedText": "export type ImageProps = Omit<JSX.IntrinsicElements['img'], 'src' | 'srcSet' | 'ref' | 'alt' | 'width' | 'height' | 'loading'> & {\n    src: string | StaticImport;\n    alt: string;\n    width?: number | `${number}`;\n    height?: number | `${number}`;\n    fill?: boolean;\n    loader?: ImageLoader;\n    quality?: number | `${number}`;\n    preload?: boolean;\n    priority?: boolean;\n    loading?: LoadingValue;\n    placeholder?: PlaceholderValue;\n    blurDataURL?: string;\n    unoptimized?: boolean;\n    overrideSrc?: string;\n    onLoadingComplete?: OnLoadingComplete;\n    layout?: string;\n    objectFit?: string;\n    objectPosition?: string;\n    lazyBoundary?: string;\n    lazyRoot?: string;\n};",
+          "normalizedText": "export interface ImageProps extends Omit<JSX.IntrinsicElements['img'], 'src' | 'srcSet' | 'ref' | 'alt' | 'width' | 'height' | 'loading'> {\n    src: string | StaticImport;\n    alt: string;\n    width?: number | `${number}`;\n    height?: number | `${number}`;\n    fill?: boolean;\n    loader?: ImageLoader;\n    quality?: number | `${number}`;\n    preload?: boolean;\n    priority?: boolean;\n    loading?: LoadingValue;\n    placeholder?: PlaceholderValue;\n    blurDataURL?: string;\n    unoptimized?: boolean;\n    overrideSrc?: string;\n    onLoadingComplete?: OnLoadingComplete;\n    layout?: string;\n    objectFit?: string;\n    objectPosition?: string;\n    lazyBoundary?: string;\n    lazyRoot?: string;\n}",
           "typeConstructs": [
             "BooleanKeyword",
+            "ExpressionWithTypeArguments",
             "IndexedAccessType",
-            "IntersectionType",
             "LiteralType",
             "NumberKeyword",
             "StringKeyword",
             "TemplateLiteralType",
             "TemplateLiteralTypeSpan",
-            "TypeLiteral",
             "TypeReference",
             "UnionType"
           ],
@@ -1243,7 +1242,7 @@
       "priority": "P0",
       "kind": "component",
       "stability": "stable",
-      "signatureHash": "sha256:e7f86fbe5b4fb537465ab1ac1728c95a3b0b7169b865e049d12832b4981b5a6b",
+      "signatureHash": "sha256:ac246227e5c99d5c031bd28fd3ee3b2ed65b560978ab5827a614d4c6b5582910",
       "haxeTypePath": "nextjs.raw.components.Image",
       "exposure": "raw-and-semantic",
       "fixture": "tests/next-surface/fixtures.json#p0-components",
@@ -1253,21 +1252,13 @@
           "path": "dist/client/image-component.d.ts",
           "syntaxKind": "VariableDeclaration",
           "declaredName": "Image",
-          "declarationHash": "sha256:b0455fc8c17875a620ffe9ebc15ca14580b549bd329c80af0f884308fb7f221f",
+          "declarationHash": "sha256:039ed9ff4b23a5d60f916f64ad60c795d2a7d63ede53fa0560665fddd41bc053",
           "documentationHash": "sha256:cf423429248ef46d2e3be47a3c540dc6f7b19e65138b03744d5219d2f43ff388",
-          "normalizedText": "Image: React.ForwardRefExoticComponent<Omit<React.DetailedHTMLProps<React.ImgHTMLAttributes<HTMLImageElement>, HTMLImageElement>, \"src\" | \"height\" | \"width\" | \"loading\" | \"ref\" | \"alt\" | \"srcSet\"> & {\n    src: string | import(\"../shared/lib/get-img-props\").StaticImport;\n    alt: string;\n    width?: number | `${number}`;\n    height?: number | `${number}`;\n    fill?: boolean;\n    loader?: import(\"../api/image\").ImageLoader;\n    quality?: number | `${number}`;\n    preload?: boolean;\n    priority?: boolean;\n    loading?: \"eager\" | \"lazy\" | undefined;\n    placeholder?: PlaceholderValue;\n    blurDataURL?: string;\n    unoptimized?: boolean;\n    overrideSrc?: string;\n    onLoadingComplete?: OnLoadingComplete;\n    layout?: string;\n    objectFit?: string;\n    objectPosition?: string;\n    lazyBoundary?: string;\n    lazyRoot?: string;\n} & React.RefAttributes<HTMLImageElement | null>>",
+          "normalizedText": "Image: React.ForwardRefExoticComponent<ImageProps & React.RefAttributes<HTMLImageElement | null>>",
           "typeConstructs": [
-            "BooleanKeyword",
-            "ImportType",
             "IntersectionType",
             "LiteralType",
-            "NumberKeyword",
-            "StringKeyword",
-            "TemplateLiteralType",
-            "TemplateLiteralTypeSpan",
-            "TypeLiteral",
             "TypeReference",
-            "UndefinedKeyword",
             "UnionType"
           ],
           "internal": true
@@ -3054,7 +3045,7 @@
       "module": "next/types",
       "export": "ServerRuntime",
       "output": "src/nextjs/raw/ServerRuntime.hx",
-      "sha256": "sha256:8c243d72463e2753ddd0a1a266021b2032497aee8af768ea5445b782b6dac35e"
+      "sha256": "sha256:ef95c0138e95c9160bbac0eb0d11df8ac79226c6090196e846a0dc4596d3fd4a"
     }
   ],
   "curatedExterns": [
@@ -3138,7 +3129,7 @@
         },
         {
           "path": "src/nextjs/raw/navigation/AppRouterInstance.hx",
-          "sha256": "sha256:64417f3149eafd39490d9d6eee6ec8962555e05e770e5c82439731aae889f363"
+          "sha256": "sha256:097e91153fe6e6db26845908f90e7cdf4c8519f5fc8ffb7056b4dac3e967a891"
         },
         {
           "path": "src/nextjs/raw/navigation/NavigateOptions.hx",
@@ -3509,5 +3500,5 @@
       ]
     }
   ],
-  "irHash": "sha256:0f85d9614ca770e4e26201655491126e2c3aae9ea12d1eba17dd1e2653646498"
+  "irHash": "sha256:e918de24803519b5d129ca97406e92f3df060e44f4f1f9c9700865f5de553d5b"
 }

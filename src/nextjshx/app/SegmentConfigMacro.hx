@@ -21,7 +21,7 @@ class SegmentConfigMacro {
 	];
 
 	/** The Next release whose stable segment-config contract these diagnostics describe. */
-	static final REVIEWED_NEXT = "16.4.6";
+	static final REVIEWED_NEXT = "16.5.1";
 
 	static function fail<T>(message:String, position:Position):T {
 		return Context.fatalError('[NXHX-SEGMENT-CONFIG-0001] $message', position);

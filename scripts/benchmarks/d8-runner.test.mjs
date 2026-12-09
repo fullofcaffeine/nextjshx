@@ -20,6 +20,7 @@ import {
   agentEnv,
   agentProfile,
   agentRulesFault,
+  agentSettingsOff,
   agentsMdChange,
   applyHunks,
   authoredChanges,
@@ -1840,18 +1841,40 @@ test("next dev finds no AI agent in the agent's environment, so it leaves the fi
   assert.match(agentDetectionProblem({ isAgent: true, agent: { name: "devin" } }), /\(devin\)/);
 });
 
-test("a changed AGENTS.md that holds a block that next dev writes is a harness fault: the environment leaked", () => {
+test("a block that next dev writes is a harness fault only while next.config still turns both blocks off", () => {
   // The markers come from the pinned Next.js, which writes the blocks.
   const require = createRequire(import.meta.url);
   const next = require(path.join(ROOT, "node_modules/next/dist/server/lib/generate-agent-files.js"));
-  for (const marker of [next.AGENT_RULES_START_MARKER, next.AGENT_FEEDBACK_START_MARKER]) {
+  const markers = [next.AGENT_RULES_START_MARKER, next.AGENT_UPGRADE_START_MARKER, next.AGENT_FEEDBACK_START_MARKER];
+  assert.ok(markers.every((marker) => typeof marker === "string"), "the pinned Next.js names each block's marker");
+  const bothOff = { agentRules: true, agentUpgrade: true };
+  for (const marker of markers) {
     assert.ok(NEXT_AGENT_MARKERS.includes(marker), marker);
-    assert.match(agentRulesFault("changed", `# Field Ledger\n\n${marker}\n\n## This is NOT the Next.js you know\n`), /AGENTS\.md got a block that next dev writes when it finds an AI agent/);
+    const text = `# Field Ledger\n\n${marker}\n\n## This is NOT the Next.js you know\n`;
+    assert.match(agentRulesFault("changed", text, bothOff), /AGENTS\.md got a block that next dev writes, although next\.config still sets agentRules: false and experimental\.agentUpgrade: false/);
+    // The agent removed a setting: the block follows from its own change, which the run records.
+    assert.equal(agentRulesFault("changed", text, { agentRules: false, agentUpgrade: true }), null);
+    assert.equal(agentRulesFault("changed", text, { agentRules: true, agentUpgrade: false }), null);
+    assert.equal(agentRulesFault("changed", text, undefined), null);
   }
-  assert.equal(agentRulesFault("changed", "# Field Ledger\n\nThe agent added a note.\n"), null);
-  assert.equal(agentRulesFault("unchanged", `x\n${next.AGENT_RULES_START_MARKER}\n`), null);
-  assert.equal(agentRulesFault("removed", null), null);
-  assert.equal(agentRulesFault("changed", null), null);
+  assert.equal(agentRulesFault("changed", "# Field Ledger\n\nThe agent added a note.\n", bothOff), null);
+  assert.equal(agentRulesFault("unchanged", `x\n${next.AGENT_RULES_START_MARKER}\n`, bothOff), null);
+  assert.equal(agentRulesFault("removed", null, bothOff), null);
+  assert.equal(agentRulesFault("changed", null, bothOff), null);
+});
+
+test("both fixtures' configs turn off the blocks that next dev writes, and a removed setting is seen", () => {
+  // The Field Ledger example ships its config to the fixture as it is, and the
+  // twin's config is the frozen file.
+  for (const file of ["examples/todoapp-next/next.config.mjs", "benchmarks/field-ledger-ts/next.config.ts"]) {
+    const text = fs.readFileSync(path.join(ROOT, file), "utf8");
+    assert.deepEqual(agentSettingsOff(text), { agentRules: true, agentUpgrade: true }, file);
+    assert.deepEqual(agentSettingsOff(text.replace("  agentRules: false,\n", "")), { agentRules: false, agentUpgrade: true }, file);
+    assert.deepEqual(agentSettingsOff(text.replace("agentUpgrade: false,", "agentUpgrade: \"security\",")), { agentRules: true, agentUpgrade: false }, file);
+    // A comment that names the setting does not count as the setting.
+    assert.deepEqual(agentSettingsOff(text.replace("  agentRules: false,\n", "  // agentRules: false,\n")).agentRules, false, file);
+  }
+  assert.deepEqual(agentSettingsOff(null), { agentRules: false, agentUpgrade: false });
 });
 
 test("the run records whether the fixture's AGENTS.md changed during the session", () => {

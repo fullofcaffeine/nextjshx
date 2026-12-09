@@ -409,22 +409,25 @@ CI. Security is not lost, because `npm run security:audit` and Dependabot
 report vulnerable packages. The stable fixture checks its own setting. The
 starter config from `nextjshx setup --typed-routes` keeps Next's default, so
 real applications still get the reminder. The TypeScript benchmark twins in
-`benchmarks/field-ledger-ts` and `benchmarks/commerce-ts` also keep the
-create-next-app default, because no harness lane builds them.
+`benchmarks/field-ledger-ts` and `benchmarks/commerce-ts` set it too, with
+`agentRules: false`, as their Haxe apps do (nxhx-s8y.6.31).
 
 ### Next.js `agentRules`
 
-When `next dev` finds an AI coding agent, for example from the `CLAUDECODE` or
-`AI_AGENT` variable, it writes its agent rules into `AGENTS.md` in the app
-folder. In an example, that file is new and Git does not track it, so the
-tree is not clean after a dev run. Every next.config in `examples/` therefore
-sets `agentRules: false`, and `next dev` writes no `AGENTS.md` there, for a
-person, an agent, or CI. The lanes that start `next dev` also give the server
+With the pinned Next release, `next dev` writes its agent rules into
+`AGENTS.md` in the app folder each time it starts, for a person, an agent, or
+CI. It also writes upgrade instructions there unless
+`experimental.agentUpgrade` is `false`. Earlier releases wrote the rules only
+when they found an AI coding agent, for example from the `CLAUDECODE` or
+`AI_AGENT` variable. In an example, that file is new and Git does not track
+it, so the tree is not clean after a dev run. Every next.config in `examples/`
+therefore sets `agentRules: false` and `agentUpgrade: false`, and `next dev`
+writes no `AGENTS.md` there. The lanes that start `next dev` also give the server
 only the variables in `scripts/testing/dev-server-env.mjs`, the same list as
-the D8 fixture proof. The lanes fail if `AGENTS.md` changes. The D8 Field
-Ledger fixture removes the setting, so it keeps Next's default like its frozen
-twin (see [dx-benchmark.md](dx-benchmark.md)). The starter config keeps Next's
-default.
+the D8 fixture proof. The lanes fail if `AGENTS.md` changes. Both D8
+fixtures keep both settings: the Field Ledger example and its frozen twin
+have them (see [dx-benchmark.md](dx-benchmark.md#agentsmd)). The starter
+config keeps Next's default.
 
 ## Part 2: What each lane proves
 
