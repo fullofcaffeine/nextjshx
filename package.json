@@ -67,6 +67,8 @@
     "benchmark:d8:run": "node scripts/benchmarks/d8-runner.mjs run",
     "benchmark:d8:report": "node scripts/benchmarks/d8-runner.mjs report",
     "benchmark:d8:dry-run": "node scripts/benchmarks/d8-runner.mjs run --agent stub --tasks tests/d8-runner/placeholder-tasks --stub-patches tests/d8-runner/placeholder-tasks/stub-patches.json --model claude-sonnet-5-5 --budget-usd 2 --context-tokens 200000",
+    "test:twin:field-ledger": "node scripts/benchmarks/twins.mjs field-ledger",
+    "test:twin:commerce": "node scripts/benchmarks/twins.mjs commerce",
     "test:loop:explain": "node scripts/testing/test-lanes.mjs explain",
     "test:focused": "node scripts/testing/test-lanes.mjs focused",
     "test:changed": "node scripts/testing/test-lanes.mjs changed",

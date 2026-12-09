@@ -165,8 +165,9 @@ CI run on `main` stops new work until it is fixed.
 
 CI runs separate jobs for full-history secrets, Haxe formatting, the
 compatibility contract, stable Next declarations, the Turbopack and webpack
-production builds, the harness, the showcases, the flagship Playwright suite
-with the mixed-adoption example, and security tooling (the production
+production builds, the harness, the showcases with the commerce TypeScript
+twin, the flagship Playwright suite with the mixed-adoption example and the
+Field Ledger TypeScript twin, and security tooling (the production
 dependency audit, lane validation, and pins). Canary declaration drift is
 reported but does not block. A daily scheduled run is a cold full backstop.
 The final job fails unless every declared job succeeded.
@@ -1154,7 +1155,9 @@ unexpected HTTP failure is blocking. The recovery marker and Next's exact
 aborted RSC requests for intentionally abandoned routes are classified by
 marker, method, error, query kind, and pathname; no general error regex is
 ignored. The dedicated `todoapp-production-e2e` CI job builds and runs this
-against the pinned production server on every push and pull request.
+against the pinned production server on every push and pull request. The same
+job then runs the spec against the TypeScript twin (see
+[TypeScript twin evidence](#typescript-twin-evidence)).
 
 ### Typed route-href evidence
 
@@ -1574,6 +1577,61 @@ folder, and no socket of another browser), and starts a stand-in app under
 the agent's profile, which cannot read the task set or write the hidden
 results. The dry run, `npm run benchmark:d8:dry-run`, makes four sets of
 fixtures and builds them, so it is in no lane.
+
+### TypeScript twin evidence
+
+The D1 and D8 benchmarks compare the Haxe apps with their TypeScript twins
+(see [the DX benchmark](dx-benchmark.md)). A twin that no longer builds, or
+that fails its browser tests, makes these comparisons worthless. Two lanes keep
+each twin working after a Next update, a dependency update, or a change to the
+shared browser tests:
+
+- `npm run test:twin:field-ledger` (lane `twin.field-ledger`) checks
+  `benchmarks/field-ledger-ts`.
+- `npm run test:twin:commerce` (lane `twin.commerce`) checks
+  `benchmarks/commerce-ts`.
+
+Both lanes run `scripts/benchmarks/twins.mjs`. The twins are frozen (see
+[Freeze](dx-benchmark.md#freeze)), so the script never writes into a twin
+folder. It copies the files that Git lists for the twin, untracked files
+included, to a new temporary folder outside the repository. So the lane checks
+a local edit to the twin too. In the copy, the script does these steps:
+
+1. It installs the twin's own lockfile with `npm ci --ignore-scripts`.
+2. It runs `npm run typecheck`: `next typegen`, then `tsc --noEmit`.
+3. It runs `npm run lint`: ESLint, with no warnings allowed.
+4. It runs `npm run build`: `next build`.
+5. It runs the browser tests of the Haxe app against that build. For Field
+   Ledger, this is the shared spec `tests/e2e/todoapp-next.spec.mjs` with the
+   root Playwright config (one worker, zero retries). `FIELD_LEDGER_APP_DIR`
+   points it at the copy. For commerce, this is the desktop and mobile commerce
+   smoke of `scripts/examples/showcases.mjs`. `COMMERCE_APP_DIR` points it at
+   the copy.
+
+The twin runs as a standalone app. Its commands get no `npm_*` variable from
+the root `npm run`, and `PATH` holds no repository folder. So a tool that the
+twin does not install cannot come from the root `node_modules`. The D8
+fixtures use the same rule. At the end, the script removes the copy. It fails
+if `git status --ignored` shows the twin folder differently than before the
+run. Playwright keeps the Field Ledger results, with the traces of failed
+tests, in `.nextjshx/twins/field-ledger/playwright-results`. Git ignores that
+folder.
+
+A change to a twin, to the shared spec, to the root Playwright config, or to
+the commerce smoke selects the lane that uses it. CI runs the Field Ledger
+twin in the `todoapp-production-e2e` job, after the suite of the Haxe app. It
+runs the commerce twin in the `showcase-matrix` job. Both jobs already use
+system Chrome. Measured on a developer laptop on 2026-12-08, over three runs
+of each lane, the Field Ledger lane took 3 to 4 minutes: 30 to 60 seconds for
+`npm ci`, about 10 seconds each for the type check and the lint, about 30
+seconds for the build, and about 100 seconds for the 14 journeys. The commerce
+lane took about 2 minutes: 30 to 60 seconds for `npm ci`, about 10 seconds for
+the type check, about 6 seconds for the lint, about 25 seconds for the build,
+and 25 to 40 seconds for the smoke.
+
+The nightly `d8-fixture-proof` job also builds the Field Ledger twin and runs
+the shared spec against it, but only in a packed fixture and only on the
+schedule. These lanes run on each push and pull request.
 
 ### Compiler-upstream changes
 
