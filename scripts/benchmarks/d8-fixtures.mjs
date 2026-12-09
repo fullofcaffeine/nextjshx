@@ -510,6 +510,64 @@ function checkFrozenInputs() {
   }
 }
 
+// Words that would tell the agent that its app is one side of a measured pair,
+// or how the pair is measured: the twin, the benchmark and its frozen inputs,
+// the benchmark's own files, and the measure names D1 to D8. The fixtures
+// leave out the pages that use them (LEFT_OUT_DOCS and the READMEs), so an
+// app file that a fixture copies must not use them either. `Object.freeze`
+// and `Object.isFrozen` are ordinary code, so they do not count.
+const BENCHMARK_WORDS = Object.freeze([
+  /\btwins?\b/i,
+  /\bbenchmarks?\b/i,
+  /\bdx-(?:areas|benchmark|mistakes|tokens)\b/i,
+  /(?<!Object\.)\bfreeze\b/i,
+  /\bfrozen\b/i,
+  /(?<![\w-])D[1-8](?![\w-])/,
+]);
+// npm writes the lockfile from the registry's package data, which the app does
+// not author. One package there lists a "benchmarks" workspace.
+const BENCHMARK_WORDS_SKIP = new Set(["package-lock.json"]);
+
+/** Returns the first word in `text` that names the benchmark, or null. */
+export function benchmarkWord(text) {
+  for (const pattern of BENCHMARK_WORDS) {
+    const match = pattern.exec(text);
+    if (match !== null) return match[0];
+  }
+  return null;
+}
+
+/**
+ * Lists each line that names the benchmark in the app files that `fixture`
+ * copies: the text files of its source that Git tracks, less `omit` and the
+ * npm lockfile. A file with a NUL byte in its first 8000 bytes is binary and
+ * is not read.
+ */
+export function benchmarkWordProblems(fixture, { root = ROOT } = {}) {
+  const problems = [];
+  const listed = git(["ls-files", "-z", "--", fixture.source], root).split("\0").filter(Boolean);
+  for (const file of listed) {
+    const relative = toPosix(path.relative(path.join(root, fixture.source), path.join(root, file)));
+    if (fixture.omit.includes(relative) || BENCHMARK_WORDS_SKIP.has(relative)) continue;
+    const bytes = fs.readFileSync(path.join(root, file));
+    if (bytes.subarray(0, 8000).includes(0)) continue;
+    for (const [index, line] of bytes.toString("utf8").split("\n").entries()) {
+      const word = benchmarkWord(line);
+      if (word !== null) problems.push(`${file}:${index + 1}: names the benchmark (${JSON.stringify(word)})`);
+    }
+  }
+  return problems;
+}
+
+function checkBenchmarkWords() {
+  const problems = FIXTURES.flatMap((fixture) => benchmarkWordProblems(fixture));
+  if (problems.length > 0) {
+    fail(
+      `a fixture would copy an app file that names the benchmark, so the agent could learn how it is measured; reword the file:\n  ${problems.join("\n  ")}`,
+    );
+  }
+}
+
 /**
  * Lists every file under `root` as { path, sha256 } (or { path, link } for a
  * symbolic link), sorted by path, leaving out each folder named in `skip`.
@@ -1238,6 +1296,7 @@ export function createFixtures(outInput, { allowDirty = false, networkOff = fals
   }
   checkAgentsFiles();
   checkFrozenInputs();
+  checkBenchmarkWords();
   const out = prepareOut(outInput);
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-d8-pack-"));
   try {

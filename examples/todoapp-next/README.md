@@ -106,6 +106,28 @@ native Next process owns HMR and Fast Refresh. A Haxe error leaves the verified
 last-good app running; fixing it republishes without restarting Next. Pass
 supported Next flags after `--`, for example `-- --webpack -p 3100`.
 
+### Open the app on localhost or over HTTPS
+
+Each change (a new note, Complete, Delete, or a reorder) gets its mutation id
+from `crypto.randomUUID()`. Browsers offer that call only in a secure context:
+an HTTPS page, or a page on `localhost`. Over plain HTTP from another device,
+for example `http://192.168.1.20:3000` on a phone, the first change throws
+`crypto.randomUUID is not a function`, and Next shows "This page couldn't
+load". The TypeScript twin makes the same call, so the app has no fallback.
+
+To test on another device, serve the app over HTTPS:
+
+```sh
+npm run dev --workspace nextjshx-todoapp-example -- --experimental-https -H 192.168.1.20
+```
+
+Use your computer's own network address after `-H`. Next makes a self-signed
+certificate for `localhost` and that address with mkcert, and writes it to
+`certificates/`, which `.gitignore` lists. The other device must trust that
+certificate: when Next makes it, Next prints the folder that holds mkcert's
+root certificate, `rootCA.pem`. Install that file on the device. A tunnel
+that gives the local port an HTTPS address also works.
+
 ## Suggested reading order
 
 1. `app/RootLayout.hx` and `app/TodoListPage.hx` — server rendering and routes.
@@ -133,6 +155,14 @@ The first use of each NextJsHx annotation includes an adjacent teaching comment.
   compatibility bridge, not a general escape from strict checking.
 - Next Cache Components reject redundant `dynamicParams`/`revalidate` exports;
   NextJsHx diagnoses these combinations before adapter publication.
+- Keep the readable `operation:instanceId:sequence` start of each mutation id
+  in `client/MutationHook.hx`, although the random UUID alone makes the id
+  unique. The frozen D4 mistakes M07 and M20 in `benchmarks/dx-mistakes/`
+  patch that Hook: M20 uses `instanceId` and `sequence`, and M07's patch has
+  the `sequence` line as context. See "The mistake folders" in
+  [the DX benchmark](../../docs/dx-benchmark.md#the-mistake-folders).
+  The Hook's comment says only "other tooling", because the D8 fixture
+  copies the Hook and must not name the benchmark.
 
 ## Evidence
 

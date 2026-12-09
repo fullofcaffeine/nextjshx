@@ -293,7 +293,12 @@ record below.
   `crypto.randomUUID()`. The fix adds a random UUID to each id, through a
   small `crypto` extern (25 tokens and 4 lines). Only area 5 moves: Field
   Ledger area 5 10,632 → 10,657 (1.47), code 21,369 → 21,394 (1.72), all
-  areas 30,093 → 30,118. Commerce is unchanged.
+  areas 30,093 → 30,118. Commerce is unchanged. The UUID alone would make
+  each id unique, but the fix keeps the readable start of the id. The
+  frozen D4 patches need it: M20 uses the Hook's `instanceId` and
+  `sequence` values, and M07's patch has the `sequence` line as context
+  (see [the mistake folders](#the-mistake-folders)). So those tokens stay
+  in the count.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -574,6 +579,16 @@ Each folder in `benchmarks/dx-mistakes/` holds one mistake:
 
 `M12c` is a variant of M12 and is not counted. It coerces the raw form values
 to strings, as the twin review asked ("measure coerced and un-coerced").
+
+The patches are frozen, but the apps are not, so an app change can stop a
+patch from applying or change what it does. Some app code looks optional
+but a patch needs it. In `MutationHook.hx`, M20 builds a new mutation id
+on retry from the Hook's `instanceId` and `sequence` values, and M07's patch
+has the `sequence` line as context. Field Ledger now ends each id with a
+random UUID, so the id does not need those values to be unique
+(nxhx-s8y.1.63). Keep them anyway. Without them, M07 does not apply, and M20 fails the Haxe
+compile (stage 1) on a missing name, which would record a false early
+rejection.
 
 ### Run the harness
 
@@ -1447,6 +1462,17 @@ folder, and link in each fixture, `node_modules` included:
   example app, such as `../../../../src-gen/`;
 - no `.git` entry may remain. The command removes any that npm installs, and
   the check runs after that.
+
+Before it packs anything, the command also fails if an app file that a
+fixture copies names the benchmark. It reads each text file that Git tracks
+in `examples/todoapp-next` and `benchmarks/field-ledger-ts`, less the
+READMEs that the fixtures leave out and the npm lockfile. A line fails if it
+has `twin`, `benchmark`, `freeze` (but not `Object.freeze`), `frozen`, a
+benchmark file name such as `dx-mistakes`, or a measure name from `D1` to
+`D8`. Such a line tells the agent that its app is measured, and the
+fixtures leave out the docs pages that say so for the same reason. The
+check came after a Field Ledger comment named the twin and the D4 mistakes
+(review of 31ac30f).
 
 Child processes run with no `GIT_*` variables, no npm variables of a parent
 `npm run`, and no `PATH` entry inside the repository. So a fixture command

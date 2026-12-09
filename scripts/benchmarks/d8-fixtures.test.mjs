@@ -8,6 +8,8 @@ import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 
 import {
+  benchmarkWord,
+  benchmarkWordProblems,
   checkAgentsFiles,
   checkDocsLists,
   checkFilledCopy,
@@ -529,6 +531,55 @@ test("every page in docs/ either ships or is left out with a reason, and the shi
   const problems = isolationProblems(app, repositoryRoots());
   assert.notDeepEqual(problems, []);
   assert.deepEqual(problems.filter((problem) => !problem.startsWith("notes/")), []);
+});
+
+// An HxDoc in Field Ledger named the twin and the D4 benchmark, and the
+// fixture copied it unchanged (review of 31ac30f).
+test("no app file that a fixture copies names the benchmark", (t) => {
+  for (const fixture of FIXTURES) assert.deepEqual(benchmarkWordProblems(fixture), [], fixture.name);
+
+  for (const text of [
+    "the TypeScript twin makes the same call",
+    "both Twins",
+    "the frozen D4 benchmark needs it",
+    "see benchmarks/dx-mistakes/",
+    "the dx-tokens count",
+    "keep them while the patches are frozen",
+    "do not FREEZE this file",
+    "D8 runs this app",
+  ]) {
+    assert.notEqual(benchmarkWord(text), null, text);
+  }
+  for (const text of [
+    "const items = Object.freeze([1, 2]);",
+    "Object.isFrozen(items)",
+    'import { scaleLinear } from "d3-scale";',
+    "color: #D4D4D4;",
+    "the 3D4 grid",
+    "D4-like",
+    "twinkle and between",
+    "a side-by-side comparison",
+  ]) {
+    assert.equal(benchmarkWord(text), null, text);
+  }
+
+  // Only tracked text files that the fixture copies are read: not an omitted
+  // file, the npm lockfile, a binary file, or an untracked file.
+  const repo = scratch(t);
+  gitIn(repo, ["init", "-q"]);
+  write(repo, {
+    "app/README.md": "The TypeScript twin of this app.\n",
+    "app/package-lock.json": '{ "workspaces": ["benchmarks"] }\n',
+    "app/lib/ok.ts": "export const items = Object.freeze([1]);\n",
+    "app/lib/hook.hx": "/**\n * Keep this line: the frozen D4 patches need it.\n */\n",
+    "app/Untracked.hx": "// the benchmark twin\n",
+    "other/notes.md": "The benchmark.\n",
+  });
+  fs.writeFileSync(path.join(repo, "app/icon.bin"), Buffer.from([0, 1, 2, 0x20, 0x44, 0x34, 0x20]));
+  gitIn(repo, ["add", "app/README.md", "app/package-lock.json", "app/lib", "app/icon.bin", "other"]);
+  assert.deepEqual(benchmarkWordProblems({ source: "app", omit: ["README.md"] }, { root: repo }), [
+    'app/lib/hook.hx:2: names the benchmark ("frozen")',
+  ]);
 });
 
 test("--out must be an empty folder outside the repository", (t) => {
