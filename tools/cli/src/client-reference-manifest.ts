@@ -89,8 +89,13 @@ export interface ManifestDecodingLimits {
 }
 
 /**
- * A real compact manifest holds a few thousand values, and a JSON encoding is
- * 10 to 30 times larger (chunk_tables.rs); these bounds leave wide room.
+ * Measured headroom: the largest manifest of the showcase and Field Ledger
+ * builds uses 483 values and 8,880 characters, under 0.03% of each bound.
+ * When Next's default cap of about 40 client chunks per group
+ * (`maxChunkCountPerGroup`) is reached, each Client Component reference on a
+ * generated page costs about 106 values and 3,700 characters: 4,000
+ * references use 21% and 44% of these bounds. Only a page with about 9,000
+ * references, or a raised chunk cap, reaches one.
  */
 export const MANIFEST_DECODING_LIMITS: ManifestDecodingLimits = Object.freeze({
   maxSourceLength: 32 * 1024 * 1024,
