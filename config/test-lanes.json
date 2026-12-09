@@ -1310,7 +1310,7 @@
     },
     {
       "id": "todo.smoke",
-      "description": "Exercise the built Todo server over HTTP with isolated state and exact cache identities; then drive the rows in system Chrome and require a status change or a deletion right after a page reload to change the record, not come back as a replay.",
+      "description": "Exercise the built Todo server over HTTP with isolated state and exact cache identities; then drive the page in system Chrome and require a new note, a status change, a deletion, or a reorder right after a page reload to change the record, not come back as a replay.",
       "npmScript": "test:example:todoapp:smoke",
       "owners": ["Todo HTTP smoke", "Todo mutations after a reload"],
       "paths": ["examples/todoapp-next/**", "scripts/examples/todoapp-next.mjs"],

@@ -35,8 +35,17 @@ private extern class OnlineNavigator {
  * call that this Hook needs.
  *
  * `randomUUID()` returns a new random version-4 UUID, such as
- * `"3b241101-e2bb-4255-8caf-4136c566a962"`. Browsers offer it on HTTPS pages
- * and on `localhost`.
+ * `"3b241101-e2bb-4255-8caf-4136c566a962"`.
+ *
+ * Browsers offer it only in a secure context: an HTTPS page, or a page on
+ * `localhost`. A page opened over plain HTTP from another address, such as
+ * a phone that opens `http://192.168.1.20:3000`, has no `randomUUID`. There,
+ * each change (a new note, Complete, Delete, or a reorder) throws
+ * `crypto.randomUUID is not a function`, and Next shows its error page.
+ * The app has no fallback on purpose: the TypeScript twin makes the same
+ * call, so both apps behave the same. To try the app on another device,
+ * serve it over HTTPS, for example with `next dev --experimental-https`, or
+ * through an HTTPS tunnel.
  */
 @:native("crypto")
 private extern class WebCrypto {
@@ -59,16 +68,23 @@ class MutationHook {
 	 * Coordinates one Server Function with optimistic replay and safe retry.
 	 *
 	 * Refs close the double-submit window, cloned FormData keeps retries
-	 * repeatable, and all thrown/transport failures become a closed mutation
-	 * state. React 19 still owns `useActionState`, transitions, and rendering.
+	 * repeatable, and a Server Function call that throws or fails in transport
+	 * becomes a closed mutation state. One error is not caught: outside a
+	 * secure context, `WebCrypto.randomUUID()` throws before the call starts
+	 * (see `WebCrypto`), and Next shows its error page. React 19 still owns
+	 * `useActionState`, transitions, and rendering.
 	 *
 	 * Each new submission gets a new `mutationId`. The server keeps every id
 	 * that it applied and answers a repeated id as "Already committed", so the
 	 * id must never repeat for a different change. The random UUID at its end
-	 * makes it unique across page reloads, tabs, and visitors; the readable
-	 * start (operation, React id, submission number) only helps a person who
-	 * reads the receipt file. "Retry safely" sends the saved submission again
-	 * with its original id, so the server applies one change at most once.
+	 * makes it unique across page reloads, tabs, and visitors. The readable
+	 * start (operation, React id, submission number) helps a person who reads
+	 * the receipt file, and the frozen D4 benchmark needs it: mistakes M07 and
+	 * M20 in `benchmarks/dx-mistakes/` patch this Hook. M20 uses `instanceId`
+	 * and `sequence` to build its own id, and M07's patch needs the `sequence`
+	 * line as context. So keep those two lines while the D4 patches are
+	 * frozen. "Retry safely" sends the saved submission again with its
+	 * original id, so the server applies one change at most once.
 	 */
 	@:next.hook
 	public static function useTodoMutation(action:TodoServerMutation, operation:TodoMutationOperation, readyMessage:String,

@@ -206,7 +206,7 @@ visual assertion already passed.
 | Next compatibility is real | `next typegen`, strict TypeScript with library checking, and the pinned-Next Turbopack production build. |
 | Runtime and hydration work | Raw HTTP smoke plus fourteen isolated, one-worker, zero-retry Playwright production journeys. |
 | State and cache isolation are deterministic | Every browser journey owns a mode-0700 run directory, mode-0600 TSV, unique run ID, cache key/tag, loopback port, and `next start` process. |
-| Failure handling is honest | Malformed HTTP/form data cannot mutate bytes; ambiguous post-commit failures roll back the projection and retry with the same operation identity; each new submission gets a new random identity, so a change after a page reload is never taken for a replay. |
+| Failure handling is honest | Malformed HTTP/form data cannot mutate bytes; ambiguous post-commit failures roll back the projection and retry with the same operation identity; each new submission gets a new random identity from `crypto.randomUUID()`, so a change after a page reload is never taken for a replay. The smoke test files a note, changes a status, deletes, and reorders right after a reload. The random identity needs a secure context (see the limitations). |
 | Package boundaries are reviewed | Exact npm versions, lock integrity, license, public exports, declaration digest, source ownership, and executable evidence live in `config/package-integrations.json`. |
 | A packed consumer works | `npm run test:package-shape` packs, installs offline, strictly type-checks, and executes a clean consumer. |
 | Publication is leak checked | Formatter, whitespace, architecture, security-tooling, Gitleaks, npm audit, and decoded Beads-history scanning are all part of `public:preflight`. |
@@ -227,6 +227,14 @@ a claim that Recharts is the smallest possible chart runtime.
   Handler, apply request limits, and scope idempotency to actor and operation.
 - The replay receipt demonstrates the protocol but is not atomic with the TSV
   domain write. Production persistence must commit both in one transaction.
+- Each change gets its mutation id from `crypto.randomUUID()`, which browsers
+  offer only in a secure context: HTTPS, or `localhost`. Over plain HTTP from
+  another device, the first change throws `crypto.randomUUID is not a
+  function`, and Next shows "This page couldn't load". The TypeScript twin
+  makes the same call, so Field Ledger adds no fallback. To test on another
+  device, use HTTPS (`next dev --experimental-https`) or an HTTPS tunnel. The
+  [example README](../examples/todoapp-next/README.md#open-the-app-on-localhost-or-over-https)
+  shows the command.
 - The reviewed Recharts surface omits Tooltip because the pinned public payload
   contains `any`. The visible legend and table are the supported accessible
   alternative; a future tooltip needs a closed upstream or immediately decoded

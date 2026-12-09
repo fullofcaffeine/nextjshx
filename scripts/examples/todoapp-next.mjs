@@ -1261,6 +1261,66 @@ async function deleteAfterReload(page, port, statePath, title, headers) {
   assert(!records.some((record) => record.title === title), `"Delete" after a reload left "${title}" in persistence`);
 }
 
+// Reloads, then files a note with the create form. The form must show the
+// server's "Filed" message, not the replay message, and the note must reach
+// the list and the state file.
+async function createAfterReload(page, statePath, title, id) {
+  await reloadLedger(page);
+  await page.locator("#todo-title").fill(title);
+  await page.locator("#todo-note").fill("File this note right after a page reload.");
+  await page.locator("#create-todo-form button[type=submit]").click();
+  const outcome = page.locator("#create-todo-status").filter({ hasText: /^Filed |Already committed/ });
+  await outcome.waitFor({ state: "visible", timeout: 10_000 });
+  assert.equal(
+    await outcome.textContent(),
+    `Filed "${title}" as ${id}.`,
+    `"File the note" after a reload was answered as a replay of an earlier change`,
+  );
+  const row = page.locator(".todo-row").filter({ hasText: title });
+  await row.waitFor({ state: "visible", timeout: 10_000 });
+  const records = parseState(await fs.readFile(statePath, "utf8"));
+  assert(records.some((record) => record.id === id), `"File the note" after a reload did not persist "${title}"`);
+}
+
+// Reloads, then moves one note with the keyboard, as a keyboard user does:
+// Space picks up the note's handle, an arrow key moves it, and Space drops
+// it. The list must show the server's "committed" message, not the replay
+// message, and the new order must reach the page and the state file.
+async function reorderAfterReload(page, statePath, title, key, expectedIds) {
+  await reloadLedger(page);
+  const handle = page.getByRole("button", { name: `Reorder ${title}` });
+  await handle.focus();
+  await handle.press("Space");
+  await page.getByRole("button", { name: `Reorder ${title}`, pressed: true }).waitFor({ timeout: 10_000 });
+  await handle.press(key);
+  await handle.press("Space");
+  const outcome = page.locator("#reorder-status").filter({ hasText: /Ledger order committed|Already committed/ });
+  await outcome.waitFor({ state: "visible", timeout: 10_000 });
+  assert.equal(
+    await outcome.textContent(),
+    "Ledger order committed.",
+    "a reorder after a reload was answered as a replay of an earlier change",
+  );
+  const records = parseState(await fs.readFile(statePath, "utf8"));
+  assert.deepEqual(
+    records.map((record) => record.id),
+    expectedIds,
+    "a reorder after a reload did not persist the new order",
+  );
+  const expectedTitles = expectedIds.map((id) => records.find((record) => record.id === id)?.title);
+  await page.waitForFunction(
+    (titles) =>
+      JSON.stringify(
+        Array.from(
+          document.querySelectorAll("#todo-list-page .todo-row:not([data-dnd-placeholder]) .todo-link"),
+          (link) => link.textContent,
+        ),
+      ) === JSON.stringify(titles),
+    expectedTitles,
+    { timeout: 10_000 },
+  );
+}
+
 async function browserProof(port, statePath) {
   const executablePath = await browserExecutable();
   // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
@@ -1459,6 +1519,34 @@ async function browserProof(port, statePath) {
     for (const title of ["Delete after the first reload", "Delete after the second reload"]) {
       await deleteAfterReload(page, port, statePath, title, requestHeaders);
     }
+    // The create form and the ordered list each hold one copy of the mutation
+    // Hook. If ids repeat after a reload, the first change after a reload
+    // still passes, because no earlier change used its id. The same change
+    // after the next reload then sends that id again. So each check runs
+    // twice.
+    const filedAfterReload = [
+      ["File after the first reload", "file-after-the-first-reload"],
+      ["File after the second reload", "file-after-the-second-reload"],
+    ];
+    for (const [title, id] of filedAfterReload) {
+      await createAfterReload(page, statePath, title, id);
+    }
+    // Delete both notes again, so the state file returns to what it was.
+    for (const [title] of filedAfterReload) {
+      const row = page.locator(".todo-row").filter({ hasText: title });
+      await row.getByRole("button", { name: `Delete ${title}` }).click();
+      await row.waitFor({ state: "detached", timeout: 10_000 });
+    }
+    await reorderAfterReload(page, statePath, "Runtime state won the read", "ArrowDown", [
+      "prove-production-build",
+      "shape-first-release",
+      "write-adoption-guide",
+    ]);
+    await reorderAfterReload(page, statePath, "Runtime state won the read", "ArrowUp", [
+      "shape-first-release",
+      "prove-production-build",
+      "write-adoption-guide",
+    ]);
     assert.equal(
       await fs.readFile(statePath, "utf8"),
       SMOKE_STATE.replace("shape-first-release\tfalse", "shape-first-release\ttrue"),
