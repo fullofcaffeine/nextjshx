@@ -12,6 +12,7 @@ import nextjshx.adapter.AdapterImplementation;
 import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
+import nextjshx.app.SuspenseBoundaryCheck.markLoadingSegment;
 import nextjshx.route.RouteParameterValidator;
 import nextjshx.route.RoutePattern;
 import nextjshx.route.RoutePatternMacro;
@@ -499,6 +500,9 @@ class SpecialFileMacro {
 			],
 			config: []
 		});
+		if (value.kind == Loading) {
+			markLoadingSegment(type, pattern.filesystemPath, value.metadata.pos);
+		}
 		return fields;
 	}
 	#end

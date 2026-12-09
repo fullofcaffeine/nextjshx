@@ -96,6 +96,7 @@
     "test:dev": "node scripts/testing/dev-loop.mjs",
     "test:server-functions": "node scripts/testing/server-functions.mjs",
     "test:cache-boundaries": "node scripts/testing/cache-boundaries.mjs",
+    "test:compiler-server": "node scripts/testing/compiler-server.mjs",
     "test:config-discovery": "npm run test:config --workspace @nextjshx/cli-internal",
     "test:ownership-preflight": "npm run test:ownership --workspace @nextjshx/cli-internal",
     "test:publication": "npm run test:publication --workspace @nextjshx/cli-internal",

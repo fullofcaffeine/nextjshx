@@ -55,7 +55,16 @@ export interface DevCommandOptions {
   readonly commandRuntime?: CommandRuntime;
   readonly emit: DevOutputEmitter;
   readonly runtime?: DevRuntime;
+  /**
+   * Print every Genes session event with its time, for example each input
+   * change that the watcher saw and each build start. The CLI sets this when
+   * NEXTJSHX_DEV_DEBUG=1. It changes no behavior.
+   */
+  readonly debugEvents?: boolean;
 }
+
+/** The environment variable that turns on `debugEvents` for `nextjshx dev`. */
+export const DEV_DEBUG_ENVIRONMENT_VARIABLE = "NEXTJSHX_DEV_DEBUG";
 
 export interface DevCommandResult {
   readonly command: "dev";
@@ -369,7 +378,9 @@ function reportSessionEvent(
   }
   if (event.kind === "failed") {
     // A save can leave a Haxe file empty for a moment. That build is skipped,
-    // not failed, and the write that follows starts the next one.
+    // not failed, and the write that follows starts the next one. The note
+    // goes to stdout because usually nothing is wrong; it also says what to
+    // do when the file stays empty, for example a new empty file.
     const emptySource = event.failure.recoverable
       ? skippedEmptyHaxeSource(
           rejectedCandidate(event.failure)?.message ??
@@ -383,7 +394,8 @@ function reportSessionEvent(
           "dev skipped this build. dev builds again when the file changes" +
           (event.failure.retained === null
             ? ", then starts Next."
-            : "; Next keeps using the last working generation."),
+            : "; Next keeps using the last working generation.") +
+          " If the file stays empty, write its module or delete the file.",
       );
       return;
     }
@@ -426,6 +438,66 @@ function reportSessionEvent(
       );
     }
   }
+}
+
+/**
+ * One line for one Genes session event, for NEXTJSHX_DEV_DEBUG=1. It starts
+ * with the time at which Genes recorded the event, so a reader can measure
+ * how long each step took, for example from an input change to its build.
+ */
+export function debugEventLine(
+  record: DevelopmentEvent<DevelopmentAdmissionDiagnostic>,
+): string {
+  const event = record.event;
+  const facts: string[] = [];
+  switch (event.kind) {
+    case "state":
+      facts.push(`state=${event.state.kind}`);
+      if (event.state.kind === "building") {
+        facts.push(`revision=${event.state.revision}`);
+      }
+      break;
+    case "inputs-changed":
+      facts.push(`revision=${event.revision}`, `paths=${event.paths.join(",")}`);
+      break;
+    case "build-started":
+      facts.push(`revision=${event.revision}`);
+      break;
+    case "candidate-generated":
+      facts.push(`revision=${event.revision}`);
+      break;
+    case "candidate-superseded":
+      facts.push(
+        `revision=${event.revision}`,
+        `newest=${event.newestRevision}`,
+      );
+      break;
+    case "generation-accepted":
+      facts.push(
+        `generation=${event.accepted.generation}`,
+        `revision=${event.accepted.revision}`,
+      );
+      break;
+    case "failed":
+      facts.push(
+        `phase=${event.failure.phase}`,
+        `revision=${event.failure.revision ?? "none"}`,
+        `code=${event.failure.diagnostic.code}`,
+      );
+      break;
+    case "compiler-lifecycle":
+      facts.push(`compiler=${event.event.kind}`);
+      break;
+    case "closed":
+      break;
+  }
+  return [
+    "debug",
+    new Date(record.at).toISOString(),
+    `#${record.sequence}`,
+    event.kind,
+    ...facts,
+  ].join(" ");
 }
 
 function reportStartingPublication(
@@ -771,6 +843,9 @@ export async function runDevCommand(
       return await stopForSignal(signalDuringCreation, false);
     }
     unsubscribeSession = session.subscribe((record) => {
+      if (options.debugEvents === true) {
+        friendly(options.emit, debugEventLine(record));
+      }
       reportSessionEvent(record, options.emit);
       if (record.event.kind === "failed" && !record.event.failure.recoverable) {
         resolveFatal?.(

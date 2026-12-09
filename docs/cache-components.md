@@ -188,6 +188,11 @@ The check applies when Cache Components are on. It follows these rules:
   `experimental.instantInsights.validationLevel: "manual-warning"`, Next checks
   only segments that export `instant`, but this check still applies to every
   page; set `instant: false` on a page that should block.
+- A build through a Haxe compilation server (`haxe --wait`, which editors
+  use) gets the verdict of a fresh build. The check reads every page and
+  `@:next.loading` declaration of the program, also the modules that the
+  server keeps from an earlier request. Editor requests, such as a completion,
+  do not run the check; the build reports the mistake.
 
 `npm run test:example:todoapp:dev` loads every Field Ledger page in `next dev`
 and fails unless Next passes every navigation depth. It also covers the calls

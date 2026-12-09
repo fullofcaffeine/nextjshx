@@ -175,7 +175,9 @@ function haxePackages(
       if (source.length === 0) {
         // Not a module without a package: the file has no bytes. Many
         // editors leave a file empty for a moment while they save it, and
-        // dev tells this case apart (emptyHaxeSourcePath).
+        // dev tells this case apart (emptyHaxeSourcePath). Only zero bytes
+        // count: whitespace, a byte order mark, or comments alone are the
+        // state of no save, so they stay "no package declaration" below.
         fail(
           "A Haxe source file is empty, so setup cannot read its package declaration.",
           portable(path.relative(root, absolute)),

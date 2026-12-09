@@ -1381,6 +1381,74 @@ the plan first and start; the compiler must delete the staging folder. A
 manifest of the wrong shape must stop dev with a coded diagnostic and stay
 unchanged.
 
+The test runs dev with `NEXTJSHX_DEV_DEBUG=1` (see [`dev`](cli.md#dev)), so
+each wait for a Haxe result can see the steps of the build. The Genes watcher
+must report a change of the edited page within 30 s. A change of another
+input does not count. Genes compares the inputs every 250 ms, so a longer
+silence means that dev missed the edit. The build then gets 90 s. In the
+webpack session, the edit can wait for two builds, because that session
+first builds the existing generation again. The CPU sets the time of a Haxe
+build, a Next compile, and a page render. Thus, on a developer machine, these
+limits, the waits for Next to serve the page, the limit of each page request
+(1.5 s), and the browser waits after an edit are multiplied by the 1-minute load average
+per core, from 1 up to 4. On CI (`GITHUB_ACTIONS` or `CI` is `true`), the
+factor is always 1, so CI keeps the strict base limits. The OK line gives
+the largest factor that a run used. A timeout names the first step that did
+not arrive, for example `the Haxe output of the build
+(candidate-generated)`, gives the time of each earlier step, the host load
+and the factor, and shows the last session events. A wait for Next to serve
+the page names the first missing step of the dev start in the same way.
+
+Measured latency on a 12-core macOS host (nxhx-s8y.1.70), from the write of
+the Haxe page to each step. Each write was in place (`fs.writeFile`) and came
+0.5 to 2 s after the previous generation, so no two writes overlapped. A Next
+dev session ran beside dev and served `/haxe` after each generation. No
+browser ran:
+
+| Load per core | Writes | Watcher event | Accepted generation |
+| --- | --- | --- | --- |
+| 3 to 7 | 22 | 8 to 46 ms | 12.7 to 33.7 s |
+| 6 to 10, with 24 extra busy processes | 10 | 11 to 537 ms | 32.7 to 80.0 s |
+
+No lost edit was observed in these 32 timed writes: each edit and
+restoration gave a generation. This does not prove that dev never loses an
+edit. Zero losses in 32 writes only limit the loss rate to about 9% (95%
+confidence), under these conditions only. None of the six earlier lane
+timeouts was recorded with session events, so their cause is not proven
+either. A restoration to the bytes of an earlier generation also gave a new
+generation: the watcher reports every write, and Genes publishes the files
+that differ from the live generation. An in-place write, such as
+`fs.writeFile`, empties the file before it writes the new bytes. Under load,
+Genes can see the empty file first. Then a short build of that state fails,
+and the build of the complete file follows. For this reason, the failure
+step of the test waits for the raw Haxe message of its own edit, not for any
+compile failure.
+
+### Compilation-server evidence
+
+An editor keeps one Haxe compilation server (`haxe --wait`). The server
+keeps the typed modules of earlier requests and types again only the modules
+that changed, so build macros do not run again for the other modules. A
+NextJsHx check must give the same verdict there as in a fresh build.
+
+`npm run test:compiler-server` starts a server on a free loopback port and
+builds through it with `haxe --connect` and `--no-output`. Field Ledger, with
+its real compiler file `.nextjshx/toolchain/nextjshx.hxml`, must pass three
+builds: the first one, one after the D7 completion request
+`control.completion.toplevel` inside the async `render` of the detail page,
+and one after a `server/invalidate` notice for that page file, which an
+editor sends after an edit. Before the fix, both later builds failed with a
+wrong `NXHX-CACHE-SUSPENSE-0008`: the page was typed again, but its
+`@:next.loading` declaration came from the server.
+
+The negative control uses the cache-boundaries fixture page
+`NativeLoadingPage`, which only its handwritten `loading.tsx` covers. With the
+file, a build passes. Without it, the next build reuses every typed module and
+must still fail with the exact line of a fresh build without a server. Before
+the fix, that build passed. With the file again, a build passes. Each server
+runs in its own process group, which the test stops at the end, also after a
+failure.
+
 ### Generated snapshots
 
 `npm run test:snapshots` compiles the pinned stable fixture from scratch and

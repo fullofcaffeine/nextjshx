@@ -4059,6 +4059,23 @@ test("a Haxe file that a save leaves empty for a moment is a short dev note, not
       },
     );
 
+    // Only zero bytes is empty. A file with only whitespace, a byte order
+    // mark, or comments is the state of no save, and dev refuses it as
+    // before, as a module with no package declaration.
+    for (const bytes of [" \n", "﻿", "// Page comes later.\n"]) {
+      writeFileSync(source, bytes, "utf8");
+      assert.throws(
+        () => resolveDevelopmentProject(options),
+        (error: unknown) => {
+          assert(error instanceof CliDiagnosticError, String(error));
+          assert.equal(error.diagnostic.code, "NXHX-CLI-SETUP-0016");
+          assert.equal(error.diagnostic.actual, "no package declaration");
+          return true;
+        },
+        JSON.stringify(bytes),
+      );
+    }
+
     // The second half of the save: the next build resolves the project, and
     // the empty moment left the compiler-owned session HXML as it was.
     writeFileSync(source, content, "utf8");
