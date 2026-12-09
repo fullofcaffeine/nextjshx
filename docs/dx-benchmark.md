@@ -1043,25 +1043,52 @@ through lix.
 
 ```sh
 npm ci
-npm run benchmark:d7-editor                    # the table below
+npm run benchmark:d7-editor                    # the table below, cold and warm side by side
 npm run benchmark:d7-editor -- --json          # everything as JSON
+npm run benchmark:d7-editor -- --mode warm     # one mode only (cold or warm)
 npm run benchmark:d7-editor -- --hxml <file>   # another build file, for example with a candidate genes-ts fix
-npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json   # also save the answers for the test
+npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json   # also save the answers of both modes for the test
 ```
 
-The script runs each question from `examples/todoapp-next` with the compiler
-session that `nextjshx generate` writes, for example:
+The script asks each question in two modes, from `examples/todoapp-next`,
+with the compiler session that `nextjshx generate` writes. When that session
+file is missing, the script runs `nextjshx generate` once.
 
-```sh
-haxe .nextjshx/toolchain/nextjshx.hxml --display \
-  '{"jsonrpc":"2.0","id":1,"method":"display/hover","params":{"file":"haxe/todoapp/app/TodoDetailPage.hx","offset":2500,"wasAutoTriggered":false}}'
-```
+- **Cold.** A new compiler process answers each question, for example:
 
-When that session file is missing, the script runs `nextjshx generate` once.
+  ```sh
+  haxe .nextjshx/toolchain/nextjshx.hxml --display \
+    '{"jsonrpc":"2.0","id":1,"method":"display/hover","params":{"file":"haxe/todoapp/app/TodoDetailPage.hx","offset":2500,"wasAutoTriggered":false}}'
+  ```
+
+- **Warm.** A compilation server answers each question, as in an editor. The
+  Haxe extension keeps one server running and sends each request to it.
+  After a build, the server keeps the typed modules. For a display request,
+  it types again only the field under the cursor, from the current text, and
+  it does not run the `@:build` macros again. For each question, the script
+  starts a new server on a free port, builds once through it with the same
+  build file, asks the question, and stops the server, also when a step
+  fails:
+
+  ```sh
+  haxe --wait <port>
+  haxe --connect <port> .nextjshx/toolchain/nextjshx.hxml --no-output
+  haxe --connect <port> .nextjshx/toolchain/nextjshx.hxml --display '<request>'
+  ```
+
+  The build uses `--no-output`, so it writes no file. A build with output
+  gave the same kind of answer to all 20 questions: the same errors, the same
+  item kinds, and the same locations (checked once on 2026-12-09). The lix
+  `haxe` command starts the real compiler as a second process, so the script
+  stops the whole process group of the server. Each question gets a new
+  server because on one server, an answer depends on the questions before it
+  (see [the warm-server measurement](#d7-warm-server-measurement-2026-12-09)).
+
 A question writes no file. The offset counts Unicode code points, not bytes.
 Some questions first replace a part of the file, as an editor buffer does
 while the user types; the request then carries the changed text in
-`contents`. The run takes about a minute.
+`contents`. A run of both modes takes several minutes, because the warm mode
+builds the project once for each question.
 
 The verdicts are exact. A completion list must hold an item with the
 expected name and kind (for example the field `note`, not a local variable
@@ -1099,8 +1126,11 @@ at genes-ts commit `603ed83` (the commit that `haxe_libraries/genes-ts.hxml`
 pinned that day), and Node 20.19.3. Each question ran as a separate compiler
 call. A check of two questions through a compilation server (`haxe --wait`
 and `--connect`, as the extension uses) gave the same answers; there, a
-compiler error comes back as a JSON-RPC error with the same message. VS Code
-itself did not run.
+compiler error comes back as a JSON-RPC error with the same message. That
+check did not build through the server first. After a build, the server
+answers differently: see
+[the warm-server measurement](#d7-warm-server-measurement-2026-12-09). VS
+Code itself did not run.
 
 That first run used looser verdicts: a hover worked when the answer text held
 the expected type or name anywhere, and a definition worked anywhere on the
@@ -1210,6 +1240,101 @@ comment (marked PROTOTYPE, not production code). The trial suggests that
 causes 1, 2, and 5 are small genes-ts changes, and that causes 3 and 4 need
 new genes-ts design. The genes-ts fix will be judged with the exact
 verdicts.
+
+### D7 warm-server measurement (2026-12-09)
+
+**A warm compilation server answers no HXX question either: 0 of 14.** An
+editor asks a warm server, not a new process, so this is the result that a
+user sees. On a warm server, 4 of the 6 controls work, but not the same four
+as cold: the two controls in the `@:async` function `render` fail, and the
+parameter control works. A cause that the cold mode cannot show (cause 6
+below) changes the answer of 12 of the 14 HXX questions.
+
+Measured on 2026-12-09 on top of commit `0387432`, with Haxe 4.3.7, genes-ts
+1.50.0 at genes-ts commit `603ed83` (the commit that
+`haxe_libraries/genes-ts.hxml` pinned that day), and Node 20.19.3, with
+`npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json`.
+NextJsHx does not pin the genes-ts fix branch of nxhx-s8y.2.9, so this run
+did not use it. The cold answers are the same as in the run with the exact
+verdicts above. `benchmarks/d7-editor-answers.json` holds the answers of
+both modes.
+
+| Question | Position (offset) | Expected | Cold | Cold answer | Warm | Warm answer |
+| --- | --- | --- | --- | --- | --- | --- |
+| control.completion.field: field after `todo.` | `haxe/todoapp/app/TodoDetailPage.hx:73:23` (2097) | a list with ClassField `note` | works | 7 items (ClassField); includes ClassField `note` | works | 7 items (ClassField); includes ClassField `note` |
+| control.completion.field-typing: field after a just-typed `todo.` | `haxe/todoapp/app/TodoDetailPage.hx:73:22` (2096, edited buffer) | a list with ClassField `note` | works | 7 items (ClassField); includes ClassField `note` | works | 7 items (ClassField); includes ClassField `note` |
+| control.completion.toplevel: identifier `todo` in `switch todo` | `haxe/todoapp/app/TodoDetailPage.hx:61:19` (1794) | a list with Local `params` | works | 83 items (Local, ClassField, EnumAbstractField, …); includes Local `params` | fails | no completion items (known blocker: genes-ts cause 6, a warm server types the @:async function `render` again without the Async macro) |
+| control.hover.field: field `completed` | `haxe/todoapp/app/TodoDetailPage.hx:73:24` (2098) | ClassField `completed`: Bool, declared at haxe/todoapp/domain/Todo.hx:6:2-6:22 | works | ClassField `completed`: Bool, declared at haxe/todoapp/domain/Todo.hx:6:2-6:22 | works | ClassField `completed`: Bool, declared at haxe/todoapp/domain/Todo.hx:6:2-6:22 |
+| control.definition.function: function `find` | `haxe/todoapp/app/TodoDetailPage.hx:60:17` (1760) | haxe/todoapp/persistence/TodoStore.hx:47:10-47:13 | fails | haxe/todoapp/persistence/TodoStore.hx:47:1-49:1 (known blocker: genes-ts cause 5, the Async macro drops the function name position) | fails | no location (null) (known blocker: genes-ts cause 6, a warm server types the @:async function `render` again without the Async macro) |
+| control.definition.parameter: parameter `todo` | `haxe/todoapp/app/TodoDetailPage.hx:73:18` (2092) | haxe/todoapp/app/TodoDetailPage.hx:72:29-72:32 | fails | no location ([null]) (known blocker: genes-ts cause 5, the Async macro drops the parameter name position) | works | haxe/todoapp/app/TodoDetailPage.hx:72:29-72:32 |
+| hxx.completion.tag: tag name `<Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:8` (2501) | a list with Type `Link` | fails | 195 items (Metadata); lacks Type `Link` | fails | error: Markup literals must be processed by a macro |
+| hxx.completion.tag-typing: just-typed tag name `<FailurePr` | `haxe/todoapp/app/TodoDetailPage.hx:80:15` (2462, edited buffer) | a list with Local `FailureProbe` | fails | error: haxe/todoapp/app/TodoDetailPage.hx:80: characters 6-15 : Unknown identifier : FailurePr | fails | error: Markup literals must be processed by a macro |
+| hxx.completion.prop: prop name `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | a list with ClassField `recordTitle` | fails | 195 items (Metadata); lacks ClassField `recordTitle` | fails | error: Markup literals must be processed by a macro |
+| hxx.completion.expr-field: field in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:17` (2369) | a list with ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` |
+| hxx.completion.expr-field-typing: field after a just-typed `{todo.}` | `haxe/todoapp/app/TodoDetailPage.hx:78:15` (2367, edited buffer) | a list with ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` |
+| hxx.completion.expr-toplevel: identifier `state` in `{state}` | `haxe/todoapp/app/TodoDetailPage.hx:86:49` (2824) | a list with Local `todo` | fails | 195 items (Metadata); lacks Local `todo` | fails | error: Markup literals must be processed by a macro |
+| hxx.hover.tag: tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | Type `Link`: Class<nextjs.raw.components.Link>, declared at ../../src/nextjs/raw/components/Link.hx:15:8-19:1 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.hover.prop: prop `href` | `haxe/todoapp/app/TodoDetailPage.hx:81:34` (2527) | ClassField `href`: EitherType<String, LinkUrlObject>, declared at ../../src/nextjs/raw/components/LinkProps.hx:35:2-35:50 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.hover.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | ClassField `title`: String, declared at haxe/todoapp/domain/Todo.hx:8:2-8:20 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | Metadata `@:build`: no type |
+| hxx.definition.tag: extern tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | ../../src/nextjs/raw/components/Link.hx:15:14-15:17 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.local-tag: local tag `FailureProbe` | `haxe/todoapp/app/TodoDetailPage.hx:80:8` (2455) | haxe/todoapp/app/TodoDetailPage.hx:74:9-74:20 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.prop: prop `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | haxe/todoapp/client/FailureRecoveryProbe.hx:10:8-10:18 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | haxe/todoapp/domain/Todo.hx:8:8-8:12 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.prop-value: `TodoListPage` in a prop value | `haxe/todoapp/app/TodoDetailPage.hx:81:41` (2534) | haxe/todoapp/app/TodoListPage.hx:30:7-30:18 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+
+Controls: 4 of 6 work cold, and 4 of 6 work warm. HXX: 0 of 14 work cold,
+and 0 of 14 work warm.
+
+**What changes on a warm server.**
+
+- Inside markup, 11 HXX questions fail with "Markup literals must be
+  processed by a macro". Cold, the same questions fail with "jsx() expects a
+  string literal", with the 195 compiler metadata names, or with "Unknown
+  identifier".
+- The two completions in `{todo.title}` and `{todo.}` still get the 195
+  compiler metadata names, as cold.
+- The hover on `title` in `{todo.title}` answers the `@:build` metadata
+  entry that `genes.js.Async` adds to every type. In genes-ts's `Async.hx`,
+  that entry spans the offsets 2319 to 2409; the cursor is at offset 2368 of
+  `TodoDetailPage.hx`.
+- In the `@:async` function `render`, the top-level completion and
+  go-to-definition on `find` get an empty answer (`null`). A hover on
+  `waitForDetail` in `render` is also empty warm, and it works cold. In the
+  plain functions of the same file (`renderTodo`, `missing`), warm
+  completion and hover work.
+- Go-to-definition on the parameter `todo` works warm. Cold, cause 5 blocks
+  it.
+
+**Cause 6. A warm server types the field again without the genes-ts build
+macros.** genes-ts changes authored code in `@:build` macros that it adds to
+every type: `genes.react.InlineMarkup` turns markup into `jsx()` calls, and
+`genes.js.Async` rewrites `@:async` functions. After a build, the server
+keeps the typed modules. For a display request, Haxe parses the file again,
+types only the field under the cursor, and does not run the `@:build` macros
+for that field. So the markup in `renderTodo` gets to the typer as a raw
+markup literal, and Haxe stops with its own message for a markup literal
+that no macro has processed. `render` is typed without the Async rewrite,
+and its answers are empty. Also, the Async macro does not rebuild the
+parameters of the field, so the parameter keeps its name position. A fix for
+causes 1 to 5 that is tested only with new processes does not fix cause 6.
+
+**The genes-ts fix.** The genes-ts fix for these causes is in review under
+nxhx-s8y.2.9. The review of genes-ts commit `3007e4b2` found the same gap:
+after one build through a warm server, every markup display request fails
+with "Markup literals must be processed by a macro", on genes-ts main and on
+the fix branch, and the display tests of the fix ask only new processes. The
+fix must also work on a warm server before D7 can pass. When NextJsHx pins
+it, this script will judge it in both modes.
+
+**One server for all questions.** On one server, an answer depends on the
+requests before it. In a check on 2026-12-09, one server got one build and
+then all 20 questions in order. After the top-level completion in `render`
+(the third question), the server typed the module again in full, and every
+later verdict was the cold verdict. In another check, a build through the
+server after that completion failed with `NXHX-CACHE-SUSPENSE-0008` on
+`TodoDetailPage.render`, but the same build passes in a new process. So the
+script starts a new server for each question, and the warm columns show the
+first answer after a build.
 
 ## D8 fixtures
 

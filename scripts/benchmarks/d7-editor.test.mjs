@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import {
   answerOutput,
+  askWarm,
   classify,
   codePointOffset,
   D7EditorFailure,
@@ -14,6 +16,8 @@ import {
   judgeCompletion,
   judgeDefinition,
   judgeHover,
+  MODES,
+  parseAnswer,
   parseArgs,
   prepareQuery,
   QUERIES,
@@ -257,8 +261,9 @@ test("a recorded answer keeps what the verdicts read, with no local path", () =>
   assert.equal(answerOutput(error), error.error);
 });
 
-test("the report is a Markdown table with one row per question and a count per group", () => {
-  const entry = (id, group, works, extra = {}) => ({
+test("the report puts the cold and warm answers side by side, with a count per group and mode", () => {
+  const verdict = (works, blocker = null) => ({ works, actual: works ? "answer" : "other", blocker, milliseconds: 1 });
+  const entry = (id, group, cold, warm, extra = {}) => ({
     id,
     group,
     what: `what ${id}`,
@@ -266,47 +271,134 @@ test("the report is a Markdown table with one row per question and a count per g
     offset: 1,
     edited: false,
     expected: "a list with Local `a|b`",
-    works,
-    actual: "answer",
+    cold,
+    warm,
     ...extra,
   });
   const report = {
     example: "examples/todoapp-next",
     haxe: "4.3.7",
     hxml: "build.hxml",
+    modes: ["cold", "warm"],
     results: [
-      entry("control.one", "control", true, { blocker: "shown only when the answer fails" }),
-      entry("control.two", "control", false, { blocker: "genes-ts cause 5" }),
-      entry("hxx.one", "hxx", false, { edited: true, offset: 7, blocker: null }),
+      entry("control.one", "control", verdict(true, "shown only when the answer fails"), verdict(false, "warm cause")),
+      entry("control.two", "control", verdict(false, "genes-ts cause 5"), verdict(true)),
+      entry("hxx.one", "hxx", verdict(false), verdict(false), { edited: true, offset: 7 }),
     ],
   };
   const request = '{"jsonrpc":"2.0","id":1,"method":<method>,"params":{"file":<file>,"offset":<code points>}}';
+  const warm = [
+    "haxe --wait <port>",
+    "then haxe --connect <port> build.hxml --no-output",
+    "then haxe --connect <port> build.hxml --display '<request>'",
+  ].join(", ");
+  const head = "| Question | Position (offset) | Expected |";
+  const rows = [
+    "| control.one: what control.one | `haxe/A.hx:1:2` (1) | a list with Local `a\\|b` |",
+    "| control.two: what control.two | `haxe/A.hx:1:2` (1) | a list with Local `a\\|b` |",
+    "| hxx.one: what hxx.one | `haxe/A.hx:1:2` (7, edited buffer) | a list with Local `a\\|b` |",
+  ];
   assert.equal(
     formatReport(report),
     [
       "D7 editor questions: examples/todoapp-next, Haxe 4.3.7, build file build.hxml",
-      `Each question: haxe build.hxml --display '${request}'`,
+      "Cold, a new process per question: haxe build.hxml --display '<request>'",
+      `Warm, a new compilation server per question: ${warm}`,
+      `<request>: ${request}`,
       "",
-      "| Question | Position (offset) | Expected | Result | Answer |",
-      "| --- | --- | --- | --- | --- |",
-      "| control.one: what control.one | `haxe/A.hx:1:2` (1) | a list with Local `a\\|b` | works | answer |",
-      "| control.two: what control.two | `haxe/A.hx:1:2` (1) | a list with Local `a\\|b` | fails | answer (known blocker: genes-ts cause 5) |",
-      "| hxx.one: what hxx.one | `haxe/A.hx:1:2` (7, edited buffer) | a list with Local `a\\|b` | fails | answer |",
+      `${head} Cold | Cold answer | Warm | Warm answer |`,
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      `${rows[0]} works | answer | fails | other (known blocker: warm cause) |`,
+      `${rows[1]} fails | other (known blocker: genes-ts cause 5) | works | answer |`,
+      `${rows[2]} fails | other | fails | other |`,
       "",
-      "control: 1 of 2 work",
+      "control: cold 1 of 2 work, warm 1 of 2 work",
       "",
-      "hxx: 0 of 1 work",
+      "hxx: cold 0 of 1 work, warm 0 of 1 work",
       "",
     ].join("\n"),
   );
+  // One mode: only its line, its columns, and its counts.
+  const cold = formatReport({ ...report, modes: ["cold"] });
+  assert.ok(!/warm/i.test(cold), cold);
+  assert.ok(cold.includes(`${head} Cold | Cold answer |\n| --- | --- | --- | --- | --- |\n`), cold);
+  assert.ok(cold.endsWith("\ncontrol: cold 1 of 2 work\n\nhxx: cold 0 of 1 work\n"), cold);
 });
 
-test("the options are --json, --hxml <file>, and --record <file>", () => {
-  assert.deepEqual(parseArgs([]), { json: false, hxml: ".nextjshx/toolchain/nextjshx.hxml", record: null });
+test("the options are --json, --hxml <file>, --mode cold|warm, and --record <file>", () => {
+  const both = ["cold", "warm"];
+  assert.deepEqual(parseArgs([]), { json: false, hxml: ".nextjshx/toolchain/nextjshx.hxml", modes: both, record: null });
   const all = parseArgs(["--json", "--hxml", "b.hxml", "--record", "a.json"]);
-  assert.deepEqual(all, { json: true, hxml: "b.hxml", record: "a.json" });
+  assert.deepEqual(all, { json: true, hxml: "b.hxml", modes: both, record: "a.json" });
+  assert.deepEqual(parseArgs(["--mode", "warm"]).modes, ["warm"]);
+  assert.deepEqual(parseArgs(["--mode", "cold"]).modes, ["cold"]);
+  assert.throws(() => parseArgs(["--mode", "hot"]), D7EditorFailure);
+  assert.throws(() => parseArgs(["--mode", "warm", "--record", "a.json"]), /both modes/);
   assert.throws(() => parseArgs(["--hxml"]), D7EditorFailure);
   assert.throws(() => parseArgs(["--fast"]), D7EditorFailure);
+});
+
+/**
+ * A stand-in for the lix `haxe` command. Like that command, `--wait` listens
+ * on the port and starts the compiler as a separate process. Unlike it, it
+ * does not stop that process on SIGTERM, so only a stop of the whole process
+ * group stops both. It writes both process ids to `pids`. A file named
+ * `fail-build` makes the build fail.
+ */
+const STAND_IN = [
+  "#!/usr/bin/env node",
+  'const { spawn } = require("node:child_process");',
+  'const fs = require("node:fs");',
+  'const net = require("node:net");',
+  'const path = require("node:path");',
+  "const args = process.argv.slice(2);",
+  "const file = (name) => path.join(__dirname, name);",
+  'if (args[0] === "--wait") {',
+  '  const compiler = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+  '  fs.writeFileSync(file("pids"), `${process.pid} ${compiler.pid}`);',
+  '  process.on("SIGTERM", () => process.exit(0));',
+  '  net.createServer().listen(Number(args[1]), "127.0.0.1");',
+  '} else if (args.includes("--no-output") && fs.existsSync(file("fail-build"))) {',
+  '  process.stderr.write("src/Main.hx:1: characters 1-2 : Type not found : Missing\\n");',
+  "  process.exitCode = 1;",
+  '} else if (args.includes("--display")) {',
+  '  process.stderr.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { result: [] } }) + "\\n");',
+  "}",
+  "",
+].join("\n");
+
+test("a warm question stops its server and the compiler that it starts, also after a failed build", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "d7-warm-"));
+  const command = path.join(folder, "haxe");
+  fs.writeFileSync(command, STAND_IN, { mode: 0o755 });
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error.code !== "ESRCH";
+    }
+  };
+  const processes = () => fs.readFileSync(path.join(folder, "pids"), "utf8").split(" ").map(Number);
+  const request = { jsonrpc: "2.0", id: 1, method: "display/definition", params: {} };
+  try {
+    const answer = await askWarm("build.hxml", request, command);
+    assert.deepEqual(parseAnswer(answer.output), { result: [] });
+    assert.equal(processes().length, 2);
+    assert.deepEqual(processes().filter(alive), [], "the server and its compiler are stopped");
+
+    fs.rmSync(path.join(folder, "pids"));
+    fs.writeFileSync(path.join(folder, "fail-build"), "");
+    const failure = "the build through haxe --connect failed: src/Main.hx:1: characters 1-2 : Type not found : Missing";
+    await assert.rejects(askWarm("build.hxml", request, command), (error) => {
+      assert.ok(error instanceof D7EditorFailure);
+      assert.equal(error.message, failure);
+      return true;
+    });
+    assert.deepEqual(processes().filter(alive), [], "the server and its compiler are stopped after a failed build");
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 /** Strings that hold a machine-local path anywhere: POSIX or Windows absolute, home-relative, or a file URL. */
@@ -350,40 +442,60 @@ test("the local-path check finds a path anywhere in a string", () => {
   assert.deepEqual(localPaths(relative), []);
 });
 
-test("the recorded answers still give 0 of 14 HXX questions and 4 of 6 controls", () => {
+test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4 of 6 controls in each", async () => {
   const again = "Field Ledger, genes-ts, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
   const text = fs.readFileSync(RECORDING, "utf8");
   const recording = JSON.parse(text);
   const ids = QUERIES.map((query) => query.id);
-  assert.deepEqual(Object.keys(recording.answers), ids, `one answer per question. ${again}`);
+  assert.deepEqual(Object.keys(recording.answers), MODES, `one set of answers per mode. ${again}`);
+  for (const mode of MODES) assert.deepEqual(Object.keys(recording.answers[mode]), ids, `one ${mode} answer per question. ${again}`);
   assert.equal(formatRecording(recording), text, `the recording is not in the format that --record writes. ${again}`);
   const strings = [];
   JSON.stringify(recording, (key, value) => (typeof value === "string" && strings.push(value), value));
   assert.deepEqual(localPaths(strings), [], "the recording holds a machine-local path");
 
-  const report = runQuestions({
-    ask: (request, query) => answerOutput(recording.answers[query.id]),
+  const report = await runQuestions({
+    ask: async (mode, request, query) => ({ output: answerOutput(recording.answers[mode][query.id]) }),
     haxe: recording.haxe,
     hxml: recording.hxml,
   });
-  const failing = report.results.filter((entry) => !entry.works).map((entry) => entry.id);
-  const hxx = ids.filter((id) => id.startsWith("hxx."));
-  const controls = ["control.definition.function", "control.definition.parameter"];
-  assert.deepEqual(failing, [...controls, ...hxx], again);
   const table = formatReport(report);
-  assert.ok(table.endsWith("\ncontrol: 4 of 6 work\n\nhxx: 0 of 14 work\n"), `${again}\n${table}`);
-  // Both failing controls fail because of genes-ts cause 5, and the report says so.
-  for (const id of controls) {
-    const entry = report.results.find((result) => result.id === id);
-    assert.match(entry.blocker, /^genes-ts cause 5, /, id);
-    assert.ok(table.includes(`${entry.actual} (known blocker: ${entry.blocker}) |`), id);
-  }
-  const find = report.results.find((entry) => entry.id === "control.definition.function");
-  assert.equal(find.actual, "haxe/todoapp/persistence/TodoStore.hx:47:1-49:1", again);
-  const hover = report.results.find((entry) => entry.id === "control.hover.field");
-  assert.equal(hover.actual, `ClassField \`completed\`: Bool, declared at ${TODO}:6:2-6:22`, again);
-  assert.equal(hover.actual, hover.expected, again);
-  const error = report.results.find((entry) => entry.id === "hxx.hover.expr");
-  const message = "haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal";
-  assert.equal(error.actual, `error: ${message}`, again);
+  const counts = "\ncontrol: cold 4 of 6 work, warm 4 of 6 work\n\nhxx: cold 0 of 14 work, warm 0 of 14 work\n";
+  assert.ok(table.endsWith(counts), `${again}\n${table}`);
+  const failing = (mode) => report.results.filter((entry) => !entry[mode].works).map((entry) => entry.id);
+  const hxx = ids.filter((id) => id.startsWith("hxx."));
+  const entry = (id) => report.results.find((result) => result.id === id);
+  // Each failing control has a known blocker, and the report shows it next to the answer.
+  const knownBlocker = (id, mode, pattern) => {
+    const verdict = entry(id)[mode];
+    assert.match(verdict.blocker ?? "", pattern, `${mode} ${id}`);
+    assert.ok(table.includes(`| fails | ${verdict.actual} (known blocker: ${verdict.blocker}) |`), `${mode} ${id}`);
+  };
+
+  // Cold: both failing controls fail because of genes-ts cause 5.
+  const cold = ["control.definition.function", "control.definition.parameter"];
+  assert.deepEqual(failing("cold"), [...cold, ...hxx], again);
+  for (const id of cold) knownBlocker(id, "cold", /^genes-ts cause 5, /);
+  assert.equal(entry("control.definition.function").cold.actual, "haxe/todoapp/persistence/TodoStore.hx:47:1-49:1", again);
+  const hover = entry("control.hover.field");
+  assert.equal(hover.cold.actual, `ClassField \`completed\`: Bool, declared at ${TODO}:6:2-6:22`, again);
+  assert.equal(hover.cold.actual, hover.expected, again);
+  const jsx = "error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal";
+  assert.equal(entry("hxx.hover.expr").cold.actual, jsx, again);
+
+  // Warm: the two controls in the @:async function `render` fail because of genes-ts cause 6. The parameter
+  // control works: without the Async macro, the parameter keeps its name position.
+  const warm = ["control.completion.toplevel", "control.definition.function"];
+  assert.deepEqual(failing("warm"), [...warm, ...hxx], again);
+  for (const id of warm) knownBlocker(id, "warm", /^genes-ts cause 6, /);
+  assert.equal(entry("control.completion.toplevel").warm.actual, "no completion items", again);
+  assert.equal(entry("control.definition.function").warm.actual, "no location (null)", again);
+  const parameter = entry("control.definition.parameter");
+  assert.equal(parameter.warm.actual, parameter.expected, again);
+  assert.equal(hover.warm.actual, hover.expected, again);
+  // Inside markup, the server types the markup without the inline-markup macro.
+  const markup = "error: Markup literals must be processed by a macro";
+  assert.equal(entry("hxx.hover.tag").warm.actual, markup, again);
+  assert.equal(entry("hxx.definition.expr").warm.actual, markup, again);
+  assert.equal(entry("hxx.hover.expr").warm.actual, "Metadata `@:build`: no type", again);
 });

@@ -1480,20 +1480,28 @@ and declaration position. A definition works only at the expected file and
 range, which is the declared name. A compiler error is a failure. Look-alike
 answers fail: a hover on the markup string (also a `String`), the generated
 `TodoListPage.href` (also a field called `href`), and the wider definition
-ranges that genes-ts gives today for a function and a local variable. Last,
-it replays the recorded compiler answers in
-`benchmarks/d7-editor-answers.json` through the same code as the
-measurement, and through the report. They must still give 0 of 14 HXX
-questions and 4 of 6 controls, and the report must name genes-ts cause 5 as
-the known blocker of both failing controls. The recording must hold no
+ranges that genes-ts gives today for a function and a local variable. It
+checks the report, which puts the cold answers (a new compiler process per
+question) and the warm answers (a compilation server after a build) side by
+side, and the `--mode` and `--record` options. It starts the warm path with
+a stand-in for the `haxe` command, which starts a second process as the lix
+command does, and checks that both processes are stopped after a question,
+also after a failed build. Last, it replays the recorded compiler answers of
+both modes in `benchmarks/d7-editor-answers.json` through the same code as
+the measurement, and through the report. In both modes, they must still give
+0 of 14 HXX questions and 4 of 6 controls. The report must name genes-ts
+cause 5 as the known blocker of both failing cold controls, and cause 6 (a
+warm server types the field again without the genes-ts build macros) as the
+known blocker of both failing warm controls. The recording must hold no
 machine-local path anywhere in a string. CI runs it in the harness job.
 
 The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
-compiler session that `nextjshx generate` writes, and it takes about a minute.
+compiler session that `nextjshx generate` writes, and it takes several
+minutes, because the warm mode builds the project once for each question.
 It is in no test lane. Run it by hand when genes-ts, the HXX macros, or the
 questions change. Add `-- --record benchmarks/d7-editor-answers.json` to save
-the new answers for the replay, and update the expected counts in the test
-when they change. Record again also after an edit to a Field Ledger file
+the new answers of both modes for the replay, and update the expected counts
+in the test when they change. Record again also after an edit to a Field Ledger file
 that a recorded answer points at, such as `haxe/todoapp/domain/Todo.hx`
 (the hover on `completed`) or `haxe/todoapp/persistence/TodoStore.hx` (the
 definition of `find`). The replay then fails with that command in its
