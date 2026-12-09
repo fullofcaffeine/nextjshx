@@ -1466,16 +1466,24 @@ folder, and link in each fixture, `node_modules` included:
 - no `.git` entry may remain. The command removes any that npm installs, and
   the check runs after that.
 
-Before it packs anything, the command also fails if an app file that a
-fixture copies names the benchmark. It reads each text file that Git tracks
-in `examples/todoapp-next` and `benchmarks/field-ledger-ts`, less the
-READMEs that the fixtures leave out and the npm lockfile. A line fails if it
-has `twin`, `benchmark`, `freeze` (but not `Object.freeze`), `frozen`, a
-benchmark file name such as `dx-mistakes`, or a measure name from `D1` to
-`D8`. Such a line tells the agent that its app is measured, and the
-fixtures leave out the docs pages that say so for the same reason. The
+Before it packs anything, the command also fails if a file that a fixture
+copies names the benchmark. It reads each text file that Git tracks in
+every tree that a fixture copies: `examples/todoapp-next`,
+`benchmarks/field-ledger-ts`, and, for Field Ledger, `examples/showcase-ui`
+and the `src/` of the Haxe library. It leaves out the READMEs that the
+fixtures leave out and the npm lockfile. A line fails if it has `twin`,
+a form of `benchmark` such as `benchmarked`, `freeze` (but not
+`Object.freeze`), `frozen` (but not `Object.isFrozen`), a benchmark file
+name such as `dx-mistakes`, a measure name from `D1` to `D8`, or `d8`. The
+check splits each name at its camelCase and snake_case parts, so it also
+finds `haxeTwin` and `TWIN_DIR`. Such a line tells the agent that its app
+is measured, and the fixtures leave out the docs pages that say so for the
+same reason. Two copied inputs are not read: the shipped docs, which ship
+unchanged with the design reviewer's sign-off, and the packed CLI. Both use
+"benchmark" only about the evidence of the optimized output profile. The
 check came after a Field Ledger comment named the twin and the D4 mistakes
-(review of 31ac30f).
+(review of 31ac30f), and it reads every copied tree and identifiers since
+the review of 53966d4.
 
 Child processes run with no `GIT_*` variables, no npm variables of a parent
 `npm run`, and no `PATH` entry inside the repository. So a fixture command
@@ -2573,10 +2581,10 @@ generator.
    each replacement from the pick before it. So a row with a wrong pick
    fails CI. The test also refuses the draws that step 6 and "The block
    draw" below forbid: an old seed, a re-roll, a replacement that comes
-   back to a candidate that already left the set, and a block draw outside
-   the first row with a seed. The same test checks the module against a
-   known vector that `shasum` and Python computed, and checks that the
-   command above gives the same picks.
+   back to a candidate that already left the set, a block draw outside
+   the first row with a seed, and two blocks in two rows. The same test
+   checks the module against a known vector that `shasum` and Python
+   computed, and checks that the command above gives the same picks.
 
    The test sees only the table as it is now. It checks each count, and
    each `none` of step 6, against the rows of the table, not against
@@ -2634,6 +2642,13 @@ and nobody needs the result. No later row can give `keep`: a later seed
 would give a second chance at the block draw. The test of step 4 refuses
 both a missing `keep` and a later one.
 
+The list names both blocks (step 1), so the two blocks go in one
+commitment row: the first row of the table. With each block in a row of
+its own, the first seed would see one block and give no `keep`, and no
+later row could give it. Then no third block could ever come in. So the
+test of step 4 refuses a first commitment that names one block, before
+the owner gives its seed.
+
 At each approval, every block of the table is in the set, except the block
 that the block draw dropped. A commitment under a new block name, with a
 new seed, would otherwise leave a block behind. The test of step 4 refuses
@@ -2648,7 +2663,8 @@ forms (backticks are allowed):
 - **A commitment.** "What" is `commitment`. The places cell names each
   block with the candidate count of each of its places, from place 1, and
   joins the blocks with `;`, for example
-  `field-ledger-a: 2 3 2 2 2; field-ledger-b: 2 2 2 2 2`. A new draw of one
+  `field-ledger-a: 2 3 2 2 2; field-ledger-b: 2 2 2 2 2`. The first
+  commitment names both blocks of the set in this one row. A new draw of one
   place names the place, for example `field-ledger-a/3: 2`, and comes only
   after a replacement row gave that place `none`. Each place has at least
   two candidates. The hash is 64 lower-case hexadecimal characters. The

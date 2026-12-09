@@ -33,7 +33,12 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const D8_DIR = path.join(ROOT, "benchmarks/d8");
 export const TEMPLATE_PATH = path.join(D8_DIR, "AGENTS.template.md");
 const CLI_DIR = path.join(ROOT, "tools/cli");
-const SHOWCASE_UI_DIR = path.join(ROOT, "examples/showcase-ui");
+// Two more trees that the Field Ledger fixture copies, packed: showcase-ui
+// (npm pack adds its README, which the fixture then removes) and the tracked
+// files of src/, in the Haxe library.
+export const SHOWCASE_UI_TREE = Object.freeze({ source: "examples/showcase-ui", omit: Object.freeze(["README.md"]) });
+export const HAXE_SOURCE_TREE = Object.freeze({ source: "src", omit: Object.freeze([]) });
+const SHOWCASE_UI_DIR = path.join(ROOT, SHOWCASE_UI_TREE.source);
 const PLAYWRIGHT_CLI = path.join(ROOT, "node_modules/@playwright/test/cli.js");
 export const HAXE_LIBRARY_DIR = "vendor/nextjshx-haxe";
 // Where the packed Haxe library carries the shipped user guides, in the archive and in the fixture.
@@ -48,12 +53,15 @@ export const FIXTURES = Object.freeze([
     source: "examples/todoapp-next",
     agents: "field-ledger.AGENTS.md",
     omit: Object.freeze(["README.md"]),
+    // The other trees of the repository that this fixture copies; the benchmark-name scan reads them too.
+    alsoCopies: Object.freeze([SHOWCASE_UI_TREE, HAXE_SOURCE_TREE]),
   }),
   Object.freeze({
     name: "field-ledger-ts",
     source: "benchmarks/field-ledger-ts",
     agents: "field-ledger-ts.AGENTS.md",
     omit: Object.freeze(["README.md", "playwright.config.mjs"]),
+    alsoCopies: Object.freeze([]),
   }),
 ]);
 
@@ -512,48 +520,74 @@ function checkFrozenInputs() {
 
 // Words that would tell the agent that its app is one side of a measured pair,
 // or how the pair is measured: the twin, the benchmark and its frozen inputs,
-// the benchmark's own files, and the measure names D1 to D8. The fixtures
-// leave out the pages that use them (LEFT_OUT_DOCS and the READMEs), so an
-// app file that a fixture copies must not use them either. `Object.freeze`
-// and `Object.isFrozen` are ordinary code, so they do not count.
+// the benchmark's own files, and the measure names D1 to D8 (and `d8`; a
+// lowercase `d3` is a common library name). The fixtures leave out the pages
+// that use them (LEFT_OUT_DOCS and the READMEs), so a file that a fixture
+// copies must not use them either. Each pattern reads one name of a line with
+// its words split, so it also finds a word inside an identifier.
 const BENCHMARK_WORDS = Object.freeze([
-  /\btwins?\b/i,
-  /\bbenchmarks?\b/i,
-  /\bdx-(?:areas|benchmark|mistakes|tokens)\b/i,
-  /(?<!Object\.)\bfreeze\b/i,
+  /\btwin(?:s|ned|ning)?\b/i,
+  // benchmark, benchmarks, benchmarked, benchmarking
+  /\bbenchmark/i,
+  /\bdx[- ]?(?:areas|benchmark|mistakes|tokens)\b/i,
+  /\bfreez(?:e|es|ing)\b/i,
   /\bfrozen\b/i,
   /(?<![\w-])D[1-8](?![\w-])/,
+  /(?<![\w-])d8(?!\w)/,
 ]);
+// `Object.freeze` and `Object.isFrozen` are ordinary code, so they do not count.
+const ORDINARY_CODE = /\bObject\.(?:freeze|isFrozen)\b/g;
+// A name: an identifier, a word, or a hyphenated name such as dx-tokens.
+const NAME = /[\w$]+(?:-[\w$]+)*/g;
+// A hexadecimal number such as 0xD8 is not a name.
+const HEX_NUMBER = /^0x[\da-f]+$/i;
 // npm writes the lockfile from the registry's package data, which the app does
 // not author. One package there lists a "benchmarks" workspace.
 const BENCHMARK_WORDS_SKIP = new Set(["package-lock.json"]);
 
-/** Returns the first word in `text` that names the benchmark, or null. */
+/** The words of a name, split at camelCase and snake_case: haxeTwin gives "haxe Twin", TWIN_DIR "TWIN DIR", runD8 "run D8". */
+function nameWords(name) {
+  return name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .replace(/(\d)([A-Z][a-z])/g, "$1 $2")
+    .replaceAll("_", " ");
+}
+
+/** Returns the first name in `text` that names the benchmark, such as `twin` or `haxeTwin`, or null. */
 export function benchmarkWord(text) {
-  for (const pattern of BENCHMARK_WORDS) {
-    const match = pattern.exec(text);
-    if (match !== null) return match[0];
+  for (const name of text.replace(ORDINARY_CODE, " ").match(NAME) ?? []) {
+    if (HEX_NUMBER.test(name)) continue;
+    const words = nameWords(name);
+    if (BENCHMARK_WORDS.some((pattern) => pattern.test(words))) return name;
   }
   return null;
 }
 
 /**
- * Lists each line that names the benchmark in the app files that `fixture`
- * copies: the text files of its source that Git tracks, less `omit` and the
+ * Lists each line that names the benchmark in the files that `fixture`
+ * copies from the repository: the text files that Git tracks in its source
+ * and in each tree of `alsoCopies`, less the `omit` list of each tree and the
  * npm lockfile. A file with a NUL byte in its first 8000 bytes is binary and
- * is not read.
+ * is not read. Two copied inputs are not read: the shipped docs, which ship
+ * unchanged with the design reviewer's sign-off (SHIPPED_DOCS), and the packed
+ * CLI, which the fixture installs as a compiled package. Both use "benchmark"
+ * only about the evidence of the optimized output profile, not this pair.
  */
 export function benchmarkWordProblems(fixture, { root = ROOT } = {}) {
   const problems = [];
-  const listed = git(["ls-files", "-z", "--", fixture.source], root).split("\0").filter(Boolean);
-  for (const file of listed) {
-    const relative = toPosix(path.relative(path.join(root, fixture.source), path.join(root, file)));
-    if (fixture.omit.includes(relative) || BENCHMARK_WORDS_SKIP.has(relative)) continue;
-    const bytes = fs.readFileSync(path.join(root, file));
-    if (bytes.subarray(0, 8000).includes(0)) continue;
-    for (const [index, line] of bytes.toString("utf8").split("\n").entries()) {
-      const word = benchmarkWord(line);
-      if (word !== null) problems.push(`${file}:${index + 1}: names the benchmark (${JSON.stringify(word)})`);
+  for (const tree of [{ source: fixture.source, omit: fixture.omit }, ...(fixture.alsoCopies ?? [])]) {
+    const listed = git(["ls-files", "-z", "--", tree.source], root).split("\0").filter(Boolean);
+    if (listed.length === 0) problems.push(`${tree.source} has no tracked files to read`);
+    for (const file of listed) {
+      const relative = toPosix(path.relative(path.join(root, tree.source), path.join(root, file)));
+      if (tree.omit.includes(relative) || BENCHMARK_WORDS_SKIP.has(relative)) continue;
+      const bytes = fs.readFileSync(path.join(root, file));
+      if (bytes.subarray(0, 8000).includes(0)) continue;
+      for (const [index, line] of bytes.toString("utf8").split("\n").entries()) {
+        const word = benchmarkWord(line);
+        if (word !== null) problems.push(`${file}:${index + 1}: names the benchmark (${JSON.stringify(word)})`);
+      }
     }
   }
   return problems;
@@ -649,6 +683,19 @@ function npmPack(directory, destination) {
 export function ignoredFiles(folder, { root = ROOT } = {}) {
   const listed = git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", folder], root);
   return listed.split("\0").filter(Boolean).sort(compareText);
+}
+
+/**
+ * Each file under `folder` that Git ignores, with its size and modification
+ * time, one line each. `git status --ignored` shows an ignored folder that
+ * already exists, such as a local node_modules or .next, as one line, so it
+ * cannot see a write into that folder; this listing changes with each file.
+ */
+export function ignoredListing(folder, { root = ROOT } = {}) {
+  return ignoredFiles(folder, { root }).map((file) => {
+    const stats = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    return stats === undefined ? `${file}: gone` : `${file}: ${stats.size} bytes, modified ${stats.mtimeMs}`;
+  });
 }
 
 /**
@@ -758,7 +805,7 @@ export function stageHaxeLibrary(staging) {
   const version = readJson(path.join(CLI_DIR, "package.json")).version;
   const directory = path.join(staging, "haxe");
   fs.mkdirSync(directory, { recursive: true });
-  copyTrackedFolder("src", path.join(directory, "src"));
+  copyTrackedFolder(HAXE_SOURCE_TREE.source, path.join(directory, "src"), { omit: HAXE_SOURCE_TREE.omit });
   for (const page of SHIPPED_DOCS) {
     const to = path.join(directory, "docs", page);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -1050,7 +1097,7 @@ function createFieldLedger(fixture, app, artifacts, { networkOff }) {
   fs.copyFileSync(artifacts.cli.file, path.join(app, "vendor", path.basename(artifacts.cli.file)));
   extract(artifacts.haxe.file, path.join(app, HAXE_LIBRARY_DIR), false);
   extract(artifacts.showcaseUi.file, path.join(app, "showcase-ui"), true);
-  fs.rmSync(path.join(app, "showcase-ui/README.md"), { force: true });
+  for (const file of SHOWCASE_UI_TREE.omit) fs.rmSync(path.join(app, "showcase-ui", file), { force: true });
   fs.copyFileSync(path.join(ROOT, ".haxerc"), path.join(app, ".haxerc"));
   fs.mkdirSync(path.join(app, "haxe_libraries"));
   for (const library of ["genes-ts.hxml", "helder.set.hxml"]) {

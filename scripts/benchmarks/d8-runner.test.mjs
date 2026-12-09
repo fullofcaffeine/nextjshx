@@ -1687,16 +1687,36 @@ test("the block draw belongs to the first row with a seed, and the table holds t
   const check = (...rows) => drawRecordProblems(drawTableRows(drawTable(...rows))).join("\n") || "no problem";
   // The first row with a seed names two blocks, so it gives keep: no later seed can draw it.
   assert.match(check(COMMITMENT.replace("; keep: 1", "")), /the first row with a seed names two blocks, so its picks give the block draw too: keep: 1/);
-  // A first row with one block needs no keep; a later row cannot draw it, because its seed would be a second chance.
+  // A later row cannot draw keep, because its seed would be a second chance.
   const blockA = seededRow("field-ledger-a: 2 3 5 2 2", DRAW_SEED);
-  assert.equal(check(blockA, seededRow("field-ledger-b: 2 2 3 2 4", "c".repeat(32))), "no problem");
   assert.match(check(blockA, seededRow("field-ledger-b: 2 2 3 2 4", "c".repeat(32), { keep: true })), /keep belongs to the first row with a seed, the row of line 3/);
   // A block of a later pair replaces the block that keep drops: three blocks, with keep.
   const learn = seededRow("learn-dashboard-a: 2 2 2 2 2", "c".repeat(32));
   assert.equal(check(COMMITMENT, learn), "no problem");
   // A fourth block, or a third one without a block draw, would let a block be left behind for a new one.
   assert.match(check(COMMITMENT, learn, seededRow("learn-dashboard-b: 2 2 2 2 2", "d".repeat(32))), /learn-dashboard-b is block 4 of the table; the set has two blocks, and a third one only replaces the block that the block draw \(keep\) drops/);
-  assert.match(check(blockA, seededRow("field-ledger-b: 2 2 3 2 4", "c".repeat(32)), seededRow("field-ledger-c: 2 2 2 2 2", "d".repeat(32))), /field-ledger-c is block 3 of the table/);
+  const pending = `| 2026-12-10 | commitment | \`field-ledger-a: 2 3 5 2 2; field-ledger-b: 2 2 3 2 4\` | \`${"a".repeat(64)}\` |  |  |  |`;
+  assert.match(check(pending, seededRow("field-ledger-c: 2 2 2 2 2", "d".repeat(32))), /field-ledger-c is block 3 of the table/);
+});
+
+// Two blocks in two rows passed with no keep, and then no row could draw keep, so a third block was refused for good (review of 7f6cb88).
+test("the two blocks of the set go in one commitment row: the check refuses the split at its first row, before the seed exists", () => {
+  const check = (...rows) => drawRecordProblems(drawTableRows(drawTable(...rows))).join("\n") || "no problem";
+  const split = /the draw record row of line 3: the first commitment names one block, field-ledger-a; the list names both blocks of the set \(step 1\), so both go in this one row/;
+  // Refused before the owner gives a seed, so the reviewer fixes the row while no pick exists.
+  const pendingA = `| 2026-12-10 | commitment | \`field-ledger-a: 2 3 5 2 2\` | \`${"a".repeat(64)}\` |  |  |  |`;
+  assert.match(check(pendingA), split);
+  assert.match(check(pendingA, `| 2026-12-11 | commitment | \`field-ledger-b: 2 2 3 2 4\` | \`${"b".repeat(64)}\` |  |  |  |`), split);
+  // Also with seeds: the first seeded row names one block, so it gives no keep, and no later row may give it.
+  const blockA = seededRow("field-ledger-a: 2 3 5 2 2", DRAW_SEED);
+  assert.match(check(blockA, seededRow("field-ledger-b: 2 2 3 2 4", "c".repeat(32))), split);
+  // A single place cannot open the table either.
+  assert.match(check(seededRow("field-ledger-a/1: 2", DRAW_SEED)), /the first commitment names one block, field-ledger-a/);
+  // Both blocks in one row pass, with the seed or before it.
+  assert.equal(check(COMMITMENT), "no problem");
+  assert.equal(check(`| 2026-12-10 | commitment | \`field-ledger-a: 2 3 5 2 2; field-ledger-b: 2 2 3 2 4\` | \`${"a".repeat(64)}\` |  |  |  |`), "no problem");
+  // Only the first commitment must name both: a later new draw of one place, after its last candidate left, still passes.
+  assert.equal(check(COMMITMENT, ...EMPTIED_A1, seededRow("field-ledger-a/1: 2", "c".repeat(32))), "no problem");
 });
 
 test("a replacement never comes back to a candidate that left the set: the last one leaves with none, and only then the place is drawn again", () => {

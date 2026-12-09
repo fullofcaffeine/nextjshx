@@ -15,7 +15,9 @@
 // tests of the Haxe app against that build: the shared Field Ledger spec
 // through FIELD_LEDGER_APP_DIR, or the commerce smoke through
 // COMMERCE_APP_DIR. Last, it removes the copy and requires that Git sees the
-// twin folder exactly as before, ignored files included.
+// twin folder exactly as before, ignored files included, and that each ignored
+// file in it (such as one in a local node_modules or .next) has the same size
+// and modification time as before.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -28,10 +30,12 @@ import { fileURLToPath } from "node:url";
 // no Git variables, and no repository folder (such as the root
 // node_modules/.bin) on PATH, so a tool missing from the twin cannot come
 // from the repository. The D8 fixtures use the same rule.
-import { cleanEnv } from "./d8-fixtures.mjs";
+import { cleanEnv, ignoredListing } from "./d8-fixtures.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PLAYWRIGHT_CLI = path.join(ROOT, "node_modules/@playwright/test/cli.js");
+// Runs a command up to three times, so that one network error does not fail the lane.
+const RETRY = path.join(ROOT, "scripts/ci/retry.sh");
 
 const TWINS = Object.freeze({
   "field-ledger": Object.freeze({ source: "benchmarks/field-ledger-ts" }),
@@ -78,6 +82,17 @@ function twinStatus(source) {
   return git(["status", "--porcelain=v1", "--ignored", "--", source]);
 }
 
+// The lines of the ignored-file listing that the run removed or added: a file
+// that the run changed gives one of each.
+function listingChanges(before, after) {
+  const earlier = new Set(before);
+  const later = new Set(after);
+  return [
+    ...before.filter((line) => !later.has(line)).map((line) => `before: ${line}`),
+    ...after.filter((line) => !earlier.has(line)).map((line) => `after: ${line}`),
+  ];
+}
+
 async function verifyTwin(name) {
   const twin = TWINS[name];
   if (twin === undefined) {
@@ -85,6 +100,9 @@ async function verifyTwin(name) {
   }
   const started = Date.now();
   const statusBefore = twinStatus(twin.source);
+  // git status shows an ignored folder that is already there as one line, so a
+  // write into a local node_modules or .next of the twin needs this listing.
+  const ignoredBefore = ignoredListing(twin.source);
   // A real path, because Next resolves the project folder through symbolic
   // links (on macOS the temporary folder is under the /var link).
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `nextjshx-twin-${name}-`)));
@@ -99,7 +117,9 @@ async function verifyTwin(name) {
     console.log(`[twins] ${name}: copied ${files.length} files of ${twin.source} to a temporary folder`);
 
     // --ignore-scripts as everywhere in CI; the D8 fixtures prove that the twins need no install scripts.
-    run(`${name}: npm ci`, "npm", ["ci", "--ignore-scripts"], { cwd: app });
+    // npm ci downloads from the registry, so it gets the retries of the CI downloads; each attempt starts
+    // from an empty node_modules.
+    run(`${name}: npm ci`, "bash", [RETRY, "npm", "ci", "--ignore-scripts"], { cwd: app });
     run(`${name}: npm run typecheck (next typegen, tsc)`, "npm", ["run", "typecheck"], { cwd: app });
     run(`${name}: npm run lint (eslint, no warnings)`, "npm", ["run", "lint"], { cwd: app });
     run(`${name}: npm run build (next build)`, "npm", ["run", "build"], { cwd: app });
@@ -137,6 +157,13 @@ async function verifyTwin(name) {
   if (statusAfter !== statusBefore) {
     throw new TwinFailure(
       `the run changed what Git sees in the frozen ${twin.source}:\nbefore:\n${statusBefore || "(clean)\n"}after:\n${statusAfter || "(clean)\n"}`,
+    );
+  }
+  const changes = listingChanges(ignoredBefore, ignoredListing(twin.source));
+  if (changes.length > 0) {
+    const more = changes.length > 20 ? `\n  and ${changes.length - 20} more lines` : "";
+    throw new TwinFailure(
+      `the run wrote into files that Git ignores in the frozen ${twin.source}, which git status does not show:\n  ${changes.slice(0, 20).join("\n  ")}${more}`,
     );
   }
   console.log(`[twins] OK: ${name} type-checks, lints, builds, and passes its browser tests (${seconds(started)} s)`);
