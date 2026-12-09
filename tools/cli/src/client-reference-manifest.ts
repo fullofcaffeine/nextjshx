@@ -69,7 +69,34 @@ const DEPLOYMENT_ID_LINES = [
 const COMPACT_ASSIGNMENT_PREFIX = "(globalThis.__RSC_MANIFEST ??= {})[";
 const COMPACT_ASSIGNMENT_SUFFIX = "] = m;";
 
-const MAX_DEPTH = 32;
+/**
+ * Bounds that keep a hostile or broken manifest from exhausting the stack,
+ * the heap, or the time of the caller. A manifest beyond a bound is an
+ * unsupported shape, like any other.
+ */
+export interface ManifestDecodingLimits {
+  /** The longest source text read, in UTF-16 code units. */
+  readonly maxSourceLength: number;
+  /**
+   * The most values that the decoded manifest may hold when every shared
+   * list is counted at each place that refers to it, as a JSON copy would.
+   * Callers walk each module's chunk list, so this also bounds their work.
+   */
+  readonly maxValues: number;
+  /** The deepest nesting of arrays, objects, and helper calls. */
+  readonly maxDepth: number;
+}
+
+/**
+ * A real compact manifest holds a few thousand values, and its JSON form is
+ * 10 to 30 times larger (chunk_tables.rs); these bounds leave wide room.
+ */
+export const MANIFEST_DECODING_LIMITS: ManifestDecodingLimits = Object.freeze({
+  maxSourceLength: 32 * 1024 * 1024,
+  maxValues: 2_000_000,
+  maxDepth: 32,
+});
+
 const INDEX = /0|[1-9][0-9]*/y;
 const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
 const IDENTIFIER = /[A-Za-z_$][A-Za-z0-9_$]*/y;
@@ -83,21 +110,45 @@ interface Cursor {
   index: number;
 }
 
+/** The decoded values that one decoding may still produce. */
+interface Budget {
+  readonly limits: ManifestDecodingLimits;
+  remaining: number;
+}
+
 interface Tables {
   readonly strings: readonly string[];
   readonly lists: readonly (readonly ManifestValue[])[];
-  /** `s[i]`, `l[i]`, and `r(...)` are allowed only in the compact form. */
+  /** The values of each list in `lists`, counted as `charge` counts them. */
+  readonly listSizes: readonly number[];
+  /** `s[i]` and `l[i]` are allowed only in the compact form. */
   readonly references: boolean;
+  /** `r(...)` is allowed only after its `const r` line. */
+  readonly runs: boolean;
   /** Factory calls are allowed only in the manifest expression. */
   readonly factories: boolean;
+  readonly budget: Budget;
 }
 
-const JSON_ONLY: Tables = Object.freeze({
-  strings: [],
-  lists: [],
-  references: false,
-  factories: false,
-});
+function jsonOnly(budget: Budget): Tables {
+  return {
+    strings: [],
+    lists: [],
+    listSizes: [],
+    references: false,
+    runs: false,
+    factories: false,
+    budget,
+  };
+}
+
+/** Takes `count` values from the budget, or fails before anything is built. */
+function charge(cursor: Cursor, budget: Budget, count: number): void {
+  if (count > budget.remaining) {
+    shapeError(cursor, `at most ${budget.limits.maxValues} decoded values`);
+  }
+  budget.remaining -= count;
+}
 
 function isManifestObject(value: ManifestValue): value is ManifestObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -182,16 +233,16 @@ function parseIndex(cursor: Cursor): number {
   return value;
 }
 
-function tableEntry<T>(cursor: Cursor, table: readonly T[], name: string): T {
+/** The index of `table[index]`, after checking that the entry exists. */
+function tableIndex(cursor: Cursor, length: number, name: string): number {
   const start = cursor.index;
   const index = parseIndex(cursor);
   expect(cursor, "]");
-  const value = table[index];
-  if (value === undefined) {
+  if (index >= length) {
     cursor.index = start;
-    shapeError(cursor, `an index below ${table.length} for ${name}`);
+    shapeError(cursor, `an index below ${length} for ${name}`);
   }
-  return value;
+  return index;
 }
 
 /** `r(start,length,...)`: the runs `s[start..start+length]`, concatenated. */
@@ -204,7 +255,12 @@ function parseRuns(cursor: Cursor, tables: Tables): readonly ManifestValue[] {
     if (length === 0 || start + length > tables.strings.length) {
       shapeError(cursor, `a run inside the ${tables.strings.length} strings of s`);
     }
-    values.push(...tables.strings.slice(start, start + length));
+    // Charged before it is built, and appended one by one: a spread into
+    // push() overflows the call stack for long runs.
+    charge(cursor, tables.budget, length);
+    for (let index = start; index < start + length; index += 1) {
+      values.push(tables.strings[index] ?? shapeError(cursor, "a string of s"));
+    }
   } while (accept(cursor, ","));
   expect(cursor, ")");
   return Object.freeze(values);
@@ -228,27 +284,38 @@ function parseFactory(
   }
   const async = accept(cursor, ",!0");
   expect(cursor, ")");
+  // The id, name, and async fields, and for `n` the wrapping object.
+  charge(cursor, tables.budget, factory === "e" ? 3 : 4);
   const entry: ManifestObject = Object.freeze({ id, name: "*", chunks, async });
   return factory === "e" ? entry : Object.freeze({ "*": entry });
 }
 
 function parseExpression(cursor: Cursor, tables: Tables, depth: number): ManifestValue {
-  if (depth > MAX_DEPTH) {
-    shapeError(cursor, `an expression at most ${MAX_DEPTH} levels deep`);
+  const { limits } = tables.budget;
+  if (depth > limits.maxDepth) {
+    shapeError(cursor, `an expression at most ${limits.maxDepth} levels deep`);
   }
+  charge(cursor, tables.budget, 1);
   const character = cursor.text[cursor.index];
   if (character === "{") {
     cursor.index += 1;
     const entries: [string, ManifestValue][] = [];
     if (!accept(cursor, "}")) {
       do {
+        const keyStart = cursor.index;
         const key = parseString(cursor);
+        if (key === "__proto__") {
+          // In Next's object literal this key sets the prototype instead of
+          // adding a property, which plain data cannot express.
+          cursor.index = keyStart;
+          shapeError(cursor, 'an object key other than "__proto__"');
+        }
         expect(cursor, ":");
+        charge(cursor, tables.budget, 1);
         entries.push([key, parseExpression(cursor, tables, depth + 1)]);
       } while (accept(cursor, ","));
       expect(cursor, "}");
     }
-    // fromEntries defines own properties, so a "__proto__" key stays data.
     return Object.freeze(Object.fromEntries(entries));
   }
   if (character === "[") {
@@ -281,17 +348,21 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
     case "s":
       if (tables.references) {
         expect(cursor, "[");
-        return tableEntry(cursor, tables.strings, "s");
+        const index = tableIndex(cursor, tables.strings.length, "s");
+        return tables.strings[index] ?? shapeError(cursor, "a string of s");
       }
       break;
     case "l":
       if (tables.references) {
         expect(cursor, "[");
-        return tableEntry(cursor, tables.lists, "l");
+        const index = tableIndex(cursor, tables.lists.length, "l");
+        // A shared list costs its full size at each reference, as in a JSON copy.
+        charge(cursor, tables.budget, tables.listSizes[index] ?? 0);
+        return tables.lists[index] ?? shapeError(cursor, "a list of l");
       }
       break;
     case "r":
-      if (tables.references) {
+      if (tables.references && tables.runs) {
         expect(cursor, "(");
         return parseRuns(cursor, tables);
       }
@@ -307,13 +378,15 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
       break;
   }
   cursor.index = start;
+  const allowed = [
+    "a JSON value",
+    ...(tables.references ? ["s[i]", "l[i]"] : []),
+    ...(tables.references && tables.runs ? ["r(...)"] : []),
+    ...(tables.factories ? ["e(...)", "n(...)"] : []),
+  ];
   return shapeError(
     cursor,
-    tables.factories
-      ? "a JSON value, s[i], l[i], r(...), e(...), or n(...)"
-      : tables.references
-        ? "a JSON value, s[i], l[i], or r(...)"
-        : "a JSON value",
+    allowed.length === 1 ? "a JSON value" : `${allowed.slice(0, -1).join(", ")}, or ${allowed.at(-1)}`,
   );
 }
 
@@ -331,10 +404,11 @@ function parsePrefixes(cursor: Cursor): readonly string[] {
 }
 
 /** `const s = [p0+"a.js","b.js"];` */
-function parseStrings(cursor: Cursor, prefixes: readonly string[]): readonly string[] {
+function parseStrings(cursor: Cursor, prefixes: readonly string[], budget: Budget): readonly string[] {
   expect(cursor, "const s = [");
   const strings: string[] = [];
   do {
+    charge(cursor, budget, 1);
     if (accept(cursor, "p")) {
       const start = cursor.index;
       const index = parseIndex(cursor);
@@ -384,57 +458,69 @@ function parseManifest(cursor: Cursor, tables: Tables): ManifestObject {
   return value;
 }
 
-function decodeJsonForm(lines: readonly string[]): ClientReferenceManifestDecoding {
+function decodeJsonForm(lines: readonly string[], budget: Budget): ClientReferenceManifestDecoding {
   if (lines.length !== 2) {
     throw new ManifestShapeError(`the JSON form has 2 lines, found ${lines.length}`);
   }
   const cursor = lineCursor(lines, 1);
   const entry = parseAssignmentEntry(cursor, JSON_ASSIGNMENT_PREFIX);
   expect(cursor, "] = ");
-  const manifest = parseManifest(cursor, JSON_ONLY);
+  const manifest = parseManifest(cursor, jsonOnly(budget));
   expect(cursor, ";");
   expectEnd(cursor);
   return Object.freeze({ status: "decoded", form: "turbopack-json", entry, manifest });
 }
 
-/** `const l = [[s[0]],r(0,20)];`: every entry is a chunk list. */
-function parseLists(cursor: Cursor, strings: readonly string[]): readonly (readonly ManifestValue[])[] {
-  expect(cursor, "const l = ");
-  const start = cursor.index;
-  // `l` cannot refer to its own entries, so the list table is empty here.
-  const declared = parseExpression(
-    cursor,
-    { strings, lists: [], references: true, factories: false },
-    0,
-  );
-  const lists = isList(declared) ? declared.filter(isList) : [];
-  if (!isList(declared) || lists.length !== declared.length) {
-    cursor.index = start;
-    shapeError(cursor, "a list of chunk lists");
-  }
-  expect(cursor, ";");
-  expectEnd(cursor);
-  return Object.freeze(lists);
+interface ListTable {
+  readonly lists: readonly (readonly ManifestValue[])[];
+  readonly sizes: readonly number[];
 }
 
-function decodeCompactForm(lines: readonly string[]): ClientReferenceManifestDecoding {
+/** `const l = [[s[0]],r(0,20)];`: every entry is a chunk list. */
+function parseLists(cursor: Cursor, strings: readonly string[], runs: boolean, budget: Budget): ListTable {
+  expect(cursor, "const l = [");
+  // `l` cannot refer to its own entries, so the list table is empty here.
+  const tables: Tables = { strings, lists: [], listSizes: [], references: true, runs, factories: false, budget };
+  const lists: (readonly ManifestValue[])[] = [];
+  const sizes: number[] = [];
+  do {
+    const start = cursor.index;
+    const before = budget.remaining;
+    const list = parseExpression(cursor, tables, 1);
+    if (!isList(list)) {
+      cursor.index = start;
+      shapeError(cursor, "a chunk list");
+    }
+    lists.push(list);
+    sizes.push(before - budget.remaining);
+  } while (accept(cursor, ","));
+  expect(cursor, "];");
+  expectEnd(cursor);
+  return { lists: Object.freeze(lists), sizes: Object.freeze(sizes) };
+}
+
+function decodeCompactForm(lines: readonly string[], budget: Budget): ClientReferenceManifestDecoding {
   let index = 1;
   let prefixes: readonly string[] = [];
   let strings: readonly string[] = [];
-  let lists: readonly (readonly ManifestValue[])[] = [];
+  let runs = false;
+  let table: ListTable = { lists: [], sizes: [] };
   if (lines[index]?.startsWith("const p0 = ")) {
     prefixes = parsePrefixes(lineCursor(lines, index));
     index += 1;
   }
   if (lines[index]?.startsWith("const s = [")) {
-    strings = parseStrings(lineCursor(lines, index), prefixes);
+    strings = parseStrings(lineCursor(lines, index), prefixes, budget);
     index += 1;
   }
+  // Next declares `r` only when a list uses it; without the line, a call to
+  // `r` throws a ReferenceError in Next, so the decoder refuses it too.
   if (lines[index] === RUNS_DECLARATION) {
+    runs = true;
     index += 1;
   }
   if (lines[index]?.startsWith("const l = [")) {
-    lists = parseLists(lineCursor(lines, index), strings);
+    table = parseLists(lineCursor(lines, index), strings, runs, budget);
     index += 1;
   }
   const factories = lineCursor(lines, index);
@@ -444,7 +530,15 @@ function decodeCompactForm(lines: readonly string[]): ClientReferenceManifestDec
 
   const body = lineCursor(lines, index);
   expect(body, "const m = ");
-  const manifest = parseManifest(body, { strings, lists, references: true, factories: true });
+  const manifest = parseManifest(body, {
+    strings,
+    lists: table.lists,
+    listSizes: table.sizes,
+    references: true,
+    runs,
+    factories: true,
+    budget,
+  });
   expect(body, ";");
   expectEnd(body);
   index += 1;
@@ -471,14 +565,24 @@ function decodeCompactForm(lines: readonly string[]): ClientReferenceManifestDec
 }
 
 /** Decodes a client-reference manifest without executing any of it. */
-export function decodeClientReferenceManifest(source: string): ClientReferenceManifestDecoding {
-  const lines = contentLines(source);
+export function decodeClientReferenceManifest(
+  source: string,
+  limits: ManifestDecodingLimits = MANIFEST_DECODING_LIMITS,
+): ClientReferenceManifestDecoding {
+  if (source.length > limits.maxSourceLength) {
+    return Object.freeze({
+      status: "unsupported",
+      detail: `the file is longer than ${limits.maxSourceLength} characters`,
+    });
+  }
+  const budget: Budget = { limits, remaining: limits.maxValues };
   try {
+    const lines = contentLines(source);
     if (lines[0] === JSON_FIRST_LINE) {
-      return decodeJsonForm(lines);
+      return decodeJsonForm(lines, budget);
     }
     if (lines[0] === COMPACT_FIRST_LINE) {
-      return decodeCompactForm(lines);
+      return decodeCompactForm(lines, budget);
     }
     throw new ManifestShapeError(
       `line 1: expected ${JSON.stringify(JSON_FIRST_LINE)} or ${JSON.stringify(COMPACT_FIRST_LINE)}`,
@@ -486,6 +590,11 @@ export function decodeClientReferenceManifest(source: string): ClientReferenceMa
   } catch (error) {
     if (error instanceof ManifestShapeError) {
       return Object.freeze({ status: "unsupported", detail: error.message });
+    }
+    // The limits above keep the decoder off engine limits; if one is still
+    // reached, the manifest fails closed like any other unknown shape.
+    if (error instanceof RangeError) {
+      return Object.freeze({ status: "unsupported", detail: `the decoder reached an engine limit (${error.message})` });
     }
     throw error;
   }

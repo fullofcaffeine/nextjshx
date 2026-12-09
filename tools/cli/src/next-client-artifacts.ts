@@ -7,7 +7,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { decodeClientReferenceManifest } from "./client-reference-manifest.js";
+import {
+  decodeClientReferenceManifest,
+  MANIFEST_DECODING_LIMITS,
+} from "./client-reference-manifest.js";
 
 /** A client-reference manifest whose shape the decoder does not know. */
 export const MANIFEST_SHAPE_CODE = "NXHX-BOUNDARY-MANIFEST-0006";
@@ -96,6 +99,13 @@ function walkManifestFiles(root: string): readonly string[] {
 function readManifestClientModules(
   file: string,
 ): { readonly clientModules: JsonObject } | { readonly unsupported: string } {
+  // Checked before reading, so a huge file is never loaded. A UTF-8 file has
+  // at least as many bytes as characters, so this is the decoder's bound or
+  // stricter.
+  const { maxSourceLength } = MANIFEST_DECODING_LIMITS;
+  if (statSync(file).size > maxSourceLength) {
+    return { unsupported: `the file is larger than ${maxSourceLength} bytes` };
+  }
   const decoding = decodeClientReferenceManifest(readFileSync(file, "utf8"));
   if (decoding.status === "unsupported") {
     return { unsupported: decoding.detail };
