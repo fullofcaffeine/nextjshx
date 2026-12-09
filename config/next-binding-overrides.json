@@ -289,6 +289,15 @@
       ],
       "bead": "nxhx-s8y.1.6",
       "reason": "Adopt Next 16.5.1, the first patch of the 16.5 line. NextConfig adds optional fields (top-level instrumentationInject; experimental goRoutes, imgOptSafeMode, prepareNavigation, hydrationChangeEvent, externalBrowserRuntime, turbopackMinifyBeforeChunking, turbopackFileTracingForDev, turbopackDetectGlobalVirtualStore, and more turbopackChunking sizes) and removes experimental.lockDistDir; no NextJsHx config sets a removed key, and the empty structural Haxe NextConfig keeps Next's type as the strict TypeScript oracle. next/image turns the ImageProps type alias into an interface with the same members, and the Image component now names ImageProps instead of repeating it, so the curated Haxe Image props do not change. refresh, updateTag, and revalidateTag only gain client-cache documentation (revalidateTag with expire 0 in a Server Action now also refreshes the client like updateTag); NextJsHx cache guidance makes no claim that conflicts. PrefetchOptions.kind becomes an optional documented string union instead of the unexported PrefetchKind enum, and AppRouterInstance gains the experimental experimental_prepare; the curated AppRouterInstance extern keeps its one-argument prefetch, and its comment now gives the current reason. ServerRuntime changes only its version comment. All strict fixtures remain independently verified."
+    },
+    {
+      "fromIrHash": "sha256:e918de24803519b5d129ca97406e92f3df060e44f4f1f9c9700865f5de553d5b",
+      "toIrHash": "sha256:a778cac580a331a10cf6022f03e7986367ada8de398daf047b17275cd783ab7e",
+      "classifications": [
+        "behavioral-review-required"
+      ],
+      "bead": "nxhx-s8y.1.86",
+      "reason": "Record the referenced-type graph. The IR now also hashes every declaration in the Next package that a reviewed export references, followed transitively, so a change in a referenced type fails drift even when the export's own declaration stays the same. The last upgrade missed two such changes: InternalLinkProps behind LinkProps, and PrefetchOptions behind useRouter through AppRouterInstance. The installed Next package does not change: every export signature, safety override, generator, and curated extern digest is the same, and the graph records the declarations that the previous transition already reviewed (392 referenced declarations reached from 45 exports). The reviewed narrowings stay in force: the Haxe Link prefetch accepts only a Bool or 'auto', and AppRouterInstance.prefetch keeps its one-argument form; nxhx-s8y.1.83 owns widening them."
     }
   ]
 }

@@ -621,7 +621,12 @@ arbitrary `"deno"` string.
 Synthetic valid IR candidates exercise every drift decision: an internal-only
 declaration move is compatible, a new export is additive, changed declaration
 documentation requires behavioral review, and a removed export is breaking
-with its owner and fixture. The test also proves that CI cannot run the update
+with its owner and fixture. The checked referenced-type graph must reach
+`InternalLinkProps` from `LinkProps` and `PrefetchOptions` from `useRouter`.
+A changed referenced type is breaking for every export that reaches it, an
+unchanged referenced type that moves is compatible, a baseline without the
+graph asks for one behavioral review, and a candidate without the graph is
+breaking. The test also proves that CI cannot run the update
 mode and that a changed generated extern is refused without an exact
 `acceptedTransitions` record. The normative parser, override, and review rules
 are documented in [binding-policy.md](binding-policy.md).
@@ -642,6 +647,16 @@ must remain compatible with zero breaking changes. Without that normalization,
 routine Next refactors could look like public API breaks; without the negative
 controls, a real removed or changed public export could be mislabeled as a
 private move.
+
+The referenced-type control reproduces the Link and router prefetch change
+that the signature-only gate missed. It projects the two reduced packages in
+`tests/next-drift/prefetch-referenced-types` into candidate IRs. Their
+`LinkProps` and `useRouter` declarations are identical, so the same IRs
+without the referenced-type graph give a clean report. With the graph, drift
+exits 1 and names `InternalLinkProps` for `next/link.LinkProps`, and
+`PrefetchOptions` and `PrefetchKind` for `next/navigation.useRouter`. A copy
+of the first package with only formatting changes stays clean. The policy is
+in [binding-policy.md](binding-policy.md#referenced-types).
 
 `npm run drift:next:upstream` reads either the exact configured, clean source
 checkout or the package root named by `NEXTJSHX_NEXT_PACKAGE_DIR`. It writes a

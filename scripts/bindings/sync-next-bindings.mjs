@@ -221,7 +221,7 @@ function parseArguments(argv) {
       }
       options.artifact = value;
     } else if (flag === "--format") {
-      if (!new Set(["json", "markdown"]).has(value)) {
+      if (!new Set(["json", "markdown", "ir"]).has(value)) {
         throw new BindingFailure(`unknown drift format ${value}`);
       }
       options.format = value;
@@ -238,6 +238,9 @@ function parseArguments(argv) {
   }
   if (mode === "candidate" && options.nextPackageRoot === undefined) {
     throw new BindingFailure("candidate mode requires --next-package-root <directory>");
+  }
+  if (mode !== "candidate" && options.format === "ir") {
+    throw new BindingFailure("--format ir is available only in candidate mode");
   }
   if (mode !== "candidate" && options.nextPackageRoot !== undefined) {
     throw new BindingFailure("--next-package-root is available only in candidate mode");
@@ -437,16 +440,7 @@ function parseDeclarationFile(filePath, cache) {
   return sourceFile;
 }
 
-function findDeclaration(
-  origin,
-  packages,
-  printer,
-  sourceCache,
-  label,
-  allowUnsupported = false,
-) {
-  const filePath = declarationFile(origin, packages);
-  const sourceFile = parseDeclarationFile(filePath, sourceCache);
+function matchingDeclarations(sourceFile, origin, printer) {
   const matches = [];
   function visit(node) {
     if (
@@ -459,6 +453,20 @@ function findDeclaration(
     ts.forEachChild(node, visit);
   }
   visit(sourceFile);
+  return matches;
+}
+
+function findDeclaration(
+  origin,
+  packages,
+  printer,
+  sourceCache,
+  label,
+  allowUnsupported = false,
+) {
+  const filePath = declarationFile(origin, packages);
+  const sourceFile = parseDeclarationFile(filePath, sourceCache);
+  const matches = matchingDeclarations(sourceFile, origin, printer);
   if (matches.length !== 1) {
     throw new BindingFailure(
       `${label} expected one ${origin.syntaxKind} ${origin.declaredName} matching ${origin.declarationHash} in ${origin.package}:${origin.path}, found ${matches.length}`,
@@ -492,6 +500,275 @@ function findDeclaration(
 
 function exportKey(module, name) {
   return `${module}\0${name}`;
+}
+
+// The declaration kinds whose whole text is hashed when a bound declaration
+// references something inside them. A reference to an interface member or an
+// enum member therefore hashes the whole interface or enum.
+const REFERENCED_DECLARATION_KINDS = new Set([
+  ts.SyntaxKind.ClassDeclaration,
+  ts.SyntaxKind.EnumDeclaration,
+  ts.SyntaxKind.FunctionDeclaration,
+  ts.SyntaxKind.InterfaceDeclaration,
+  ts.SyntaxKind.ModuleDeclaration,
+  ts.SyntaxKind.TypeAliasDeclaration,
+  ts.SyntaxKind.VariableDeclaration,
+]);
+
+function declarationCompilerOptions(packages) {
+  return {
+    allowJs: false,
+    baseUrl: ROOT,
+    jsx: ts.JsxEmit.ReactJSX,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    noEmit: true,
+    paths: {
+      // Next's declarations import their own package by name, for example
+      // next/dist/compiled/@edge-runtime/cookies. Resolve those imports in the
+      // package being read, so a candidate package never mixes in the
+      // installed one.
+      next: [path.join(packages.next.root, "index.d.ts")],
+      "next/*": [path.join(packages.next.root, "*")],
+      react: [path.join(ROOT, "node_modules/@types/react/index.d.ts")],
+      "react/*": [path.join(ROOT, "node_modules/@types/react/*")],
+      "react-dom": [path.join(ROOT, "node_modules/@types/react-dom/index.d.ts")],
+      "react-dom/*": [path.join(ROOT, "node_modules/@types/react-dom/*")],
+    },
+    skipLibCheck: true,
+    strict: true,
+    target: ts.ScriptTarget.ES2022,
+    types: ["node", "react", "react-dom"],
+  };
+}
+
+function referenceSites(node) {
+  const sites = [];
+  function visit(candidate) {
+    if (ts.isTypeReferenceNode(candidate)) {
+      sites.push(candidate.typeName);
+    } else if (ts.isExpressionWithTypeArguments(candidate)) {
+      sites.push(candidate.expression);
+    } else if (ts.isTypeQueryNode(candidate)) {
+      sites.push(candidate.exprName);
+    } else if (ts.isImportTypeNode(candidate)) {
+      sites.push(candidate.qualifier ?? candidate);
+    }
+    ts.forEachChild(candidate, visit);
+  }
+  visit(node);
+  return sites;
+}
+
+// Follow every type that a bound declaration references, transitively, and
+// hash each referenced declaration that lives in the Next package. The walk
+// stops at other packages: React, Node, and the TypeScript DOM library are
+// pinned on their own (the IR records the TypeScript version), and the strict
+// TypeScript fixtures check the Haxe bindings against them. Vendored types
+// under next/dist/compiled ship inside the Next package, so they count.
+function buildReferencedDeclarations(surface, packages, printer) {
+  const options = declarationCompilerOptions(packages);
+  const rootFiles = new Set();
+  for (const { candidate } of sortedSurfaceExports(surface)) {
+    for (const origin of candidate.declarations) {
+      if (origin.package === packages.next.name) {
+        rootFiles.add(declarationFile(origin, packages));
+      }
+    }
+  }
+  const program = ts.createProgram(
+    [...rootFiles].sort(bytewise),
+    options,
+    ts.createCompilerHost(options, true),
+  );
+  const checker = program.getTypeChecker();
+  const packagePaths = new Map();
+  function nextPackagePath(sourceFile) {
+    if (!packagePaths.has(sourceFile.fileName)) {
+      const real = fs.realpathSync.native(sourceFile.fileName);
+      packagePaths.set(
+        sourceFile.fileName,
+        insideRoot(real, packages.next.root)
+          ? path.relative(packages.next.root, real).split(path.sep).join("/")
+          : undefined,
+      );
+    }
+    return packagePaths.get(sourceFile.fileName);
+  }
+
+  const entries = new Map();
+  function entryFor(key, create) {
+    let entry = entries.get(key);
+    if (entry === undefined) {
+      entry = { ...create(), referencedBy: new Map() };
+      entries.set(key, entry);
+    }
+    return entry;
+  }
+  function declarationEntry(node, fallbackName) {
+    return entryFor(node, () => ({
+      record: {
+        package: packages.next.name,
+        path: nextPackagePath(node.getSourceFile()),
+        syntaxKind: ts.SyntaxKind[node.kind],
+        declaredName: declarationName(node, fallbackName),
+        declarationHash: declarationDigest(printer, node, fallbackName),
+      },
+      position: node.pos,
+    }));
+  }
+  // A reference the walk cannot hash is still recorded by name, so drift shows
+  // when it starts or stops resolving. For example, Next imports a type from a
+  // vendored module that ships no declarations.
+  function unresolvedEntry(site) {
+    const packagePath = nextPackagePath(site.getSourceFile());
+    const declaredName = site.getText(site.getSourceFile()).replace(/\s+/g, " ");
+    return entryFor(`unresolved\0${packagePath}\0${declaredName}`, () => ({
+      record: {
+        package: packages.next.name,
+        path: packagePath,
+        syntaxKind: "UnresolvedReference",
+        declaredName,
+        declarationHash: sha256({ syntaxKind: "UnresolvedReference", declaredName }),
+      },
+      position: -1,
+    }));
+  }
+  function resolvedSymbol(site) {
+    let current = checker.getSymbolAtLocation(site);
+    const seen = new Set();
+    while (current !== undefined && (current.flags & ts.SymbolFlags.Alias) !== 0) {
+      if (seen.has(current)) {
+        return undefined;
+      }
+      seen.add(current);
+      current = checker.getAliasedSymbol(current);
+    }
+    return current?.declarations?.length > 0 ? current : undefined;
+  }
+  function owningDeclaration(node) {
+    let current = node;
+    while (current !== undefined && !ts.isSourceFile(current)) {
+      if (REFERENCED_DECLARATION_KINDS.has(current.kind)) {
+        return current;
+      }
+      current = current.parent;
+    }
+    return undefined;
+  }
+  // The declarations a symbol stands for. `typeof import("...")` names a
+  // whole module, so it stands for every export of that module.
+  function referencedDeclarations(symbol, seenModules = new Set()) {
+    const found = [];
+    for (const declaration of symbol.declarations) {
+      if (ts.isSourceFile(declaration)) {
+        if (seenModules.has(symbol)) {
+          continue;
+        }
+        seenModules.add(symbol);
+        for (const exported of checker.getExportsOfModule(symbol)) {
+          let target = exported;
+          if ((target.flags & ts.SymbolFlags.Alias) !== 0) {
+            target = checker.getAliasedSymbol(target);
+          }
+          if (target.declarations?.length > 0) {
+            found.push(...referencedDeclarations(target, seenModules));
+          }
+        }
+        continue;
+      }
+      found.push({ declaration, name: symbol.getName() });
+    }
+    return found;
+  }
+
+  for (const { entrypoint, candidate } of sortedSurfaceExports(surface)) {
+    const label = `${entrypoint.module}.${candidate.name}`;
+    const roots = [];
+    for (const origin of candidate.declarations) {
+      if (origin.package !== packages.next.name) {
+        continue;
+      }
+      const sourceFile = program.getSourceFile(declarationFile(origin, packages));
+      const matches =
+        sourceFile === undefined ? [] : matchingDeclarations(sourceFile, origin, printer);
+      if (matches.length !== 1) {
+        throw new BindingFailure(
+          `${label} expected one ${origin.syntaxKind} ${origin.declaredName} in the declaration program for ${origin.package}:${origin.path}, found ${matches.length}`,
+        );
+      }
+      roots.push(matches[0]);
+    }
+    // A bound declaration that names itself or one of its own parts is not a
+    // referenced type.
+    const isInsideRoot = (node) =>
+      roots.some(
+        (root) =>
+          root.getSourceFile() === node.getSourceFile() &&
+          node.pos >= root.pos &&
+          node.end <= root.end,
+      );
+    const visited = new Set(roots);
+    const queue = [...roots];
+    const reached = new Set();
+    while (queue.length > 0) {
+      const node = queue.shift();
+      for (const site of referenceSites(node)) {
+        const symbol = resolvedSymbol(site);
+        if (symbol === undefined) {
+          reached.add(unresolvedEntry(site));
+          continue;
+        }
+        if ((symbol.flags & ts.SymbolFlags.TypeParameter) !== 0) {
+          continue;
+        }
+        for (const { declaration, name } of referencedDeclarations(symbol)) {
+          if (nextPackagePath(declaration.getSourceFile()) === undefined) {
+            continue;
+          }
+          const owner = owningDeclaration(declaration);
+          if (owner === undefined) {
+            reached.add(unresolvedEntry(site));
+            continue;
+          }
+          if (isInsideRoot(owner)) {
+            continue;
+          }
+          reached.add(declarationEntry(owner, name));
+          if (!visited.has(owner)) {
+            visited.add(owner);
+            queue.push(owner);
+          }
+        }
+      }
+    }
+    for (const entry of reached) {
+      entry.referencedBy.set(exportKey(entrypoint.module, candidate.name), {
+        module: entrypoint.module,
+        export: candidate.name,
+      });
+    }
+  }
+
+  const sortKey = (entry) =>
+    [entry.record.package, entry.record.path, entry.record.syntaxKind, entry.record.declaredName]
+      .join("\0");
+  return [...entries.values()]
+    .sort((left, right) => {
+      const order = bytewise(sortKey(left), sortKey(right));
+      if (order !== 0) {
+        return order;
+      }
+      // Overloads and merged declarations share a name: keep source order.
+      return left.position - right.position;
+    })
+    .map((entry) => ({
+      ...entry.record,
+      referencedBy: [...entry.referencedBy.values()].sort((left, right) =>
+        bytewise(exportKey(left.module, left.export), exportKey(right.module, right.export)),
+      ),
+    }));
 }
 
 function sortedSurfaceExports(surface) {
@@ -952,6 +1229,7 @@ function buildBindingIR(surface, overrides, implementations, packages) {
     },
     surfaceHash: surface.surfaceHash,
     exports,
+    referencedDeclarations: buildReferencedDeclarations(surface, packages, printer),
     generatedExterns,
     curatedExterns,
   };
@@ -1073,6 +1351,7 @@ function buildCandidateIR(surface, baseline, packages) {
     },
     surfaceHash: surface.surfaceHash,
     exports,
+    referencedDeclarations: buildReferencedDeclarations(surface, packages, printer),
     generatedExterns: structuredClone(baseline.generatedExterns),
     curatedExterns: structuredClone(baseline.curatedExterns ?? []),
   };
@@ -1142,10 +1421,102 @@ function sortChanges(changes) {
   });
 }
 
+// Index an IR's referenced declarations by export. Each export maps a
+// referenced declaration identity (package, path, kind, name) to its hashes in
+// IR order, so overloads that share a name compare as one ordered list.
+function referencesByExport(ir) {
+  if (ir.referencedDeclarations === undefined) {
+    return undefined;
+  }
+  const byExport = new Map();
+  for (const declaration of ir.referencedDeclarations) {
+    const identity = [
+      declaration.package,
+      declaration.path,
+      declaration.syntaxKind,
+      declaration.declaredName,
+    ].join("\0");
+    for (const reference of declaration.referencedBy) {
+      const key = exportKey(reference.module, reference.export);
+      if (!byExport.has(key)) {
+        byExport.set(key, new Map());
+      }
+      const references = byExport.get(key);
+      if (!references.has(identity)) {
+        references.set(identity, { declaration, hashes: [] });
+      }
+      references.get(identity).hashes.push(declaration.declarationHash);
+    }
+  }
+  return byExport;
+}
+
+function compareReferences(changes, candidate, before = new Map(), after = new Map()) {
+  const label = `${candidate.module}.${candidate.name}`;
+  const describe = ({ declaration }) =>
+    `referenced type ${declaration.declaredName} (${declaration.syntaxKind} in ${declaration.package}:${declaration.path})`;
+  const action = "review its Haxe binding and fixture before accepting this Next version.";
+  const sameHashes = (left, right) => JSON.stringify(left.hashes) === JSON.stringify(right.hashes);
+  const removed = [];
+  for (const [identity, previous] of before) {
+    const current = after.get(identity);
+    if (current === undefined) {
+      removed.push(previous);
+    } else if (!sameHashes(previous, current)) {
+      pushChange(
+        changes,
+        "breaking",
+        "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+        candidate,
+        `${label}: ${describe(current)} changed from ${previous.hashes.join(", ")} to ${current.hashes.join(", ")}; the bound declaration kept its own signature, so ${action}`,
+      );
+    }
+  }
+  const added = [...after].filter(([identity]) => !before.has(identity)).map(([, item]) => item);
+  for (const previous of removed) {
+    const movedIndex = added.findIndex(
+      (current) =>
+        current.declaration.package === previous.declaration.package &&
+        current.declaration.syntaxKind === previous.declaration.syntaxKind &&
+        current.declaration.declaredName === previous.declaration.declaredName &&
+        sameHashes(previous, current),
+    );
+    if (movedIndex === -1) {
+      pushChange(
+        changes,
+        "breaking",
+        "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+        candidate,
+        `${label}: ${describe(previous)} is no longer reached; ${action}`,
+      );
+      continue;
+    }
+    const [current] = added.splice(movedIndex, 1);
+    pushChange(
+      changes,
+      "compatible",
+      "NXHX-DRIFT-REFERENCED-TYPE-MOVED",
+      candidate,
+      `${label}: referenced type ${current.declaration.declaredName} (${current.declaration.syntaxKind}) moved unchanged from ${previous.declaration.package}:${previous.declaration.path} to ${current.declaration.package}:${current.declaration.path}; no runtime import of the internal path is permitted.`,
+    );
+  }
+  for (const current of added) {
+    pushChange(
+      changes,
+      "breaking",
+      "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+      candidate,
+      `${label}: ${describe(current)} is newly reached with ${current.hashes.join(", ")}; ${action}`,
+    );
+  }
+}
+
 function compareIr(baseline, candidate) {
   assertIrHash(baseline, "baseline binding IR");
   assertIrHash(candidate, "candidate binding IR");
   const changes = [];
+  const baselineReferences = referencesByExport(baseline);
+  const candidateReferences = referencesByExport(candidate) ?? new Map();
   const baselineExports = uniqueMap(
     baseline.exports,
     (item) => exportKey(item.module, item.name),
@@ -1195,6 +1566,14 @@ function compareIr(baseline, candidate) {
       );
       continue;
     }
+    if (baselineReferences !== undefined) {
+      compareReferences(
+        changes,
+        after,
+        baselineReferences.get(key),
+        candidateReferences.get(key),
+      );
+    }
     if (before.stability !== after.stability) {
       pushChange(
         changes,
@@ -1236,6 +1615,17 @@ function compareIr(baseline, candidate) {
     }
   }
 
+  if (baselineReferences === undefined && candidate.referencedDeclarations !== undefined) {
+    // A baseline from before the IR recorded referenced types. The first
+    // graph is a one-time review; after it, any referenced change is breaking.
+    pushChange(
+      changes,
+      "behavioral-review-required",
+      "NXHX-DRIFT-REFERENCE-GRAPH-ADDED",
+      { module: "referenced-types", name: undefined },
+      `The baseline IR records no referenced-type graph; the candidate records ${candidate.referencedDeclarations.length} referenced Next declarations reached from ${candidateReferences.size} exports. Review that graph once; after it, a change in any referenced type fails drift as breaking.`,
+    );
+  }
   if (JSON.stringify(baseline.packages) !== JSON.stringify(candidate.packages)) {
     pushChange(
       changes,
@@ -1538,6 +1928,18 @@ function runCandidate(options) {
   const packages = installedPackages(surface, options.nextPackageRoot);
   const candidateProjection = buildCandidateIR(surface, baseline, packages);
   const candidate = candidateProjection.ir;
+  if (options.format === "ir") {
+    // Print the projected IR so two candidate packages can be compared with
+    // drift mode. A projection that already found an unsupported construct is
+    // not a usable IR, so it fails instead.
+    if (candidateProjection.additionalChanges.length > 0) {
+      throw new BindingFailure(
+        candidateProjection.additionalChanges.map((change) => change.message).join("\n"),
+      );
+    }
+    process.stdout.write(jsonBytes(candidate));
+    return;
+  }
   const report = buildDriftReport(
     baseline,
     candidate,
