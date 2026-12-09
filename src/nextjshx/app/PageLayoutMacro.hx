@@ -318,6 +318,10 @@ class PageLayoutMacro {
 				final directory = portableDefine(APP_ROOT_DEFINE,
 					entry.params[0].pos).concat(pattern.filesystemPath == "" ? [] : pattern.filesystemPath.split("/"));
 				final file = Path.join([Sys.getCwd()].concat(directory).concat(parts));
+				// A Haxe compilation server (`haxe --wait`, which editors use) reuses a typed module
+				// until one of its files changes. With the stylesheet as a file of this module, a
+				// deleted or changed stylesheet makes the server type the module again, so this check runs.
+				Context.registerModuleDependency(Context.getLocalModule(), file);
 				if (!FileSystem.exists(file) || FileSystem.isDirectory(file)) {
 					fail("NXHX-PAGE-LAYOUT-CSS-0014",
 						'CSS request "$value" must name an existing file beside the generated ${pattern.filesystemPath == "" ? "root " : ""}layout adapter.',

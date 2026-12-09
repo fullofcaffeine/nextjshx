@@ -49,7 +49,13 @@ private final PAGE_METADATA = ":nextjshx.suspensePage";
 /** Class metadata that marks the segment of one `@:next.loading` declaration. */
 private final LOADING_METADATA = ":nextjshx.loadingSegment";
 
+/** Class metadata that keeps the first request call of one page render, or that it makes none; see `requestCall`. */
+private final REQUEST_METADATA = ":nextjshx.suspenseRequest";
+
 private var installed = false;
+
+/** The pages that this request typed, as `owner.render`; a kept page is not here. See `requestCall`. */
+private var typedPages = new Map<String, Bool>();
 
 /**
  * Reports a Cache Components page whose request-time work has no Suspense
@@ -82,9 +88,13 @@ private var installed = false;
  * requests and runs build macros only for the modules that it types again.
  * The marks stay on the kept classes, so the pass sees the whole program; a
  * list that build macros fill during one request would miss the kept modules.
- * Editor requests skip the check: Haxe types only what a request needs (for a
- * completion, not the bodies in other files), and the build reports the
- * mistake.
+ * The pass reads the render body of a class only in the request that types
+ * the class, and keeps what it found as metadata too; see `requestCall`.
+ * Display requests, such as a completion, skip the check: Haxe types only what
+ * such a request needs (not the bodies in other files), and the build reports
+ * the mistake. A diagnostics request is not a display request: it types every
+ * body and runs the check. The check reports every failing page, each at its
+ * call, in the order of the page names.
  */
 function installSuspenseBoundaryCheck():Void {
 	if (installed) {
@@ -110,6 +120,7 @@ function markSuspensePage(owner:ClassType, page:SuspensePage, position:Position)
 		page.appRoot
 	];
 	owner.meta.add(PAGE_METADATA, values.map(value -> stringLiteral(value, position)), position);
+	typedPages.set('${page.ownerName}.${page.renderField}', true);
 }
 
 /** Marks a class that declares the loading file of a segment, for the after-typing check. */
@@ -165,7 +176,7 @@ private function checkPages(types:Array<ModuleType>, declaredLoading:Map<String,
 			case _:
 		}
 	}
-	// A fresh and a reused compilation list the types in different orders; both report the same page first.
+	// A fresh and a reused compilation list the types in different orders; both report the pages in this order.
 	pages.sort((left, right) -> {
 		final leftName = '${left.page.ownerName}.${left.page.renderField}';
 		final rightName = '${right.page.ownerName}.${right.page.renderField}';
@@ -173,13 +184,53 @@ private function checkPages(types:Array<ModuleType>, declaredLoading:Map<String,
 	});
 	for (marked in pages) {
 		final page = marked.page;
-		final call = firstRequestCall(marked.owner, page.renderField);
+		final call = requestCall(marked.owner, page);
 		if (call != null && !hasOwnLoading(page, declaredLoading)) {
 			final loading = '@:next.loading("${page.segmentPath}")';
-			Context.error('[NXHX-CACHE-SUSPENSE-0008] ${page.ownerName}.${page.renderField} calls ${call.api} outside a Suspense boundary of its own segment (route "${page.publicPath}"). With Cache Components, Next validates every navigation depth, including the one where this segment stays mounted and only the page renders again; a loading file in a parent folder does not cover it. Add $loading, or return <Suspense> and call ${call.api} in its child component, or set instant: false in the page segment config to let this page block.',
+			// `reportError` does not stop the pass, so each failing page gets its own error, in a build and in an editor.
+			Context.reportError('[NXHX-CACHE-SUSPENSE-0008] ${page.ownerName}.${page.renderField} calls ${call.api} outside a Suspense boundary of its own segment (route "${page.publicPath}"). With Cache Components, Next validates every navigation depth, including the one where this segment stays mounted and only the page renders again; a loading file in a parent folder does not cover it. Add $loading, or return <Suspense> and call ${call.api} in its child component, or set instant: false in the page segment config to let this page block.',
 				call.position);
 		}
 	}
+}
+
+/**
+ * The first request call of a page render, or `null` when it makes none.
+ *
+ * In the request that types the class, this reads the typed render body and
+ * writes the result as metadata on the class. A compilation server keeps that
+ * metadata with the class, and for a kept class the metadata is the answer.
+ * The typed code of a kept class is not the code that typing made: the
+ * compiler steps after typing have changed it. For example, they remove an
+ * `if (false)` branch and put the body of a closure that is called at once in
+ * its place, so reading it again could find a call that a fresh build does not
+ * report, or miss one that it does.
+ */
+private function requestCall(owner:ClassType, page:SuspensePage):Null<RequestCall> {
+	final renderField = page.renderField;
+	for (entry in owner.meta.extract(REQUEST_METADATA)) {
+		switch entry.params {
+			case [{expr: EConst(CString(field, _))}] if (field == renderField):
+				return null;
+			case [
+				{expr: EConst(CString(field, _))},
+				{expr: EConst(CString(api, _)), pos: position}
+			] if (field == renderField):
+				return {api: api, position: position};
+			case _:
+		}
+	}
+	// A kept page always got its record in the request that typed it, so no known path reaches this.
+	// Its typed code has changed since then, so the check stops rather than read that code.
+	if (!typedPages.exists('${page.ownerName}.$renderField')) {
+		Context.error('Internal error: the Haxe compilation server kept ${page.ownerName}.$renderField without the record of the page Suspense check. Restart the compilation server and build again.',
+			owner.pos);
+	}
+	final call = firstRequestCall(owner, renderField);
+	final position = call == null ? owner.pos : call.position;
+	final values = call == null ? [renderField] : [renderField, call.api];
+	owner.meta.add(REQUEST_METADATA, values.map(value -> stringLiteral(value, position)), position);
+	return call;
 }
 
 private function firstRequestCall(owner:ClassType, renderField:String):Null<RequestCall> {

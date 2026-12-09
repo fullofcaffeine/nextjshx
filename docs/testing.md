@@ -1460,11 +1460,39 @@ completion request listed 6 of the 14 adapters, and the plan of the unchanged
 build listed none: only the modules that the server typed again registered
 their adapters. The boundary report had the same fault.
 
-The negative control uses the cache-boundaries fixture page
-`NativeLoadingPage`, which only its handwritten `loading.tsx` covers. With the
-file, a build passes. Without it, the next build reuses every typed module and
-must still fail with the exact line of a fresh build without a server. Before
-the fix, that build passed. With the file again, a build passes.
+Three negative controls each depend on one file. With the file, a build
+passes. Without it, the next build must fail with the exact line of a fresh
+build without a server. With the file again, a build passes.
+
+- The cache-boundaries page `NativeLoadingPage`, which only its handwritten
+  `loading.tsx` covers. The build without the file reuses every typed module.
+  Before the fix, that build passed.
+- The cache-boundaries page `DeadBranchPage`, which calls `connection()` in an
+  `if (false)` branch, with its handwritten `loading.tsx`. A fresh build
+  without the file reports the call. The compiler steps after typing remove
+  the branch from the typed code that the server keeps. Before the fix, the
+  check read that code again, and the build without the file passed. Now the
+  check keeps what it found when it typed the page, as class metadata.
+- The page-layouts layout `MissingCss` with its stylesheet `missing.css`
+  (`NXHX-PAGE-LAYOUT-CSS-0014`). Before the fix, the server kept the layout
+  after the stylesheet was deleted, and the build passed. Now the stylesheet
+  is a file of the layout's module (`Context.registerModuleDependency`), so the
+  server types the layout again.
+
+The cache-boundaries page `ClosureCallPage` calls `connection()` in a closure.
+A fresh build passes, because the check does not follow calls in nested
+functions. The compiler steps after typing put the body of the closure, which
+the page calls at once, in its place. Before the fix, the unchanged second
+build through the server failed with a wrong `NXHX-CACHE-SUSPENSE-0008`.
+
+In the route-hrefs fixture, `AboutRoute` and `SparseRoute` both build a query
+href for "about", so they share one marker type. A first build, a build after
+a `server/invalidate` notice for each of the two files, and an unchanged build
+must pass. Before the fix, the fresh build failed: the second call for the
+same pathname got the marker type in place of its `RoutePath` type. With only
+that fixed, the build after the notice for the module that did not define the
+marker failed with "Type name ... is redefined": the macro remembered markers
+only for one request.
 
 The boundary negative control uses the environment-boundaries fixture. A
 build of the positive modules passes and leaves the server-only module
@@ -1474,8 +1502,34 @@ build of the positive modules passes and leaves the server-only module
 fix, that build passed: `ServerSecrets` came from the server, so the audit did
 not know that it is server-only. The positive build then passes again. Both
 builds have the same `environment_boundary_case` define, so they share one
-cache in the server. Each server runs in its own process group, which the
-test stops at the end, also after a failure.
+cache in the server.
+
+The kept-source boundary control writes two modules in an ignored folder. The
+client-only `KeptSource` calls `KeptTarget`. While `KeptTarget` is
+`@:next.shared`, a first build and an unchanged build, which keeps both
+modules, must pass and write the boundary report of a fresh build. Then only
+`KeptTarget` changes to `@:next.serverOnly`. The next build must fail with the
+exact line of a fresh build, at the call in the unchanged `KeptSource`: the
+server types `KeptSource` again because a module that it depends on changed.
+This control passed before these changes too. With `@:next.shared` again, a
+build passes.
+
+Each server, and each Haxe step, runs in its own process group, which the test
+stops at the end, also after a failure. A step that takes longer than two
+minutes fails with its name, before the lane's own limit of 600 seconds.
+
+The lane writes fixture files beside real fixtures, so it also removes them
+when it stops early. A SIGTERM or SIGINT, which a lane runner sends at its time
+limit, ends the script before its `finally` blocks run, so the exit handler
+stops every process group and removes every fixture file that the test wrote.
+A SIGKILL cannot be handled, so each run first removes a leftover control file
+that has the content the test writes; a file with other content stops the run
+with a message that names it. Before this fix, a SIGTERM during the MissingCss
+control left `missing.css`, which broke `page.layouts` and the next run.
+`scripts/testing/compiler-server.test.mjs`, which the npm script runs after
+the lane, sends SIGTERM while `missing.css` exists and requires that no file
+in the fixture folders differs from before and that no process still uses the
+port of the last server. It also checks both leftover cases.
 
 ### Generated snapshots
 
@@ -1586,11 +1640,14 @@ question, also after a failed build. It checks that a stop sends SIGKILL to
 a process that ignores SIGTERM, after the grace period. It makes each step
 hang in turn (the start of a server, a build, a warm question, and a cold
 question), and checks that the step fails after its time limit and leaves no
-process. It also starts a warm question in a separate script and sends
-SIGKILL to that script while the build hangs. The server, the build, and
-their compilers must stop too. Last, it replays the recorded compiler
-answers of both modes in `benchmarks/d7-editor-answers.json` through the
-same code as the measurement, and through the report. In both modes, they
+process. The start of a server has its own limit, so a slow start cannot use
+up the limit of a later step. It checks that when a command exits, its guard
+stops the processes that the command left. It also starts a warm question in
+a separate script and sends SIGKILL to that script while the build hangs.
+The server, the build, and their compilers must stop too. Last, it replays
+the recorded compiler answers of both modes in
+`benchmarks/d7-editor-answers.json` through the same code as the
+measurement, and through the report. In both modes, they
 must still give 0 of 14 HXX questions and 4 of 6 controls. The report must
 name genes-ts cause 5 as the known blocker of both failing cold controls,
 and cause 6 (a warm server types the field again without the genes-ts build
@@ -1650,7 +1707,8 @@ every page in `docs/` either ships in the Haxe archive or is left out with a
 reason, and that the copied sources of both apps stay inside their fixture.
 It checks that no copied file names the benchmark, apart from an exact
 allowlist of lines in the shipped docs and the CLI. A new line that names
-it fails, and so does an allowlist entry that matches no line.
+it fails. So does an allowlist entry that matches no line, or that names
+the twin, the pair, or a measure from `D1` to `D8`.
 Negative controls prove that the isolation check rejects an outside link, an
 absolute repository path, every form of climbing relative path (`'../..'`,
 `"..", ".."`, and others), a large file that is not a known native binary, and

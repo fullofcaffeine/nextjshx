@@ -159,7 +159,9 @@ gets the diagnostics and the boundary report of a fresh build. The server
 keeps the typed modules of earlier requests and does not run their macros
 again, so the audit stores the owner, generated references, and dependencies
 of each module as metadata on its classes and reads them back for a kept
-module. `npm run test:compiler-server` checks this.
+module. The server types a module again when a module that it depends on
+changes, so an unchanged caller whose callee becomes server-only is audited
+again. `npm run test:compiler-server` checks both.
 
 ## Executable evidence
 

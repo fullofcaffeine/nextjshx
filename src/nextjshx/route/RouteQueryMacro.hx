@@ -11,8 +11,6 @@ import nextjshx.route.QueryFieldBinding.QueryValueEncoding;
 /** Internal expansion seam for one parser-validated pathname and closed query schema. */
 class RouteQueryMacro {
 	#if macro
-	static final routePathMarkers = new Map<String, ComplexType>();
-
 	static function fail(code:String, message:String, position:Position):Void {
 		Context.error('[$code] $message', position);
 	}
@@ -49,29 +47,44 @@ class RouteQueryMacro {
 		};
 	}
 
+	/**
+	 * The `RoutePath` type of one pathname pattern, with a marker type that
+	 * carries the TypeScript pattern.
+	 *
+	 * Every call for the same pattern shares one marker, whose name is a digest
+	 * of the pattern. The macro defines the marker only when the compilation
+	 * does not have it yet. A Haxe compilation server (`haxe --wait`, which
+	 * editors use) keeps the marker of an earlier request together with the
+	 * module whose call defined it, and types again only the changed modules.
+	 * A changed module that uses the same pattern must then reuse that marker:
+	 * defining it again fails with "Type name ... is redefined".
+	 */
 	static function routePathType(pattern:RoutePattern, position:Position):ComplexType {
 		final typeValue = RoutePatternType.typeScript(pattern);
-		final existing = routePathMarkers.get(typeValue);
-		if (existing != null) {
-			return existing;
-		}
 		final markerName = 'NextJsHxQueryPath_${Sha256.encode(typeValue).substr(0, 16)}';
 		final markerPack = ["nextjshx", "generated", "query"];
-		Context.defineType({
-			pack: markerPack,
-			name: markerName,
-			pos: position,
-			meta: [
-				{name: ":ts.type", params: [{expr: EConst(CString(typeValue, DoubleQuotes)), pos: position}], pos: position},
-				{name: ":noCompletion", params: [], pos: position}
-			],
-			params: [],
-			isExtern: true,
-			kind: TDClass(),
-			fields: []
-		});
+		var exists = true;
+		try {
+			Context.getType(markerPack.concat([markerName]).join("."));
+		} catch (_:haxe.Exception) {
+			exists = false;
+		}
+		if (!exists) {
+			Context.defineType({
+				pack: markerPack,
+				name: markerName,
+				pos: position,
+				meta: [
+					{name: ":ts.type", params: [{expr: EConst(CString(typeValue, DoubleQuotes)), pos: position}], pos: position},
+					{name: ":noCompletion", params: [], pos: position}
+				],
+				params: [],
+				isExtern: true,
+				kind: TDClass(),
+				fields: []
+			});
+		}
 		final marker:ComplexType = TPath({pack: markerPack, name: markerName});
-		routePathMarkers.set(typeValue, marker);
 		return TPath({
 			pack: ["nextjs", "route"],
 			name: "RouteHref",

@@ -43,6 +43,7 @@ import {
   parseTemplate,
   pinnedNode,
   prepareOut,
+  refusedAllowlistWord,
   repositoryRoots,
   seedFieldLedgerLock,
   SHIPPED_DOCS,
@@ -757,6 +758,68 @@ test("the shipped docs and the CLI sources pass only with their exact allowlist,
   assert.deepEqual(benchmarkWordProblems(docs, { root: repo }), [gone]);
   write(repo, { "docs/guide.md": "# Guide\n\nThe registry freezes the request set.\n" });
   assert.deepEqual(benchmarkWordProblems({ ...docs, omit: ["internal.md", "guide.md"] }, { root: repo }), [gone]);
+});
+
+// Only a comment kept an allowlist entry from naming the twin, the pair, or
+// D1-D8, so a later edit could allow a line that tells the agent how it is
+// measured (review of 72c18af).
+test("the benchmark-name scan refuses an allowlist entry that names the twin, the pair, or a measure", (t) => {
+  // Today's entries use only "benchmark" or "freezes" about something else.
+  for (const tree of [SHIPPED_DOCS_TREE, CLI_SOURCE_TREE]) {
+    for (const entry of tree.allowed) assert.equal(refusedAllowlistWord(entry.line), null, entry.line);
+  }
+  for (const [line, name] of [
+    ["the TypeScript twin needs this benchmark", "twin"],
+    ["both apps of the benchmark pair", "pair"],
+    ["the benchmark pairs the apps", "pairs"],
+    ["the D8 benchmark", "D8"],
+    ["the d8 benchmark", "d8"],
+    ["see d8-fixtures for the benchmark", "d8-fixtures"],
+    ["the dx-tokens benchmark", "dx-tokens"],
+    ["the benchmark copies field-ledger-ts", "field-ledger-ts"],
+    ["benchmarks/commerce-ts is frozen", "commerce-ts"],
+    ["const haxeTwinBenchmark = 1;", "haxeTwinBenchmark"],
+  ]) {
+    assert.equal(refusedAllowlistWord(line), name, line);
+  }
+  for (const line of [
+    "- the representative benchmark and final Next artifact affected.",
+    '"representative-final-pipeline-benchmarks",',
+    "The registry freezes the request set.",
+    "const items = Object.freeze([1]); // the inputs stay frozen",
+    "the Field Ledger app",
+    'import { scaleLinear } from "d3-scale";',
+  ]) {
+    assert.equal(refusedAllowlistWord(line), null, line);
+  }
+
+  // A refused entry is reported even though it matches its line, and it lets
+  // no line pass, so the line fails too. An entry for a profile line passes.
+  const repo = scratch(t);
+  gitIn(repo, ["init", "-q"]);
+  write(repo, {
+    "docs/guide.md": "# Guide\n\nThe D8 benchmark freezes the request set.\nBoth apps of the benchmark pair.\nThe profile benchmark.\n",
+  });
+  gitIn(repo, ["add", "."]);
+  const docs = {
+    source: "docs",
+    omit: [],
+    allowed: [
+      { file: "guide.md", line: "The D8 benchmark freezes the request set." },
+      { file: "guide.md", line: "Both apps of the benchmark pair." },
+      { file: "guide.md", line: "The profile benchmark." },
+    ],
+  };
+  assert.deepEqual(benchmarkWordProblems(docs, { root: repo }), [
+    'docs/guide.md: the allowlist entry "The D8 benchmark freezes the request set." names the benchmark itself ("D8"), so no entry may allow it; reword the line',
+    'docs/guide.md: the allowlist entry "Both apps of the benchmark pair." names the benchmark itself ("pair"), so no entry may allow it; reword the line',
+    'docs/guide.md:3: names the benchmark ("D8")',
+    'docs/guide.md:4: names the benchmark ("benchmark")',
+  ]);
+  assert.deepEqual(benchmarkWordProblems({ ...docs, allowed: docs.allowed.slice(2) }, { root: repo }), [
+    'docs/guide.md:3: names the benchmark ("D8")',
+    'docs/guide.md:4: names the benchmark ("benchmark")',
+  ]);
 });
 
 test("--out must be an empty folder outside the repository", (t) => {

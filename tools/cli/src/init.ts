@@ -1052,10 +1052,11 @@ function gitIgnoredFolders(
   try {
     result = runner({
       command: "git",
-      // --no-index: answer from the rules alone, without the index. -v names
-      // the rule and its file, a `!` rule included; -n also prints a path
-      // that no rule matches; -z separates the fields with NUL, so Git
-      // quotes no path.
+      // --no-index: apply the rules even when Git tracks a matching path.
+      // Git still reads `.git/info/exclude` and the global excludes file;
+      // the source filter below drops their rules. -v names the rule and
+      // its file, a `!` rule included; -n also prints a path that no rule
+      // matches; -z separates the fields with NUL, so Git quotes no path.
       args: ["check-ignore", "--no-index", "--stdin", "-z", "-v", "-n"],
       cwd: root,
       // Git finds the repository from the app folder, so a GIT_DIR from a
@@ -1099,6 +1100,9 @@ function gitIgnoredFolders(
     entries.filter((_, index) => {
       const source = fields[index * 4] ?? "";
       const rule = fields[index * 4 + 2] ?? "";
+      // The source filter: only a rule from a relative `.gitignore` source
+      // counts. This drops a personal rule from `.git/info/exclude` or from
+      // the global excludes file.
       return (
         path.basename(source) === ".gitignore" &&
         !path.isAbsolute(source) &&

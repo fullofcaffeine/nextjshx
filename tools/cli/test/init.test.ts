@@ -104,15 +104,28 @@ function writeAppConfig(root: string, generatedRoot: string): void {
   });
 }
 
-function runtime(requests: ProcessRequest[]) {
+// What git answers outside a repository. A test with `git: "outside"` gets
+// this answer without starting git, so it does not depend on git or on the
+// folder that holds the temporary fixture.
+const OUTSIDE_GIT: ProcessResult = Object.freeze({
+  exitCode: 128,
+  stdout: "",
+  stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+});
+
+// Setup asks Git whether .gitignore ignores its folders. `real` starts the
+// real git, for a fixture in a real repository.
+function runtime(
+  requests: ProcessRequest[],
+  git: "outside" | "real" = "outside",
+) {
   return {
     haxeCommand: { command: "fake-haxe", argsPrefix: [] },
     uuid: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     processRunner: (request: ProcessRequest): ProcessResult => {
       requests.push(request);
-      // Setup asks the real Git whether .gitignore ignores its folders.
       if (request.source === "git") {
-        return runProcess(request);
+        return git === "real" ? runProcess(request) : OUTSIDE_GIT;
       }
       return Object.freeze({
         exitCode: 0,
@@ -123,8 +136,8 @@ function runtime(requests: ProcessRequest[]) {
   };
 }
 
-// The end of each .gitignore reason when the fixture is not in a Git
-// repository, so setup cannot ask Git.
+// The end of each .gitignore reason outside a Git repository, where setup
+// cannot ask Git.
 const LINES_ONLY =
   "the app folder is not in a Git repository, so setup read only the lines that name each folder";
 
@@ -364,6 +377,7 @@ test("setup adds .genes/ once to an existing .gitignore and keeps its content", 
 for (const repository of [false, true]) {
   const where = repository ? "in a Git repository" : "outside Git";
   const note = repository ? "" : `; ${LINES_ONLY}`;
+  const gitMode: "outside" | "real" = repository ? "real" : "outside";
 
   test(`setup accepts each spelling of an ignored folder and adds no copy (${where})`, () => {
     const root = fixtureRoot();
@@ -383,7 +397,10 @@ for (const repository of [false, true]) {
         "",
       ].join("\n");
       writeFileSync(gitignore, authored, "utf8");
-      const result = runInitCommand({ start: root, runtime: runtime([]) });
+      const result = runInitCommand({
+        start: root,
+        runtime: runtime([], gitMode),
+      });
       assert.deepEqual(
         result.files.find((file) => file.path === ".gitignore"),
         {
@@ -396,7 +413,10 @@ for (const repository of [false, true]) {
 
       // Git keeps leading spaces, so ` .next/` names another folder.
       writeFileSync(gitignore, "/.next/\n .nextjshx/\n", "utf8");
-      const second = runInitCommand({ start: root, runtime: runtime([]) });
+      const second = runInitCommand({
+        start: root,
+        runtime: runtime([], gitMode),
+      });
       assert.equal(
         gitignoreReason(second),
         `added .nextjshx/, src-gen/, .genes/${note}`,
@@ -424,7 +444,10 @@ for (const repository of [false, true]) {
         "",
       ].join("\n");
       writeFileSync(gitignore, authored, "utf8");
-      const first = runInitCommand({ start: root, runtime: runtime([]) });
+      const first = runInitCommand({
+        start: root,
+        runtime: runtime([], gitMode),
+      });
       assert.deepEqual(
         first.files.find((file) => file.path === ".gitignore"),
         {
@@ -436,7 +459,10 @@ for (const repository of [false, true]) {
       const updated = `${authored}\n# NextJsHx generated and transactional output\n.next/\n.nextjshx/\n`;
       assert.equal(readFileSync(gitignore, "utf8"), updated);
 
-      const second = runInitCommand({ start: root, runtime: runtime([]) });
+      const second = runInitCommand({
+        start: root,
+        runtime: runtime([], gitMode),
+      });
       assert.deepEqual(
         second.files.find((file) => file.path === ".gitignore"),
         {
@@ -509,6 +535,7 @@ const WILDCARD_CASES: readonly {
 for (const scenario of WILDCARD_CASES) {
   test(`setup's .gitignore report agrees with Git: ${scenario.name}`, () => {
     for (const repository of [true, false]) {
+      const gitMode: "outside" | "real" = repository ? "real" : "outside";
       const root = fixtureRoot();
       try {
         if (repository) {
@@ -522,7 +549,10 @@ for (const scenario of WILDCARD_CASES) {
           `${scenario.lines.join("\n")}\n`,
           "utf8",
         );
-        const first = runInitCommand({ start: root, runtime: runtime([]) });
+        const first = runInitCommand({
+          start: root,
+          runtime: runtime([], gitMode),
+        });
         assert.equal(
           gitignoreReason(first),
           repository ? scenario.inGit : scenario.outsideGit,
@@ -533,7 +563,10 @@ for (const scenario of WILDCARD_CASES) {
         // Setup adds nothing on a second run, also for a folder that a line
         // names and Git still does not ignore.
         const before = readFileSync(path.join(root, ".gitignore"), "utf8");
-        const second = runInitCommand({ start: root, runtime: runtime([]) });
+        const second = runInitCommand({
+          start: root,
+          runtime: runtime([], "real"),
+        });
         assert.equal(
           second.files.find((file) => file.path === ".gitignore")?.action,
           "unchanged",
@@ -570,7 +603,7 @@ test("setup counts only committed .gitignore rules, and reads the lines when git
       // .next/ to the .gitignore that every clone shares.
       writeFileSync(path.join(root, ".git/info/exclude"), ".next/\n", "utf8");
       writeFileSync(path.join(root, ".gitignore"), ".genes/\n", "utf8");
-      const real = runtime([]);
+      const real = runtime([], "real");
       const result = runInitCommand({
         start: root,
         runtime: gitStarts
@@ -596,6 +629,48 @@ test("setup counts only committed .gitignore rules, and reads the lines when git
       rmSync(root, { recursive: true, force: true });
     }
   }
+});
+
+test("setup asks the real git outside a repository and then reads the lines", () => {
+  const root = fixtureRoot();
+  try {
+    writeFileSync(path.join(root, ".gitignore"), "/.next/\n", "utf8");
+    // Outside a repository, git exits at once without reading the probe
+    // list on its standard input, often before setup has written it. Each
+    // run must still read the answer, so the test repeats the run.
+    for (let run = 0; run < 10; run += 1) {
+      const result = runInitCommand({
+        start: root,
+        runtime: runtime([], "real"),
+      });
+      assert.equal(
+        gitignoreReason(result),
+        run === 0
+          ? `added .nextjshx/, src-gen/, .genes/; ${LINES_ONLY}`
+          : `all generated and dev-session folders are ignored; ${LINES_ONLY}`,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the process runner returns the result of a process that exits before it reads its input", () => {
+  // The process exits without reading 1 MiB of input, so writing the input
+  // fails with EPIPE every time. The process started and ran, so this is
+  // its result, not NXHX-CLI-PROCESS-0002.
+  const result = runProcess({
+    command: process.execPath,
+    args: ["-e", "process.stderr.write('fatal: early'); process.exit(128)"],
+    cwd: os.tmpdir(),
+    input: "x".repeat(1 << 20),
+    source: "git",
+  });
+  assert.deepEqual(result, {
+    exitCode: 128,
+    stdout: "",
+    stderr: "fatal: early",
+  });
 });
 
 test("setup writes new .gitignore lines with the line endings of the file", () => {

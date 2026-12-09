@@ -183,6 +183,11 @@ const NEGATIVE_CASES = new Map([
     },
   ],
 ]);
+// Two failing pages in one build, loaded in the other order: each gets its own error at its call, in the order of the page names.
+NEGATIVE_CASES.set("suspense-several", {
+  defines: SUSPENSE_DEFINES,
+  expected: ["suspense-own-layout", "suspense-parent-loading"].map((name) => NEGATIVE_CASES.get(name).expected).join("\n"),
+});
 // Shapes that the pinned Next release accepts in next dev; each must compile without NXHX-CACHE-SUSPENSE-0008.
 const ACCEPTED_CASES = new Map([
   ["accepted-suspense-slot", { defines: SUSPENSE_DEFINES }],

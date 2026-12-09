@@ -349,10 +349,12 @@ test("the options are --json, --hxml <file>, --mode cold|warm, and --record <fil
  * both process ids of the server to `pids`, and of a hung call to `call-pids`.
  * Files in its folder change what it does: `fail-build` makes the build fail;
  * `hang-start`, `hang-build`, and `hang-question` make that step never end
- * (the server never listens, or the call never exits); with `ignore-sigterm`,
- * a compiler ignores SIGTERM and writes the file `sigterm` when it gets one,
- * and the server listens only once its compiler says that it is ready, so no
- * stop can come before the compiler ignores SIGTERM.
+ * (the server never listens, or the call never exits); `leave-compiler` makes
+ * a question answer and exit once its compiler is ready, and leave that
+ * compiler running; with `ignore-sigterm`, a compiler ignores SIGTERM and
+ * writes the file `sigterm` when it gets one, and the server listens only once
+ * its compiler says that it is ready, so no stop can come before the compiler
+ * ignores SIGTERM.
  */
 const STAND_IN = String.raw`#!/usr/bin/env node
 const { spawn } = require("node:child_process");
@@ -390,6 +392,10 @@ if (args[0] === "--compiler") {
 } else if (args.includes("--display") && has("hang-question")) {
   compiler("call-pids");
   forever();
+} else if (args.includes("--display") && has("leave-compiler")) {
+  compiler("call-pids", () => {
+    process.stderr.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { result: [] } }) + "\n", () => process.exit(0));
+  });
 } else if (args.includes("--display")) {
   process.stderr.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { result: [] } }) + "\n");
 }
@@ -468,10 +474,14 @@ test("a stop sends SIGKILL to a process that ignores SIGTERM, after the grace pe
 
 test("each Haxe step fails after its timeout and leaves no process", async () => {
   const timeout = 2_000;
-  const warm = (command) => askWarm("build.hxml", REQUEST, { command, timeout });
+  // The server start has its own limit. In the build and question steps it is longer, so a slow start under
+  // a heavy load cannot use up the 2 s of the step under test.
+  const startTimeout = 30_000;
+  const start = (command) => askWarm("build.hxml", REQUEST, { command, startTimeout: timeout, timeout });
+  const warm = (command) => askWarm("build.hxml", REQUEST, { command, startTimeout, timeout });
   const cold = (command) => askCold("build.hxml", REQUEST, { command, timeout });
   const steps = [
-    { hang: "hang-start", ask: warm, message: /^haxe --wait \d+ did not accept connections within 2 s$/, files: ["pids"] },
+    { hang: "hang-start", ask: start, message: /^haxe --wait \d+ did not accept connections within 2 s$/, files: ["pids"] },
     { hang: "hang-build", ask: warm, message: /^the build through haxe --connect did not finish within 2 s$/, files: ["pids", "call-pids"] },
     { hang: "hang-question", ask: warm, message: /^the question through haxe --connect did not finish within 2 s$/, files: ["pids", "call-pids"] },
     { hang: "hang-question", ask: cold, message: /^haxe build\.hxml --display did not finish within 2 s$/, files: ["call-pids"] },
@@ -492,6 +502,24 @@ test("each Haxe step fails after its timeout and leaves no process", async () =>
       assert.deepEqual(left.filter(alive), [], `${label}: every process of the step is stopped`);
       for (const name of [step.hang, ...step.files]) fs.rmSync(file(name));
     }
+  });
+});
+
+// The guard exited with its command and left the rest of its group running; only the stop after the call
+// stopped that rest, so a SIGKILL of the script between the two left it running (review of b0ae4bf).
+test("when its command exits, the guard stops what the command left in its group", async () => {
+  await withStandIn(async ({ command, file, pids }) => {
+    // The question answers and exits, and its compiler, which ignores SIGTERM, keeps running.
+    fs.writeFileSync(file("leave-compiler"), "");
+    fs.writeFileSync(file("ignore-sigterm"), "");
+    const answer = await askCold("build.hxml", REQUEST, { command });
+    assert.deepEqual(parseAnswer(answer.output), { result: [] });
+    assert.equal(answer.status, 0, "the guard reports the status of its command");
+    const left = pids("call-pids");
+    assert.equal(left.length, 2);
+    assert.deepEqual(left.filter(alive), [], "the question and its compiler are stopped");
+    // The guard sent SIGKILL before the stop after the call could send SIGTERM.
+    assert.equal(fs.existsSync(file("sigterm")), false, "the compiler never got SIGTERM");
   });
 });
 
