@@ -193,26 +193,24 @@ treating arbitrary `use*` methods as Hooks. The exact curated-source digest
 changes are recorded in the accepted transition chain and remain guarded by
 the existing navigation/component parity fixtures.
 
-Three intentional narrowings preserve runtime behavior:
+One intentional narrowing addresses a verified pinned-Next UX shortcoming while
+preserving runtime behavior. `ReadonlyURLSearchParams` does not expose
+`append`, `delete`, `set`, or `sort`, because Next's read-only wrapper rejects
+those operations at runtime.
 
-- `ReadonlyURLSearchParams` does not expose `append`, `delete`, `set`, or
-  `sort`, because Next's read-only wrapper rejects those operations at
-  runtime.
-- `AppRouterInstance.prefetch` exposes the stable one-argument form. Older
-  releases typed its optional second parameter with a non-public prefetch
-  enum. The pinned Next release documents that parameter as a `kind` string
-  choice and an `onInvalidate` callback, but `next/navigation` still does not
-  export its type. Widening the binding needs a projection through the public
-  hook, not an import from `next/dist/**`, and a parity fixture.
-- The `prefetch` prop of `LinkProps` accepts only a `Bool`,
-  `LinkPrefetchMode.Auto` (`'auto'`), or `null`. The pinned Next release also
-  accepts `'shell'`, `'prefetch'`, and `'navigation'`; see
-  [Referenced types](#referenced-types). Haxe code cannot pass these three
-  values yet, and every value that it can pass is still valid for Next.
-
-The first two answer verified shortcomings of the pinned Next types. The third
-keeps the choices that were reviewed before Next added the new values.
-`nxhx-s8y.1.83` tracks widening both prefetch bindings.
+`AppRouterInstance.prefetch` takes the documented optional second argument.
+`next/navigation` does not export its type, so `PrefetchOptions` projects it
+through the public `useRouter` hook instead of importing `next/dist/**`. Its
+`kind` is a closed `PrefetchKind` (`Auto`, `Full`, `Shell`, `Prefetch`, and
+`NavigationStage`), and `onInvalidate` is a callback. The Link `prefetch` prop
+takes a `Bool` or a closed `LinkPrefetchMode` (`Auto`, `Shell`, `Prefetch`, and
+`NavigationStage`); `"full"` is a router-only kind, so Haxe rejects it on a
+Link. Each `"navigation"` value is named `NavigationStage` because Haxe brings
+the values of an imported enum abstract into scope, and a value named
+`Navigation` would hide the `nextjs.raw.Navigation` class. A strict TypeScript
+parity file in each fixture checks that the Haxe value set equals Next's own
+union, so a value that Next adds or removes fails the fixture as well as the
+referenced-type drift gate.
 
 Large open object graphs such as `Metadata`, `Viewport`, and `NextConfig` use an
 empty structural Haxe representation paired with an exact `@:ts.type`
@@ -311,7 +309,7 @@ application APIs.
 
 B05 implements all 27 reviewed P0 exports across 21 Haxe source files. Together
 with B03-B04 and the generated `ServerRuntime`, the checked IR now records 65
-curated exports, one generated export, 55 curated source outputs, and two
+curated exports, one generated export, 56 curated source outputs, and two
 explicitly pending P2 exports. This work was needed while building the first
 Route Handler-shaped consumer: Next's runtime APIs are direct and useful, but
 their declaration shapes do not by themselves express cookie mutation context
@@ -426,12 +424,26 @@ The walk stops at the Next package boundary:
   from a vendored module that ships no declarations. If such a reference
   starts or stops resolving, drift shows it.
 
+Next also adds to global types. `next/index.d.ts` loads `types/global.d.ts`,
+which gives the global `RequestInit` a `next` field of type
+`NextFetchRequestConfig`. The walk therefore loads each public entrypoint
+file, as an application's program does, so these global augmentations take
+part in the graph. The bound Web globals, `globalThis.Request` and
+`globalThis.Response`, are roots too. Their own declarations live in the
+TypeScript DOM library, so the walk reads them but records only the Next
+declarations they reach: `Request` reaches the `RequestInit` augmentation and
+`NextFetchRequestConfig`. A global augmentation that no reviewed export
+reaches, such as Next's `Window` fields, stays out of the graph.
+
 The safety overrides and the type-construct parser still read only each
 export's own declarations. A referenced type cannot change an `any` count or
 the Haxe translation policy, so the reviewed narrowings stay in force.
 
-Drift compares the graph for every export whose own signature and binding
-contract did not change:
+Drift compares the graph for every export that both IRs hold, even when the
+export's own signature or binding contract also changed. A signature finding
+alone does not show which referenced types changed with it: in a real upgrade,
+`NextConfig`'s signature finding hid the changes in `ExperimentalConfig`,
+`NextConfigComplete`, and `ImgOptSafeModeConfig`.
 
 | Change | Code | Classification |
 | --- | --- | --- |
@@ -439,10 +451,15 @@ contract did not change:
 | an unchanged referenced declaration moved to another file | `NXHX-DRIFT-REFERENCED-TYPE-MOVED` | compatible |
 | the baseline IR has no graph yet | `NXHX-DRIFT-REFERENCE-GRAPH-ADDED` | behavioral review, once |
 
-Each message names the bound export and the referenced type, for example
-`next/navigation.useRouter: referenced type PrefetchOptions (InterfaceDeclaration in next:dist/shared/lib/app-router-context.shared-runtime.d.ts) changed from ... to ...`.
-A candidate IR without the graph cannot silence drift, because every
-reference then counts as no longer reached.
+The report names each referenced-type change once per module, with every
+export of that module that reaches it. For example:
+`next/link.LinkProps, next/link.default: referenced type InternalLinkProps (TypeAliasDeclaration in next:dist/client/link.d.ts) changed from ... to ...`.
+Each finding keeps one module, owner, and fixture, so a type that two modules
+reach gives two findings; the first export in bytewise order is the finding's
+`export`. Without the grouping, the internal server types that five
+`next/server` exports reach repeat five times: in one minor upgrade, 40 of 48
+referenced findings were 8 such types. A candidate IR without the graph cannot
+silence drift, because every reference then counts as no longer reached.
 
 Expect some review work from internal types. Public signatures can reach them:
 `next/server`'s `NextRequest` reaches internal server request types through
@@ -456,12 +473,18 @@ Positive: the `next.drift` lane projects two reduced Next packages from
 `PrefetchOptions` change. The new gate exits 1 and names
 `next/link.LinkProps` with `InternalLinkProps`, and `next/navigation.useRouter`
 with `PrefetchOptions` and the no longer reached `PrefetchKind`. It does not
-report the unchanged `AppRouterInstance`.
+report the unchanged `AppRouterInstance`. The lane also projects the reduced
+packages in `tests/next-drift/global-augmentation-referenced-types`, where
+only Next's global `NextFetchRequestConfig` and `Window` augmentations change.
+The gate exits 1 and names `globalThis.Request` with `NextFetchRequestConfig`.
 
-Negative: the same two IRs without the graph, which is what the IR recorded
-before, give a clean report. A copy of the first package with other
+Negative: the same two prefetch IRs without the graph, which is what the IR
+recorded before, give a clean report. A copy of the first package with other
 indentation, CRLF line endings, and added line comments also gives a clean
-report.
+report. The changed `Window` augmentation is not reported, because no reviewed
+export reaches it. Patch releases stay quiet: when the global roots and the
+grouping were added, the published packages of two pairs of consecutive patch
+releases each gave no referenced-type finding, only the package-version review.
 
 ## Classified drift and review gate
 

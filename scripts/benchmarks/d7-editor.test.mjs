@@ -52,7 +52,7 @@ const range = (line, from, endLine, to) => ({ start: { line, character: from }, 
 // What plain Haxe answers on 2026-12-04 for `todo.title`, `(null : LinkComponentProps).href`, and
 // `TodoListPage.href`: the same symbols as the HXX questions, outside markup (shortened).
 const TITLE = fieldItem("title", STRING, TODO, 195, 214);
-const HREF = fieldItem("href", EITHER, LINK_PROPS, 1020, 1069);
+const HREF = fieldItem("href", EITHER, LINK_PROPS, 1659, 1708);
 const ROUTE = named("RouteHref", [named("NextJsHxHrefPattern_4aead08b470c1f37")], "TAbstract");
 const PAGE_HREF = fieldItem("href", { kind: "TFun", args: { args: [], ret: ROUTE } }, "haxe/todoapp/app/TodoListPage.hx", 961, 972);
 const TITLE_LOCATION = [{ file: TODO, range: range(7, 7, 7, 12) }];
@@ -106,7 +106,7 @@ test("a span starts at `from` inside `at` and ends at `from`, `at`, or the first
 test("the report states exactly what each question expects", () => {
   const link = "../../src/nextjs/raw/components/Link.hx";
   assert.equal(expectedOf("hxx.hover.tag"), `Type \`Link\`: Class<nextjs.raw.components.Link>, declared at ${link}:15:8-19:1`);
-  assert.equal(expectedOf("hxx.hover.prop"), `ClassField \`href\`: EitherType<String, LinkUrlObject>, declared at ${LINK_PROPS}:35:2-35:50`);
+  assert.equal(expectedOf("hxx.hover.prop"), `ClassField \`href\`: EitherType<String, LinkUrlObject>, declared at ${LINK_PROPS}:49:2-49:50`);
   assert.equal(expectedOf("hxx.completion.prop"), "a list with ClassField `recordTitle`");
   assert.equal(expectedOf("hxx.definition.expr"), `${TODO}:8:8-8:12`);
   assert.equal(expectedOf("control.definition.function"), "haxe/todoapp/persistence/TodoStore.hx:47:10-47:13");

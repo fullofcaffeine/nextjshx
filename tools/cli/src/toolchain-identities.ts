@@ -12,9 +12,9 @@ export const REACT_VERSION = "19.2.8";
 export const TYPESCRIPT_VERSION = "6.0.2";
 export const GENES_TS_IDENTITY =
   "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644";
-export const NEXT_UPSTREAM_VERSION = "16.3.0-canary.87";
+export const NEXT_UPSTREAM_VERSION = "16.6.0-canary.10";
 export const NEXT_UPSTREAM_COMMIT =
-  "491f78099c3ea23be14e66c6d848b50204590e90";
+  "1cfeadb4f8b98f93e3336e0f47f3b2a5f2aae2cd";
 
 /**
  * Next.js contracts that this CLI has reviewed, keyed by capability.

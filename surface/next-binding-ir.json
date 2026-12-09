@@ -4400,19 +4400,6 @@
     },
     {
       "package": "next",
-      "path": "dist/compiled/webpack/webpack.d.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "declaredName": "Configuration",
-      "declarationHash": "sha256:5cd7c0547c3cc23592690e8a47301526990711c9bb45f030b49a014128bd6c80",
-      "referencedBy": [
-        {
-          "module": "next",
-          "export": "NextConfig"
-        }
-      ]
-    },
-    {
-      "package": "next",
       "path": "dist/lib/constants.d.ts",
       "syntaxKind": "VariableDeclaration",
       "declaredName": "HTML_CONTENT_TYPE_HEADER",
@@ -10452,6 +10439,85 @@
           "export": "NextConfig"
         }
       ]
+    },
+    {
+      "package": "next",
+      "path": "types/compiled.d.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "declaredName": "Configuration",
+      "declarationHash": "sha256:5cd7c0547c3cc23592690e8a47301526990711c9bb45f030b49a014128bd6c80",
+      "referencedBy": [
+        {
+          "module": "next",
+          "export": "NextConfig"
+        }
+      ]
+    },
+    {
+      "package": "next",
+      "path": "types/global.d.ts",
+      "syntaxKind": "InterfaceDeclaration",
+      "declaredName": "NextFetchRequestConfig",
+      "declarationHash": "sha256:266325254cd75d3f5cd018b18b9e0cf101ea20cf5d2c0b5a9954d001c5c3317c",
+      "referencedBy": [
+        {
+          "module": "globalThis",
+          "export": "Request"
+        },
+        {
+          "module": "next/server",
+          "export": "NextFetchEvent"
+        },
+        {
+          "module": "next/server",
+          "export": "NextMiddleware"
+        },
+        {
+          "module": "next/server",
+          "export": "NextProxy"
+        },
+        {
+          "module": "next/server",
+          "export": "NextRequest"
+        },
+        {
+          "module": "next/server",
+          "export": "NextResponse"
+        }
+      ]
+    },
+    {
+      "package": "next",
+      "path": "types/global.d.ts",
+      "syntaxKind": "InterfaceDeclaration",
+      "declaredName": "RequestInit",
+      "declarationHash": "sha256:2c7a09f772e90e124b99f7c4f17f2e3dbebb30277e1b0e3ea37a0c4a457638d4",
+      "referencedBy": [
+        {
+          "module": "globalThis",
+          "export": "Request"
+        },
+        {
+          "module": "next/server",
+          "export": "NextFetchEvent"
+        },
+        {
+          "module": "next/server",
+          "export": "NextMiddleware"
+        },
+        {
+          "module": "next/server",
+          "export": "NextProxy"
+        },
+        {
+          "module": "next/server",
+          "export": "NextRequest"
+        },
+        {
+          "module": "next/server",
+          "export": "NextResponse"
+        }
+      ]
     }
   ],
   "generatedExterns": [
@@ -10543,7 +10609,7 @@
         },
         {
           "path": "src/nextjs/raw/navigation/AppRouterInstance.hx",
-          "sha256": "sha256:097e91153fe6e6db26845908f90e7cdf4c8519f5fc8ffb7056b4dac3e967a891"
+          "sha256": "sha256:5732bc7d20e2287833e56291fa3e5792c03d5a3f3b233d55ac845e8850b845a2"
         },
         {
           "path": "src/nextjs/raw/navigation/NavigateOptions.hx",
@@ -10552,6 +10618,10 @@
         {
           "path": "src/nextjs/raw/navigation/Never.hx",
           "sha256": "sha256:e6d071ccc60af14ece22b59fa5242ace2db37ec523f862ca58371a7b8a511bbc"
+        },
+        {
+          "path": "src/nextjs/raw/navigation/PrefetchOptions.hx",
+          "sha256": "sha256:644edea38c3eeefcb957af82e5442cceb11040900ad45eeef89f21c4aaa0c929"
         },
         {
           "path": "src/nextjs/raw/navigation/ReadonlyURLSearchParams.hx",
@@ -10733,7 +10803,7 @@
         },
         {
           "path": "src/nextjs/raw/components/LinkProps.hx",
-          "sha256": "sha256:ed891c85184edc50f3eccdc9010cb4e3353b55d8e7f98fb94c845d6ec4643a5b"
+          "sha256": "sha256:eb9e8f3e72899cbfaddb574d115144293f0a43b7c31a188166fd1b42e8178ed1"
         }
       ]
     },
@@ -10914,5 +10984,5 @@
       ]
     }
   ],
-  "irHash": "sha256:a778cac580a331a10cf6022f03e7986367ada8de398daf047b17275cd783ab7e"
+  "irHash": "sha256:1fc8c2ec59f426a35fd33d6bc8e89717b09a604a61010a8a00ac6812f3aef341"
 }

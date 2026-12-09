@@ -120,6 +120,7 @@
         "src/nextjs/raw/navigation/AppRouterInstance.hx",
         "src/nextjs/raw/navigation/NavigateOptions.hx",
         "src/nextjs/raw/navigation/Never.hx",
+        "src/nextjs/raw/navigation/PrefetchOptions.hx",
         "src/nextjs/raw/navigation/ReadonlyURLSearchParams.hx",
         "src/nextjs/raw/navigation/RedirectType.hx",
         "src/nextjs/raw/navigation/RouteParams.hx"

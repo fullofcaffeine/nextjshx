@@ -232,7 +232,7 @@ try {
   assert.equal(ir.curatedExterns.length, 15, "B03-B05 must record 15 curated binding groups");
   assert.equal(
     ir.curatedExterns.reduce((count, group) => count + group.outputs.length, 0),
-    55,
+    56,
     "B03-B05 curated output count drifted",
   );
   const fixturesByOwner = new Map([
@@ -550,6 +550,35 @@ try {
     "the referenced-type graph must stop at the Next package",
   );
 
+  // Next's global augmentations are in the graph. Next's types/global.d.ts
+  // adds a `next` field to the global RequestInit, which the Web Request
+  // constructor takes, so the globalThis.Request binding reaches it.
+  const globalAugmentation = (declaredName) =>
+    ir.referencedDeclarations.find(
+      (declaration) =>
+        declaration.path === "types/global.d.ts" && declaration.declaredName === declaredName,
+    );
+  for (const declaredName of ["RequestInit", "NextFetchRequestConfig"]) {
+    assert(
+      globalAugmentation(declaredName)?.referencedBy.some(
+        (reference) => reference.module === "globalThis" && reference.export === "Request",
+      ),
+      `globalThis.Request must reach Next's global ${declaredName} augmentation`,
+    );
+  }
+  assert(
+    reachedFrom("next/server", "NextRequest").includes("NextFetchRequestConfig"),
+    "next/server.NextRequest must reach Next's global NextFetchRequestConfig through RequestInit",
+  );
+  assert(
+    !ir.referencedDeclarations.some(
+      (declaration) => declaration.path === "types/global.d.ts" && declaration.declaredName === "Window",
+    ),
+    "a global augmentation that no reviewed export reaches must stay out of the graph",
+  );
+
+  // One finding per changed type and module: both next/link exports reach
+  // InternalLinkProps, and the report names them together once.
   driftCandidate(
     temporaryRoot,
     "referenced-type-change",
@@ -564,12 +593,86 @@ try {
       assert.equal(report.decision.status, "blocked");
       assert.deepEqual(
         report.changes.map((change) => [change.code, `${change.module}.${change.export}`]),
+        [["NXHX-DRIFT-REFERENCED-TYPE-CHANGED", "next/link.LinkProps"]],
+      );
+      assert.match(
+        report.changes[0].message,
+        /^next\/link\.LinkProps, next\/link\.default: referenced type InternalLinkProps /,
+      );
+    },
+  );
+
+  // A type that two modules reach gives one finding per module, because each
+  // finding names one module, owner, and fixture. RequestCookies is reached
+  // from two next/headers exports and five next/server exports: two findings,
+  // not seven.
+  driftCandidate(
+    temporaryRoot,
+    "referenced-type-grouped-by-module",
+    ir,
+    (candidate) => {
+      candidate.referencedDeclarations.find(
+        (declaration) => declaration.declaredName === "RequestCookies",
+      ).declarationHash = sha256("changed RequestCookies");
+    },
+    1,
+    (report) => {
+      assert.deepEqual(
+        report.changes.map((change) => [
+          change.code,
+          `${change.module}.${change.export}`,
+          change.fixture,
+          change.message.split(": referenced type ")[0],
+        ]),
         [
-          ["NXHX-DRIFT-REFERENCED-TYPE-CHANGED", "next/link.LinkProps"],
-          ["NXHX-DRIFT-REFERENCED-TYPE-CHANGED", "next/link.default"],
+          [
+            "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+            "next/headers.cookies",
+            "tests/next-surface/fixtures.json#p0-server",
+            "next/headers.cookies, next/headers.draftMode",
+          ],
+          [
+            "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+            "next/server.NextFetchEvent",
+            "tests/next-surface/fixtures.json#p0-server",
+            "next/server.NextFetchEvent, next/server.NextMiddleware, next/server.NextProxy, next/server.NextRequest, next/server.NextResponse",
+          ],
         ],
       );
-      assert.match(report.changes[0].message, /referenced type InternalLinkProps/);
+      for (const change of report.changes) {
+        assert.equal(change.message.match(/referenced type RequestCookies/g)?.length, 1);
+      }
+    },
+  );
+
+  // An export whose own signature changed still lists its changed referenced
+  // types. In a real upgrade, NextConfig's signature report hid the change in
+  // ExperimentalConfig.
+  driftCandidate(
+    temporaryRoot,
+    "signature-and-referenced-type-change",
+    ir,
+    (candidate) => {
+      candidate.exports.find(
+        (record) => record.module === "next" && record.name === "NextConfig",
+      ).signatureHash = sha256("changed NextConfig signature");
+      candidate.referencedDeclarations.find(
+        (declaration) => declaration.declaredName === "ExperimentalConfig",
+      ).declarationHash = sha256("changed ExperimentalConfig");
+    },
+    1,
+    (report) => {
+      assert.deepEqual(
+        report.changes.map((change) => [
+          change.code,
+          `${change.module}.${change.export}`,
+          change.message.match(/referenced type (\w+)/)?.[1] ?? null,
+        ]),
+        [
+          ["NXHX-DRIFT-REFERENCED-TYPE-CHANGED", "next.NextConfig", "ExperimentalConfig"],
+          ["NXHX-DRIFT-SIGNATURE-CHANGED", "next.NextConfig", null],
+        ],
+      );
     },
   );
 

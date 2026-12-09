@@ -180,7 +180,7 @@ jobs:
       - name: Install the exact configured canary without lifecycle scripts
         run: >-
           npm install --prefix "$RUNNER_TEMP/next-canary" --ignore-scripts
-          --no-save --no-audit --no-fund next@16.3.0-canary.87
+          --no-save --no-audit --no-fund next@16.6.0-canary.10
 
       - name: Classify canary declaration drift
         continue-on-error: true

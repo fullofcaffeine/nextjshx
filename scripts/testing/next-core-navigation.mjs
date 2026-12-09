@@ -88,6 +88,21 @@ function verifyPositiveOutput() {
   for (const method of ["back", "forward", "refresh", "push", "replace", "prefetch"]) {
     assert.match(consumer, new RegExp(`router\\.${method}\\(`));
   }
+  assert.match(
+    consumer,
+    /router\.prefetch\("\/products", \{"kind": "navigation", "onInvalidate": /,
+    "router.prefetch lost its options argument",
+  );
+  assert(
+    consumer.includes(
+      "kind: 'auto' | 'full' | 'shell' | 'prefetch' | 'navigation'): void",
+    ),
+    "router.prefetch kinds lost their closed TypeScript literal union",
+  );
+  assert(
+    consumer.includes('router.prefetch("/products", {"kind": kind})'),
+    "a PrefetchKind variable must reach Next's optional kind without a null assertion",
+  );
   for (const method of ["get", "getAll", "has", "entries", "keys", "values", "forEach", "toString"]) {
     assert.match(consumer, new RegExp(`search\\.${method}\\(`));
   }
@@ -128,6 +143,10 @@ function verifyHaxeFailures() {
       /String should be nextjs\.raw\.navigation\.RedirectType/,
     ],
     ["tests/next-core-navigation/build-negative-router-options.hxml", /String should be Null<Bool>/],
+    [
+      "tests/next-core-navigation/build-negative-prefetch-kind.hxml",
+      /String should be Null<genes\.ts\.Undefinable<nextjs\.raw\.navigation\.PrefetchKind>>/,
+    ],
   ];
   for (const [build, diagnostic] of cases) {
     assert.match(run("haxe", [build], 1), diagnostic, `${build} diagnostic drifted`);
@@ -170,7 +189,7 @@ try {
   verifyHaxeFailures();
   verifyTypeScriptOracleFailure();
   console.log(
-    "[next-core-navigation] OK: 13 navigation exports, 6 core types, nullable compat router, exact never output, 4 Haxe failures, and strict Next type parity",
+    "[next-core-navigation] OK: 13 navigation exports, 6 core types, nullable compat router, exact never output, exact router.prefetch kinds, 5 Haxe failures, and strict Next type parity",
   );
 } catch (error) {
   console.error(`[next-core-navigation] ERROR: ${error.message}`);

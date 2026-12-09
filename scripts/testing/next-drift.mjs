@@ -21,7 +21,9 @@ const CONFIG = path.join(ROOT, "config/next-public-entrypoints.json");
 const CHECKED_SURFACE = path.join(ROOT, "surface/next-public-surface.json");
 const CHECKED_IR = path.join(ROOT, "surface/next-binding-ir.json");
 const NEXT_ROOT = path.dirname(fileURLToPath(import.meta.resolve("next/package.json")));
+const MATRIX = path.join(ROOT, "support_matrix.json");
 const PREFETCH_FIXTURES = path.join(ROOT, "tests/next-drift/prefetch-referenced-types");
+const GLOBAL_FIXTURES = path.join(ROOT, "tests/next-drift/global-augmentation-referenced-types");
 
 function run(script, args, expectedStatus = 0, environment = {}) {
   const result = spawnSync(process.execPath, [script, ...args], {
@@ -147,10 +149,16 @@ function unsupportedCandidateReport(tempRoot) {
 
   const surface = JSON.parse(fs.readFileSync(CHECKED_SURFACE, "utf8"));
   for (const entrypoint of surface.publicEntrypoints) {
+    // The reduced package has no other declaration file, so no other
+    // entrypoint resolves, as a candidate surface would record it.
+    if (entrypoint.entrypointDeclaration?.package === "next") {
+      delete entrypoint.entrypointDeclaration;
+    }
     if (entrypoint.module !== "next/types") {
       entrypoint.exports = [];
       continue;
     }
+    entrypoint.entrypointDeclaration = { package: "next", path: "unsupported.d.ts" };
     const selected = entrypoint.exports.find((candidate) => candidate.name === "ServerRuntime");
     assert(selected !== undefined, "missing ServerRuntime candidate fixture");
     selected.signatureHash = sha256({
@@ -207,12 +215,12 @@ function exportRecord(ir, moduleName, exportName) {
   return selected;
 }
 
-// Project one side of the prefetch fixture into a candidate binding IR. Each
-// side is a reduced Next package: the bound LinkProps and useRouter
-// declarations are byte-identical, and only the types they reference differ.
-function prefetchFixtureIr(tempRoot, side, id = side, rewrite = (text) => text) {
-  const packageRoot = path.join(tempRoot, `prefetch-${id}`, "next");
-  fs.cpSync(path.join(PREFETCH_FIXTURES, side), packageRoot, { recursive: true });
+// Project one side of a reduced Next package fixture into a candidate binding
+// IR. In each fixture the bound declarations are byte-identical on both sides,
+// and only the types they reference differ.
+function fixtureIr(tempRoot, fixtures, side, id, rewrite = (text) => text) {
+  const packageRoot = path.join(tempRoot, id, "next");
+  fs.cpSync(path.join(fixtures, side), packageRoot, { recursive: true });
   for (const entry of fs.readdirSync(packageRoot, { recursive: true })) {
     const filePath = path.join(packageRoot, entry);
     if (filePath.endsWith(".d.ts")) {
@@ -220,13 +228,13 @@ function prefetchFixtureIr(tempRoot, side, id = side, rewrite = (text) => text) 
     }
   }
   writeJson(path.join(packageRoot, "package.json"), { name: "next", version: NEXT_VERSION });
-  const surfacePath = path.join(tempRoot, `prefetch-${id}-surface.json`);
+  const surfacePath = path.join(tempRoot, `${id}-surface.json`);
   fs.writeFileSync(
     surfacePath,
     run(SURFACE, ["candidate", "--next-package-root", packageRoot]).stdout,
     "utf8",
   );
-  const irPath = path.join(tempRoot, `prefetch-${id}-ir.json`);
+  const irPath = path.join(tempRoot, `${id}-ir.json`);
   fs.writeFileSync(
     irPath,
     run(BINDINGS, [
@@ -241,6 +249,70 @@ function prefetchFixtureIr(tempRoot, side, id = side, rewrite = (text) => text) 
     "utf8",
   );
   return irPath;
+}
+
+function prefetchFixtureIr(tempRoot, side, id = side, rewrite = undefined) {
+  return fixtureIr(tempRoot, PREFETCH_FIXTURES, side, `prefetch-${id}`, rewrite);
+}
+
+// Next adds a `next` field to the global RequestInit in types/global.d.ts,
+// which its index.d.ts loads. The Web Request constructor takes RequestInit,
+// so the globalThis.Request binding reaches Next's NextFetchRequestConfig.
+// Each side of this fixture is a reduced Next package with only that file;
+// only NextFetchRequestConfig and the Window augmentation differ.
+function assertGlobalAugmentationDrift(tempRoot) {
+  const beforePath = fixtureIr(tempRoot, GLOBAL_FIXTURES, "before", "global-before");
+  const afterPath = fixtureIr(tempRoot, GLOBAL_FIXTURES, "after", "global-after");
+  const before = JSON.parse(fs.readFileSync(beforePath, "utf8"));
+  assert.deepEqual(
+    before.referencedDeclarations.map((declaration) => [
+      declaration.path,
+      declaration.syntaxKind,
+      declaration.declaredName,
+      declaration.referencedBy.map((reference) => `${reference.module}.${reference.export}`),
+    ]),
+    [
+      ["types/global.d.ts", "InterfaceDeclaration", "NextFetchRequestConfig", ["globalThis.Request"]],
+      ["types/global.d.ts", "InterfaceDeclaration", "RequestInit", ["globalThis.Request"]],
+    ],
+    "globalThis.Request must reach Next's global RequestInit augmentation, and nothing else",
+  );
+
+  const report = parseJsonOutput(
+    run(
+      BINDINGS,
+      ["drift", "--ir", beforePath, "--candidate", afterPath, "--format", "json"],
+      1,
+    ),
+    "global augmentation drift",
+  );
+  assert.equal(report.decision.status, "blocked");
+  assert.deepEqual(
+    report.changes.map((change) => [
+      change.classification,
+      change.code,
+      `${change.module}.${change.export}`,
+      change.owner,
+      change.fixture,
+      change.message.match(/referenced type (\w+)/)?.[1],
+    ]),
+    [
+      [
+        "breaking",
+        "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+        "globalThis.Request",
+        "nxhx-f34.3.5",
+        "tests/next-surface/fixtures.json#p0-web-contracts",
+        "NextFetchRequestConfig",
+      ],
+    ],
+    "a change in Next's global RequestInit augmentation was not reported against globalThis.Request",
+  );
+  assert.match(report.changes[0].message, /next:types\/global\.d\.ts/);
+  assert(
+    !report.changes.some((change) => change.message.includes("Window")),
+    "the Window augmentation, which no reviewed export reaches, must not be reported",
+  );
 }
 
 // Reproduce the Link and router prefetch change that the signature-only gate
@@ -392,7 +464,7 @@ try {
   fs.mkdirSync(unbuiltPackageRoot, { recursive: true });
   writeJson(path.join(unbuiltPackageRoot, "package.json"), {
     name: "next",
-    version: "16.3.0-canary.87",
+    version: JSON.parse(fs.readFileSync(MATRIX, "utf8")).framework.next.upstream.version,
   });
   const unbuiltResult = run(
     COMPATIBILITY,
@@ -503,11 +575,12 @@ try {
   );
 
   assertReferencedPrefetchDrift(temporaryRoot);
+  assertGlobalAugmentationDrift(temporaryRoot);
 
   run(SURFACE, ["candidate"], 1);
   run(BINDINGS, ["candidate"], 1);
   console.log(
-    "[next-drift] OK: blocking stable report, deterministic package projection, actionable unbuilt-checkout diagnostics, classified removal/kind/unsupported drift, owner/fixture routing, compatible internal moves, and referenced-type prefetch drift",
+    "[next-drift] OK: blocking stable report, deterministic package projection, actionable unbuilt-checkout diagnostics, classified removal/kind/unsupported drift, owner/fixture routing, compatible internal moves, referenced-type prefetch drift, and Next's global RequestInit augmentation",
   );
 } finally {
   fs.rmSync(temporaryRoot, { recursive: true, force: true });

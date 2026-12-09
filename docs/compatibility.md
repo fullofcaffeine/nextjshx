@@ -23,7 +23,7 @@ Repository status: **foundation-only**. A declared version is a reproducible tar
 | Lane | Required | Status | Next.js | Node.js | Bundlers | Implemented evidence | Owning bead |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | stable-package | yes | verified | 16.5.1 | 20.9.0, 24.18.0 | turbopack, webpack | `npm run test:support-matrix`, `npm run drift:next:stable`, `npm run test:fixture:next-stable`, `npm run test:fixture:next-stable:turbopack`, `npm run test:fixture:next-stable:webpack`, `npm run test:fixture:next-stable:smoke` | `nxhx-f34.1.5` |
-| source-upstream | no | observed | 16.3.0-canary.87 | 24.18.0 | declarations only | `npm run support:require-upstream`, `npm run drift:next:upstream` | `nxhx-f34.1.6` |
+| source-upstream | no | observed | 16.6.0-canary.10 | 24.18.0 | declarations only | `npm run support:require-upstream`, `npm run drift:next:upstream` | `nxhx-f34.1.6` |
 
 A `declared` lane has reproducible identities and contract checks but no framework support claim. An `observed` upstream lane has either a matching read-only source oracle or an exact published canary package identity and remains non-blocking declaration evidence. A lane becomes `verified` only after its real Next build and smoke evidence pass.
 
@@ -36,9 +36,9 @@ Planned fixture commands:
 `framework.next.stable.version` in `support_matrix.json` is the only Next.js version a person edits. Scripts import it as `NEXT_VERSION` from `scripts/compat/next-version.mjs`, and CLI tests import the CLI's `NEXT_VERSION`. A patch or minor bump has these steps:
 
 1. Edit `framework.next.stable.version`. For a minor bump, also edit `framework.next.stable.range`.
-2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the version comment in the curated `AppRouterInstance` extern, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them. It writes nothing when a copy has lost its managed shape or the matrix fails its checks.
+2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them. It writes nothing when a copy has lost its managed shape or the matrix fails its checks.
 3. Run `npm install` to regenerate `package-lock.json`. Then set the version and integrity of the reviewed `@next/mdx` entry in `config/package-integrations.json` from the lockfile.
-4. Run `npm run surface:next:update`, then `npm run bindings:next:update`. The binding IR hashes the curated `AppRouterInstance` extern, so run this after step 2. The first bindings run refuses and prints the drift report, the from and to IR hashes, and the change classifications. Review that report, confirm the extern comment still describes the new release, and append an `acceptedTransitions` entry with those hashes, classifications, the owning bead, and a reason to `config/next-binding-overrides.json`. Then run `npm run bindings:next:update` again to regenerate the IR, the generated externs, and the drift report.
+4. Run `npm run surface:next:update`, then `npm run bindings:next:update`. The first bindings run refuses and prints the drift report, the from and to IR hashes, and the change classifications. Review that report, including each changed referenced type and the exports that reach it, and append an `acceptedTransitions` entry with those hashes, classifications, the owning bead, and a reason to `config/next-binding-overrides.json`. Then run `npm run bindings:next:update` again to regenerate the IR, the generated externs, and the drift report.
 5. Bump each benchmark twin by hand, because `next:sync-version` does not rewrite it and lists it as a TODO. In `benchmarks/field-ledger-ts` and `benchmarks/commerce-ts`, set `next`, `react`, and `react-dom` to the pins of the twin's Haxe app, and `eslint-config-next` (the twin's lint) to the same version as `next`. Then run `npm install` there. The twins are frozen benchmark inputs, so this step needs design-reviewer sign-off. Run `npm run benchmark:freeze:update`, add a row for the new manifest SHA-256 with `pending review` to the Freeze table in `docs/dx-benchmark.md`, and commit it with the bump. After the design reviewer approves that commit, put the verdict in the row in a second commit, and push both together: CI and pre-push accept only a verdict. Until the manifest is updated, `npm run benchmark:freeze:check` fails and names each changed twin file.
 6. On macOS, run `npm run test:dev`. CI runs only on Linux, so this local run is the only check that Turbopack serves Haxe edits under `nextjshx dev` on macOS. With an older Next pin, Turbopack once missed an edit there (see [`dev`](cli.md#dev)).
 
@@ -49,7 +49,7 @@ Planned fixture commands:
 Sibling repositories are optional tooling oracles. They are never runtime dependencies and their paths may not be hardcoded in library code.
 
 - **genesTs:** set `NEXTJSHX_GENES_TS_DIR`, or use `../genes`. Expected commit: `603ed8349775f86438a8b5be99cafa1a36544644`.
-- **nextUpstream:** set `NEXTJSHX_NEXT_UPSTREAM_DIR`, or use `../nextjs` then `../next.js`. Expected commit: `491f78099c3ea23be14e66c6d848b50204590e90`.
+- **nextUpstream:** set `NEXTJSHX_NEXT_UPSTREAM_DIR`, or use `../nextjs` then `../next.js`. Expected commit: `1cfeadb4f8b98f93e3336e0f47f3b2a5f2aae2cd`.
 
 Commands:
 
@@ -66,9 +66,10 @@ The baseline and stable-drift checks are deterministic and require no sibling ch
 
 Pinned upstream drift follow-ups:
 
-- `NXHX-DRIFT-SIGNATURE-CHANGED` for `next.NextConfig` → `nxhx-r5o`
-- `NXHX-DRIFT-SIGNATURE-CHANGED` for `next/image.default` → `nxhx-q90`
-- `NXHX-DRIFT-DOCUMENTATION-CHANGED` for `next/cache.revalidateTag` → `nxhx-u5n`
+- `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` for `next.NextConfig` → `nxhx-s8y.1.89`
+- `NXHX-DRIFT-SIGNATURE-CHANGED` for `next/dynamic.default` → `nxhx-s8y.1.90`
+- `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` for `next/dynamic.default` → `nxhx-s8y.1.90`
+- `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` for `next/server.NextFetchEvent` → `nxhx-s8y.1.91`
 
 ## Runtime and bundler scope
 

@@ -14,7 +14,8 @@
     "forceConsistentCasingInFileNames": true
   },
   "include": [
-    ".tmp/**/*.ts"
+    ".tmp/**/*.ts",
+    "prefetch-parity.ts"
   ],
   "exclude": [
     ".tmp/invalid-metadata.ts",

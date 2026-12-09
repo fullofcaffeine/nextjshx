@@ -61,7 +61,11 @@ import {
   developmentStartingGeneration,
 } from "../src/development-session.js";
 import { runProcess } from "../src/process.js";
-import { NEXT_VERSION } from "../src/toolchain-identities.js";
+import {
+  NEXT_UPSTREAM_COMMIT,
+  NEXT_UPSTREAM_VERSION,
+  NEXT_VERSION,
+} from "../src/toolchain-identities.js";
 import { versionTwoManifest } from "./support/legacy-manifest.js";
 
 const PLAN_DEFINE = "nextjshx.adapter-plan-output=";
@@ -650,7 +654,7 @@ function stateFor(value: AdapterPlan): FakeToolchain {
   return {
     plan: value,
     boundaryPlan: emptyBoundaryPlan(),
-    gitCommit: "491f78099c3ea23be14e66c6d848b50204590e90",
+    gitCommit: NEXT_UPSTREAM_COMMIT,
     emitGeneratedRoot: true,
     haxeExit: 0,
     nextExit: 0,
@@ -4788,7 +4792,7 @@ test("doctor verifies an explicitly configured Next source oracle by version and
     writeJson(configPath, config);
     writeJson(path.join(root, "upstream-next/packages/next/package.json"), {
       name: "next",
-      version: "16.3.0-canary.87",
+      version: NEXT_UPSTREAM_VERSION,
     });
     const state = stateFor(simplePlan());
     const runtime = runtimeFor(state);

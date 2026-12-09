@@ -14,10 +14,24 @@ typedef LinkUrlObject = {
 	@:optional var hash:String;
 }
 
-/** Closed automatic-prefetch literal. */
-@:ts.type("'auto'")
+/**
+ * Closed named values of the Link `prefetch` prop. `true` and `false` stay
+ * plain `Bool` values.
+ *
+ * In the App Router, `Auto` and `Shell` are the default prefetch, `Prefetch`
+ * is the same as `true`, and `NavigationStage` also prefetches content
+ * deferred with `navigation()`. `"full"` is only a `router.prefetch` kind.
+ *
+ * The `"navigation"` value is named `NavigationStage` because Haxe brings the
+ * values of an imported enum abstract into scope, and a value named
+ * `Navigation` would hide the `nextjs.raw.Navigation` class.
+ */
+@:ts.type("'auto' | 'shell' | 'prefetch' | 'navigation'")
 enum abstract LinkPrefetchMode(String) to String {
 	final Auto = "auto";
+	final Shell = "shell";
+	final Prefetch = "prefetch";
+	final NavigationStage = "navigation";
 }
 
 /** The only Boolean literal that disables locale prefixing. */

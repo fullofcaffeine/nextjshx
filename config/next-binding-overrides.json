@@ -298,6 +298,25 @@
       ],
       "bead": "nxhx-s8y.1.86",
       "reason": "Record the referenced-type graph. The IR now also hashes every declaration in the Next package that a reviewed export references, followed transitively, so a change in a referenced type fails drift even when the export's own declaration stays the same. The last upgrade missed two such changes: InternalLinkProps behind LinkProps, and PrefetchOptions behind useRouter through AppRouterInstance. The installed Next package does not change: every export signature, safety override, generator, and curated extern digest is the same, and the graph records the declarations that the previous transition already reviewed (392 referenced declarations reached from 45 exports). The reviewed narrowings stay in force: the Haxe Link prefetch accepts only a Bool or 'auto', and AppRouterInstance.prefetch keeps its one-argument form; nxhx-s8y.1.83 owns widening them."
+    },
+    {
+      "fromIrHash": "sha256:a778cac580a331a10cf6022f03e7986367ada8de398daf047b17275cd783ab7e",
+      "toIrHash": "sha256:0c31f1a531a55f52559f1d173a54d56f7db5e76b86b5adb1aef0903033c7b22f",
+      "classifications": [
+        "breaking",
+        "compatible"
+      ],
+      "bead": "nxhx-s8y.1.88",
+      "reason": "Add Next's global augmentations to the referenced-type graph. The declaration program now loads each public entrypoint file, as an application's program does, so next/index.d.ts brings in types/global.d.ts and types/compiled.d.ts, and the bound Web globals globalThis.Request and Response are roots of the walk. The graph newly reaches Next's global RequestInit augmentation, which adds the `next` field, and its NextFetchRequestConfig, from globalThis.Request and the five next/server exports that reach Next's RequestInit. The Haxe WebRequestInit and NextRequestInit types are typed subsets without a `next` field, so no binding changes. The webpack Configuration alias that NextConfig reaches now resolves to the identical stub in types/compiled.d.ts, as it does in an application. The installed Next package, every export signature, safety override, generator, and curated extern digest do not change."
+    },
+    {
+      "fromIrHash": "sha256:0c31f1a531a55f52559f1d173a54d56f7db5e76b86b5adb1aef0903033c7b22f",
+      "toIrHash": "sha256:1fc8c2ec59f426a35fd33d6bc8e89717b09a604a61010a8a00ac6812f3aef341",
+      "classifications": [
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.1.83",
+      "reason": "Widen the prefetch bindings to the forms the pinned Next release documents and declares. The Haxe LinkPrefetchMode now holds 'auto', 'shell', 'prefetch', and 'navigation', the named values of the Link prefetch prop. AppRouterInstance.prefetch now takes an optional PrefetchOptions, a new curated navigation output that projects Next's options type through the public useRouter hook, with a closed PrefetchKind ('auto', 'full', 'shell', 'prefetch', 'navigation') and the onInvalidate callback. The 'navigation' values are named NavigationStage in Haxe, because Haxe brings the values of an imported enum abstract into scope and a value named Navigation would hide the nextjs.raw.Navigation class. PrefetchOptions.kind is Undefinable, because Next's optional field accepts undefined but not null. No export signature, safety override, or generator changes; the curated digests of the navigation and Link groups change. Strict TypeScript parity files check that each Haxe value set equals Next's own union, and Haxe and strict TypeScript negative controls reject a router-only 'full' Link prefetch and an unknown router kind."
     }
   ]
 }

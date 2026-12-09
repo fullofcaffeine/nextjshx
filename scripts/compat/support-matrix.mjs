@@ -363,9 +363,9 @@ function renderCompatibilityDoc(matrix) {
     "`framework.next.stable.version` in `support_matrix.json` is the only Next.js version a person edits. Scripts import it as `NEXT_VERSION` from `scripts/compat/next-version.mjs`, and CLI tests import the CLI's `NEXT_VERSION`. A patch or minor bump has these steps:",
     "",
     "1. Edit `framework.next.stable.version`. For a minor bump, also edit `framework.next.stable.range`.",
-    "2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the version comment in the curated `AppRouterInstance` extern, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them. It writes nothing when a copy has lost its managed shape or the matrix fails its checks.",
+    "2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them. It writes nothing when a copy has lost its managed shape or the matrix fails its checks.",
     "3. Run `npm install` to regenerate `package-lock.json`. Then set the version and integrity of the reviewed `@next/mdx` entry in `config/package-integrations.json` from the lockfile.",
-    "4. Run `npm run surface:next:update`, then `npm run bindings:next:update`. The binding IR hashes the curated `AppRouterInstance` extern, so run this after step 2. The first bindings run refuses and prints the drift report, the from and to IR hashes, and the change classifications. Review that report, confirm the extern comment still describes the new release, and append an `acceptedTransitions` entry with those hashes, classifications, the owning bead, and a reason to `config/next-binding-overrides.json`. Then run `npm run bindings:next:update` again to regenerate the IR, the generated externs, and the drift report.",
+    "4. Run `npm run surface:next:update`, then `npm run bindings:next:update`. The first bindings run refuses and prints the drift report, the from and to IR hashes, and the change classifications. Review that report, including each changed referenced type and the exports that reach it, and append an `acceptedTransitions` entry with those hashes, classifications, the owning bead, and a reason to `config/next-binding-overrides.json`. Then run `npm run bindings:next:update` again to regenerate the IR, the generated externs, and the drift report.",
     "5. Bump each benchmark twin by hand, because `next:sync-version` does not rewrite it and lists it as a TODO. In `benchmarks/field-ledger-ts` and `benchmarks/commerce-ts`, set `next`, `react`, and `react-dom` to the pins of the twin's Haxe app, and `eslint-config-next` (the twin's lint) to the same version as `next`. Then run `npm install` there. The twins are frozen benchmark inputs, so this step needs design-reviewer sign-off. Run `npm run benchmark:freeze:update`, add a row for the new manifest SHA-256 with `pending review` to the Freeze table in `docs/dx-benchmark.md`, and commit it with the bump. After the design reviewer approves that commit, put the verdict in the row in a second commit, and push both together: CI and pre-push accept only a verdict. Until the manifest is updated, `npm run benchmark:freeze:check` fails and names each changed twin file.",
     "6. On macOS, run `npm run test:dev`. CI runs only on Linux, so this local run is the only check that Turbopack serves Haxe edits under `nextjshx dev` on macOS. With an older Next pin, Turbopack once missed an edit there (see [`dev`](cli.md#dev)).",
     "",
@@ -403,6 +403,9 @@ function renderCompatibilityDoc(matrix) {
     lines.push(
       `- \`${followUp.code}\` for \`${followUp.module}.${followUp.export}\` → \`${followUp.issue}\``
     );
+  }
+  if (next.upstream.followUps.length === 0) {
+    lines.push("- None recorded for the pinned upstream version.");
   }
   lines.push(
     "",

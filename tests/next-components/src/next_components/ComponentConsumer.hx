@@ -3,6 +3,7 @@ package next_components;
 import genes.react.Element;
 import genes.ts.Unknown;
 import nextjs.raw.DynamicComponent;
+import nextjs.raw.Navigation;
 import nextjs.raw.components.Form;
 import nextjs.raw.components.FormProps;
 import nextjs.raw.components.FormProps.SyncFormAction;
@@ -58,6 +59,27 @@ class ComponentConsumer {
 		consume(localVariable());
 		consume(scriptCallbacks());
 		consume(renderSuspense());
+		consume(linkPrefetchModes());
+		consume(renderPrefetch(LinkPrefetchMode.NavigationStage));
+	}
+
+	/** Every named Link prefetch value; prefetch-parity.ts compares its type with Next's. */
+	public static function linkPrefetchModes():Array<LinkPrefetchMode> {
+		return [
+			LinkPrefetchMode.Auto,
+			LinkPrefetchMode.Shell,
+			LinkPrefetchMode.Prefetch,
+			LinkPrefetchMode.NavigationStage
+		];
+	}
+
+	/**
+	 * This file imports LinkProps and `nextjs.raw.Navigation` together. A Link
+	 * prefetch value named `Navigation` would hide the class.
+	 */
+	public static function renderPrefetch(mode:LinkPrefetchMode):Element {
+		consume(Navigation.usePathname());
+		return <Link href="/products" prefetch={mode}>Products</Link>;
 	}
 
 	public static function render():Element {

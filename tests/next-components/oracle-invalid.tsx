@@ -14,6 +14,7 @@ export function InvalidNativeTsx() {
 	return (
 		<main>
 			<Link>Missing href</Link>
+			<Link href="/products" prefetch="full">Router-only prefetch kind</Link>
 			<Image src="/hero.png" />
 			<Form><button type="submit">Missing action</button></Form>
 			<Script strategy="idle" />
