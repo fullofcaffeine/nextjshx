@@ -44,27 +44,6 @@ export const HAXE_LIBRARY_DIR = "vendor/nextjshx-haxe";
 // Where the packed Haxe library carries the shipped user guides, in the archive and in the fixture.
 export const SHIPPED_DOCS_DIR = `${HAXE_LIBRARY_DIR}/docs`;
 
-// README files describe the repository (workspace commands, links into docs/,
-// the other side of the pair), so no fixture gets one; AGENTS.md replaces them.
-// The twin's playwright.config.mjs points into the repository to reach the spec.
-export const FIXTURES = Object.freeze([
-  Object.freeze({
-    name: "field-ledger",
-    source: "examples/todoapp-next",
-    agents: "field-ledger.AGENTS.md",
-    omit: Object.freeze(["README.md"]),
-    // The other trees of the repository that this fixture copies; the benchmark-name scan reads them too.
-    alsoCopies: Object.freeze([SHOWCASE_UI_TREE, HAXE_SOURCE_TREE]),
-  }),
-  Object.freeze({
-    name: "field-ledger-ts",
-    source: "benchmarks/field-ledger-ts",
-    agents: "field-ledger-ts.AGENTS.md",
-    omit: Object.freeze(["README.md", "playwright.config.mjs"]),
-    alsoCopies: Object.freeze([]),
-  }),
-]);
-
 // The fixtures copy these frozen folders, so each file must still have its
 // hash in benchmarks/freeze.json: the twin, and the AGENTS.md template and copies.
 export const FROZEN_FIXTURE_INPUTS = Object.freeze(["benchmarks/field-ledger-ts/", "benchmarks/d8/"]);
@@ -136,6 +115,65 @@ export const LEFT_OUT_DOCS = Object.freeze({
   "todoapp-flagship.md": "a guide to Field Ledger itself, the app under test; the twin has no such guide",
   "vision.md": "the roadmap and the benchmark targets: it describes D8 and the twin",
 });
+
+// Two more inputs that reach the Field Ledger fixture: the shipped docs (every
+// page in docs/ that is not left out) and the packed CLI, whose dist/ is
+// compiled from tools/cli/src. A few of their lines use a benchmark word about
+// something else, so each tree lists those lines in `allowed`. The
+// benchmark-name scan fails on any other line that names the benchmark, and on
+// an entry that matches no line, so the list holds only lines that exist. An
+// entry is the file (in the tree) and the text of one line, trimmed, with each
+// run of spaces as one space. A line number would break when a line above
+// changes, and one word or a count for each file would let a new line with the
+// same word pass. Never allow a line that names the twin, the pair, or D1-D8.
+const PROFILES_ADR = "adr/0008-independent-output-language-and-intent-profiles.md";
+export const SHIPPED_DOCS_TREE = Object.freeze({
+  source: "docs",
+  omit: Object.freeze(Object.keys(LEFT_OUT_DOCS)),
+  allowed: Object.freeze([
+    // The adapter-plan registry fixes its request set.
+    allowedLine("adapter-plan.md", "freezes the complete request set. It writes the JSON document only after Haxe"),
+    // The evidence that the optimized output profile still needs.
+    allowedLine(PROFILES_ADR, "default. The current repository does not yet contain final-pipeline benchmark,"),
+    allowedLine(PROFILES_ADR, "CI and benchmarking may generate another profile into an isolated temporary"),
+    allowedLine(PROFILES_ADR, "- the representative benchmark and final Next artifact affected."),
+    allowedLine(PROFILES_ADR, "promotion evidence. Exact numeric thresholds belong to the versioned benchmark"),
+  ]),
+});
+export const CLI_SOURCE_TREE = Object.freeze({
+  source: "tools/cli/src",
+  omit: Object.freeze([]),
+  allowed: Object.freeze([
+    // A capability that the two optimized output profiles do not have yet; it is on two lines.
+    allowedLine("profile.ts", '"representative-final-pipeline-benchmarks",'),
+    allowedLine("profile.ts", '"representative-final-pipeline-benchmarks",'),
+  ]),
+});
+
+function allowedLine(file, line) {
+  return Object.freeze({ file, line });
+}
+
+// README files describe the repository (workspace commands, links into docs/,
+// the other side of the pair), so no fixture gets one; AGENTS.md replaces them.
+// The twin's playwright.config.mjs points into the repository to reach the spec.
+export const FIXTURES = Object.freeze([
+  Object.freeze({
+    name: "field-ledger",
+    source: "examples/todoapp-next",
+    agents: "field-ledger.AGENTS.md",
+    omit: Object.freeze(["README.md"]),
+    // The other trees of the repository that this fixture copies; the benchmark-name scan reads them too.
+    alsoCopies: Object.freeze([SHOWCASE_UI_TREE, HAXE_SOURCE_TREE, SHIPPED_DOCS_TREE, CLI_SOURCE_TREE]),
+  }),
+  Object.freeze({
+    name: "field-ledger-ts",
+    source: "benchmarks/field-ledger-ts",
+    agents: "field-ledger-ts.AGENTS.md",
+    omit: Object.freeze(["README.md", "playwright.config.mjs"]),
+    alsoCopies: Object.freeze([]),
+  }),
+]);
 
 export class D8FixtureFailure extends Error {}
 
@@ -569,16 +607,17 @@ export function benchmarkWord(text) {
  * copies from the repository: the text files that Git tracks in its source
  * and in each tree of `alsoCopies`, less the `omit` list of each tree and the
  * npm lockfile. A file with a NUL byte in its first 8000 bytes is binary and
- * is not read. Two copied inputs are not read: the shipped docs, which ship
- * unchanged with the design reviewer's sign-off (SHIPPED_DOCS), and the packed
- * CLI, which the fixture installs as a compiled package. Both use "benchmark"
- * only about the evidence of the optimized output profile, not this pair.
+ * is not read. A line that a tree lists in `allowed` (see SHIPPED_DOCS_TREE)
+ * passes once for each entry, and an entry that no line matches is listed
+ * too, so the allowlist cannot keep a line that has gone.
  */
 export function benchmarkWordProblems(fixture, { root = ROOT } = {}) {
   const problems = [];
-  for (const tree of [{ source: fixture.source, omit: fixture.omit }, ...(fixture.alsoCopies ?? [])]) {
+  // The fixture's own folder is the first tree (its source and omit), so one tree alone can be passed too.
+  for (const tree of [fixture, ...(fixture.alsoCopies ?? [])]) {
     const listed = git(["ls-files", "-z", "--", tree.source], root).split("\0").filter(Boolean);
     if (listed.length === 0) problems.push(`${tree.source} has no tracked files to read`);
+    const unmatched = [...(tree.allowed ?? [])];
     for (const file of listed) {
       const relative = toPosix(path.relative(path.join(root, tree.source), path.join(root, file)));
       if (tree.omit.includes(relative) || BENCHMARK_WORDS_SKIP.has(relative)) continue;
@@ -586,8 +625,15 @@ export function benchmarkWordProblems(fixture, { root = ROOT } = {}) {
       if (bytes.subarray(0, 8000).includes(0)) continue;
       for (const [index, line] of bytes.toString("utf8").split("\n").entries()) {
         const word = benchmarkWord(line);
-        if (word !== null) problems.push(`${file}:${index + 1}: names the benchmark (${JSON.stringify(word)})`);
+        if (word === null) continue;
+        const text = line.trim().replace(/\s+/g, " ");
+        const entry = unmatched.findIndex((allowed) => allowed.file === relative && allowed.line === text);
+        if (entry >= 0) unmatched.splice(entry, 1);
+        else problems.push(`${file}:${index + 1}: names the benchmark (${JSON.stringify(word)})`);
       }
+    }
+    for (const allowed of unmatched) {
+      problems.push(`${tree.source}/${allowed.file}: the allowlist entry ${JSON.stringify(allowed.line)} matches no line that names the benchmark; remove it`);
     }
   }
   return problems;
@@ -597,7 +643,7 @@ function checkBenchmarkWords() {
   const problems = FIXTURES.flatMap((fixture) => benchmarkWordProblems(fixture));
   if (problems.length > 0) {
     fail(
-      `a fixture would copy an app file that names the benchmark, so the agent could learn how it is measured; reword the file:\n  ${problems.join("\n  ")}`,
+      `a fixture would copy a file that names the benchmark, so the agent could learn how it is measured; reword the line (or remove an allowlist entry that matches no line):\n  ${problems.join("\n  ")}`,
     );
   }
 }

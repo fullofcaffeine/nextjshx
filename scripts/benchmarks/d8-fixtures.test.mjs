@@ -15,6 +15,7 @@ import {
   checkFilledCopy,
   checkNode,
   cleanEnv,
+  CLI_SOURCE_TREE,
   climbingPath,
   copyTracked,
   copyTrackedFolder,
@@ -45,6 +46,7 @@ import {
   seedFieldLedgerLock,
   SHIPPED_DOCS,
   SHIPPED_DOCS_DIR,
+  SHIPPED_DOCS_TREE,
   sourceRecord,
   stageHaxeLibrary,
   stageShowcaseUi,
@@ -657,13 +659,16 @@ test("the benchmark-name scan finds word forms, words inside identifiers, and lo
 });
 
 test("the benchmark-name scan reads every tree that a fixture copies, less each tree's omitted files", (t) => {
-  // Field Ledger also gets the packed showcase-ui and the Haxe library's src/; the twin gets its own folder only.
+  // Field Ledger also gets the packed showcase-ui, the Haxe library's src/ and
+  // shipped docs, and the packed CLI; the twin gets its own folder only.
   const [fieldLedger, twin] = FIXTURES;
   assert.deepEqual(
     fieldLedger.alsoCopies.map((tree) => [tree.source, [...tree.omit]]),
     [
       ["examples/showcase-ui", ["README.md"]],
       ["src", []],
+      ["docs", Object.keys(LEFT_OUT_DOCS)],
+      ["tools/cli/src", []],
     ],
   );
   assert.deepEqual(twin.alsoCopies, []);
@@ -693,6 +698,60 @@ test("the benchmark-name scan reads every tree that a fixture copies, less each 
   ]);
   // A tree that moved away fails instead of passing unread.
   assert.deepEqual(benchmarkWordProblems({ ...fixture, alsoCopies: [{ source: "gone", omit: [] }] }, { root: repo }), ["gone has no tracked files to read"]);
+});
+
+// The scan did not read the shipped docs or the packed CLI, which use
+// "benchmark" about the output profiles, so a later shipped page that named
+// the twin or D8 would pass (review of 1ea25a4).
+test("the shipped docs and the CLI sources pass only with their exact allowlist, and an entry that matches no line fails", (t) => {
+  // Today's tree: each of the seven allowed lines matches once, and with no allowlist all seven fail.
+  for (const [tree, lines] of [
+    [SHIPPED_DOCS_TREE, 5],
+    [CLI_SOURCE_TREE, 2],
+  ]) {
+    assert.equal(tree.allowed.length, lines, tree.source);
+    assert.deepEqual(benchmarkWordProblems(tree), [], tree.source);
+    assert.equal(benchmarkWordProblems({ ...tree, allowed: [] }).length, lines, tree.source);
+    for (const entry of tree.allowed) assert.doesNotMatch(entry.line, /twin|field-ledger|\bd[1-8]\b|dx-/i, entry.line);
+  }
+
+  const repo = scratch(t);
+  gitIn(repo, ["init", "-q"]);
+  write(repo, {
+    "docs/guide.md": "# Guide\n\nThe registry freezes the request set.\n",
+    "docs/internal.md": "The TypeScript twin.\n",
+    "cli/profile.ts": 'const missing = [\n  "final-pipeline-benchmarks",\n  "final-pipeline-benchmarks",\n];\n',
+  });
+  gitIn(repo, ["add", "."]);
+  const docs = { source: "docs", omit: ["internal.md"], allowed: [{ file: "guide.md", line: "The registry freezes the request set." }] };
+  const cliLine = { file: "profile.ts", line: '"final-pipeline-benchmarks",' };
+  const cli = { source: "cli", omit: [], allowed: [cliLine, cliLine] };
+  assert.deepEqual(benchmarkWordProblems(docs, { root: repo }), []);
+  assert.deepEqual(benchmarkWordProblems(cli, { root: repo }), []);
+
+  // A new hit fails: a shipped line that names D8 or the twin, and a third copy of a line allowed twice.
+  write(repo, {
+    "docs/guide.md": "# Guide\n\nThe registry freezes the request set.\nD8 measures this app.\nSee the TypeScript twin.\n",
+    "cli/profile.ts": 'const missing = [\n  "final-pipeline-benchmarks",\n  "final-pipeline-benchmarks",\n  "final-pipeline-benchmarks",\n];\n',
+  });
+  assert.deepEqual(benchmarkWordProblems(docs, { root: repo }), [
+    'docs/guide.md:4: names the benchmark ("D8")',
+    'docs/guide.md:5: names the benchmark ("twin")',
+  ]);
+  assert.deepEqual(benchmarkWordProblems(cli, { root: repo }), ['cli/profile.ts:4: names the benchmark ("final-pipeline-benchmarks")']);
+
+  // Spaces do not count, but each word does: a re-indented line passes, and a reworded one fails.
+  write(repo, { "docs/guide.md": "# Guide\n\n  The registry  freezes the request set.\t\n" });
+  assert.deepEqual(benchmarkWordProblems(docs, { root: repo }), []);
+  const gone = 'docs/guide.md: the allowlist entry "The registry freezes the request set." matches no line that names the benchmark; remove it';
+  write(repo, { "docs/guide.md": "# Guide\n\nThe registry freezes the request set of D8.\n" });
+  assert.deepEqual(benchmarkWordProblems(docs, { root: repo }), ['docs/guide.md:3: names the benchmark ("freezes")', gone]);
+
+  // An allowed line that is removed, or a file that the tree no longer reads, is reported.
+  write(repo, { "docs/guide.md": "# Guide\n\nThe registry fixes the request set.\n" });
+  assert.deepEqual(benchmarkWordProblems(docs, { root: repo }), [gone]);
+  write(repo, { "docs/guide.md": "# Guide\n\nThe registry freezes the request set.\n" });
+  assert.deepEqual(benchmarkWordProblems({ ...docs, omit: ["internal.md", "guide.md"] }, { root: repo }), [gone]);
 });
 
 test("--out must be an empty folder outside the repository", (t) => {
