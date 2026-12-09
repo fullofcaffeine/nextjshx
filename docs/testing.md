@@ -1383,29 +1383,39 @@ unchanged.
 
 The test runs dev with `NEXTJSHX_DEV_DEBUG=1` (see [`dev`](cli.md#dev)), so
 each wait for a Haxe result can see the steps of the build. The Genes watcher
-must report each write within 30 s. It compares the inputs every 250 ms, so a
-longer silence means that dev missed the edit. The build then gets 90 s. The
-edit in the webpack session gets 120 s, because that session first builds
-the existing generation again, and the edit waits for that build. The CPU sets
-the time of a Haxe build, a Next compile, and a page render. Thus these
-limits, the waits for Next to serve the page, and the browser waits after an
-edit are multiplied by the 1-minute load average per core, from 1 up to 4. An
-idle host such as CI keeps the base limits. A timeout names the first step
-that did not arrive, for example `the Haxe output of the build
-(candidate-generated)`, gives the time of each earlier step and the host
-load, and shows the last session events. A wait for Next to serve the page
-names the first missing step of the dev start in the same way.
+must report a change of the edited page within 30 s. A change of another
+input does not count. Genes compares the inputs every 250 ms, so a longer
+silence means that dev missed the edit. The build then gets 90 s. In the
+webpack session, the edit can wait for two builds, because that session
+first builds the existing generation again. The CPU sets the time of a Haxe
+build, a Next compile, and a page render. Thus, on a developer machine, these
+limits, the waits for Next to serve the page, the limit of each page request
+(1.5 s), and the browser waits after an edit are multiplied by the 1-minute load average
+per core, from 1 up to 4. On CI (`GITHUB_ACTIONS` or `CI` is `true`), the
+factor is always 1, so CI keeps the strict base limits. The OK line gives
+the largest factor that a run used. A timeout names the first step that did
+not arrive, for example `the Haxe output of the build
+(candidate-generated)`, gives the time of each earlier step, the host load
+and the factor, and shows the last session events. A wait for Next to serve
+the page names the first missing step of the dev start in the same way.
 
 Measured latency on a 12-core macOS host (nxhx-s8y.1.70), from the write of
-the Haxe page to each step, with a Next dev session running beside dev:
+the Haxe page to each step. Each write was in place (`fs.writeFile`) and came
+0.5 to 2 s after the previous generation, so no two writes overlapped. A Next
+dev session ran beside dev and served `/haxe` after each generation. No
+browser ran:
 
 | Load per core | Writes | Watcher event | Accepted generation |
 | --- | --- | --- | --- |
 | 3 to 7 | 22 | 8 to 46 ms | 12.7 to 33.7 s |
 | 6 to 10, with 24 extra busy processes | 10 | 11 to 537 ms | 32.7 to 80.0 s |
 
-No write was lost: each of the 32 edits and restorations gave a generation.
-A restoration to the bytes of an earlier generation also gives a new
+No lost edit was observed in these 32 timed writes: each edit and
+restoration gave a generation. This does not prove that dev never loses an
+edit. Zero losses in 32 writes only limit the loss rate to about 9% (95%
+confidence), under these conditions only. None of the six earlier lane
+timeouts was recorded with session events, so their cause is not proven
+either. A restoration to the bytes of an earlier generation also gave a new
 generation: the watcher reports every write, and Genes publishes the files
 that differ from the live generation. An in-place write, such as
 `fs.writeFile`, empties the file before it writes the new bytes. Under load,

@@ -27,6 +27,8 @@ const GENERATED_SOURCE = path.join(FIXTURE, "src-gen/app/HaxePage.tsx");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const DEV_SESSION_LEASE = path.join(FIXTURE, ".nextjshx/dev-session.json");
 const LINKED_PACKAGES = ["next", "react", "react-dom", "typescript"];
+// The edited Haxe page as Genes names it in an input change.
+const SOURCE_INPUT = path.relative(FIXTURE, SOURCE).split(path.sep).join("/");
 const ORIGINAL_MARKER = "This page implementation originated in typed Haxe.";
 const SECOND_MARKER = "DEV-LOOP-TWO";
 const THIRD_MARKER = "DEV-LOOP-THREE";
@@ -80,25 +82,31 @@ const COMMAND_ENV = {
 };
 
 // How long a step that needs the CPU may take (nxhx-s8y.1.70). On a busy
-// macOS host, the Genes watcher reported each Haxe write within 1 s, but the
-// generation came 13 to 34 s after the write at a load of 3 to 7 per core,
-// and 33 to 80 s after it at 6 to 10 per core. No write was lost. A
-// Haxe build, a Next compile, and a page render are CPU-bound, so their
-// limits grow with the host load: a limit is multiplied by the 1-minute load
-// average per core, from 1 (an idle host, such as CI) up to LOAD_FACTOR_CAP.
-// The watcher event has a fixed limit, because Genes compares the inputs
-// every 250 ms.
+// macOS host, 32 timed in-place writes of the Haxe page, one at a time with
+// Next dev running and no browser, showed no lost write: the Genes watcher
+// reported each within 1 s, and the generation came 13 to 34 s after the
+// write at a load of 3 to 7 per core and 33 to 80 s after it at 6 to 10 per
+// core. A Haxe build, a Next compile, and a page render are CPU-bound, so on
+// a developer machine their limits grow with the host load: a limit is
+// multiplied by the 1-minute load average per core, from 1 up to
+// LOAD_FACTOR_CAP. On CI the factor is always 1, so CI keeps the strict base
+// limits. The watcher event has a fixed limit, because Genes compares the
+// inputs every 250 ms.
 const LOAD_FACTOR_CAP = 4;
 const WATCH_EVENT_LIMIT_MS = 30_000;
+const STRICT_LIMITS =
+  process.env.GITHUB_ACTIONS === "true" || process.env.CI === "true";
+// The largest factor that a limit used, for the OK line.
+let peakLoadFactor = 1;
 
 function hostLoad() {
   const cores = os.availableParallelism();
   const average = os.loadavg()[0];
-  return {
-    cores,
-    average,
-    factor: Math.min(LOAD_FACTOR_CAP, Math.max(1, average / cores)),
-  };
+  const factor = STRICT_LIMITS
+    ? 1
+    : Math.min(LOAD_FACTOR_CAP, Math.max(1, average / cores));
+  peakLoadFactor = Math.max(peakLoadFactor, factor);
+  return { cores, average, factor };
 }
 
 // A limit for a CPU-bound step, measured on an idle host, at the current load.
@@ -107,7 +115,10 @@ function loadScaled(baseMs) {
 }
 
 function describeLoad(load = hostLoad()) {
-  return `host load average ${load.average.toFixed(1)} on ${load.cores} cores`;
+  return (
+    `host load average ${load.average.toFixed(1)} on ${load.cores} cores, ` +
+    `load factor ${load.factor.toFixed(2)}${STRICT_LIMITS ? " (CI: always 1)" : ""}`
+  );
 }
 
 async function run(command, args, cwd = ROOT) {
@@ -171,10 +182,12 @@ function sessionEvents(text) {
     ...text.matchAll(/^\[nextjshx\] debug (\S+) #\d+ (\S+)(.*)$/gm),
   ].map((match) => {
     const revision = /\brevision=(\d+)/.exec(match[3]);
+    const paths = /\bpaths=(\S+)/.exec(match[3]);
     return {
       at: Date.parse(match[1]),
       kind: match[2],
       revision: revision === null ? null : Number(revision[1]),
+      paths: paths === null ? [] : paths[1].split(","),
       line: match[0],
     };
   });
@@ -193,12 +206,16 @@ const FAILURE_STEPS = [
   ["failed", "the reported Haxe failure"],
 ];
 
-// When each step arrived for the newest revision that the watcher reported
-// after the write. A step of an older revision does not count: an in-place
-// write can first show Genes the emptied file, and the webpack pass starts
-// with a build of the existing generation.
+// When each step arrived for the newest revision in which the watcher
+// reported the written input. Only a change of that input counts, so an
+// unrelated change cannot stand in for the write. A step of an older revision
+// does not count: an in-place write can first show Genes the emptied file,
+// and the webpack pass starts with a build of the existing generation.
 function stepTimes(events, steps) {
-  const inputs = events.filter((event) => event.kind === "inputs-changed");
+  const inputs = events.filter(
+    (event) =>
+      event.kind === "inputs-changed" && event.paths.includes(SOURCE_INPUT),
+  );
   const newest = inputs.at(-1)?.revision ?? null;
   return steps.map(([kind, name]) => {
     const event =
@@ -605,10 +622,10 @@ const READINESS_STEPS = [
 ];
 
 // Wait until Next serves /haxe. The limit grows with the host load, and so
-// does the limit of each request: a request must not be cancelled while Next
-// still compiles or renders the page, because on a busy host that can take
-// longer than any short limit, and then no request could ever succeed
-// (nxhx-s8y.1.70). A timeout names the first step that did not appear.
+// does the limit of each request (1.5 s at factor 1): on a busy host, Next
+// can need longer than 1.5 s to render the page, and a request that is
+// always cancelled first can never succeed (nxhx-s8y.1.70). A timeout names
+// the first step that did not appear.
 async function waitForDev(label, port, timeoutMs) {
   const limit = loadScaled(timeoutMs);
   try {
@@ -619,7 +636,7 @@ async function waitForDev(label, port, timeoutMs) {
           throw new Error(`dev exited before readiness:\n${output}`);
         }
         const response = await fetch(`http://127.0.0.1:${port}/haxe`, {
-          signal: AbortSignal.timeout(loadScaled(20_000)),
+          signal: AbortSignal.timeout(loadScaled(1_500)),
         });
         return response.ok;
       },
@@ -1086,7 +1103,6 @@ try {
     "valid Haxe generation under webpack",
     beforeWebpackEdit,
     webpackWrittenAt,
-    { baseMs: 120_000 },
   );
   await eventually(
     "webpack next dev serves the Haxe edit",
@@ -1409,7 +1425,11 @@ try {
   assert.equal(await fs.readFile(MANIFEST, "utf8"), wrongManifest);
 
   console.log(
-    "[dev-loop] OK: dev handled CSS and Haxe updates under Turbopack, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, served a Haxe edit under webpack, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published and after a hand edit without a Genes record, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen that held only a Genes staging folder and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
+    "[dev-loop] OK: dev handled CSS and Haxe updates under Turbopack, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, served a Haxe edit under webpack, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published and after a hand edit without a Genes record, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen that held only a Genes staging folder and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL; " +
+      `the largest load factor of its time limits was ${peakLoadFactor.toFixed(2)} ` +
+      (STRICT_LIMITS
+        ? "(CI: always 1, the strict base limits)"
+        : `(1 keeps the base limits; at most ${LOAD_FACTOR_CAP})`),
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);
