@@ -942,8 +942,14 @@ function replaceExact(file, from, to) {
 // Packages that the example uses but only the workspace root declares: lix
 // provides `haxe`, and Next's TypeScript setup needs the type packages.
 const ROOT_SUPPLIED = Object.freeze(["@types/node", "@types/react", "@types/react-dom", "lix"]);
-// The two lines of examples/todoapp-next/next.config.mjs that the fixture drops.
-const AGENT_RULES_LINES = "  // Keep dev runs clean: no AGENTS.md when an AI agent runs `next dev`.\n  agentRules: false,\n";
+// The lines of examples/todoapp-next/next.config.mjs that turn off the two
+// blocks that the pinned `next dev` writes into AGENTS.md on every start. The
+// fixture keeps them, and the frozen twin's config has the same two settings
+// (design decision nxhx-s8y.6.31).
+export const AGENT_SETTING_LINES = Object.freeze([
+  "  // Keep dev runs clean: no AGENTS.md when an AI agent runs `next dev`.\n  agentRules: false,\n",
+  "    // Keep builds offline: no npm upgrade check when an AI agent runs them.\n    agentUpgrade: false,\n",
+]);
 
 /**
  * Turns the copied workspace example into a standalone app. Each step checks
@@ -955,10 +961,14 @@ export function makeFieldLedgerStandalone(app, { cliTarball, showcaseVersion, ro
   if (missing.length > 0) fail(`the root package.json no longer pins ${missing.join(", ")}`);
   replaceExact(path.join(app, "nextjshx.config.json"), '"../showcase-ui/haxe"', '"showcase-ui/haxe"');
   replaceExact(path.join(app, "styles/app.css"), '@source "../../showcase-ui/src";', '@source "../showcase-ui/src";');
-  // The example sets agentRules: false so that repository dev runs write no
-  // AGENTS.md. The D8 dev server gets an allowlisted environment instead, and
-  // the frozen twin keeps Next's default, so both fixtures keep the default.
-  replaceExact(path.join(app, "next.config.mjs"), AGENT_RULES_LINES, "");
+  // Both fixtures keep agentRules: false and experimental.agentUpgrade: false,
+  // so `next dev` leaves AGENTS.md as the fixture got it in every run.
+  const config = fs.readFileSync(path.join(app, "next.config.mjs"), "utf8");
+  for (const lines of AGENT_SETTING_LINES) {
+    if (config.split(lines).length !== 2) {
+      fail(`next.config.mjs no longer has exactly one ${JSON.stringify(lines)}; update the D8 fixture rewrite`);
+    }
+  }
   const manifestPath = path.join(app, "package.json");
   const manifest = readJson(manifestPath);
   if (manifest.scripts.dev !== "node ../../scripts/examples/dev-with-styles.mjs") {

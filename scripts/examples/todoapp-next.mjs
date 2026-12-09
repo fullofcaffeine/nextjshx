@@ -1722,12 +1722,12 @@ const DEV_CHECK_RESULT = /✅ All depths passed|❌ Failed/g;
 // repeated key, in the console. The proof fails on either warning in either
 // place (nxhx-s8y.1.50).
 const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
-// `next dev` writes its agent rules into AGENTS.md when a variable such as
-// CLAUDECODE or AI_AGENT names an AI coding agent. next.config.mjs sets
-// `agentRules: false`, and the dev server gets only the variables of the
-// shared D8 allowlist (dev-server-env.mjs), so a run from an agent's shell
-// behaves like a run in CI. The proof fails if AGENTS.md changes
-// (nxhx-s8y.1.43).
+// The pinned Next release writes its agent rules and upgrade instructions into
+// AGENTS.md each time `next dev` starts. next.config.mjs sets
+// `agentRules: false` and `agentUpgrade: false`, and the dev server gets
+// only the variables of the shared D8 allowlist (dev-server-env.mjs), so a
+// run from an agent's shell behaves like a run in CI. The proof fails if
+// AGENTS.md changes (nxhx-s8y.1.43).
 // The dev session of genes-ts keeps its locks and recovery records in
 // .genes/tooling, a path that genes-ts fixes. Git ignores .genes/, and the
 // proof still removes it, and an AGENTS.md, when this run created them.

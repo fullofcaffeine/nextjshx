@@ -7,6 +7,14 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import {
+  decodeClientReferenceManifest,
+  MANIFEST_DECODING_LIMITS,
+} from "./client-reference-manifest.js";
+
+/** A client-reference manifest whose shape the decoder does not know. */
+export const MANIFEST_SHAPE_CODE = "NXHX-BOUNDARY-MANIFEST-0006";
+
 export interface NextClientArtifact {
   readonly chunks: readonly string[];
   readonly bytes: number;
@@ -28,6 +36,8 @@ type JsonObject = Record<string, unknown>;
 const MANIFEST_SUFFIX = "_client-reference-manifest.js";
 const STATIC_CHUNK_PREFIX = "/_next/static/";
 const MODULE_EVALUATION_SUFFIX = " <module evaluation>";
+// The same test as `path.split("/").some((segment) => segment === "..")`.
+const PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 
 function objectValue(value: unknown): JsonObject | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -84,24 +94,28 @@ function walkManifestFiles(root: string): readonly string[] {
   return Object.freeze(files);
 }
 
-function parseManifestClientModules(file: string): JsonObject | null {
-  const source = readFileSync(file, "utf8");
-  const assignment = source
-    .split(/\r?\n/u)
-    .find((line) => line.startsWith("globalThis.__RSC_MANIFEST[") && line.includes(" = "));
-  if (assignment === undefined || !assignment.endsWith(";")) {
-    return null;
+/**
+ * The `clientModules` of a manifest, read as data by
+ * decodeClientReferenceManifest, or why its shape is unsupported.
+ */
+function readManifestClientModules(
+  file: string,
+): { readonly clientModules: JsonObject } | { readonly unsupported: string } {
+  // Checked before reading, so a huge file is never loaded. A UTF-8 file has
+  // at least as many bytes as characters, so this is the decoder's bound or
+  // stricter.
+  const { maxSourceLength } = MANIFEST_DECODING_LIMITS;
+  if (statSync(file).size > maxSourceLength) {
+    return { unsupported: `the file is larger than ${maxSourceLength} bytes` };
   }
-  const separator = assignment.indexOf(" = ");
-  try {
-    // This is a deliberately broad upstream JSON boundary. The parsed value is
-    // immediately narrowed to the clientModules/chunks subset below.
-    const decoded: unknown = JSON.parse(assignment.slice(separator + 3, -1));
-    const root = objectValue(decoded);
-    return root === null ? null : objectValue(root.clientModules);
-  } catch {
-    return null;
+  const decoding = decodeClientReferenceManifest(readFileSync(file, "utf8"));
+  if (decoding.status === "unsupported") {
+    return { unsupported: decoding.detail };
   }
+  const clientModules = objectValue(decoding.manifest.clientModules);
+  return clientModules === null
+    ? { unsupported: "the manifest has no clientModules object" }
+    : { clientModules };
 }
 
 function chunkValues(value: unknown): readonly string[] | null {
@@ -117,7 +131,8 @@ function chunkValues(value: unknown): readonly string[] | null {
       !chunk.endsWith(".js") ||
       chunk.includes("\\") ||
       chunk.includes("\0") ||
-      chunk.split("/").some((segment) => segment === "..")
+      // A `..` path segment, found without splitting the path into an array.
+      PARENT_SEGMENT.test(chunk)
     ) {
       return null;
     }
@@ -257,12 +272,20 @@ export function inspectNextClientArtifacts(
   }
   const observations = new Map<string, { chunks: Set<string>; manifests: Set<string> }>();
   for (const manifest of manifests) {
-    const modules = parseManifestClientModules(manifest);
-    if (modules === null) {
-      continue;
-    }
     const relativeManifest = path.relative(projectRoot, manifest).split(path.sep).join("/");
-    for (const [moduleKey, value] of Object.entries(modules)) {
+    const read = readManifestClientModules(manifest);
+    if ("unsupported" in read) {
+      // Fail closed: a manifest that cannot be read as data gives no evidence
+      // at all, rather than a partial byte count from the other manifests.
+      return Object.freeze({
+        status: "unavailable" as const,
+        reason:
+          `${MANIFEST_SHAPE_CODE}: ${relativeManifest} is not a client-reference manifest shape that this NextJsHx release reads (${read.unsupported}). ` +
+          "NextJsHx reads these files as data and never runs them. Build with the configured Next release and Turbopack, or update NextJsHx for the new shape.",
+        artifacts: new Map<string, NextClientArtifact>(),
+      });
+    }
+    for (const [moduleKey, value] of Object.entries(read.clientModules)) {
       const target = moduleTarget(moduleKey, projectRoot);
       const chunks = chunkValues(value);
       if (target === null || chunks === null) {

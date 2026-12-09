@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
-  "date": "2026-12-04",
-  "madeFrom": "6a853fd4590be96b1abd91173e5a7732f2bc5927",
+  "date": "2026-12-09",
+  "madeFrom": "4e35d4e39ff77d079dcabf8bba600ec6f9c84416",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -106,15 +106,15 @@
     },
     {
       "path": "benchmarks/commerce-ts/next.config.ts",
-      "sha256": "1bdea0a40194be960e52567da38f0b34c4b3933b20ae53e66267dcb0c4a3e4dd"
+      "sha256": "2fa5407199fd75e655bb6b9654aacfb930de5912b5df5ddf91742279ca80a806"
     },
     {
       "path": "benchmarks/commerce-ts/package-lock.json",
-      "sha256": "78bdc89a9b7f1d96d15fd84cfee7da6a8ca4d917d0890162fa31e7586a816884"
+      "sha256": "e519ebd6ebd60bc7f586e76303700e704162774a94e2740e1932f07b7ffaf22f"
     },
     {
       "path": "benchmarks/commerce-ts/package.json",
-      "sha256": "749f88dc21d6134f34b8abf0aaac3d73e3b201447e2b80e2387998821e933214"
+      "sha256": "19ad2a6232f91c2a3a6e60c7c6baff439fdd347d96c5f99b79a20228b8d8291f"
     },
     {
       "path": "benchmarks/commerce-ts/postcss.config.mjs",
@@ -642,15 +642,15 @@
     },
     {
       "path": "benchmarks/field-ledger-ts/next.config.ts",
-      "sha256": "dae3a16a6d72ba80628aa6ce18fc44dbf2efe758e24178faf37776dece09365a"
+      "sha256": "82ddda8aa12aa034da618fd17eb3a51e86c29edcbe4c54e59ada82a10332ff74"
     },
     {
       "path": "benchmarks/field-ledger-ts/package-lock.json",
-      "sha256": "7bc614ecccf0ec4badbd811486391e762ce458edec3d077489ffa7e8eb8ce1bb"
+      "sha256": "bbe2b8220124476b32ba9fe7d359d79e8e2fc6a6655d384b1163a56c4b2ab643"
     },
     {
       "path": "benchmarks/field-ledger-ts/package.json",
-      "sha256": "7a51619dc722e46fbc2fce9697b846d11599f732f79b668298200f6e6de22963"
+      "sha256": "720de86435b046ffe3003110d5ded220e666f6f94ed73619563a6f9f5e60e446"
     },
     {
       "path": "benchmarks/field-ledger-ts/playwright.config.mjs",

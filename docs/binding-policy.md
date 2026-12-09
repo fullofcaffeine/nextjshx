@@ -196,10 +196,12 @@ Two intentional narrowings address verified pinned-Next UX shortcomings while
 preserving runtime behavior. `ReadonlyURLSearchParams` does not expose
 `append`, `delete`, `set`, or `sort`, because Next's read-only wrapper rejects
 those operations at runtime. `AppRouterInstance.prefetch` exposes the stable
-one-argument form because its optional second parameter refers to a non-public
-prefetch enum; publishing that internal declaration would make a public Haxe
-contract depend on `next/dist/**`. When Next exposes a stable public option
-type, normal surface drift review can widen the binding.
+one-argument form. Older releases typed its optional second parameter with a
+non-public prefetch enum. The pinned Next release documents that parameter as
+a `kind` string choice and an `onInvalidate` callback, but `next/navigation`
+still does not export its type. Widening the binding needs a projection
+through the public hook, not an import from `next/dist/**`, and a parity
+fixture.
 
 Large open object graphs such as `Metadata`, `Viewport`, and `NextConfig` use an
 empty structural Haxe representation paired with an exact `@:ts.type`

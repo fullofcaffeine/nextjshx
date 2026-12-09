@@ -1209,10 +1209,11 @@ async function browserSmoke(showcase) {
 // commerce, Chrome therefore adds two products to the bag and opens it, so the
 // bag lines render (nxhx-s8y.1.50). The other sites have no such list.
 const REACT_KEY_WARNING = /Each child in a list should have a unique "key" prop|Encountered two children with the same key/;
-// `next dev` writes its agent rules into AGENTS.md when a variable such as
-// CLAUDECODE or AI_AGENT names an AI coding agent. Each showcase config sets
-// `agentRules: false`, and each dev server gets only the variables of the
-// shared D8 allowlist (dev-server-env.mjs), so a run from an agent's shell
+// The pinned Next release writes its agent rules and upgrade instructions into
+// AGENTS.md each time `next dev` starts. Each showcase config sets
+// `agentRules: false` and `agentUpgrade: false`, and each dev server gets
+// only the variables of the shared D8 allowlist (dev-server-env.mjs), so a
+// run from an agent's shell
 // behaves like a run in CI. A dev pass fails if AGENTS.md changes
 // (nxhx-s8y.1.43). The dev session of genes-ts keeps its locks and recovery
 // records in .genes/tooling, a path that genes-ts fixes. Git ignores .genes/,

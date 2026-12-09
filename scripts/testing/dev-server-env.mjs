@@ -1,9 +1,11 @@
 // The environment of a `next dev` server that a test starts.
 //
-// `next dev` writes its agent rules into AGENTS.md when a variable such as
-// CLAUDECODE or AI_AGENT names an AI coding agent. A test's dev server
-// therefore gets only the variables in this list, so a run from an agent's
-// shell behaves like a run in CI. The D8 fixture proof
+// Some `next dev` behavior depends on variables such as CLAUDECODE or
+// AI_AGENT that name an AI coding agent. Older Next releases wrote their agent
+// rules into AGENTS.md only then; the pinned release writes them on every
+// start unless next.config sets `agentRules: false`. A test's dev server
+// gets only the variables in this list, so a run from an agent's shell
+// behaves like a run in CI. The D8 fixture proof
 // (scripts/benchmarks/d8-fixtures.mjs), the todo.dev lane, and the showcase
 // dev passes share this one list (nxhx-s8y.1.43). A test that needs one more
 // variable sets it on top of the picked ones.

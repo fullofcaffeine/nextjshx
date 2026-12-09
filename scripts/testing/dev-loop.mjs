@@ -818,11 +818,11 @@ try {
     originalCss.includes(ORIGINAL_CSS_COLOR),
     "dev fixture CSS marker drifted",
   );
-  // When `next dev` detects an AI agent (from variables such as CLAUDECODE or
-  // AI_AGENT), it rewrites the agent rules block in AGENTS.md unless the block
-  // is the one that this Next writes. Keep the fixture's block current, so an
-  // agent's run of this test leaves the tree clean. CI sets no such variable,
-  // so only this check sees a stale block after a Next.js bump.
+  // Each time `next dev` starts, the pinned Next release rewrites the agent
+  // rules block in AGENTS.md unless the block is the one that this Next writes
+  // (older releases did so only when they detected an AI agent). Keep the
+  // fixture's block current, so this test leaves the tree clean. After a
+  // Next.js bump, this check names a stale block before `next dev` rewrites it.
   const { hasCurrentAgentRules } = createRequire(import.meta.url)(
     path.join(ROOT, "node_modules/next/dist/server/lib/generate-agent-files.js"),
   );

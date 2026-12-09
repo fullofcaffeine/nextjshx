@@ -1,6 +1,6 @@
 {
   "snapshotVersion": 1,
-  "reviewedSurfaceHash": "sha256:254d3df35d8f91131b016297549e182fe76b4618dd5f35f9ccb2d02ae98d139a",
+  "reviewedSurfaceHash": "sha256:6aea66a5b69a01207ec60d8a91e7ab7ba7ac4d9ec131706ade2ff7f15ac87313",
   "safetyOverrides": [
     {
       "id": "dom-response-any",
@@ -16,7 +16,7 @@
       "id": "next-config-any",
       "module": "next",
       "export": "NextConfig",
-      "expectedSignatureHash": "sha256:f365dc1de3cab30d55a3875e4fd94cae47e6e0446e2a7047da462c7aa7f6c90a",
+      "expectedSignatureHash": "sha256:970a7b972a7bb46a2e2c810b5aa982b82046a37e6f813bc10cfb76d76be27b64",
       "action": "map-any-to-genes-unknown",
       "expectedOccurrences": 1,
       "reason": "Next preserves an open plugin/configuration escape hatch here; Haxe callers must cross a named Unknown boundary rather than receive implicit Dynamic.",

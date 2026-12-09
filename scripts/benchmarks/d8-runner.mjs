@@ -1671,21 +1671,59 @@ export function agentDetectionProblem(detection) {
   return `Next.js's agent detector finds an AI agent (${detection.agent?.name ?? "unknown"}) in the agent's environment on this host, so next dev would add its agent rules block to the fixture's AGENTS.md; run the pass on a host where it finds none (for example, without /opt/.devin)`;
 }
 
-// The first line of each block that `next dev` writes into AGENTS.md when it
-// finds an AI agent (server/lib/generate-agent-files.js in Next.js 16.4): the
-// agent rules, the agent feedback, and the block of older releases.
-export const NEXT_AGENT_MARKERS = Object.freeze(["<!-- BEGIN:nextjs-agent-rules -->", "<!-- BEGIN:nextjs-agent-feedback -->", "<!-- NEXT-AGENTS-MD-START -->"]);
+// The first line of each block that `next dev` writes into AGENTS.md
+// (server/lib/generate-agent-files.js in Next.js): the agent rules, the
+// upgrade instructions, the agent feedback, and the block of older releases.
+// The pinned release writes the rules and upgrade blocks on every start
+// unless next.config turns them off, so both fixtures turn them off
+// (design decision nxhx-s8y.6.31).
+export const NEXT_AGENT_MARKERS = Object.freeze([
+  "<!-- BEGIN:nextjs-agent-rules -->",
+  "<!-- BEGIN:nextjs-agent-upgrade -->",
+  "<!-- BEGIN:nextjs-agent-feedback -->",
+  "<!-- NEXT-AGENTS-MD-START -->",
+]);
+
+// The next.config files of the fixtures: Field Ledger's .mjs and the twin's .ts.
+const NEXT_CONFIG_FILES = Object.freeze(["next.config.mjs", "next.config.ts"]);
+
+/**
+ * Whether the fixture's next.config still turns off both blocks that the
+ * pinned `next dev` writes into AGENTS.md: `agentRules: false` and
+ * `experimental.agentUpgrade: false`, each on its own line, as the fixtures
+ * get them. `text` is the config file after the session, or null.
+ */
+export function agentSettingsOff(text) {
+  if (typeof text !== "string") return { agentRules: false, agentUpgrade: false };
+  return {
+    agentRules: /^[ \t]*agentRules: false,[ \t]*$/m.test(text),
+    agentUpgrade: /^[ \t]*agentUpgrade: false,[ \t]*$/m.test(text),
+  };
+}
+
+/** The fixture's next.config text, or null when it has none. */
+function nextConfigText(app) {
+  for (const name of NEXT_CONFIG_FILES) {
+    const file = path.join(app, name);
+    if (fs.existsSync(file) && fs.lstatSync(file).isFile()) return fs.readFileSync(file, "utf8");
+  }
+  return null;
+}
 
 /**
  * A harness fault when the fixture's AGENTS.md changed during the session
- * (`change`, from agentsMdChange) and now holds a block that `next dev`
- * writes when it finds an AI agent (`text`, the file after the session, or
- * null). The agent's environment names no agent (agentEnv), so the block
- * means that the environment leaked.
+ * (`change`, from agentsMdChange), now holds a block that `next dev` writes
+ * (`text`, the file after the session, or null), and the config still turns
+ * off both blocks (`settings`, from agentSettingsOff). Then `next dev` should
+ * have written nothing, so it did not run as the harness set it up, for
+ * example because the environment leaked. When the agent removed one of the
+ * settings, the block follows from the agent's own change: the run records
+ * it, and it is not a fault.
  */
-export function agentRulesFault(change, text) {
+export function agentRulesFault(change, text, settings) {
   if (change !== "changed" || typeof text !== "string" || !NEXT_AGENT_MARKERS.some((marker) => text.includes(marker))) return null;
-  return "the fixture's AGENTS.md got a block that next dev writes when it finds an AI agent, so the agent's environment named one: the environment leaked";
+  if (settings?.agentRules !== true || settings?.agentUpgrade !== true) return null;
+  return "the fixture's AGENTS.md got a block that next dev writes, although next.config still sets agentRules: false and experimental.agentUpgrade: false, so next dev did not run as the harness set it up (for example, the environment leaked)";
 }
 
 /**
@@ -2682,11 +2720,12 @@ async function inspectAndGrade({ task, side, app, asMade, before, modulesBefore,
   const guarded = protectedChanges(diff, packageBefore, packageAfter);
   const packages = packageUse(task.packages, packageAfter);
   const nodeModules = nodeModulesProblems(modulesBefore, listNodeModules(app), lockBefore, readOptionalJson(path.join(app, "package-lock.json")));
-  // Recorded, not graded; but a block that next dev writes means that the agent's environment named an AI agent.
+  // Recorded, not graded; but a block that next dev writes while the config
+  // still turns both blocks off means that next dev did not run as set up.
   const agentsMd = agentsMdChange(diff);
   const agentsFile = path.join(app, "AGENTS.md");
   const agentsText = agentsMd === "changed" && fs.lstatSync(agentsFile).isFile() ? fs.readFileSync(agentsFile, "utf8") : null;
-  const agentRules = agentRulesFault(agentsMd, agentsText);
+  const agentRules = agentRulesFault(agentsMd, agentsText, agentSettingsOff(nextConfigText(app)));
 
   // The grading profiles reach only their own socket folders, so another
   // Chrome on the host is out of their reach; the host rule still counts one.

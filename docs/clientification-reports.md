@@ -100,9 +100,26 @@ version-incompatible, or does not expose the adapter.
 Machine output uses sorted arrays and project-relative paths; `projectRoot` is
 the portable `"."`. The reader requires `.next/BUILD_ID`, verifies the recorded
 Next version, rejects evidence when watched Haxe, generated, App Router, or
-identity inputs are newer than that build, reads regular files only, and parses
-the JSON assignment in client-reference manifests without executing their
-JavaScript.
+identity inputs are newer than that build, reads regular files only, and reads
+client-reference manifests as data, never by running them.
+
+With the pinned Next release, Turbopack writes each manifest as a small
+JavaScript file that declares tables of shared strings and chunk lists and
+builds the object with two small helper functions. The reader accepts only
+this template, line by line, and evaluates the table references and helper
+calls itself. A manifest in any other shape, for example the single JSON
+assignment of earlier Next releases, a webpack manifest, or a template from a
+later Next release, makes all byte evidence `unavailable` with
+`NXHX-BOUNDARY-MANIFEST-0006`, which names the file and the first place where
+it left the template. The same code covers a manifest file that is larger
+than 32 MiB, nests deeper than 32 levels, or decodes past one of two bounds:
+2,000,000 values, or 32 Mi string characters. Both bounds count each shared
+list again at every place that uses it, as a JSON copy would, and the
+character bound also counts each string of the shared string table, with its
+prefix joined. So reading one manifest file builds at most those values and
+characters, and the checks of its chunk paths read at most those characters.
+Each file has its own bounds; the reader holds the chunk paths that it keeps
+from all files until the report is done.
 `all-client-adapters-observed` means every generated Client Component adapter
 in this Haxe plan had a matching entry; it does not mean the native or
 third-party module graph is otherwise complete.

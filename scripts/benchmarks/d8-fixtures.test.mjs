@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 
 import {
+  AGENT_SETTING_LINES,
   benchmarkWord,
   benchmarkWordProblems,
   checkAgentsFiles,
@@ -169,9 +170,13 @@ test("the Field Ledger rewrites still match the example, and its copied sources 
   assert.doesNotMatch(JSON.stringify(manifest), /\.\.\//);
   assert.doesNotMatch(fs.readFileSync(path.join(app, "nextjshx.config.json"), "utf8"), /\.\.\//);
   assert.match(fs.readFileSync(path.join(app, "styles/app.css"), "utf8"), /@source "\.\.\/showcase-ui\/src";/);
-  // The fixture keeps Next's agentRules default, as the frozen twin does.
-  assert.doesNotMatch(fs.readFileSync(path.join(app, "next.config.mjs"), "utf8"), /agentRules|AGENTS\.md/);
-  assert.match(fs.readFileSync(path.join(ROOT, "examples/todoapp-next/next.config.mjs"), "utf8"), /agentRules: false/);
+  // The fixture keeps both settings that stop next dev from writing AGENTS.md,
+  // as the frozen twin's config has them (nxhx-s8y.6.31).
+  const fixtureConfig = fs.readFileSync(path.join(app, "next.config.mjs"), "utf8");
+  for (const lines of AGENT_SETTING_LINES) assert.equal(fixtureConfig.split(lines).length, 2, lines);
+  const twinConfig = fs.readFileSync(path.join(ROOT, "benchmarks/field-ledger-ts/next.config.ts"), "utf8");
+  assert.match(twinConfig, /^  agentRules: false,$/m);
+  assert.match(twinConfig, /^    agentUpgrade: false,$/m);
   assert.deepEqual(isolationProblems(app, repositoryRoots()), []);
   assert.throws(
     () => makeFieldLedgerStandalone(app, { cliTarball: "cli.tgz", showcaseVersion: "0.0.0", rootDevDependencies: ROOT_DEV_DEPENDENCIES }),

@@ -4405,26 +4405,24 @@ test("boundaries joins sanitized Haxe evidence to compatible final Next chunks",
     mkdirSync(path.dirname(path.join(root, chunk)), { recursive: true });
     writeFileSync(path.join(root, chunk), "leaf-client", "utf8");
     const moduleKey = `[project]/tmp/${path.basename(root)}/src/app/${targetPath}`;
-    const manifest = {
-      moduleLoading: { prefix: "", crossOrigin: null },
-      clientModules: {
-        [moduleKey]: {
-          id: 1,
-          name: "*",
-          chunks: ["/_next/static/chunks/leaf.js"],
-          async: false,
-        },
-      },
-    };
     const manifestPath = path.join(
       root,
       ".next/server/app/page_client-reference-manifest.js",
     );
     mkdirSync(path.dirname(manifestPath), { recursive: true });
+    // The compact client-reference manifest that Turbopack writes with the
+    // pinned Next release (see next-client-artifacts.test.ts).
     writeFileSync(
       manifestPath,
-      "globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};\n" +
-        `globalThis.__RSC_MANIFEST["/page"] = ${JSON.stringify(manifest)};\n`,
+      [
+        "(() => {",
+        'const s = ["/_next/static/chunks/leaf.js"];',
+        'const e = (id, chunks, async = false) => ({ id, name: "*", chunks, async }), n = (id, chunks, async) => ({ "*": e(id, chunks, async) });',
+        `const m = {"moduleLoading":{"prefix":""},"clientModules":{${JSON.stringify(moduleKey)}:e(1,[s[0]])}};`,
+        '(globalThis.__RSC_MANIFEST ??= {})["/page"] = m;',
+        "})();",
+        "",
+      ].join("\n"),
       "utf8",
     );
 
