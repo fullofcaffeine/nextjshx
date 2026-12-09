@@ -170,18 +170,49 @@ test("the Field Ledger rewrites still match the example, and its copied sources 
   assert.doesNotMatch(JSON.stringify(manifest), /\.\.\//);
   assert.doesNotMatch(fs.readFileSync(path.join(app, "nextjshx.config.json"), "utf8"), /\.\.\//);
   assert.match(fs.readFileSync(path.join(app, "styles/app.css"), "utf8"), /@source "\.\.\/showcase-ui\/src";/);
-  // The fixture keeps both settings that stop next dev from writing AGENTS.md,
-  // as the frozen twin's config has them (nxhx-s8y.6.31).
+  // The fixture keeps both settings that stop next dev from writing AGENTS.md
+  // (nxhx-s8y.6.31). The next test checks that the twin has the same lines.
   const fixtureConfig = fs.readFileSync(path.join(app, "next.config.mjs"), "utf8");
-  for (const lines of AGENT_SETTING_LINES) assert.equal(fixtureConfig.split(lines).length, 2, lines);
-  const twinConfig = fs.readFileSync(path.join(ROOT, "benchmarks/field-ledger-ts/next.config.ts"), "utf8");
-  assert.match(twinConfig, /^  agentRules: false,$/m);
-  assert.match(twinConfig, /^    agentUpgrade: false,$/m);
+  assert.deepEqual(agentSettingBlocks(fixtureConfig), [...AGENT_SETTING_LINES]);
   assert.deepEqual(isolationProblems(app, repositoryRoots()), []);
   assert.throws(
     () => makeFieldLedgerStandalone(app, { cliTarball: "cli.tgz", showcaseVersion: "0.0.0", rootDevDependencies: ROOT_DEV_DEPENDENCIES }),
     /update the D8 fixture rewrite/,
   );
+});
+
+// Each of the two AGENTS.md settings of a next.config, `agentRules: false` and
+// `agentUpgrade: false`, with all the comment lines right above it.
+function agentSettingBlocks(config) {
+  const lines = config.split("\n");
+  return ["agentRules", "agentUpgrade"].map((name) => {
+    const found = lines.flatMap((line, index) => (line.trim() === `${name}: false,` ? [index] : []));
+    assert.equal(found.length, 1, `exactly one "${name}: false,"`);
+    let start = found[0];
+    while (start > 0 && lines[start - 1].trim().startsWith("//")) start -= 1;
+    return `${lines.slice(start, found[0] + 1).join("\n")}\n`;
+  });
+}
+
+test("both twins and both Haxe apps have the same AGENTS.md comment-and-setting lines as the fixture", () => {
+  // One D8 fixture is the Field Ledger app and one is its frozen twin, so the
+  // two configs must not differ in a comment either (nxhx-s8y.6.32). The
+  // commerce pair is not a D8 fixture, but it has the same two settings, so it
+  // keeps the same lines: a change to them then changes every config at once.
+  const configs = [
+    "examples/todoapp-next/next.config.mjs",
+    "benchmarks/field-ledger-ts/next.config.ts",
+    "examples/showcase-commerce/next.config.mjs",
+    "benchmarks/commerce-ts/next.config.ts",
+  ];
+  for (const file of configs) {
+    assert.deepEqual(agentSettingBlocks(fs.readFileSync(path.join(ROOT, file), "utf8")), [...AGENT_SETTING_LINES], file);
+  }
+  // A changed comment line, or an extra one above a setting, does not match.
+  const twin = fs.readFileSync(path.join(ROOT, "benchmarks/field-ledger-ts/next.config.ts"), "utf8");
+  assert.notDeepEqual(agentSettingBlocks(twin.replace("for a person,", "for a human,")), [...AGENT_SETTING_LINES]);
+  assert.notDeepEqual(agentSettingBlocks(twin.replace("  agentRules", "  // More.\n  agentRules")), [...AGENT_SETTING_LINES]);
+  assert.throws(() => agentSettingBlocks(twin.replace("  agentRules: false,\n", "")), /exactly one "agentRules: false,"/);
 });
 
 // The app's manifest as the fixture writes it, with the packed CLI at vendor/cli.tgz.
