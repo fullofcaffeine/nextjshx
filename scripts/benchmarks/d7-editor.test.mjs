@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
   answerOutput,
+  askCold,
   askWarm,
   classify,
   codePointOffset,
@@ -339,66 +342,180 @@ test("the options are --json, --hxml <file>, --mode cold|warm, and --record <fil
 });
 
 /**
- * A stand-in for the lix `haxe` command. Like that command, `--wait` listens
- * on the port and starts the compiler as a separate process. Unlike it, it
- * does not stop that process on SIGTERM, so only a stop of the whole process
- * group stops both. It writes both process ids to `pids`. A file named
- * `fail-build` makes the build fail.
+ * A stand-in for the lix `haxe` command. Like that command, it starts the
+ * compiler as a second process: the server (`--wait`) does it, and so does a
+ * call that hangs. Unlike that command, it does not stop that process on
+ * SIGTERM, so only a stop of the whole process group stops both. It writes
+ * both process ids of the server to `pids`, and of a hung call to `call-pids`.
+ * Files in its folder change what it does: `fail-build` makes the build fail;
+ * `hang-start`, `hang-build`, and `hang-question` make that step never end
+ * (the server never listens, or the call never exits); with `ignore-sigterm`,
+ * a compiler ignores SIGTERM and writes the file `sigterm` when it gets one,
+ * and the server listens only once its compiler says that it is ready, so no
+ * stop can come before the compiler ignores SIGTERM.
  */
-const STAND_IN = [
-  "#!/usr/bin/env node",
-  'const { spawn } = require("node:child_process");',
-  'const fs = require("node:fs");',
-  'const net = require("node:net");',
-  'const path = require("node:path");',
-  "const args = process.argv.slice(2);",
-  "const file = (name) => path.join(__dirname, name);",
-  'if (args[0] === "--wait") {',
-  '  const compiler = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
-  '  fs.writeFileSync(file("pids"), `${process.pid} ${compiler.pid}`);',
-  '  process.on("SIGTERM", () => process.exit(0));',
-  '  net.createServer().listen(Number(args[1]), "127.0.0.1");',
-  '} else if (args.includes("--no-output") && fs.existsSync(file("fail-build"))) {',
-  '  process.stderr.write("src/Main.hx:1: characters 1-2 : Type not found : Missing\\n");',
-  "  process.exitCode = 1;",
-  '} else if (args.includes("--display")) {',
-  '  process.stderr.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { result: [] } }) + "\\n");',
-  "}",
-  "",
-].join("\n");
+const STAND_IN = String.raw`#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const net = require("node:net");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const file = (name) => path.join(__dirname, name);
+const has = (name) => fs.existsSync(file(name));
+const forever = () => setInterval(() => {}, 1000);
+const compiler = (pids, ready = () => {}) => {
+  const child = spawn(process.execPath, [__filename, "--compiler"], { stdio: ["ignore", "pipe", "ignore"] });
+  fs.writeFileSync(file(pids), process.pid + " " + child.pid);
+  child.stdout.once("data", ready);
+};
+const listen = () => net.createServer().listen(Number(args[1]), "127.0.0.1");
+if (args[0] === "--compiler") {
+  if (has("ignore-sigterm")) process.on("SIGTERM", () => fs.writeFileSync(file("sigterm"), ""));
+  process.stdout.write("ready\n");
+  forever();
+} else if (args[0] === "--wait") {
+  process.on("SIGTERM", () => process.exit(0));
+  if (has("hang-start")) compiler("pids", forever);
+  else if (has("ignore-sigterm")) compiler("pids", listen);
+  else {
+    compiler("pids");
+    listen();
+  }
+} else if (args.includes("--no-output") && has("hang-build")) {
+  compiler("call-pids");
+  forever();
+} else if (args.includes("--no-output") && has("fail-build")) {
+  process.stderr.write("src/Main.hx:1: characters 1-2 : Type not found : Missing\n");
+  process.exitCode = 1;
+} else if (args.includes("--display") && has("hang-question")) {
+  compiler("call-pids");
+  forever();
+} else if (args.includes("--display")) {
+  process.stderr.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { result: [] } }) + "\n");
+}
+`;
 
-test("a warm question stops its server and the compiler that it starts, also after a failed build", async () => {
+const REQUEST = Object.freeze({ jsonrpc: "2.0", id: 1, method: "display/definition", params: {} });
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+async function until(predicate, milliseconds) {
+  const deadline = Date.now() + milliseconds;
+  while (!predicate() && Date.now() < deadline) await delay(50);
+  return predicate();
+}
+
+/** Runs `body` with a folder that holds the stand-in; `pids(name)` reads a process-id file of it. */
+async function withStandIn(body) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "d7-warm-"));
   const command = path.join(folder, "haxe");
   fs.writeFileSync(command, STAND_IN, { mode: 0o755 });
-  const alive = (pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return error.code !== "ESRCH";
-    }
-  };
-  const processes = () => fs.readFileSync(path.join(folder, "pids"), "utf8").split(" ").map(Number);
-  const request = { jsonrpc: "2.0", id: 1, method: "display/definition", params: {} };
+  const file = (name) => path.join(folder, name);
+  const pids = (name) => fs.readFileSync(file(name), "utf8").split(" ").map(Number);
   try {
-    const answer = await askWarm("build.hxml", request, command);
-    assert.deepEqual(parseAnswer(answer.output), { result: [] });
-    assert.equal(processes().length, 2);
-    assert.deepEqual(processes().filter(alive), [], "the server and its compiler are stopped");
+    await body({ command, file, pids });
+  } catch (error) {
+    // After a failed check, stop what the stand-in left, so that the test leaves no process either way.
+    for (const pid of ["pids", "call-pids"].filter((name) => fs.existsSync(file(name))).flatMap(pids)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // The process is gone already.
+      }
+    }
+    throw error;
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
 
-    fs.rmSync(path.join(folder, "pids"));
-    fs.writeFileSync(path.join(folder, "fail-build"), "");
+test("a warm question stops its server and the compiler that it starts, also after a failed build", async () => {
+  await withStandIn(async ({ command, file, pids }) => {
+    const answer = await askWarm("build.hxml", REQUEST, { command });
+    assert.deepEqual(parseAnswer(answer.output), { result: [] });
+    assert.equal(pids("pids").length, 2);
+    assert.deepEqual(pids("pids").filter(alive), [], "the server and its compiler are stopped");
+
+    fs.rmSync(file("pids"));
+    fs.writeFileSync(file("fail-build"), "");
     const failure = "the build through haxe --connect failed: src/Main.hx:1: characters 1-2 : Type not found : Missing";
-    await assert.rejects(askWarm("build.hxml", request, command), (error) => {
+    await assert.rejects(askWarm("build.hxml", REQUEST, { command }), (error) => {
       assert.ok(error instanceof D7EditorFailure);
       assert.equal(error.message, failure);
       return true;
     });
-    assert.deepEqual(processes().filter(alive), [], "the server and its compiler are stopped after a failed build");
-  } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
-  }
+    assert.deepEqual(pids("pids").filter(alive), [], "the server and its compiler are stopped after a failed build");
+  });
+});
+
+test("a stop sends SIGKILL to a process that ignores SIGTERM, after the grace period", async () => {
+  await withStandIn(async ({ command, file, pids }) => {
+    fs.writeFileSync(file("ignore-sigterm"), "");
+    const started = Date.now();
+    await askWarm("build.hxml", REQUEST, { command, grace: 500 });
+    assert.ok(fs.existsSync(file("sigterm")), "the compiler of the server got SIGTERM and ignored it");
+    assert.deepEqual(pids("pids").filter(alive), [], "the server and its compiler are stopped");
+    assert.ok(Date.now() - started >= 500, "the stop waited for the grace period before SIGKILL");
+  });
+});
+
+test("each Haxe step fails after its timeout and leaves no process", async () => {
+  const timeout = 2_000;
+  const warm = (command) => askWarm("build.hxml", REQUEST, { command, timeout });
+  const cold = (command) => askCold("build.hxml", REQUEST, { command, timeout });
+  const steps = [
+    { hang: "hang-start", ask: warm, message: /^haxe --wait \d+ did not accept connections within 2 s$/, files: ["pids"] },
+    { hang: "hang-build", ask: warm, message: /^the build through haxe --connect did not finish within 2 s$/, files: ["pids", "call-pids"] },
+    { hang: "hang-question", ask: warm, message: /^the question through haxe --connect did not finish within 2 s$/, files: ["pids", "call-pids"] },
+    { hang: "hang-question", ask: cold, message: /^haxe build\.hxml --display did not finish within 2 s$/, files: ["call-pids"] },
+  ];
+  await withStandIn(async ({ command, file, pids }) => {
+    for (const step of steps) {
+      const label = `${step.ask === cold ? "cold" : "warm"} ${step.hang}`;
+      fs.writeFileSync(file(step.hang), "");
+      await assert.rejects(step.ask(command), (error) => {
+        assert.ok(error instanceof D7EditorFailure, label);
+        assert.match(error.message, step.message, label);
+        return true;
+      });
+      // askWarm and askCold settle only when no process of a step is left, also an exited one that its
+      // parent has not reaped yet. So the check needs no wait, and a script that returns too early fails it.
+      const left = step.files.flatMap(pids);
+      assert.equal(left.length, 2 * step.files.length, label);
+      assert.deepEqual(left.filter(alive), [], `${label}: every process of the step is stopped`);
+      for (const name of [step.hang, ...step.files]) fs.rmSync(file(name));
+    }
+  });
+});
+
+test("no process of a warm question outlives the script, also when the script gets SIGKILL", async () => {
+  await withStandIn(async ({ command, file, pids }) => {
+    // The build hangs, so the server, the build, and their compilers run when the script dies.
+    fs.writeFileSync(file("hang-build"), "");
+    const script = [
+      `import { askWarm } from ${JSON.stringify(new URL("./d7-editor.mjs", import.meta.url).href)};`,
+      `await askWarm("build.hxml", ${JSON.stringify(REQUEST)}, { command: ${JSON.stringify(command)} });`,
+    ].join("\n");
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" });
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    try {
+      assert.ok(await until(() => fs.existsSync(file("call-pids")), 20_000), "the build through the server started");
+      const all = [...pids("pids"), ...pids("call-pids")];
+      assert.deepEqual(all.filter(alive), all, "the server, the build, and their compilers run");
+      child.kill("SIGKILL");
+      assert.equal(await exited, null);
+      assert.ok(await until(() => !all.some(alive), 15_000), `still running after the script got SIGKILL: ${all.filter(alive)}`);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
 });
 
 /** Strings that hold a machine-local path anywhere: POSIX or Windows absolute, home-relative, or a file URL. */
@@ -493,9 +610,15 @@ test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4
   const parameter = entry("control.definition.parameter");
   assert.equal(parameter.warm.actual, parameter.expected, again);
   assert.equal(hover.warm.actual, hover.expected, again);
-  // Inside markup, the server types the markup without the inline-markup macro.
+  // Cause 6 decides all 14 warm HXX answers. The server types the markup without the inline-markup macro, so
+  // jsx() never runs, and 11 questions get the error of a markup literal that no macro processed.
   const markup = "error: Markup literals must be processed by a macro";
-  assert.equal(entry("hxx.hover.tag").warm.actual, markup, again);
-  assert.equal(entry("hxx.definition.expr").warm.actual, markup, again);
+  const atBuildEntry = ["hxx.completion.expr-field", "hxx.completion.expr-field-typing", "hxx.hover.expr"];
+  for (const id of hxx.filter((id) => !atBuildEntry.includes(id))) assert.equal(entry(id).warm.actual, markup, `${id}. ${again}`);
+  // The other three ask at offsets 2367 to 2369, inside offsets 2319 to 2409: the span of the @:build entry that
+  // genes-ts Async.hx adds to every type. They answer from that entry, so they change when that entry moves.
+  assert.deepEqual(atBuildEntry.map((id) => entry(id).offset), [2369, 2367, 2368], again);
   assert.equal(entry("hxx.hover.expr").warm.actual, "Metadata `@:build`: no type", again);
+  const metadata = "195 items (Metadata); lacks ClassField `note`";
+  for (const id of atBuildEntry.slice(0, 2)) assert.equal(entry(id).warm.actual, metadata, `${id}. ${again}`);
 });
