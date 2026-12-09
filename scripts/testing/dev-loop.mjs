@@ -29,6 +29,7 @@ const LINKED_PACKAGES = ["next", "react", "react-dom", "typescript"];
 const ORIGINAL_MARKER = "This page implementation originated in typed Haxe.";
 const SECOND_MARKER = "DEV-LOOP-TWO";
 const THIRD_MARKER = "DEV-LOOP-THREE";
+const WEBPACK_MARKER = "DEV-LOOP-WEBPACK";
 const ORIGINAL_CSS_COLOR = "rgb(12, 34, 56)";
 const EDITED_CSS_COLOR = "rgb(67, 89, 101)";
 const DEVELOPMENT_CONFIG = `${JSON.stringify(
@@ -395,13 +396,23 @@ async function assertDevProcessesGone(label, tree, port) {
   sessionProcesses = [];
 }
 
-function startDev(port, { ownGroup = false } = {}) {
+function startDev(port, { ownGroup = false, bundlerFlag = null } = {}) {
   output = "";
   // With ownGroup, dev leads its own process group, as a job in a terminal
-  // or a command of the D8 runner does.
+  // or a command of the D8 runner does. Without bundlerFlag, dev gets no
+  // bundler flag, so Next uses its default bundler.
   dev = spawn(
     process.execPath,
-    [CLI, "dev", "--", "-H", "127.0.0.1", "-p", String(port)],
+    [
+      CLI,
+      "dev",
+      "--",
+      ...(bundlerFlag === null ? [] : [bundlerFlag]),
+      "-H",
+      "127.0.0.1",
+      "-p",
+      String(port),
+    ],
     {
       cwd: FIXTURE,
       detached: ownGroup,
@@ -670,7 +681,8 @@ try {
   await waitForDev("Next dev readiness", port, 180_000);
   // startDev passes no bundler flag. Next names its bundler in the ready line,
   // so this proves that a bare `nextjshx dev` uses Next's default, Turbopack,
-  // on every platform, and that every edit below goes through Turbopack.
+  // on every platform, and that every edit of this first session goes
+  // through Turbopack. The webpack pass after it checks the other bundler.
   assert.match(
     output,
     /^\[next\] .*Next\.js \S+ \(Turbopack\)$/m,
@@ -848,7 +860,6 @@ try {
     1,
     "the integration fixture should start one shared Haxe compiler",
   );
-  const beforeRestart = await lastGoodDigest();
   const firstProcesses = devProcesses(dev, output);
   const stopped = await stopDev(dev, devExit);
   assert.equal(
@@ -864,6 +875,46 @@ try {
   await assertDevProcessesGone("SIGTERM to dev", firstProcesses, port);
   dev = null;
   devExit = null;
+
+  // nxhx-s8y.1.60: the support matrix lists webpack as a compatibility
+  // bundler, so one pass chooses it as docs/cli.md tells a user to, with
+  // `nextjshx dev -- --webpack`, and edits the Haxe page once. The same Next
+  // process must then serve the edit, so webpack saw the new generated files.
+  // The pass starts from the accepted generation and uses no browser, so it
+  // costs one dev start, one webpack compile of the page, and one Haxe build.
+  const webpackPort = await reservePort();
+  startDev(webpackPort, { bundlerFlag: "--webpack" });
+  await waitForDev("Next dev readiness with webpack", webpackPort, 180_000);
+  assert.match(
+    output,
+    /^\[next\] .*Next\.js \S+ \(webpack\)$/m,
+    `nextjshx dev -- --webpack did not start Next with webpack:\n${output}`,
+  );
+  const webpackSource = originalSource.replace(ORIGINAL_MARKER, WEBPACK_MARKER);
+  const beforeWebpackEdit = output.length;
+  await fs.writeFile(SOURCE, webpackSource, "utf8");
+  await eventually(
+    "valid Haxe generation under webpack",
+    async () => acceptedGeneration(output.slice(beforeWebpackEdit)),
+    90_000,
+  );
+  await eventually(
+    "webpack next dev serves the Haxe edit",
+    async () => {
+      const response = await fetch(`http://127.0.0.1:${webpackPort}/haxe`, {
+        signal: AbortSignal.timeout(20_000),
+      });
+      return response.ok && (await response.text()).includes(WEBPACK_MARKER);
+    },
+    60_000,
+  );
+  assert.equal(
+    [...output.matchAll(/\[nextjshx\] Next dev started with pid \d+/g)].length,
+    1,
+    "the Haxe edit under webpack restarted Next",
+  );
+  await stopStartedDev("SIGTERM after the webpack edit", webpackPort);
+  const beforeRestart = await lastGoodDigest();
 
   // Ctrl-C in a terminal sends SIGINT to every process of the job's group.
   const restartPort = await reservePort();
@@ -1126,7 +1177,7 @@ try {
   assert.equal(await fs.readFile(MANIFEST, "utf8"), wrongManifest);
 
   console.log(
-    "[dev-loop] OK: dev handled CSS and Haxe updates, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
+    "[dev-loop] OK: dev handled CSS and Haxe updates under Turbopack, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, served a Haxe edit under webpack, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);

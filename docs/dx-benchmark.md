@@ -1598,6 +1598,23 @@ now read in parts (see [Isolation checks](#isolation-checks)). The
 [run of the output of `next dev`](#the-output-of-next-dev-and-the-type-check)
 used the fixtures of that first try.
 
+**The bundler of these development servers.** The proof after the
+before-baseline changes, its first try, and the run of the output of
+`next dev` ran on macOS on 2026-12-04, before nxhx-s8y.1.55. At that time, a
+bare `nextjshx dev` on macOS chose webpack. So Field Ledger's `npm run dev`
+ran under webpack in those runs. The twin's `npm run dev` is `next dev`, so
+it ran under Next's default bundler, Turbopack. Those records stay as
+measured on 2026-12-04, with Field Ledger under webpack; nobody measured
+them again on macOS. Since nxhx-s8y.1.55, `nextjshx dev` adds no bundler
+flag, so Turbopack applies on every platform ([`dev`](cli.md#dev)). The
+nightly job `d8-fixture-proof` ran the whole proof, its development server
+step included, on commit `09bb8ab`, which has that change. It passed on
+each of four nights, 2026-12-05 to 2026-12-08. That job runs on Linux,
+where `nextjshx dev` used Turbopack before the change too, so it is not a
+proof on macOS. A measured pass runs on macOS, so the fresh proof that must
+come before it also checks Field Ledger's `npm run dev` under Turbopack
+there.
+
 ## D8 runner
 
 The runner runs D8 (see [the D8 rules](vision.md#what-better-than-typescript-means)).
@@ -2955,9 +2972,13 @@ on 2026-12-04 showed why. It used the Field Ledger and twin fixtures of the
 first try of the [proof after the before-baseline changes](#prove-the-fixtures),
 after their proof steps, with the pinned Next release. In each fixture,
 `npm run dev` ran with the network off until the server answered and
-`next dev` had written `.next/dev/types`. Then its process group got
-`SIGKILL`. Then the API route went: `app/api/todos/route.ts` in the twin,
-`haxe/todoapp/routes/TodoApi.hx` in Field Ledger. No other file uses it.
+`next dev` had written `.next/dev/types`. Field Ledger's server ran under
+webpack, the macOS choice of `nextjshx dev` before nxhx-s8y.1.55, and the
+twin's under Turbopack (see
+[the bundler of these development servers](#prove-the-fixtures)). Then the
+process group of each `npm run dev` got `SIGKILL`. Then the API route went:
+`app/api/todos/route.ts` in the twin, `haxe/todoapp/routes/TodoApi.hx` in
+Field Ledger. No other file uses it.
 
 - In the twin, `npm run typecheck` failed with the route types of
   `next dev` still there: `.next/dev/types/validator.ts` imports the deleted

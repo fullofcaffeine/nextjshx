@@ -734,7 +734,9 @@ The original failure no longer reproduces, even on the older Next pin, and
 its cause is unknown, so no Next release is credited with a fix. macOS now
 uses the same default as the other platforms. CI runs only on Linux, so run
 `npm run test:dev` on macOS for every Next upgrade to catch a return of the
-problem. Webpack has a known
+problem; the [Next upgrade steps](compatibility.md#changing-the-nextjs-version)
+list it. `npm run test:dev` also starts `nextjshx dev -- --webpack` once and
+checks that Next serves a Haxe edit. Webpack has a known
 difference for MDX: `@next/mdx` makes webpack check an App Router `page.mdx` as
 a Client Component (see
 [MDX and portable content](mdx-and-content.md#metadata-for-an-mdx-page)).
