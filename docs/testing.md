@@ -1457,11 +1457,39 @@ completion request listed 6 of the 14 adapters, and the plan of the unchanged
 build listed none: only the modules that the server typed again registered
 their adapters. The boundary report had the same fault.
 
-The negative control uses the cache-boundaries fixture page
-`NativeLoadingPage`, which only its handwritten `loading.tsx` covers. With the
-file, a build passes. Without it, the next build reuses every typed module and
-must still fail with the exact line of a fresh build without a server. Before
-the fix, that build passed. With the file again, a build passes.
+Three negative controls each depend on one file. With the file, a build
+passes. Without it, the next build must fail with the exact line of a fresh
+build without a server. With the file again, a build passes.
+
+- The cache-boundaries page `NativeLoadingPage`, which only its handwritten
+  `loading.tsx` covers. The build without the file reuses every typed module.
+  Before the fix, that build passed.
+- The cache-boundaries page `DeadBranchPage`, which calls `connection()` in an
+  `if (false)` branch, with its handwritten `loading.tsx`. A fresh build
+  without the file reports the call. The compiler steps after typing remove
+  the branch from the typed code that the server keeps. Before the fix, the
+  check read that code again, and the build without the file passed. Now the
+  check keeps what it found when it typed the page, as class metadata.
+- The page-layouts layout `MissingCss` with its stylesheet `missing.css`
+  (`NXHX-PAGE-LAYOUT-CSS-0014`). Before the fix, the server kept the layout
+  after the stylesheet was deleted, and the build passed. Now the stylesheet
+  is a file of the layout's module (`Context.registerModuleDependency`), so the
+  server types the layout again.
+
+The cache-boundaries page `ClosureCallPage` calls `connection()` in a closure.
+A fresh build passes, because the check does not follow calls in nested
+functions. The compiler steps after typing put the body of the closure, which
+the page calls at once, in its place. Before the fix, the unchanged second
+build through the server failed with a wrong `NXHX-CACHE-SUSPENSE-0008`.
+
+In the route-hrefs fixture, `AboutRoute` and `SparseRoute` both build a query
+href for "about", so they share one marker type. A first build, a build after
+a `server/invalidate` notice for each of the two files, and an unchanged build
+must pass. Before the fix, the fresh build failed: the second call for the
+same pathname got the marker type in place of its `RoutePath` type. With only
+that fixed, the build after the notice for the module that did not define the
+marker failed with "Type name ... is redefined": the macro remembered markers
+only for one request.
 
 The boundary negative control uses the environment-boundaries fixture. A
 build of the positive modules passes and leaves the server-only module
@@ -1471,8 +1499,21 @@ build of the positive modules passes and leaves the server-only module
 fix, that build passed: `ServerSecrets` came from the server, so the audit did
 not know that it is server-only. The positive build then passes again. Both
 builds have the same `environment_boundary_case` define, so they share one
-cache in the server. Each server runs in its own process group, which the
-test stops at the end, also after a failure.
+cache in the server.
+
+The kept-source boundary control writes two modules in an ignored folder. The
+client-only `KeptSource` calls `KeptTarget`. While `KeptTarget` is
+`@:next.shared`, a first build and an unchanged build, which keeps both
+modules, must pass and write the boundary report of a fresh build. Then only
+`KeptTarget` changes to `@:next.serverOnly`. The next build must fail with the
+exact line of a fresh build, at the call in the unchanged `KeptSource`: the
+server types `KeptSource` again because a module that it depends on changed.
+This control passed before these changes too. With `@:next.shared` again, a
+build passes.
+
+Each server, and each Haxe step, runs in its own process group, which the test
+stops at the end, also after a failure. A step that takes longer than two
+minutes fails with its name, before the lane's own limit of 600 seconds.
 
 ### Generated snapshots
 

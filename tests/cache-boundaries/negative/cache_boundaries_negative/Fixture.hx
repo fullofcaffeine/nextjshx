@@ -19,27 +19,34 @@ class Fixture {
 		if (name == null) {
 			Context.fatalError("The cache_boundary_case define is required.", Context.currentPos());
 		}
-		final typeName = switch name {
-			case "request-api": "RequestApi";
-			case "missing-capability": "MissingCapability";
-			case "private-capability": "PrivateCapability";
-			case "sync-function": "SyncFunction";
-			case "class-argument": "ClassArgument";
-			case "sync-page": "SyncPage";
-			case "segment-dynamic-params": "CacheDynamicParams";
-			case "segment-revalidate": "CacheRevalidate";
-			case "raw-implementation": "RawImplementation";
-			case "suspense-parent-loading": "ParentLoadingPage";
-			case "suspense-own-layout": "OwnLayoutPage";
-			case "suspense-stale-loading": "StaleLoadingPage";
-			case "suspense-slot-segment": "SlotSegmentPage";
-			case "accepted-suspense-slot": "SlotLoadingPage";
-			case "accepted-suspense-native": "NativeLoadingPage";
-			case "accepted-suspense-blocking" | "segment-instant-capability": "InstantOptOutPage";
+		final typeNames = switch name {
+			case "request-api": ["RequestApi"];
+			case "missing-capability": ["MissingCapability"];
+			case "private-capability": ["PrivateCapability"];
+			case "sync-function": ["SyncFunction"];
+			case "class-argument": ["ClassArgument"];
+			case "sync-page": ["SyncPage"];
+			case "segment-dynamic-params": ["CacheDynamicParams"];
+			case "segment-revalidate": ["CacheRevalidate"];
+			case "raw-implementation": ["RawImplementation"];
+			case "suspense-parent-loading": ["ParentLoadingPage"];
+			case "suspense-own-layout": ["OwnLayoutPage"];
+			case "suspense-stale-loading": ["StaleLoadingPage"];
+			case "suspense-slot-segment": ["SlotSegmentPage"];
+			// Two failing pages in one build; the later name is loaded first.
+			case "suspense-several": ["ParentLoadingPage", "OwnLayoutPage"];
+			case "accepted-suspense-slot": ["SlotLoadingPage"];
+			case "accepted-suspense-native": ["NativeLoadingPage"];
+			case "accepted-suspense-blocking" | "segment-instant-capability": ["InstantOptOutPage"];
+			// Pages whose typed render the compiler steps after typing change; scripts/testing/compiler-server.mjs uses them.
+			case "kept-dead-branch": ["DeadBranchPage"];
+			case "kept-closure-call": ["ClosureCallPage"];
 			case _:
 				Context.fatalError('Unknown cache boundary case "$name".', Context.currentPos());
 		};
-		Context.getType('cache_boundaries_negative.$typeName');
+		for (typeName in typeNames) {
+			Context.getType('cache_boundaries_negative.$typeName');
+		}
 		return macro null;
 	}
 

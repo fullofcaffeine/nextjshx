@@ -17,8 +17,11 @@
  * build after a `server/invalidate` notice planned only some of the Field
  * Ledger adapters, a build of the unchanged source planned none, and a
  * client-only module could call a server-only module from the server without
- * NXHX-BOUNDARY-IMPORT-0002.
- * What: four sequences, each on its own server on a free loopback port.
+ * NXHX-BOUNDARY-IMPORT-0002. The typed code of a kept module is also not the
+ * code that typing made, because the compiler steps after typing change it; a
+ * deleted stylesheet did not make the server type its layout again; and a
+ * route query marker type that a kept module defined was defined again.
+ * What: these sequences, each on its own server on a free loopback port.
  * - Field Ledger (examples/todoapp-next) with its real compiler file
  *   (.nextjshx/toolchain/nextjshx.hxml): a build, the D7 completion request
  *   `control.completion.toplevel` (inside `render`, from
@@ -32,11 +35,27 @@
  *   what the Field Ledger plan lacks: CSS imports and every kind of segment
  *   config value. A first and an unchanged build through the server must
  *   write the plan of a fresh build, byte for byte.
- * - The Suspense negative control, the cache-boundaries fixture page
- *   `NativeLoadingPage`: its handwritten loading.tsx is the only file that
- *   covers it. With the file, a build passes. Without the file, the next build
- *   reuses every typed module and must still report the error of a fresh
- *   build without a server. With the file again, a build passes.
+ * - Three controls that one file decides. With the file, a build passes.
+ *   Without it, the next build must report the exact line of a fresh build
+ *   without the file. With the file again, a build passes.
+ *   - The cache-boundaries page `NativeLoadingPage`, which only its
+ *     handwritten loading.tsx covers. The build without the file reuses every
+ *     typed module.
+ *   - The cache-boundaries page `DeadBranchPage`, which calls `connection()`
+ *     in an `if (false)` branch, with its handwritten loading.tsx. The steps
+ *     after typing remove the branch from the typed code that the server
+ *     keeps, so the check must use what it found when it typed the page.
+ *   - The page-layouts layout `MissingCss` and its stylesheet missing.css.
+ *     The server must type the layout again when the stylesheet is gone.
+ * - The cache-boundaries page `ClosureCallPage`, whose closure calls
+ *   `connection()`. A fresh build passes, because the check does not follow
+ *   calls in nested functions. The steps after typing put the body of the
+ *   closure, which is called at once, in its place. A first and an unchanged
+ *   build through the server must pass too.
+ * - The route-hrefs fixture, where AboutRoute and SparseRoute build a query
+ *   href for the same pathname and so share one marker type. A first build,
+ *   a build after a `server/invalidate` notice for each of the two files, and
+ *   an unchanged build must pass, as a fresh build does.
  * - The boundary negative control, the environment-boundaries fixture: a
  *   build of the positive modules passes and leaves the server-only module
  *   `ServerSecrets` in the server. The next build adds the client-only module
@@ -44,11 +63,20 @@
  *   NXHX-BOUNDARY-IMPORT-0002 line of a fresh build without a server,
  *   although `ServerSecrets` comes from the server. The positive build then
  *   passes again.
+ * - The kept-source boundary control, two modules that the test writes in an
+ *   ignored folder: the client-only `KeptSource` calls `KeptTarget`. While
+ *   `KeptTarget` is `@:next.shared`, a first and an unchanged build pass and
+ *   write the boundary report of a fresh build, byte for byte; the unchanged
+ *   build keeps both modules. Then only `KeptTarget` changes to
+ *   `@:next.serverOnly`, and the next build must report the exact line of a
+ *   fresh build at the unchanged call in `KeptSource`. With `@:next.shared`
+ *   again, a build passes.
  * The builds use `--no-output`: the checks run after typing, and no
  * generated code is written. A passing build still writes the plans that its
  * defines or its compiler file name, in ignored folders.
- * How: `npm run test:compiler-server`. Each server runs in its own process
- * group, which the script stops when it ends, also after a failure.
+ * How: `npm run test:compiler-server`. Each server, and each Haxe step, runs
+ * in its own process group, which the script stops when it ends, also after a
+ * failure. A step that takes longer than two minutes fails with its name.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -66,18 +94,51 @@ const CLI_INDEX = path.join(ROOT, "tools/cli/.tmp/src/index.js");
 const TOOLCHAIN_HXML = ".nextjshx/toolchain/nextjshx.hxml";
 const DETAIL = "haxe/todoapp/app/TodoDetailPage.hx";
 const COMPLETION = "control.completion.toplevel";
-const FIXTURE_BUILD = Object.freeze([
-  "tests/cache-boundaries/build-negative.hxml",
-  "-D",
-  "cache_boundary_case=accepted-suspense-native",
-  ...["genes.ts", "genes.ts.no_extension", "genes.ts.jsx_import_source=react", "nextjshx.cache-components"].flatMap(
-    (define) => ["-D", define],
-  ),
-  "--no-output",
-]);
+/** The cache-boundaries build of one fixture case; the case define selects the pages. */
+const fixtureBuild = (name) =>
+  Object.freeze([
+    "tests/cache-boundaries/build-negative.hxml",
+    "-D",
+    `cache_boundary_case=${name}`,
+    ...["genes.ts", "genes.ts.no_extension", "genes.ts.jsx_import_source=react", "nextjshx.cache-components"].flatMap(
+      (define) => ["-D", define],
+    ),
+    "--no-output",
+  ]);
 const FIXTURE_APP = path.join(ROOT, "tests/cache-boundaries/next-app/app");
-const NATIVE_LOADING = path.join(FIXTURE_APP, "accepted-suspense-native/[id]/loading.tsx");
+const NATIVE_LOADING = "export default function Loading() {\n  return null;\n}\n";
 const SUSPENSE_CODE = "NXHX-CACHE-SUSPENSE-0008";
+/** Controls that one file decides; see `fileControl`. */
+const FILE_CONTROLS = Object.freeze([
+  {
+    name: "NativeLoadingPage",
+    build: fixtureBuild("accepted-suspense-native"),
+    root: FIXTURE_APP,
+    file: path.join(FIXTURE_APP, "accepted-suspense-native/[id]/loading.tsx"),
+    content: NATIVE_LOADING,
+    code: SUSPENSE_CODE,
+    names: "cache_boundaries_negative.NativeLoadingPage.render",
+  },
+  {
+    name: "DeadBranchPage",
+    build: fixtureBuild("kept-dead-branch"),
+    root: FIXTURE_APP,
+    file: path.join(FIXTURE_APP, "kept-dead-branch/[id]/loading.tsx"),
+    content: NATIVE_LOADING,
+    code: SUSPENSE_CODE,
+    names: "cache_boundaries_negative.DeadBranchPage.render",
+  },
+  {
+    name: "MissingCss",
+    build: Object.freeze(["tests/page-layouts/build-negative.hxml", "-D", "page_layout_case=css-missing"]),
+    root: path.join(ROOT, "tests/page-layouts/next-app/app"),
+    file: path.join(ROOT, "tests/page-layouts/next-app/app/negative/css-missing/missing.css"),
+    content: "section {\n  display: block;\n}\n",
+    code: "NXHX-PAGE-LAYOUT-CSS-0014",
+    names: '"./missing.css"',
+  },
+]);
+const CLOSURE_CALL_BUILD = fixtureBuild("kept-closure-call");
 /** The plans of a Field Ledger build, in an ignored folder; `nextjshx build` names its plans with the same defines. */
 const PLAN_FOLDER = ".nextjshx/compiler-server";
 const PLANS = Object.freeze([
@@ -90,18 +151,54 @@ const FIXTURE_PLANS = Object.freeze([
   { build: "tests/page-layouts/build-positive.hxml", plan: "tests/page-layouts/.tmp/plan.json" },
   { build: "tests/metadata-segment/build-positive.hxml", plan: "tests/metadata-segment/.tmp/plan.json" },
 ]);
+/** Two modules of this fixture build a query href for "about"; the server may type either one again alone. */
+const ROUTE_QUERY_BUILD = Object.freeze(["tests/route-hrefs/build-typescript.hxml", "--no-output"]);
+const ROUTE_QUERY_FILES = Object.freeze([
+  "tests/route-hrefs/src/route_href_fixture/routes/AboutRoute.hx",
+  "tests/route-hrefs/src/route_href_fixture/routes/SparseRoute.hx",
+]);
 // Both boundary builds have the case define, so they share one cache in the server.
 const BOUNDARY_CASE = Object.freeze(["-D", "environment_boundary_case=client-server-only"]);
 const BOUNDARY_POSITIVE = Object.freeze(["tests/environment-boundaries/build-typescript.hxml", ...BOUNDARY_CASE, "--no-output"]);
 const BOUNDARY_NEGATIVE = Object.freeze(["tests/environment-boundaries/build-negative.hxml", ...BOUNDARY_CASE]);
 const BOUNDARY_CODE = "NXHX-BOUNDARY-IMPORT-0002";
+/** The ignored folder of the kept-source boundary control; the test writes its modules there. */
+const KEPT_FOLDER = "tests/environment-boundaries/.tmp/kept-source";
+const KEPT_REPORT = path.join(ROOT, KEPT_FOLDER, "boundary-plan.json");
+const KEPT_SOURCE_FILE = path.join(ROOT, KEPT_FOLDER, "environment_boundaries_kept/KeptSource.hx");
+const KEPT_TARGET_FILE = path.join(ROOT, KEPT_FOLDER, "environment_boundaries_kept/KeptTarget.hx");
+const KEPT_BUILD = Object.freeze([
+  ...["-lib", "genes-ts", "-cp", "src", "-cp", "tests/environment-boundaries/src", "-cp", KEPT_FOLDER],
+  ...["-js", `${KEPT_FOLDER}/index.js`, "--no-output", "-dce", "full"],
+  ...["genes.ts", "genes.ts.no_extension", "js-es=6", `nextjshx.boundary-plan-output=${KEPT_FOLDER}/boundary-plan.json`].flatMap(
+    (define) => ["-D", define],
+  ),
+  ...["--macro", "environment_boundaries.BoundaryFixture.install()", "--macro", "include('environment_boundaries_kept')"],
+]);
+const KEPT_SOURCE = [
+  "package environment_boundaries_kept;",
+  "",
+  "/** The test never changes this caller. */",
+  "@:next.clientOnly",
+  "class KeptSource {",
+  "\tpublic static function value():String {",
+  "\t\treturn KeptTarget.value();",
+  "\t}",
+  "}",
+  "",
+].join("\n");
+const keptTarget = (metadata) =>
+  ["package environment_boundaries_kept;", "", metadata, "class KeptTarget {", "\tpublic static function value():String {", '\t\treturn "kept";', "\t}", "}", ""].join(
+    "\n",
+  );
 const READY_TIMEOUT_MS = 60_000;
 const STOP_TIMEOUT_MS = 10_000;
-const COMPILE_TIMEOUT_MS = 600_000;
+/** How long one Haxe step (a build or a `--display` request) may take; the lane itself has 600 s. */
+const STEP_TIMEOUT_MS = 120_000;
 
 class CompilerServerFailure extends Error {}
 
-/** Process groups of the servers that are still running; `exit` stops them if a step throws. */
+/** Process groups of the servers and Haxe steps that are still running; `exit` stops them if a step throws. */
 const runningGroups = new Set();
 
 /**
@@ -186,19 +283,59 @@ async function startServer(cwd) {
   return { port, stop };
 }
 
-/** Sends one request (a build or a `--display` request) to the server. */
-function compile(server, cwd, args, label) {
-  const started = Date.now();
-  const result = spawnSync(HAXE, ["--connect", String(server.port), ...args], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    timeout: COMPILE_TIMEOUT_MS,
+/**
+ * Runs one Haxe step in its own process group and returns its exit status and
+ * output. A step that takes longer than STEP_TIMEOUT_MS fails with its label,
+ * and the whole group is stopped: a signal to the lix shim alone would not stop
+ * the compiler that the shim started.
+ */
+function runHaxe(cwd, args, label) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(HAXE, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (child.pid !== undefined) runningGroups.add(child.pid);
+    const streams = { stdout: "", stderr: "" };
+    for (const name of ["stdout", "stderr"]) child[name].setEncoding("utf8").on("data", (chunk) => (streams[name] += chunk));
+    let timedOut = false;
+    let settled = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup(child.pid, "SIGKILL");
+    }, STEP_TIMEOUT_MS);
+    const finish = (settle) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child.pid !== undefined) {
+        // No process of the step may outlive it.
+        killGroup(child.pid, "SIGKILL", true);
+        runningGroups.delete(child.pid);
+      }
+      settle();
+    };
+    child.once("error", (error) => finish(() => reject(error)));
+    child.once("close", (status) =>
+      finish(() => {
+        if (timedOut) {
+          reject(new CompilerServerFailure(`${label} took longer than ${STEP_TIMEOUT_MS / 1000} s, so the test stopped it`));
+        } else {
+          resolve({ status, output: `${streams.stdout}${streams.stderr}` });
+        }
+      }),
+    );
   });
-  if (result.error !== undefined) throw result.error;
-  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+}
+
+/** Sends one request (a build or a `--display` request) to the server. */
+async function compile(server, cwd, args, label) {
+  const started = Date.now();
+  const result = await runHaxe(cwd, ["--connect", String(server.port), ...args], label);
   console.log(`[compiler-server] ${label}: exit ${result.status} in ${Date.now() - started} ms`);
-  return { status: result.status, output };
+  return result;
+}
+
+/** Builds with a new compiler process, without a server: the oracle of a server build. */
+function freshBuild(cwd, args, label) {
+  return runHaxe(cwd, args, label);
 }
 
 function assertBuildPasses(result, label) {
@@ -214,6 +351,11 @@ function assertAnswered(result, label) {
   }
 }
 
+/** The first output line with the diagnostic code, or `null`. */
+function codeLine(output, code) {
+  return output.split("\n").find((line) => line.includes(code)) ?? null;
+}
+
 function prepareToolchain() {
   const ensured = spawnSync(process.execPath, ["scripts/ensure-build.mjs", "runtime"], {
     cwd: path.join(ROOT, "tools/cli"),
@@ -223,13 +365,6 @@ function prepareToolchain() {
   if (ensured.error !== undefined || ensured.status !== 0) {
     throw new CompilerServerFailure("tools/cli/scripts/ensure-build.mjs runtime failed");
   }
-}
-
-/** Builds with a new compiler process, without a server: the oracle of a server build. */
-function freshBuild(cwd, args) {
-  const result = spawnSync(HAXE, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: COMPILE_TIMEOUT_MS });
-  if (result.error !== undefined) throw result.error;
-  return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
 function removePlans() {
@@ -272,26 +407,26 @@ async function fieldLedger() {
   const invalidate = { jsonrpc: "2.0", id: 2, method: "server/invalidate", params: { file: DETAIL } };
   // The oracle: a fresh build without a server writes the plans of the whole program.
   removePlans();
-  assertBuildPasses(freshBuild(EXAMPLE, build), "A fresh Field Ledger build");
+  assertBuildPasses(await freshBuild(EXAMPLE, build, "A fresh Field Ledger build"), "A fresh Field Ledger build");
   const freshPlans = readPlans("A fresh Field Ledger build");
   for (const { plan, entries } of freshPlans) {
     assert(entries > 0, `The ${plan.name} of a fresh Field Ledger build must not be empty`);
   }
   const server = await startServer(EXAMPLE);
-  const serverBuild = (label) => {
+  const serverBuild = async (label) => {
     removePlans();
-    assertBuildPasses(compile(server, EXAMPLE, build, label), label);
+    assertBuildPasses(await compile(server, EXAMPLE, build, label), label);
     assertPlansMatch(label, freshPlans);
   };
-  const display = (request, label) =>
-    assertAnswered(compile(server, EXAMPLE, [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--display", JSON.stringify(request)], label), label);
+  const display = async (request, label) =>
+    assertAnswered(await compile(server, EXAMPLE, [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--display", JSON.stringify(request)], label), label);
   try {
-    serverBuild("The first Field Ledger build");
-    display(request, `The completion request ${COMPLETION}`);
-    serverBuild("The Field Ledger build after the completion request");
-    display(invalidate, `The server/invalidate notice for ${DETAIL}`);
-    serverBuild(`The Field Ledger build after ${DETAIL} changed`);
-    serverBuild("The Field Ledger build of the unchanged source");
+    await serverBuild("The first Field Ledger build");
+    await display(request, `The completion request ${COMPLETION}`);
+    await serverBuild("The Field Ledger build after the completion request");
+    await display(invalidate, `The server/invalidate notice for ${DETAIL}`);
+    await serverBuild(`The Field Ledger build after ${DETAIL} changed`);
+    await serverBuild("The Field Ledger build of the unchanged source");
   } finally {
     await server.stop();
     removePlans();
@@ -299,102 +434,133 @@ async function fieldLedger() {
 }
 
 /** Builds one fixture, fresh when `server` is null, and returns the adapter plan that it wrote. */
-function buildFixturePlan(server, { build, plan }, label) {
+async function buildFixturePlan(server, { build, plan }, label) {
   const file = path.join(ROOT, plan);
   fs.rmSync(file, { force: true });
-  assertBuildPasses(server === null ? freshBuild(ROOT, [build]) : compile(server, ROOT, [build], label), label);
+  assertBuildPasses(server === null ? await freshBuild(ROOT, [build], label) : await compile(server, ROOT, [build], label), label);
   if (!fs.existsSync(file)) throw new CompilerServerFailure(`${label} wrote no adapter plan (${plan})`);
   return fs.readFileSync(file, "utf8");
 }
 
 async function fixturePlans() {
   // The oracle: a fresh build of each fixture without a server.
-  const fresh = FIXTURE_PLANS.map((fixture) => buildFixturePlan(null, fixture, `A fresh build of ${fixture.build}`));
+  const fresh = [];
+  for (const fixture of FIXTURE_PLANS) fresh.push(await buildFixturePlan(null, fixture, `A fresh build of ${fixture.build}`));
   const server = await startServer(ROOT);
   try {
     for (const round of ["first", "unchanged"]) {
-      FIXTURE_PLANS.forEach((fixture, index) => {
+      for (const [index, fixture] of FIXTURE_PLANS.entries()) {
         const label = `The ${round} build of ${fixture.build}`;
-        if (buildFixturePlan(server, fixture, label) !== fresh[index]) {
+        if ((await buildFixturePlan(server, fixture, label)) !== fresh[index]) {
           throw new CompilerServerFailure(`${label} must write the adapter plan of a fresh build (${fixture.plan})`);
         }
-      });
+      }
     }
   } finally {
     await server.stop();
   }
 }
 
-function writeNativeLoading() {
-  fs.mkdirSync(path.dirname(NATIVE_LOADING), { recursive: true });
-  fs.writeFileSync(NATIVE_LOADING, "export default function Loading() {\n  return null;\n}\n", "utf8");
+/** Writes a fixture file that the test owns, with its folders. */
+function writeFixtureFile(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, "utf8");
 }
 
-/** Removes the handwritten loading file and the folders that held only it. */
-function removeNativeLoading() {
-  fs.rmSync(NATIVE_LOADING, { force: true });
-  let directory = path.dirname(NATIVE_LOADING);
-  while (directory !== FIXTURE_APP && fs.existsSync(directory) && fs.readdirSync(directory).length === 0) {
+/** Removes a fixture file that the test owns, and the folders below `root` that held only it. */
+function removeFixtureFile(root, file) {
+  fs.rmSync(file, { force: true });
+  let directory = path.dirname(file);
+  while (directory !== root && fs.existsSync(directory) && fs.readdirSync(directory).length === 0) {
     fs.rmdirSync(directory);
     directory = path.dirname(directory);
   }
 }
 
-function suspenseLine(output) {
-  return output.split("\n").find((line) => line.includes(SUSPENSE_CODE)) ?? null;
-}
-
-async function negativeControl() {
-  assert.equal(fs.existsSync(NATIVE_LOADING), false, `${path.relative(ROOT, NATIVE_LOADING)} must not exist before the test`);
-  // The oracle: a fresh build without a server and without the loading file.
-  const fresh = spawnSync(HAXE, FIXTURE_BUILD, { cwd: ROOT, encoding: "utf8", timeout: COMPILE_TIMEOUT_MS });
-  if (fresh.error !== undefined) throw fresh.error;
-  const expected = suspenseLine(`${fresh.stdout}${fresh.stderr}`);
-  assert.equal(fresh.status, 1, "A fresh fixture build without the loading file must fail");
-  assert(expected?.includes("cache_boundaries_negative.NativeLoadingPage.render"), `unexpected fresh failure:\n${fresh.stderr}`);
+/**
+ * A control that one file decides. With the file, a build passes. Without it,
+ * the next build must report the exact line of a fresh build without a server
+ * and without the file, although the server kept the typed modules of the
+ * first build. With the file again, a build passes.
+ */
+async function fileControl({ name, build, root, file, content, code, names }) {
+  const relative = path.relative(ROOT, file);
+  assert.equal(fs.existsSync(file), false, `${relative} must not exist before the test`);
+  // The oracle: a fresh build without a server and without the file.
+  const fresh = await freshBuild(ROOT, build, `A fresh ${name} build without ${relative}`);
+  const expected = codeLine(fresh.output, code);
+  assert.equal(fresh.status, 1, `A fresh ${name} build without ${relative} must fail`);
+  assert(expected?.includes(names), `unexpected fresh failure:\n${shown(fresh.output)}`);
   const server = await startServer(ROOT);
   try {
-    writeNativeLoading();
-    assertBuildPasses(compile(server, ROOT, FIXTURE_BUILD, "fixture build with loading.tsx"), "The fixture build with loading.tsx");
-    removeNativeLoading();
-    const missing = compile(server, ROOT, FIXTURE_BUILD, "fixture build without loading.tsx");
-    if (missing.status !== 1 || suspenseLine(missing.output) !== expected) {
+    writeFixtureFile(file, content);
+    assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file`), `The ${name} build with ${relative}`);
+    removeFixtureFile(root, file);
+    const missing = await compile(server, ROOT, build, `${name} build without the file`);
+    if (missing.status !== 1 || codeLine(missing.output, code) !== expected) {
       throw new CompilerServerFailure(
-        `The fixture build without loading.tsx must fail as a fresh build does:\n${expected}\nIt exited ${missing.status}:\n${shown(missing.output)}`,
+        `The ${name} build without ${relative} must fail as a fresh build does:\n${shown(expected)}\nIt exited ${missing.status}:\n${shown(missing.output)}`,
       );
     }
-    writeNativeLoading();
-    assertBuildPasses(
-      compile(server, ROOT, FIXTURE_BUILD, "fixture build with loading.tsx again"),
-      "The fixture build with loading.tsx again",
-    );
+    writeFixtureFile(file, content);
+    assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file again`), `The ${name} build with ${relative} again`);
   } finally {
-    removeNativeLoading();
+    removeFixtureFile(root, file);
     await server.stop();
   }
 }
 
-function boundaryLine(output) {
-  return output.split("\n").find((line) => line.includes(BOUNDARY_CODE)) ?? null;
+/** A page that a fresh build accepts must also pass in a first and an unchanged build through a server. */
+async function closureCall() {
+  assertBuildPasses(await freshBuild(ROOT, CLOSURE_CALL_BUILD, "A fresh ClosureCallPage build"), "A fresh ClosureCallPage build");
+  const server = await startServer(ROOT);
+  try {
+    for (const round of ["first", "unchanged"]) {
+      const label = `The ${round} ClosureCallPage build`;
+      assertBuildPasses(await compile(server, ROOT, CLOSURE_CALL_BUILD, label), label);
+    }
+  } finally {
+    await server.stop();
+  }
+}
+
+/** Two modules share one route query marker type; the server types either one again alone. */
+async function routeQuery() {
+  assertBuildPasses(await freshBuild(ROOT, ROUTE_QUERY_BUILD, "A fresh route-hrefs build"), "A fresh route-hrefs build");
+  const server = await startServer(ROOT);
+  try {
+    assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, "The first route-hrefs build"), "The first route-hrefs build");
+    for (const [index, file] of ROUTE_QUERY_FILES.entries()) {
+      const invalidate = { jsonrpc: "2.0", id: index + 1, method: "server/invalidate", params: { file } };
+      const notice = `The server/invalidate notice for ${file}`;
+      assertAnswered(await compile(server, ROOT, [...ROUTE_QUERY_BUILD, "--display", JSON.stringify(invalidate)], notice), notice);
+      const label = `The route-hrefs build after ${path.basename(file)} changed`;
+      assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, label), label);
+    }
+    const label = "The route-hrefs build of the unchanged source";
+    assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, label), label);
+  } finally {
+    await server.stop();
+  }
 }
 
 async function boundaryControl() {
   // The oracle: a fresh build of the negative case without a server.
-  const fresh = freshBuild(ROOT, BOUNDARY_NEGATIVE);
-  const expected = boundaryLine(fresh.output);
+  const fresh = await freshBuild(ROOT, BOUNDARY_NEGATIVE, "A fresh build of the client-server-only boundary case");
+  const expected = codeLine(fresh.output, BOUNDARY_CODE);
   assert.equal(fresh.status, 1, "A fresh build of the client-server-only boundary case must fail");
   assert(expected?.includes("environment_boundaries.positive.ServerSecrets"), `unexpected fresh failure:\n${shown(fresh.output)}`);
   const server = await startServer(ROOT);
   try {
-    assertBuildPasses(compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build"), "The boundary build of the positive modules");
-    const negative = compile(server, ROOT, BOUNDARY_NEGATIVE, "boundary build with ClientServerOnly");
-    if (negative.status !== 1 || boundaryLine(negative.output) !== expected) {
+    assertBuildPasses(await compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build"), "The boundary build of the positive modules");
+    const negative = await compile(server, ROOT, BOUNDARY_NEGATIVE, "boundary build with ClientServerOnly");
+    if (negative.status !== 1 || codeLine(negative.output, BOUNDARY_CODE) !== expected) {
       throw new CompilerServerFailure(
         `The boundary build with ClientServerOnly must fail as a fresh build does:\n${expected}\nIt exited ${negative.status}:\n${shown(negative.output)}`,
       );
     }
     assertBuildPasses(
-      compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build again"),
+      await compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build again"),
       "The boundary build of the positive modules again",
     );
   } finally {
@@ -402,12 +568,76 @@ async function boundaryControl() {
   }
 }
 
+/**
+ * Writes a module of the kept-source control. Haxe compares file times in
+ * whole seconds, so each write gets a later time than the one before.
+ */
+let keptTime = Math.floor(Date.now() / 1000);
+function writeKeptModule(file, content) {
+  writeFixtureFile(file, content);
+  keptTime += 2;
+  fs.utimesSync(file, keptTime, keptTime);
+}
+
+/** Builds the kept-source control, fresh when `server` is null, and returns the result with the report that it wrote. */
+async function keptBuild(server, label) {
+  fs.rmSync(KEPT_REPORT, { force: true });
+  const result = server === null ? await freshBuild(ROOT, KEPT_BUILD, label) : await compile(server, ROOT, KEPT_BUILD, label);
+  return { ...result, report: fs.existsSync(KEPT_REPORT) ? fs.readFileSync(KEPT_REPORT, "utf8") : null };
+}
+
+async function keptSourceControl() {
+  const shared = keptTarget("@:next.shared");
+  const serverOnly = keptTarget("@:next.serverOnly");
+  try {
+    writeKeptModule(KEPT_SOURCE_FILE, KEPT_SOURCE);
+    // The oracles: fresh builds without a server, with each version of KeptTarget.
+    writeKeptModule(KEPT_TARGET_FILE, serverOnly);
+    const freshNegative = await keptBuild(null, "A fresh kept-source build with a server-only KeptTarget");
+    const expected = codeLine(freshNegative.output, BOUNDARY_CODE);
+    assert.equal(freshNegative.status, 1, "A fresh kept-source build with a server-only KeptTarget must fail");
+    assert(expected?.includes("environment_boundaries_kept.KeptSource"), `unexpected fresh failure:\n${shown(freshNegative.output)}`);
+    writeKeptModule(KEPT_TARGET_FILE, shared);
+    const freshPositive = await keptBuild(null, "A fresh kept-source build with a shared KeptTarget");
+    assertBuildPasses(freshPositive, "A fresh kept-source build with a shared KeptTarget");
+    assert(freshPositive.report !== null, `A fresh kept-source build wrote no boundary report (${KEPT_FOLDER}/boundary-plan.json)`);
+    const server = await startServer(ROOT);
+    try {
+      const passes = async (label) => {
+        const result = await keptBuild(server, label);
+        assertBuildPasses(result, label);
+        if (result.report !== freshPositive.report) {
+          throw new CompilerServerFailure(`${label} must write the boundary report of a fresh build (${KEPT_FOLDER}/boundary-plan.json)`);
+        }
+      };
+      await passes("The first kept-source build");
+      await passes("The kept-source build of the unchanged source");
+      writeKeptModule(KEPT_TARGET_FILE, serverOnly);
+      const negative = await keptBuild(server, "The kept-source build with a server-only KeptTarget");
+      if (negative.status !== 1 || codeLine(negative.output, BOUNDARY_CODE) !== expected) {
+        throw new CompilerServerFailure(
+          `The kept-source build with a server-only KeptTarget must fail as a fresh build does, at the unchanged call:\n${shown(expected)}\nIt exited ${negative.status}:\n${shown(negative.output)}`,
+        );
+      }
+      writeKeptModule(KEPT_TARGET_FILE, shared);
+      await passes("The kept-source build with a shared KeptTarget again");
+    } finally {
+      await server.stop();
+    }
+  } finally {
+    fs.rmSync(path.join(ROOT, KEPT_FOLDER), { recursive: true, force: true });
+  }
+}
+
 async function main() {
   prepareToolchain();
   await fieldLedger();
   await fixturePlans();
-  await negativeControl();
+  for (const control of FILE_CONTROLS) await fileControl(control);
+  await closureCall();
+  await routeQuery();
   await boundaryControl();
+  await keptSourceControl();
   console.log("[compiler-server] every build through a shared server gave the verdict and the plans of a fresh build");
 }
 

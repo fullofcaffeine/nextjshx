@@ -24,12 +24,19 @@ folder, one has a `<Suspense>` layout in its own folder, one has only a stale
 generated loading adapter on disk, and one is a URL segment inside a slot with
 the loading file of the folder that holds the slot. Next's production build
 accepts these shapes and only `next dev` reports them, so the Haxe surface must
-fail first with `NXHX-CACHE-SUSPENSE-0008` at the call. Three accepted shapes
+fail first with `NXHX-CACHE-SUSPENSE-0008` at the call. One more build has two
+of these pages and must report both, each at its own call, in the order of the
+page names. Three accepted shapes
 must compile: a page directly in a slot folder covered by the loading file of
 the folder that holds the slot, a page with a handwritten loading file, and a
 page that sets `instant: false`, whose adapter keeps Next's `instant = false`
 export. The same page must fail with `NXHX-SEGMENT-CONFIG-0001` when Cache
 Components are off, because `instant` only works with them.
+
+`DeadBranchPage` and `ClosureCallPage` are for `npm run test:compiler-server`,
+which builds through a Haxe compilation server. The compiler steps after
+typing change their typed render, so a check that read the typed code of a
+kept page again would not give the verdict of a fresh build.
 
 Run the complete proof with:
 
