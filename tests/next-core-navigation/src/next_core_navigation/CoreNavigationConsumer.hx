@@ -10,7 +10,9 @@ import nextjs.raw.metadata.Metadata;
 import nextjs.raw.metadata.ResolvingMetadata;
 import nextjs.raw.metadata.ResolvingViewport;
 import nextjs.raw.metadata.Viewport;
+import nextjs.raw.navigation.AppRouterInstance;
 import nextjs.raw.navigation.Never;
+import nextjs.raw.navigation.PrefetchOptions.PrefetchKind;
 import nextjs.raw.navigation.ReadonlyURLSearchParams.SearchParamEntry;
 import nextjs.raw.navigation.RedirectType;
 import nextjs.raw.navigation.RouteParams;
@@ -90,6 +92,9 @@ class CoreNavigationConsumer {
 		router.push("/products", {scroll: false, transitionTypes: ["navigation"]});
 		router.replace("/products", {scroll: true});
 		router.prefetch("/products");
+		router.prefetch("/products", {kind: PrefetchKind.NavigationStage, onInvalidate: () -> consume("stale")});
+		prefetchWith(router, PrefetchKind.Full);
+		consume(prefetchKinds());
 
 		consume(Navigation.RedirectType.push);
 		consume(Navigation.RedirectType.replace);
@@ -104,6 +109,26 @@ class CoreNavigationConsumer {
 			compatRouter.forward();
 			compatRouter.reload();
 		}
+	}
+
+	/**
+	 * Every router.prefetch kind; prefetch-parity.ts compares its type with
+	 * Next's. This file also imports `nextjs.raw.Navigation`, which a value
+	 * named `Navigation` would hide.
+	 */
+	public static function prefetchKinds():Array<PrefetchKind> {
+		return [
+			PrefetchKind.Auto,
+			PrefetchKind.Full,
+			PrefetchKind.Shell,
+			PrefetchKind.Prefetch,
+			PrefetchKind.NavigationStage
+		];
+	}
+
+	/** Strict TypeScript checks every PrefetchKind value against Next's options here. */
+	public static function prefetchWith(router:AppRouterInstance, kind:PrefetchKind):Void {
+		router.prefetch("/products", {kind: kind});
 	}
 
 	public static function keepResolvingMetadata(parent:ResolvingMetadata):ResolvingMetadata {

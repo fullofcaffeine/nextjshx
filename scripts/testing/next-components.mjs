@@ -105,6 +105,14 @@ function verifyPositiveOutput() {
   }
   assert.match(consumer, /variable: `--\$\{string\}`/);
   assert.match(consumer, /<Card label="Loaded" \/>/);
+  assert(
+    consumer.includes(
+      "static renderPrefetch(mode: 'auto' | 'shell' | 'prefetch' | 'navigation'): JSX.Element",
+    ),
+    "Link prefetch values lost their closed TypeScript literal union",
+  );
+  assert(consumer.includes('return ["auto", "shell", "prefetch", "navigation"]'));
+  assert(consumer.includes('<Link href="/products" prefetch={mode}>'));
 
   for (const expected of [
     /import NextLink from "next\/link"/,
@@ -156,6 +164,10 @@ function verifyPositiveOutput() {
 function verifyHaxeFailures() {
   const cases = [
     ["tests/next-components/build-negative-link.hxml", /Object requires field href/],
+    [
+      "tests/next-components/build-negative-link-prefetch.hxml",
+      /String should be Null<haxe\.extern\.EitherType<Bool, nextjs\.raw\.components\.LinkPrefetchMode>>/,
+    ],
     ["tests/next-components/build-negative-image.hxml", /Object requires field alt/],
     ["tests/next-components/build-negative-form.hxml", /Bool should be Null<nextjs\.raw\.components\.FormPrefetch>/],
     ["tests/next-components/build-negative-script.hxml", /String should be Null<nextjs\.raw\.components\.ScriptStrategy>/],
@@ -195,6 +207,7 @@ function verifyTypeScriptOracleFailures() {
   for (const expected of [
     /"font-inter".*not assignable to type '`--\$\{string\}`'/,
     /Property 'href' is missing/,
+    /Type '"full"' is not assignable to type 'boolean \| "auto" \|/,
     /Property 'alt' is missing/,
     /Property 'action' is missing/,
     /Type '"idle"' is not assignable/,
@@ -212,7 +225,7 @@ try {
   verifyHaxeFailures();
   verifyTypeScriptOracleFailures();
   console.log(
-		"[next-components] OK: 18 direct-import exports, strict TSX parity, five structural plus seven HXX failures, and six native TypeScript controls",
+		"[next-components] OK: 18 direct-import exports, strict TSX parity including exact Link prefetch values, six structural plus seven HXX failures, and seven native TypeScript controls",
   );
 } catch (error) {
   console.error(`[next-components] ERROR: ${error.message}`);

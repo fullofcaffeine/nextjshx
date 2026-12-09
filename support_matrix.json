@@ -49,28 +49,34 @@
         "reactDomPeer": "^18.2.0 || 19.0.0-rc-de68d2f4-20241204 || ^19.0.0"
       },
       "upstream": {
-        "version": "16.3.0-canary.87",
-        "commit": "491f78099c3ea23be14e66c6d848b50204590e90",
-        "gitDescribe": "v16.3.0-canary.87-11-g491f78099c",
+        "version": "16.6.0-canary.10",
+        "commit": "1cfeadb4f8b98f93e3336e0f47f3b2a5f2aae2cd",
+        "gitDescribe": "v16.6.0-canary.10",
         "blocking": false,
         "followUps": [
           {
-            "code": "NXHX-DRIFT-SIGNATURE-CHANGED",
+            "code": "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
             "module": "next",
             "export": "NextConfig",
-            "issue": "nxhx-r5o"
+            "issue": "nxhx-s8y.1.89"
           },
           {
             "code": "NXHX-DRIFT-SIGNATURE-CHANGED",
-            "module": "next/image",
+            "module": "next/dynamic",
             "export": "default",
-            "issue": "nxhx-q90"
+            "issue": "nxhx-s8y.1.90"
           },
           {
-            "code": "NXHX-DRIFT-DOCUMENTATION-CHANGED",
-            "module": "next/cache",
-            "export": "revalidateTag",
-            "issue": "nxhx-u5n"
+            "code": "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+            "module": "next/dynamic",
+            "export": "default",
+            "issue": "nxhx-s8y.1.90"
+          },
+          {
+            "code": "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+            "module": "next/server",
+            "export": "NextFetchEvent",
+            "issue": "nxhx-s8y.1.91"
           }
         ]
       }
@@ -125,7 +131,7 @@
       "status": "observed",
       "purpose": "Non-blocking declaration early warning against an exact read-only Next.js source checkout or exact published canary package.",
       "versions": {
-        "next": "16.3.0-canary.87",
+        "next": "16.6.0-canary.10",
         "react": "19.2.8",
         "reactDom": "19.2.8",
         "typescript": "6.0.2",
@@ -162,8 +168,8 @@
       "candidates": ["../nextjs", "../next.js"],
       "requiredFiles": ["packages/next/package.json"],
       "identity": {
-        "version": "16.3.0-canary.87",
-        "commit": "491f78099c3ea23be14e66c6d848b50204590e90",
+        "version": "16.6.0-canary.10",
+        "commit": "1cfeadb4f8b98f93e3336e0f47f3b2a5f2aae2cd",
         "nodeEngine": ">=20.9.0",
         "typescriptVersion": "6.0.2"
       }

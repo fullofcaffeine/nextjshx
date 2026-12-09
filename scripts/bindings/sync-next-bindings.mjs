@@ -567,9 +567,22 @@ function referenceSites(node) {
 // pinned on their own (the IR records the TypeScript version), and the strict
 // TypeScript fixtures check the Haxe bindings against them. Vendored types
 // under next/dist/compiled ship inside the Next package, so they count.
+//
+// Next also adds to global types: types/global.d.ts, which next/index.d.ts
+// loads, gives the global RequestInit a `next` field. The program therefore
+// loads each public entrypoint file, as an application's program does, and
+// the bound Web globals (globalThis.Request and Response) are roots too. Their
+// own declarations live in the TypeScript DOM library, so the walk reads them
+// but records only the Next declarations they reach, such as that RequestInit
+// augmentation.
 function buildReferencedDeclarations(surface, packages, printer) {
   const options = declarationCompilerOptions(packages);
   const rootFiles = new Set();
+  for (const entrypoint of surface.publicEntrypoints) {
+    if (entrypoint.entrypointDeclaration?.package === packages.next.name) {
+      rootFiles.add(declarationFile(entrypoint.entrypointDeclaration, packages));
+    }
+  }
   for (const { candidate } of sortedSurfaceExports(surface)) {
     for (const origin of candidate.declarations) {
       if (origin.package === packages.next.name) {
@@ -583,6 +596,14 @@ function buildReferencedDeclarations(surface, packages, printer) {
     ts.createCompilerHost(options, true),
   );
   const checker = program.getTypeChecker();
+  // The program may load a file through a symbolic link, such as the
+  // TypeScript library, so find each declaration's source file by real path.
+  const sourceFilesByRealPath = new Map(
+    program.getSourceFiles().map((sourceFile) => [
+      fs.realpathSync.native(sourceFile.fileName),
+      sourceFile,
+    ]),
+  );
   const packagePaths = new Map();
   function nextPackagePath(sourceFile) {
     if (!packagePaths.has(sourceFile.fileName)) {
@@ -687,10 +708,7 @@ function buildReferencedDeclarations(surface, packages, printer) {
     const label = `${entrypoint.module}.${candidate.name}`;
     const roots = [];
     for (const origin of candidate.declarations) {
-      if (origin.package !== packages.next.name) {
-        continue;
-      }
-      const sourceFile = program.getSourceFile(declarationFile(origin, packages));
+      const sourceFile = sourceFilesByRealPath.get(declarationFile(origin, packages));
       const matches =
         sourceFile === undefined ? [] : matchingDeclarations(sourceFile, origin, printer);
       if (matches.length !== 1) {
@@ -1451,24 +1469,26 @@ function referencesByExport(ir) {
   return byExport;
 }
 
-function compareReferences(changes, candidate, before = new Map(), after = new Map()) {
-  const label = `${candidate.module}.${candidate.name}`;
+// Compare the referenced types of one export. Each finding describes one
+// referenced-type change without naming the export, so groupReferenceFindings
+// can report a change once for every export that reaches it.
+function referenceFindings(findings, candidate, before = new Map(), after = new Map()) {
   const describe = ({ declaration }) =>
     `referenced type ${declaration.declaredName} (${declaration.syntaxKind} in ${declaration.package}:${declaration.path})`;
-  const action = "review its Haxe binding and fixture before accepting this Next version.";
+  const action = "review the Haxe binding and fixture before accepting this Next version.";
   const sameHashes = (left, right) => JSON.stringify(left.hashes) === JSON.stringify(right.hashes);
+  const find = (classification, code, description) =>
+    findings.push({ candidate, classification, code, description });
   const removed = [];
   for (const [identity, previous] of before) {
     const current = after.get(identity);
     if (current === undefined) {
       removed.push(previous);
     } else if (!sameHashes(previous, current)) {
-      pushChange(
-        changes,
+      find(
         "breaking",
         "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
-        candidate,
-        `${label}: ${describe(current)} changed from ${previous.hashes.join(", ")} to ${current.hashes.join(", ")}; the bound declaration kept its own signature, so ${action}`,
+        `${describe(current)} changed from ${previous.hashes.join(", ")} to ${current.hashes.join(", ")}; ${action}`,
       );
     }
   }
@@ -1482,31 +1502,58 @@ function compareReferences(changes, candidate, before = new Map(), after = new M
         sameHashes(previous, current),
     );
     if (movedIndex === -1) {
-      pushChange(
-        changes,
+      find(
         "breaking",
         "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
-        candidate,
-        `${label}: ${describe(previous)} is no longer reached; ${action}`,
+        `${describe(previous)} is no longer reached; ${action}`,
       );
       continue;
     }
     const [current] = added.splice(movedIndex, 1);
-    pushChange(
-      changes,
+    find(
       "compatible",
       "NXHX-DRIFT-REFERENCED-TYPE-MOVED",
-      candidate,
-      `${label}: referenced type ${current.declaration.declaredName} (${current.declaration.syntaxKind}) moved unchanged from ${previous.declaration.package}:${previous.declaration.path} to ${current.declaration.package}:${current.declaration.path}; no runtime import of the internal path is permitted.`,
+      `referenced type ${current.declaration.declaredName} (${current.declaration.syntaxKind}) moved unchanged from ${previous.declaration.package}:${previous.declaration.path} to ${current.declaration.package}:${current.declaration.path}; no runtime import of the internal path is permitted.`,
     );
   }
   for (const current of added) {
-    pushChange(
-      changes,
+    find(
       "breaking",
       "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
-      candidate,
-      `${label}: ${describe(current)} is newly reached with ${current.hashes.join(", ")}; ${action}`,
+      `${describe(current)} is newly reached with ${current.hashes.join(", ")}; ${action}`,
+    );
+  }
+}
+
+// Report each referenced-type change once per module, naming every export of
+// that module that reaches it. Next's server exports reach the same internal
+// types, so one changed type would otherwise repeat for each of them. A change
+// keeps one module, owner, and fixture, so each module gets its own finding.
+// The finding records the first export, in bytewise order, as its export.
+function groupReferenceFindings(changes, findings) {
+  const groups = new Map();
+  for (const finding of findings) {
+    const key = [
+      finding.code,
+      finding.description,
+      finding.candidate.module,
+      ownerOf(finding.candidate),
+      finding.candidate.fixture,
+    ].join("\0");
+    if (!groups.has(key)) {
+      groups.set(key, { ...finding, candidates: [] });
+    }
+    groups.get(key).candidates.push(finding.candidate);
+  }
+  for (const group of groups.values()) {
+    const candidates = group.candidates.sort((left, right) => bytewise(left.name, right.name));
+    const labels = candidates.map((candidate) => `${candidate.module}.${candidate.name}`);
+    pushChange(
+      changes,
+      group.classification,
+      group.code,
+      candidates[0],
+      `${labels.join(", ")}: ${group.description}`,
     );
   }
 }
@@ -1527,6 +1574,20 @@ function compareIr(baseline, candidate) {
     (item) => exportKey(item.module, item.name),
     "candidate IR exports",
   );
+  // Every export in both IRs compares its referenced types, even when its own
+  // signature or binding contract changed: that finding does not show which
+  // referenced types changed with it.
+  const references = [];
+  const compareReferencesOf = (key, after) => {
+    if (baselineReferences !== undefined) {
+      referenceFindings(
+        references,
+        after,
+        baselineReferences.get(key),
+        candidateReferences.get(key),
+      );
+    }
+  };
 
   for (const [key, before] of baselineExports) {
     const after = candidateExports.get(key);
@@ -1540,6 +1601,7 @@ function compareIr(baseline, candidate) {
       );
       continue;
     }
+    compareReferencesOf(key, after);
     if (before.signatureHash !== after.signatureHash || before.kind !== after.kind) {
       pushChange(
         changes,
@@ -1565,14 +1627,6 @@ function compareIr(baseline, candidate) {
         `${after.module}.${after.name} changed its Haxe mapping, exposure, safety policy, or generation owner.`,
       );
       continue;
-    }
-    if (baselineReferences !== undefined) {
-      compareReferences(
-        changes,
-        after,
-        baselineReferences.get(key),
-        candidateReferences.get(key),
-      );
     }
     if (before.stability !== after.stability) {
       pushChange(
@@ -1602,6 +1656,7 @@ function compareIr(baseline, candidate) {
       );
     }
   }
+  groupReferenceFindings(changes, references);
 
   for (const [key, after] of candidateExports) {
     if (!baselineExports.has(key)) {

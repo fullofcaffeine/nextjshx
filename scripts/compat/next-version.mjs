@@ -125,13 +125,6 @@ const MANAGED_COPIES = Object.freeze([
     pattern: new RegExp(String.raw`(static final REVIEWED_NEXT = ")(${SEMVER})(";)`, "g"),
   },
   {
-    // The binding IR hashes this curated extern's bytes. The sync runs before
-    // npm run bindings:next:update, whose accepted transition covers the change.
-    label: "curated AppRouterInstance extern comment",
-    file: "src/nextjs/raw/navigation/AppRouterInstance.hx",
-    pattern: new RegExp(String.raw`(one-argument form: Next )(${SEMVER})('s optional second argument)`, "g"),
-  },
-  {
     label: "Next public-entrypoint allowlist identity",
     file: "config/next-public-entrypoints.json",
     pattern: new RegExp(String.raw`("next"\s*:\s*\{\s*"name"\s*:\s*"next"\s*,\s*"version"\s*:\s*")(${SEMVER})(")`, "g"),

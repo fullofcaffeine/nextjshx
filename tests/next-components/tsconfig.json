@@ -21,6 +21,7 @@
   },
   "include": [
     ".tmp/**/*.ts",
-    ".tmp/**/*.tsx"
+    ".tmp/**/*.tsx",
+    "prefetch-parity.ts"
   ]
 }

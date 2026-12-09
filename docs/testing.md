@@ -623,10 +623,17 @@ declaration move is compatible, a new export is additive, changed declaration
 documentation requires behavioral review, and a removed export is breaking
 with its owner and fixture. The checked referenced-type graph must reach
 `InternalLinkProps` from `LinkProps` and `PrefetchOptions` from `useRouter`.
-A changed referenced type is breaking for every export that reaches it, an
-unchanged referenced type that moves is compatible, a baseline without the
-graph asks for one behavioral review, and a candidate without the graph is
-breaking. The test also proves that CI cannot run the update
+It must also reach Next's global `RequestInit` augmentation and its
+`NextFetchRequestConfig` from `globalThis.Request`, and must not hold the
+`Window` augmentation, which no reviewed export reaches.
+A changed referenced type is breaking for every export that reaches it. The
+report names it once per module: `InternalLinkProps` gives one finding for
+both `next/link` exports, and `RequestCookies` gives one finding for the two
+`next/headers` exports and one for the five `next/server` exports. An export
+whose own signature changed still lists its changed referenced types:
+`NextConfig` reports both. An unchanged referenced type that moves is
+compatible, a baseline without the graph asks for one behavioral review, and a
+candidate without the graph is breaking. The test also proves that CI cannot run the update
 mode and that a changed generated extern is refused without an exact
 `acceptedTransitions` record. The normative parser, override, and review rules
 are documented in [binding-policy.md](binding-policy.md).
@@ -655,21 +662,30 @@ that the signature-only gate missed. It projects the two reduced packages in
 without the referenced-type graph give a clean report. With the graph, drift
 exits 1 and names `InternalLinkProps` for `next/link.LinkProps`, and
 `PrefetchOptions` and `PrefetchKind` for `next/navigation.useRouter`. A copy
-of the first package with only formatting changes stays clean. The policy is
-in [binding-policy.md](binding-policy.md#referenced-types).
+of the first package with only formatting changes stays clean.
+
+The global-augmentation control projects the two reduced packages in
+`tests/next-drift/global-augmentation-referenced-types`. Each holds only an
+`index.d.ts` that loads `types/global.d.ts`, where Next adds `next` to the
+global `RequestInit`. The graph of `globalThis.Request` holds exactly that
+`RequestInit` augmentation and `NextFetchRequestConfig`. When
+`NextFetchRequestConfig` gains a field, drift exits 1 and names it for
+`globalThis.Request`; the changed `Window` augmentation, which no reviewed
+export reaches, is not reported. The policy is in
+[binding-policy.md](binding-policy.md#referenced-types).
 
 `npm run drift:next:upstream` reads either the exact configured, clean source
 checkout or the package root named by `NEXTJSHX_NEXT_PACKAGE_DIR`. It writes a
 separate candidate surface plus classified JSON and Markdown under
 `.nextjshx/next-drift/`; it never changes the checked stable surface or IR. CI
-installs `next@16.3.0-canary.87` without lifecycle scripts and runs this lane as
-non-blocking early warning, while always copying the Markdown report into the
-workflow summary. The observed canary currently reports two breaking signature
-changes and two behavioral reviews, demonstrating why canary evidence cannot
-be accepted by refreshing the stable hashes. The report's **Actionable Beads**
-section maps the current `NextConfig`, `next/image`, and `revalidateTag`
-findings to `nxhx-r5o`, `nxhx-q90`, and `nxhx-u5n`; the package-version row is
-lane identity, not a separate product-surface task.
+installs the exact canary that `support_matrix.json` pins, newer than the
+stable pin, without lifecycle scripts, and runs this lane as non-blocking early
+warning, while always copying the Markdown report into the workflow summary.
+Canary evidence is never accepted by refreshing the stable hashes. The
+report's **Actionable Beads** section maps each breaking or behavioral finding
+to the Bead listed under `framework.next.upstream.followUps`; the lane fails
+when a finding has no Bead. The package-version row is lane identity, not a
+separate product-surface task.
 
 ### Blocking Node and bundler matrix
 
@@ -693,19 +709,21 @@ rather than a planned one.
 genes-ts, then validates the emitted output against the pinned public Next
 declarations with strict TypeScript 6.0.2 and `skipLibCheck: false`.
 The consumer calls every selected `next/navigation` runtime export, every
-supported router and read-only search-params method, both exact runtime
-`RedirectType` properties, the nullable compat router, and all six B03 root
-types.
+supported router and read-only search-params method, `router.prefetch` with
+and without its options, both exact runtime `RedirectType` properties, the
+nullable compat router, and all six B03 root types.
 
 Output assertions require public namespace imports from `next/navigation` and
 `next/compat/router`, reject every `next/dist/**` import and TypeScript `any`,
 and prove each redirect/error wrapper returns exact TypeScript `never`. They
 also lock the `NextConfig` `any`-to-`unknown` safety projection, exact
-Metadata/Viewport/Route projections, and cast-free runtime redirect literals.
+Metadata/Viewport/Route projections, and cast-free runtime redirect literals
+and prefetch kinds. `prefetch-parity.ts` checks in strict TypeScript that the
+Haxe `PrefetchKind` values equal the `kind` option of Next's `router.prefetch`.
 
-Three focused Haxe failures reject mutation through
-`ReadonlyURLSearchParams`, an arbitrary redirect literal, and a non-Boolean
-router option. A separate generated-TypeScript failure proves the raw open
+Five focused Haxe failures reject mutation through
+`ReadonlyURLSearchParams`, a numeric search-params entry, an arbitrary
+redirect literal, a non-Boolean router option, and an unknown prefetch kind. A separate generated-TypeScript failure proves the raw open
 Metadata representation does not bypass Next's nested validation and that a
 fixed `useParams` target must satisfy Next's public generic constraint. The
 runner deletes all temporary output on success or failure.
@@ -735,12 +753,16 @@ weakening or replacing the faithful raw bindings.
 
 The positive fixture covers required and spread props in actual TSX,
 `useLinkStatus`, `getImageProps`, static image metadata, a custom image loader,
-a typed dynamic component, and font calls with and without CSS variables. Five
-focused Haxe failures prove missing Link href, missing Image alt, Form
+a typed dynamic component, font calls with and without CSS variables, and each
+named Link prefetch value. `prefetch-parity.ts` checks in strict TypeScript
+that the Haxe Link prefetch values equal the named values of Next's own
+`prefetch` prop. Six focused Haxe failures prove missing Link href, the
+router-only `"full"` as a Link prefetch, missing Image alt, Form
 `prefetch: true`, an unknown Script strategy, and a wrong Inter axis fail before
 generation. A separate emitted-TSX oracle proves Next/React reject missing
-component props, a dynamic component without its required prop, an invalid
-Script strategy, and a font variable without the `--` prefix. This split is
+component props, a `"full"` Link prefetch, a dynamic component without its
+required prop, an invalid Script strategy, and a font variable without the
+`--` prefix. This split is
 intentional: Haxe provides earlier ergonomic errors where it can, while the
 canonical Next declarations independently protect the final output.
 

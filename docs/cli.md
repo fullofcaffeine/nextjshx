@@ -688,8 +688,8 @@ plan. It reports stable `NXHX-DOCTOR-*` checks for:
 - active journals, locks, journal temporaries, or residual transaction
   workspaces;
 - a fresh canonical adapter plan and residual stale plan artifacts;
-- an optional Next source oracle at version 16.3.0-canary.87 and exact commit
-  `491f78099c3ea23be14e66c6d848b50204590e90`; and
+- an optional Next source oracle at the exact upstream version and commit that
+  `support_matrix.json` pins; and
 - the remaining explicitly deferred App Router features.
 
 `pass`, `warn`, `fail`, and `info` are distinct statuses. Any `fail` makes the
