@@ -29,7 +29,16 @@ export const runProcess: ProcessRunner = (request) => {
     maxBuffer: 16 * 1024 * 1024,
     shell: false,
   });
-  if (result.error !== undefined) {
+  // EPIPE: the process started and exited before it read all of its input,
+  // as git does outside a repository. Its exit status and output are
+  // complete, so they are the result. On a busy Linux machine this happens
+  // even with a short input.
+  const exitedBeforeReading =
+    result.error !== undefined &&
+    "code" in result.error &&
+    result.error.code === "EPIPE" &&
+    result.status !== null;
+  if (result.error !== undefined && !exitedBeforeReading) {
     cliFailure(
       "NXHX-CLI-PROCESS-0002",
       `Cannot start the ${request.source} process.`,
