@@ -154,6 +154,8 @@ PINNED_SCRIPTS = (
         "playwright test tests/e2e/todoapp-next.spec.mjs --config playwright.config.mjs",
     ),
     ("test:example:todoapp:dev", "node scripts/examples/todoapp-next.mjs dev"),
+    ("test:twin:field-ledger", "node scripts/benchmarks/twins.mjs field-ledger"),
+    ("test:twin:commerce", "node scripts/benchmarks/twins.mjs commerce"),
     (
         "test:fixture",
         "npm run test:fixture:next-stable && npm run test:fixture:next-stable:smoke",

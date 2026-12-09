@@ -249,6 +249,12 @@ jobs:
       - name: Compile, build, and browser-test every maintained showcase
         run: npm run test:showcases
 
+      - name: Type-check, lint, build, and browser-test the commerce TypeScript twin
+        # The twin is a frozen D1 baseline, so it must pass the same commerce
+        # smoke. It installs its own lockfile in a temporary copy and adds
+        # about two minutes.
+        run: npm run test:twin:commerce
+
   todoapp-production-e2e:
     name: Todo app production Playwright E2E
     runs-on: ubuntu-latest
@@ -278,6 +284,13 @@ jobs:
 
       - name: Build and browser-test the mixed TypeScript and Haxe adoption example
         run: npm run test:example:mixed-adoption
+
+      - name: Type-check, lint, build, and browser-test the Field Ledger TypeScript twin
+        # The twin is the frozen D1 and D8 baseline, so it must pass the same
+        # spec, with zero retries. It installs its own lockfile in a temporary
+        # copy and adds about four minutes. This comment is not above the step:
+        # the lane reader would read it as part of a `run: |` block before it.
+        run: npm run test:twin:field-ledger
 
   security-tooling:
     name: Security tooling and bootstrap policy

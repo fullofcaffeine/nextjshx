@@ -34,7 +34,10 @@ whether the Field Ledger result holds for a different app:
   TypeScript twin is `benchmarks/commerce-ts`.
 
 A separate agent wrote each twin as a strong Next.js team would. Each twin
-passes the same browser tests as its Haxe app.
+passes the same browser tests as its Haxe app. CI checks this on every push:
+the lanes `twin.field-ledger` and `twin.commerce` type-check, lint, and build
+each twin and run those tests against it (see
+[TypeScript twin evidence](testing.md#typescript-twin-evidence)).
 
 We count **tokens**, not lines. A token is one word or symbol of code, such as
 `const`, `todo`, `=`, or `"done"`. Line counts depend on formatting. Token
