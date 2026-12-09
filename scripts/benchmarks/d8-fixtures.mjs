@@ -944,10 +944,9 @@ function replaceExact(file, from, to) {
 const ROOT_SUPPLIED = Object.freeze(["@types/node", "@types/react", "@types/react-dom", "lix"]);
 // The lines of examples/todoapp-next/next.config.mjs that turn off the two
 // blocks that the pinned `next dev` writes into AGENTS.md on every start. The
-// fixture keeps them, and the frozen twin's config has the same two settings
-// (design decision nxhx-s8y.6.31). The twin's comments on them still have the
-// app's older wording (nxhx-s8y.1.87); they change only in a later signed
-// freeze update.
+// fixture keeps them (design decision nxhx-s8y.6.31). Both frozen twins have
+// the same lines, comments included (nxhx-s8y.6.32), and so does the commerce
+// app; d8-fixtures.test.mjs checks all four configs.
 export const AGENT_SETTING_LINES = Object.freeze([
   "  // Keep dev runs clean: otherwise `next dev` writes its agent rules into\n" +
     "  // AGENTS.md each time it starts, for a person, an AI agent, or CI.\n  agentRules: false,\n",
