@@ -761,7 +761,8 @@ linked files are rejected.
 When the ownership manifest lists no compiler file, for example after
 `clean`, or when the `src-gen/` folder is missing or empty, dev first
 publishes the current plan itself; see
-[Start after `clean`](#start-after-clean).
+[Start after `clean`](#start-after-clean). A `src-gen/` folder that holds only
+the staging folder of a stopped Haxe build counts as empty.
 
 After startup, a Haxe syntax or type error keeps the exact last working files
 and the same Next process alive. Fixing the source publishes the next complete
@@ -834,7 +835,10 @@ genes-ts output stays in `src-gen/`. A manifest older than version 3 also has
 no compiler-file list. In both cases, Genes cannot take over the tree, because
 no exact record lists its files. The same is true when someone deletes
 `src-gen/` or empties it: the manifest still lists the files, but they are
-gone.
+gone. The Haxe build writes each file into a staging folder in `src-gen/`
+first, named `.genes-output-<name>.stage`, and then moves the finished files
+into place. A `src-gen/` folder that holds only such a staging folder, which
+a stopped build can leave, counts as empty too.
 
 Thus `dev` first publishes the current plan itself, as `typecheck` does. It
 runs one Haxe build and the same transaction as `generate --no-check`. The dev
@@ -856,7 +860,14 @@ rewritten `src-gen/` in place. If this Haxe build fails, dev stops with the
 Haxe diagnostic, because no working tree exists yet. Fix the source, then
 start dev again. Ctrl-C during this Haxe build stops dev with exit code 130.
 The build stops before the publication, so dev writes no adapter and no
-manifest, and the next `dev` publishes the plan first again.
+manifest, and the next `dev` publishes the plan first again. After `clean`,
+this is always true. After you delete `src-gen/`, it is true when the build
+stops before it moves its files into place. That move is the last and
+shortest step of the build. If Ctrl-C comes during it, `src-gen/` can hold
+some of them without the record of the Genes compiler. Then the next `dev`
+does not publish first. Run `nextjshx generate` before you start dev again,
+and if dev then stops with `NXHX-CLI-DEV-0010`, follow its resolution; see
+[Start after another command published](#start-after-another-command-published).
 
 On a fresh checkout without a manifest, dev does not do this. There, the Genes
 session runs the first build itself, and dev waits for a source fix after a
@@ -874,15 +885,29 @@ no longer fits the tree. The same happens when dev publishes the plan first
 after such an edit. The pinned genes-ts tooling has no way yet for NextJsHx to
 hand over a tree that another command published.
 
-Then dev stops with `NXHX-CLI-DEV-0010` and the subject `.genes`, before it
-starts Next. Genes changes no generated file. To continue, stop
-every `nextjshx dev` for the project, delete the `.genes` folder, and run
-`nextjshx dev` again. The folder holds only the locks and records of the dev
-session. Without a record, Genes takes over the tree from the exact list in
-the ownership manifest, as after a first `generate`. When the manifest does
-not list the live tree exactly, the resolution also tells you to run
+Then dev stops with `NXHX-CLI-DEV-0010` before it starts Next, and the
+subject names the `.genes` folder of the project. Genes changes no generated
+file. To continue, stop every `nextjshx dev` for the project, delete the
+`.genes` folder, and run `nextjshx dev` again. The folder holds only the
+locks and records of the dev session. Without a record, Genes takes over the
+tree from the exact list in the ownership manifest, as after a first
+`generate`. When the manifest does not list the live tree exactly, for
+example after a hand edit in `src-gen/`, the resolution also tells you to run
 `nextjshx generate` first. An edit while dev is stopped is safe when you start
 dev directly: dev continues from its record and then builds the edit.
+
+dev tells two other causes apart, with the same code:
+
+- No dev session has recorded the tree, and the ownership manifest does not
+  list it exactly, for example after `generate` and then a hand edit in
+  `src-gen/`. The subject is the ownership manifest, and the resolution tells
+  you to run `nextjshx generate` and then `nextjshx dev`. `.genes` holds no
+  record to delete.
+- Genes cannot recover its own state for another reason, for example a
+  damaged record or a file that it cannot read. The subject is the `.genes`
+  folder, and the resolution tells you to fix the problem that the Genes
+  message names, or to delete the `.genes` folder when the message names a
+  record or a lock of the dev session.
 
 ### Other commands while `dev` runs
 

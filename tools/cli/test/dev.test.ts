@@ -141,7 +141,17 @@ test("development requires restart when a missing extra input becomes a tree", (
 
     assert.throws(
       () => requireStableDevelopmentExtraInputKind(input, initial),
-      /Restart nextjshx dev/,
+      (error: unknown) => {
+        // nxhx-s8y.1.67: a coded diagnostic, not a plain Error. The Genes
+        // session shows only the message, so it names the fix too.
+        assert(error instanceof CliDiagnosticError, String(error));
+        assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+        assert.match(error.message, /Restart nextjshx dev/);
+        assert.equal(error.diagnostic.subject, input);
+        assert.equal(error.diagnostic.actual, "a directory");
+        assert.match(error.diagnostic.resolution, /start it again/);
+        return true;
+      },
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -791,55 +801,121 @@ test("a fatal first failure stops safely with a clear CLI diagnostic", async () 
   assert.deepEqual(state.leaseReleases, [1]);
 });
 
-test("Genes records that do not fit the tree name the command that lets dev start", async () => {
-  // Genes reports this when another command published the tree after the
-  // last dev session (nxhx-s8y.1.64), with this exact phase and code.
-  for (const handedOverExactTree of [true, false]) {
-    const session = new ControlledSession(async (active) => {
-      active.failStartup(
-        "recovery",
-        "SESSION_RECOVERY_FAILED",
-        "the accepted existing Genes output changed",
-      );
-    });
-    const state = fakeRuntime(session, null, { handedOverExactTree });
-    await assert.rejects(
-      runDevCommand({
-        start: "/fixture/app",
-        emit: (event) => state.events.push(event),
-        runtime: state.runtime,
-      }),
-      (error: unknown) => {
-        assert(error instanceof CliDiagnosticError, String(error));
-        assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
-        assert.equal(error.diagnostic.subject, ".genes");
-        assert.equal(
-          error.diagnostic.actual,
-          "SESSION_RECOVERY_FAILED: the accepted existing Genes output changed",
-        );
-        assert.match(
-          error.diagnostic.resolution,
-          /Stop every nextjshx dev for this project, delete the \.genes folder/,
-        );
-        // Without an exact record of the tree, generate must write one
-        // first, or Genes finds a tree that nothing records.
-        assert.equal(
-          error.diagnostic.resolution.endsWith(
-            handedOverExactTree
-              ? "records of the dev session), then run nextjshx dev again."
-              : "records of the dev session), run nextjshx generate, then run nextjshx dev again.",
-          ),
-          true,
-          error.diagnostic.resolution,
-        );
-        return true;
-      },
-    );
-    assert.equal(state.nextProcesses.length, 0);
-    assert.deepEqual(state.leaseReleases, [1]);
-  }
+/** Run dev against a Genes session that fails in its startup recovery. */
+async function genesRecoveryDiagnostic(
+  message: string,
+  handedOverExactTree: boolean,
+): Promise<CliDiagnosticError> {
+  const session = new ControlledSession(async (active) => {
+    active.failStartup("recovery", "SESSION_RECOVERY_FAILED", message);
+  });
+  const state = fakeRuntime(session, null, { handedOverExactTree });
+  const error = await runDevCommand({
+    start: "/fixture/app",
+    emit: (event) => state.events.push(event),
+    runtime: state.runtime,
+  }).then(
+    () => assert.fail("dev started after a Genes recovery failure"),
+    (rejection: unknown) => rejection,
+  );
+  assert(error instanceof CliDiagnosticError, String(error));
+  assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+  assert.equal(error.diagnostic.actual, `SESSION_RECOVERY_FAILED: ${message}`);
+  assert.equal(state.nextProcesses.length, 0);
+  assert.deepEqual(state.leaseReleases, [1]);
+  return error;
+}
 
-  // Another startup failure keeps the general resolution.
+test("Genes records that do not fit the tree name the command that lets dev start", async () => {
+  // Genes reports these when another command published the tree after the
+  // last dev session (nxhx-s8y.1.64), with this exact phase and code. The
+  // messages are those of the pinned genes-ts tooling.
+  const staleRecordMessages = [
+    "the accepted existing Genes output changed",
+    "existing generation import differs at src/app/page.tsx",
+    "existing generation import names a different supplemental file set",
+    "accepted supplemental file changed: src/app/page.tsx",
+  ];
+  for (const message of staleRecordMessages) {
+    for (const handedOverExactTree of [true, false]) {
+      const { diagnostic } = await genesRecoveryDiagnostic(
+        message,
+        handedOverExactTree,
+      );
+      assert.equal(
+        diagnostic.message,
+        "Development cannot start because the Genes session records do not match the generated tree.",
+      );
+      // nxhx-s8y.1.67: the subject names the folder of this project, not a
+      // path relative to an unknown folder.
+      assert.equal(diagnostic.subject, "/fixture/app/.genes");
+      assert.match(
+        diagnostic.resolution,
+        handedOverExactTree
+          ? /^A command other than dev, .* probably published this tree/
+          : /^The generated files changed after the last dev session, and the ownership manifest does not list them exactly either/,
+      );
+      assert.match(
+        diagnostic.resolution,
+        /Stop every nextjshx dev for this project, delete the \.genes folder/,
+      );
+      // Without an exact record of the tree, generate must write one
+      // first, or Genes finds a tree that nothing records.
+      assert.equal(
+        diagnostic.resolution.endsWith(
+          handedOverExactTree
+            ? "records of the dev session), then run nextjshx dev again."
+            : "records of the dev session), run nextjshx generate, then run nextjshx dev again.",
+        ),
+        true,
+        diagnostic.resolution,
+      );
+    }
+  }
+});
+
+test("a tree without a Genes record or an exact manifest names generate, not .genes", async () => {
+  // nxhx-s8y.1.67: for example generate, a hand edit in src-gen, then dev.
+  // Before, dev blamed Genes records that did not exist.
+  const { diagnostic } = await genesRecoveryDiagnostic(
+    "existing Genes output has no session marker; provide an exact import claim",
+    false,
+  );
+  assert.equal(
+    diagnostic.message,
+    "Development cannot start because no record lists the generated tree exactly.",
+  );
+  assert.equal(diagnostic.subject, "/fixture/app/.nextjshx/manifest.json");
+  assert.match(
+    diagnostic.resolution,
+    /^The generated files differ from the list in the ownership manifest, .* Run nextjshx generate, .* then run nextjshx dev again\. If generate stops, follow its resolution first\.$/,
+  );
+  assert.equal(diagnostic.resolution.includes(".genes"), false);
+});
+
+test("another Genes recovery failure says that Genes could not recover", async () => {
+  for (const handedOverExactTree of [true, false]) {
+    const { diagnostic } = await genesRecoveryDiagnostic(
+      "accepted-generation marker is not valid JSON",
+      handedOverExactTree,
+    );
+    assert.equal(
+      diagnostic.message,
+      "Development cannot start because the Genes session could not recover its own state.",
+    );
+    assert.equal(diagnostic.subject, "/fixture/app/.genes");
+    assert.match(
+      diagnostic.resolution,
+      /^Fix the problem that the Genes failure names, .* stop every nextjshx dev for this project, delete the \.genes folder/,
+    );
+    assert.equal(
+      diagnostic.resolution.includes("run nextjshx generate"),
+      !handedOverExactTree,
+    );
+  }
+});
+
+test("a startup failure outside Genes recovery keeps the general resolution", async () => {
   const inventory = new ControlledSession(async (active) => {
     active.failStartup("inventory", "HXML_INVENTORY_FAILED", "bad HXML");
   });

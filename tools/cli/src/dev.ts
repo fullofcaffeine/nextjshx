@@ -1,3 +1,4 @@
+import path from "node:path";
 import process from "node:process";
 
 import type {
@@ -421,17 +422,112 @@ function reportRecovery(
 }
 
 /**
- * A Genes startup failure that says its own records (the acceptance record
- * of the last dev session, or an interrupted update of it) do not fit the
- * live generated tree.
+ * Why the Genes session refused the existing tree when it started. Genes
+ * reports each cause as SESSION_RECOVERY_FAILED in its startup recovery
+ * phase, so only its message tells them apart:
+ *
+ * - `stale-record`: the record of the last dev session in `.genes` does not
+ *   fit the live generated files.
+ * - `no-record`: no dev session record exists, and dev could not give Genes
+ *   an exact record either, because the ownership manifest does not list the
+ *   live tree exactly.
+ * - `other`: any other recovery failure, for example a damaged record, a
+ *   lock, or a file that Genes cannot read.
  */
-function genesRecordsDoNotFitTree(
+type GenesRecoveryCause = "stale-record" | "no-record" | "other";
+
+// The messages of the pinned genes-ts tooling (dist/session: runtime.js,
+// existing-generation.js, and prepared-files.js) for a record that exists but
+// does not fit the tree. A new pin must keep these tests green.
+const STALE_RECORD_MESSAGES: readonly RegExp[] = [
+  /^the accepted existing Genes output changed$/,
+  /^existing generation import differs at /,
+  /^existing generation import names a different supplemental file set$/,
+  /^accepted supplemental file changed: /,
+];
+const NO_RECORD_MESSAGE = /^existing Genes output has no session marker\b/;
+
+function genesRecoveryCause(
   failure: SessionFailure<DevelopmentAdmissionDiagnostic>,
-): boolean {
-  return (
-    failure.phase === "recovery" &&
-    failure.revision === null &&
-    failure.diagnostic.code === "SESSION_RECOVERY_FAILED"
+): GenesRecoveryCause | null {
+  if (
+    failure.phase !== "recovery" ||
+    failure.revision !== null ||
+    failure.diagnostic.code !== "SESSION_RECOVERY_FAILED"
+  ) {
+    return null;
+  }
+  const message = failure.diagnostic.message;
+  if (NO_RECORD_MESSAGE.test(message)) {
+    return "no-record";
+  }
+  return STALE_RECORD_MESSAGES.some((pattern) => pattern.test(message))
+    ? "stale-record"
+    : "other";
+}
+
+/**
+ * Stop with the cause and the fix of a Genes recovery failure. The pinned
+ * Genes tooling has no way yet for a host to hand over a tree that another
+ * publisher wrote after its last record. Deleting its records is safe here:
+ * no dev runs, and the ownership manifest records the live tree exactly (or
+ * generate makes it do so), so Genes takes the tree over from that exact
+ * record, as after a first generate.
+ */
+function genesRecoveryFailure(
+  cause: GenesRecoveryCause,
+  project: DevelopmentProject,
+  actual: string,
+  handedOverExactTree: boolean,
+): never {
+  const genesFolder = path.join(project.projectRoot, ".genes");
+  const restart =
+    "every nextjshx dev for this project, delete the .genes folder " +
+    "(it holds only the locks and records of the dev session), " +
+    (handedOverExactTree ? "" : "run nextjshx generate, ") +
+    "then run nextjshx dev again.";
+  if (cause === "stale-record") {
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "Development cannot start because the Genes session records do not match the generated tree.",
+      genesFolder,
+      "Genes session records that describe the live generated tree",
+      actual,
+      (handedOverExactTree
+        ? "A command other than dev, such as generate, typecheck, build, or " +
+          "clean, probably published this tree after the last dev session, " +
+          "and the pinned genes-ts tooling cannot take over a tree that " +
+          "another command published. "
+        : "The generated files changed after the last dev session, and the " +
+          "ownership manifest does not list them exactly either, for " +
+          "example after a hand edit or an interrupted Haxe build. ") +
+        `Stop ${restart}`,
+    );
+  }
+  if (cause === "no-record") {
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "Development cannot start because no record lists the generated tree exactly.",
+      project.manifestPath,
+      "an ownership manifest that lists every live generated file",
+      actual,
+      "The generated files differ from the list in the ownership manifest, " +
+        "for example after a hand edit or an interrupted Haxe build, and no " +
+        "dev session has recorded them. Run nextjshx generate, which " +
+        "rebuilds the generated files and records each of them, then run " +
+        "nextjshx dev again. If generate stops, follow its resolution first.",
+    );
+  }
+  cliFailure(
+    "NXHX-CLI-DEV-0010",
+    "Development cannot start because the Genes session could not recover its own state.",
+    genesFolder,
+    "readable Genes session records and locks",
+    actual,
+    "Fix the problem that the Genes failure names, for example a file " +
+      "permission, then run nextjshx dev again. If it names a record or a " +
+      "lock of the dev session, for example a damaged accepted-generation " +
+      `marker, stop ${restart}`,
   );
 }
 
@@ -538,28 +634,10 @@ export async function runDevCommand(
 
   const startupFailure = async (fatal: FatalStop): Promise<never> => {
     await cleanup(false);
-    if (fatal.failure !== null && genesRecordsDoNotFitTree(fatal.failure)) {
-      // The pinned Genes tooling refuses a tree that another publisher wrote
-      // after its last acceptance record, and it has no way yet for a host
-      // to hand that tree over. Deleting its records is safe now: no dev
-      // runs, and the ownership manifest records the live tree exactly (or
-      // generate makes it do so), so Genes takes the tree over from that
-      // exact record, as after a first generate.
-      cliFailure(
-        "NXHX-CLI-DEV-0010",
-        "Development cannot start because the Genes session records do not match the generated tree.",
-        ".genes",
-        "Genes session records that describe the live generated tree",
-        fatal.message,
-        "A command other than dev, such as generate, typecheck, build, or " +
-          "clean, probably published this tree after the last dev session, " +
-          "and the pinned genes-ts tooling cannot take over a tree that " +
-          "another command published. Stop every nextjshx dev for this " +
-          "project, delete the .genes folder (it holds only the locks and " +
-          "records of the dev session), " +
-          (handedOverExactTree ? "" : "run nextjshx generate, ") +
-          "then run nextjshx dev again.",
-      );
+    const cause =
+      fatal.failure === null ? null : genesRecoveryCause(fatal.failure);
+    if (cause !== null && project !== null) {
+      genesRecoveryFailure(cause, project, fatal.message, handedOverExactTree);
     }
     cliFailure(
       "NXHX-CLI-DEV-0010",
