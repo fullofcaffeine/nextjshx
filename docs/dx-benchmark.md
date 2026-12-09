@@ -1090,6 +1090,13 @@ while the user types; the request then carries the changed text in
 `contents`. A run of both modes takes several minutes, because the warm mode
 builds the project once for each question.
 
+Each Haxe step has a limit of two minutes: the start of a server until it
+accepts connections, a build, or a question. A step that takes longer stops
+the run with an error, so a hung compiler or server cannot block it. Each
+Haxe process runs in its own process group, under a small guard program.
+When the script ends in any way, also by a SIGKILL, which no handler can
+catch, the guard stops its group. So no server is left running.
+
 The verdicts are exact. A completion list must hold an item with the
 expected name and kind (for example the field `note`, not a local variable
 called `note`). A hover must give the expected type, item kind, and name,
@@ -1248,7 +1255,8 @@ editor asks a warm server, not a new process, so this is the result that a
 user sees. On a warm server, 4 of the 6 controls work, but not the same four
 as cold: the two controls in the `@:async` function `render` fail, and the
 parameter control works. A cause that the cold mode cannot show (cause 6
-below) changes the answer of 12 of the 14 HXX questions.
+below) decides the warm answer of all 14 HXX questions. Three of these
+answers also depend on where one entry is in a genes-ts file.
 
 Measured on 2026-12-09 on top of commit `0387432`, with Haxe 4.3.7, genes-ts
 1.50.0 at genes-ts commit `603ed83` (the commit that
@@ -1257,7 +1265,8 @@ Measured on 2026-12-09 on top of commit `0387432`, with Haxe 4.3.7, genes-ts
 NextJsHx does not pin the genes-ts fix branch of nxhx-s8y.2.9, so this run
 did not use it. The cold answers are the same as in the run with the exact
 verdicts above. `benchmarks/d7-editor-answers.json` holds the answers of
-both modes.
+both modes. A run on top of commit `f73b72d`, with the time limits and the
+guard of nxhx-s8y.2.12, recorded the same answers.
 
 | Question | Position (offset) | Expected | Cold | Cold answer | Warm | Warm answer |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1291,12 +1300,21 @@ and 0 of 14 work warm.
   processed by a macro". Cold, the same questions fail with "jsx() expects a
   string literal", with the 195 compiler metadata names, or with "Unknown
   identifier".
-- The two completions in `{todo.title}` and `{todo.}` still get the 195
-  compiler metadata names, as cold.
-- The hover on `title` in `{todo.title}` answers the `@:build` metadata
-  entry that `genes.js.Async` adds to every type. In genes-ts's `Async.hx`,
-  that entry spans the offsets 2319 to 2409; the cursor is at offset 2368 of
-  `TodoDetailPage.hx`.
+- The other 3 HXX questions ask in `{todo.title}` and `{todo.}`, at the
+  offsets 2367 to 2369 of `TodoDetailPage.hx`. Warm, no markup gets to
+  `jsx()` (cause 6), so cause 2 cannot apply. These offsets are inside the
+  offsets 2319 to 2409, which the `@:build` metadata entry spans in
+  genes-ts's `Async.hx`. `genes.js.Async` adds that entry to every type.
+  So the hover on `title` answers that entry, and the two completions get
+  the 195 compiler metadata names. Cold, the two completions get the same
+  list, but because of cause 2.
+- These 3 answers change when a genes-ts change moves that entry in
+  `Async.hx`, or when a change to `TodoDetailPage.hx` moves the cursor out
+  of that range. In a check on 2026-12-09, an edited buffer put a comment
+  line at the start of the file. With 20 more characters before the cursor,
+  the hover and the completion in `{todo.title}` still answered from the
+  entry. With 100 more, both failed with "Markup literals must be processed
+  by a macro".
 - In the `@:async` function `render`, the top-level completion and
   go-to-definition on `find` get an empty answer (`null`). A hover on
   `waitForDetail` in `render` is also empty warm, and it works cold. In the
@@ -1313,10 +1331,12 @@ keeps the typed modules. For a display request, Haxe parses the file again,
 types only the field under the cursor, and does not run the `@:build` macros
 for that field. So the markup in `renderTodo` gets to the typer as a raw
 markup literal, and Haxe stops with its own message for a markup literal
-that no macro has processed. `render` is typed without the Async rewrite,
-and its answers are empty. Also, the Async macro does not rebuild the
-parameters of the field, so the parameter keeps its name position. A fix for
-causes 1 to 5 that is tested only with new processes does not fix cause 6.
+that no macro has processed. At the offsets 2367 to 2369, Haxe answers from
+the `@:build` entry instead (see above). `render` is typed without the Async
+rewrite, and its answers are empty. Also, the Async macro does not rebuild
+the parameters of the field, so the parameter keeps its name position. A
+fix for causes 1 to 5 that is tested only with new processes does not fix
+cause 6.
 
 **The genes-ts fix.** The genes-ts fix for these causes is in review under
 nxhx-s8y.2.9. The review of genes-ts commit `3007e4b2` found the same gap:
@@ -1330,11 +1350,30 @@ it, this script will judge it in both modes.
 requests before it. In a check on 2026-12-09, one server got one build and
 then all 20 questions in order. After the top-level completion in `render`
 (the third question), the server typed the module again in full, and every
-later verdict was the cold verdict. In another check, a build through the
-server after that completion failed with `NXHX-CACHE-SUSPENSE-0008` on
-`TodoDetailPage.render`, but the same build passes in a new process. So the
-script starts a new server for each question, and the warm columns show the
-first answer after a build.
+later verdict was the cold verdict. A repeat of that check on top of commit
+`f73b72d` gave every later answer as cold; only the file and line at the
+start of an error message were missing, as in the errors that a server
+sends. So the script starts a new server for each question, and the warm
+columns show the first answer after a build.
+
+An editor keeps one server for the whole session, so it moves between these
+two states. After a build, the server gives the warm answers. After a
+request that makes it type a module again in full, it gives the cold
+answers. So one user can see the answers of both columns, and a fix must
+pass in both modes before D7 can pass.
+
+The first check also found a NextJsHx bug, nxhx-s8y.1.71. After that
+completion, a build through the same server failed with a wrong
+`NXHX-CACHE-SUSPENSE-0008` on `TodoDetailPage.render`, but the same build
+passed in a new process. The page Suspense check read lists that build
+macros fill, and a server runs build macros only for the modules that it
+types again. Commit `4a3be80` fixed the bug: the check now reads class
+metadata, which the server keeps with each typed class, and display requests
+skip the check. The lane `compiler.server` (`npm run test:compiler-server`)
+tests it, and in the repeated check, the build after the 20 questions
+passed. So the NextJsHx part of the shared-server failure is fixed. The
+display answers fail in both states because of the genes-ts causes above,
+not because of NextJsHx.
 
 ## D8 fixtures
 
