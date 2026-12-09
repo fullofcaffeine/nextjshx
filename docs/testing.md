@@ -1583,11 +1583,14 @@ question, also after a failed build. It checks that a stop sends SIGKILL to
 a process that ignores SIGTERM, after the grace period. It makes each step
 hang in turn (the start of a server, a build, a warm question, and a cold
 question), and checks that the step fails after its time limit and leaves no
-process. It also starts a warm question in a separate script and sends
-SIGKILL to that script while the build hangs. The server, the build, and
-their compilers must stop too. Last, it replays the recorded compiler
-answers of both modes in `benchmarks/d7-editor-answers.json` through the
-same code as the measurement, and through the report. In both modes, they
+process. The start of a server has its own limit, so a slow start cannot use
+up the limit of a later step. It checks that when a command exits, its guard
+stops the processes that the command left. It also starts a warm question in
+a separate script and sends SIGKILL to that script while the build hangs.
+The server, the build, and their compilers must stop too. Last, it replays
+the recorded compiler answers of both modes in
+`benchmarks/d7-editor-answers.json` through the same code as the
+measurement, and through the report. In both modes, they
 must still give 0 of 14 HXX questions and 4 of 6 controls. The report must
 name genes-ts cause 5 as the known blocker of both failing cold controls,
 and cause 6 (a warm server types the field again without the genes-ts build
@@ -1647,7 +1650,8 @@ every page in `docs/` either ships in the Haxe archive or is left out with a
 reason, and that the copied sources of both apps stay inside their fixture.
 It checks that no copied file names the benchmark, apart from an exact
 allowlist of lines in the shipped docs and the CLI. A new line that names
-it fails, and so does an allowlist entry that matches no line.
+it fails. So does an allowlist entry that matches no line, or that names
+the twin, the pair, or a measure from `D1` to `D8`.
 Negative controls prove that the isolation check rejects an outside link, an
 absolute repository path, every form of climbing relative path (`'../..'`,
 `"..", ".."`, and others), a large file that is not a known native binary, and

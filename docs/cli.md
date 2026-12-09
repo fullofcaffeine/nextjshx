@@ -113,14 +113,21 @@ ignores both. But NextJsHx no longer owns the adapters, so `typecheck`,
 remove the adapters, run `nextjshx clean` before you delete `.nextjshx/`.
 After that folder is gone, `clean` finds no manifest and removes nothing.
 
+The steps below can delete files, so use them only for leftover adapters.
+The same diagnostic also names a handwritten route that has the path of a
+Haxe route. If Git tracks the file or you wrote it, keep it. Resolve the
+route collision instead: move the Haxe route, as in
+[Committed adapters](#committed-adapters). `git ls-files -- <path>` prints
+the path only when Git tracks the file.
+
 To recover, try these steps in order, in the app folder (in this
 repository, the example folder):
 
 1. Run `nextjshx adopt --all`, as the diagnostic says. It owns each adapter
    whose bytes equal its planned adapter and creates the missing ones; see
    [Committed adapters](#committed-adapters). If an old adapter differs from
-   its planned adapter, the command names it and writes nothing. Delete that
-   file and run the command again.
+   its planned adapter, the command names it and writes nothing. If that
+   file is a leftover adapter, delete it and run the command again.
 2. Delete the old adapters by name, and then run `typecheck` or `dev`. The
    diagnostic names one adapter in each run. If your `.gitignore` lists each
    adapter, as the examples in this repository do, those lines name all of

@@ -125,7 +125,8 @@ export const LEFT_OUT_DOCS = Object.freeze({
 // entry is the file (in the tree) and the text of one line, trimmed, with each
 // run of spaces as one space. A line number would break when a line above
 // changes, and one word or a count for each file would let a new line with the
-// same word pass. Never allow a line that names the twin, the pair, or D1-D8.
+// same word pass. The scan refuses an entry that names the twin, the pair, or
+// D1-D8 (see REFUSED_IN_ALLOWLIST).
 const PROFILES_ADR = "adr/0008-independent-output-language-and-intent-profiles.md";
 export const SHIPPED_DOCS_TREE = Object.freeze({
   source: "docs",
@@ -563,15 +564,28 @@ function checkFrozenInputs() {
 // that use them (LEFT_OUT_DOCS and the READMEs), so a file that a fixture
 // copies must not use them either. Each pattern reads one name of a line with
 // its words split, so it also finds a word inside an identifier.
-const BENCHMARK_WORDS = Object.freeze([
+const CONTEXT_WORDS = Object.freeze([
   /\btwin(?:s|ned|ning)?\b/i,
-  // benchmark, benchmarks, benchmarked, benchmarking
-  /\bbenchmark/i,
   /\bdx[- ]?(?:areas|benchmark|mistakes|tokens)\b/i,
-  /\bfreez(?:e|es|ing)\b/i,
-  /\bfrozen\b/i,
   /(?<![\w-])D[1-8](?![\w-])/,
   /(?<![\w-])d8(?!\w)/,
+]);
+const BENCHMARK_WORDS = Object.freeze([
+  ...CONTEXT_WORDS,
+  // benchmark, benchmarks, benchmarked, benchmarking
+  /\bbenchmark/i,
+  /\bfreez(?:e|es|ing)\b/i,
+  /\bfrozen\b/i,
+]);
+// An allowlist entry lets one line pass that uses "benchmark", "freeze", or
+// "frozen" about something else, such as the evidence that an output profile
+// needs. These names always mean the benchmark itself, so no entry may hold
+// one: the twin (also by the folder name of a twin), the pair, a benchmark
+// file such as dx-tokens, and a measure from D1 to D8.
+const REFUSED_IN_ALLOWLIST = Object.freeze([
+  ...CONTEXT_WORDS,
+  /\bpair(?:s|ed)?\b/i,
+  /\b(?:commerce|field-ledger)-ts\b/i,
 ]);
 // `Object.freeze` and `Object.isFrozen` are ordinary code, so they do not count.
 const ORDINARY_CODE = /\bObject\.(?:freeze|isFrozen)\b/g;
@@ -592,14 +606,28 @@ function nameWords(name) {
     .replaceAll("_", " ");
 }
 
-/** Returns the first name in `text` that names the benchmark, such as `twin` or `haxeTwin`, or null. */
-export function benchmarkWord(text) {
+/** Returns the first name in `text` whose words match one of `patterns`, or null. */
+function firstMatchingName(text, patterns) {
   for (const name of text.replace(ORDINARY_CODE, " ").match(NAME) ?? []) {
     if (HEX_NUMBER.test(name)) continue;
     const words = nameWords(name);
-    if (BENCHMARK_WORDS.some((pattern) => pattern.test(words))) return name;
+    if (patterns.some((pattern) => pattern.test(words))) return name;
   }
   return null;
+}
+
+/** Returns the first name in `text` that names the benchmark, such as `twin` or `haxeTwin`, or null. */
+export function benchmarkWord(text) {
+  return firstMatchingName(text, BENCHMARK_WORDS);
+}
+
+/**
+ * Returns the first name in the line of an allowlist entry that names the
+ * benchmark itself, such as `twin`, `pair`, or `D8`, or null. The scan
+ * refuses an entry with such a name.
+ */
+export function refusedAllowlistWord(line) {
+  return firstMatchingName(line, REFUSED_IN_ALLOWLIST);
 }
 
 /**
@@ -609,7 +637,9 @@ export function benchmarkWord(text) {
  * npm lockfile. A file with a NUL byte in its first 8000 bytes is binary and
  * is not read. A line that a tree lists in `allowed` (see SHIPPED_DOCS_TREE)
  * passes once for each entry, and an entry that no line matches is listed
- * too, so the allowlist cannot keep a line that has gone.
+ * too, so the allowlist cannot keep a line that has gone. An entry whose line
+ * names the benchmark itself (see REFUSED_IN_ALLOWLIST) is listed and lets
+ * no line pass.
  */
 export function benchmarkWordProblems(fixture, { root = ROOT } = {}) {
   const problems = [];
@@ -617,7 +647,12 @@ export function benchmarkWordProblems(fixture, { root = ROOT } = {}) {
   for (const tree of [fixture, ...(fixture.alsoCopies ?? [])]) {
     const listed = git(["ls-files", "-z", "--", tree.source], root).split("\0").filter(Boolean);
     if (listed.length === 0) problems.push(`${tree.source} has no tracked files to read`);
-    const unmatched = [...(tree.allowed ?? [])];
+    const unmatched = [];
+    for (const allowed of tree.allowed ?? []) {
+      const word = refusedAllowlistWord(allowed.line);
+      if (word === null) unmatched.push(allowed);
+      else problems.push(`${tree.source}/${allowed.file}: the allowlist entry ${JSON.stringify(allowed.line)} names the benchmark itself (${JSON.stringify(word)}), so no entry may allow it; reword the line`);
+    }
     for (const file of listed) {
       const relative = toPosix(path.relative(path.join(root, tree.source), path.join(root, file)));
       if (tree.omit.includes(relative) || BENCHMARK_WORDS_SKIP.has(relative)) continue;
@@ -643,7 +678,7 @@ function checkBenchmarkWords() {
   const problems = FIXTURES.flatMap((fixture) => benchmarkWordProblems(fixture));
   if (problems.length > 0) {
     fail(
-      `a fixture would copy a file that names the benchmark, so the agent could learn how it is measured; reword the line (or remove an allowlist entry that matches no line):\n  ${problems.join("\n  ")}`,
+      `a fixture would copy a file that names the benchmark, so the agent could learn how it is measured; reword the line (and remove an allowlist entry that matches no line or names the benchmark itself):\n  ${problems.join("\n  ")}`,
     );
   }
 }

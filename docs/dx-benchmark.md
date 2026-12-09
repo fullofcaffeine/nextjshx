@@ -1095,7 +1095,9 @@ accepts connections, a build, or a question. A step that takes longer stops
 the run with an error, so a hung compiler or server cannot block it. Each
 Haxe process runs in its own process group, under a small guard program.
 When the script ends in any way, also by a SIGKILL, which no handler can
-catch, the guard stops its group. So no server is left running.
+catch, the guard stops its group. When its command exits, the guard also
+stops its group, so a process that the command left does not keep running.
+So no server is left running.
 
 The verdicts are exact. A completion list must hold an item with the
 expected name and kind (for example the field `note`, not a local variable
@@ -1657,9 +1659,13 @@ that moves still passes, but a changed word or a new line with the same
 word fails. A line number would break when a line above changes, and one
 word or a count for each file would let a new line pass. The check also
 fails when an entry matches no line, so the list holds only lines that
-exist. The lane `benchmark.d8-fixtures` runs before a commit that changes a
-CLI source or a page with an allowed line. Other pages keep the fast docs
-lanes, so CI, which runs every lane, finds a new line there.
+exist. It also refuses an entry whose line names the twin (also by the
+folder name of a twin), the pair, a benchmark file such as `dx-tokens`, or
+a measure from `D1` to `D8`, and such an entry lets no line pass. So only
+a line that uses "benchmark", "freeze", or "frozen" about something else
+can be allowed. The lane `benchmark.d8-fixtures` runs before a commit that
+changes a CLI source or a page with an allowed line. Other pages keep the
+fast docs lanes, so CI, which runs every lane, finds a new line there.
 
 The check came after a Field Ledger comment named the twin and the D4
 mistakes (review of 31ac30f). It reads every copied tree and identifiers

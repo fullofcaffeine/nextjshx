@@ -502,6 +502,12 @@ test("rejects an existing unowned target even when its bytes match", () => {
     );
     assert.equal(error.diagnostic.source, "fixture.HomePage");
     assert.match(error.diagnostic.resolution, /keep the native route/);
+    // The steps for leftover adapters delete files, so the resolution says
+    // to keep a file that Git tracks or that a person wrote.
+    assert.match(
+      error.diagnostic.resolution,
+      /Delete only a leftover adapter: if Git tracks the file or you wrote it, keep it and resolve the route collision/,
+    );
     assert.equal(readFileSync(target, "utf8"), "native\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
