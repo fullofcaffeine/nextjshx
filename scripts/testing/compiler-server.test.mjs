@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+/**
+ * Stops the compiler-server lane early and requires that it leaves no
+ * fixture file and no Haxe process behind.
+ *
+ * Why: the lane writes fixture files beside real fixtures, for example
+ * tests/page-layouts/next-app/app/negative/css-missing/missing.css for the
+ * MissingCss control. A lane runner stops a lane at its time limit with
+ * SIGTERM, and a person stops it with Ctrl-C (SIGINT). Once, a SIGTERM during
+ * the MissingCss control ended the script before its `finally` blocks ran,
+ * and missing.css stayed. That file broke page.layouts and the next run of
+ * the lane.
+ * What:
+ * - The test starts the lane, waits until missing.css exists (the control has
+ *   written it and builds with it), and sends SIGTERM. The lane must exit, no
+ *   file in the fixture folders that the lane writes to may differ from
+ *   before, and no process may still use the port of the lane's last Haxe
+ *   server.
+ * - With a missing.css that has the lane's content, as a run stopped by
+ *   SIGKILL leaves it, the lane must remove the file before its first build.
+ * - With a missing.css that has other content, the lane must stop with a
+ *   message that names the file, and leave the file as it is.
+ * How: `npm run test:compiler-server` runs this after the lane.
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import process from "node:process";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const LANE = path.join(ROOT, "scripts/testing/compiler-server.mjs");
+const PAGE_LAYOUTS_APP = path.join(ROOT, "tests/page-layouts/next-app/app");
+const MISSING_CSS = path.join(PAGE_LAYOUTS_APP, "negative/css-missing/missing.css");
+/** The content that the lane writes into missing.css; keep it equal to the MissingCss control in compiler-server.mjs. */
+const MISSING_CSS_CONTENT = "section {\n  display: block;\n}\n";
+/** The folders in which the lane writes fixture files. */
+const WATCHED = [
+  PAGE_LAYOUTS_APP,
+  path.join(ROOT, "tests/cache-boundaries/next-app/app"),
+  path.join(ROOT, "tests/environment-boundaries/.tmp/kept-source"),
+];
+/** The lane reaches the MissingCss control after about 40 s on a laptop; this leaves room for a loaded machine. */
+const REACH_TIMEOUT_MS = 300_000;
+const EXIT_TIMEOUT_MS = 15_000;
+
+/** Each file under the watched folders with its SHA-256. */
+function snapshot() {
+  const entries = [];
+  const walk = (directory) => {
+    if (!fs.existsSync(directory)) return;
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const child = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        entries.push(`${path.relative(ROOT, child)}/`);
+        walk(child);
+      } else {
+        entries.push(`${path.relative(ROOT, child)} ${crypto.createHash("sha256").update(fs.readFileSync(child)).digest("hex")}`);
+      }
+    }
+  };
+  for (const folder of WATCHED) walk(folder);
+  return entries.sort();
+}
+
+function removeMissingCss() {
+  fs.rmSync(MISSING_CSS, { force: true });
+  for (const directory of [path.dirname(MISSING_CSS), path.dirname(path.dirname(MISSING_CSS))]) {
+    if (fs.existsSync(directory) && fs.readdirSync(directory).length === 0) fs.rmdirSync(directory);
+  }
+}
+
+function writeMissingCss(content) {
+  fs.mkdirSync(path.dirname(MISSING_CSS), { recursive: true });
+  fs.writeFileSync(MISSING_CSS, content, "utf8");
+}
+
+/** Starts the lane and collects its output; `exited` resolves with its exit code and signal. */
+function startLane() {
+  const child = spawn(process.execPath, [LANE], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+  const lane = { child, output: "" };
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk) => (lane.output += chunk));
+  lane.exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+  return lane;
+}
+
+/** Resolves when `condition` holds; fails when the lane exits first or the time runs out. */
+async function until(lane, condition, what, timeout) {
+  let exited = null;
+  lane.exited.then((result) => (exited = result));
+  const deadline = Date.now() + timeout;
+  while (!condition()) {
+    if (exited !== null) assert.fail(`the lane exited (${JSON.stringify(exited)}) before ${what}:\n${lane.output}`);
+    if (Date.now() > deadline) assert.fail(`the lane did not reach ${what} within ${timeout} ms:\n${lane.output}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+async function exitOf(lane) {
+  let timer;
+  const result = await Promise.race([
+    lane.exited,
+    new Promise((resolve) => (timer = setTimeout(() => resolve(null), EXIT_TIMEOUT_MS))),
+  ]);
+  clearTimeout(timer);
+  if (result === null) {
+    lane.child.kill("SIGKILL");
+    assert.fail(`the lane did not exit within ${EXIT_TIMEOUT_MS} ms:\n${lane.output}`);
+  }
+  return result;
+}
+
+function canConnect(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, "127.0.0.1", () => {
+      socket.end();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+/** Commands of the processes that still name the port, as a Haxe server (`--wait`) or a build through it (`--connect`). */
+function processesOfPort(port) {
+  const listing = spawnSync("ps", ["-A", "-o", "command="], { encoding: "utf8" });
+  assert.equal(listing.status, 0, `ps failed: ${listing.stderr}`);
+  return listing.stdout.split("\n").filter((line) => line.includes(`--wait ${port}`) || line.includes(`--connect ${port}`));
+}
+
+test("SIGTERM during the MissingCss control leaves no fixture file and no Haxe process", async () => {
+  assert.equal(fs.existsSync(MISSING_CSS), false, `${path.relative(ROOT, MISSING_CSS)} must not exist before the test`);
+  const before = snapshot();
+  const lane = startLane();
+  try {
+    await until(lane, () => fs.existsSync(MISSING_CSS), "the MissingCss control", REACH_TIMEOUT_MS);
+    lane.child.kill("SIGTERM");
+    const result = await exitOf(lane);
+    assert.equal(result.code, 1, `the lane must exit with status 1 after SIGTERM:\n${lane.output}`);
+  } finally {
+    if (lane.child.exitCode === null && lane.child.signalCode === null) lane.child.kill("SIGKILL");
+  }
+  assert.deepEqual(snapshot(), before, "the lane left a fixture file changed");
+  const ports = [...lane.output.matchAll(/haxe --wait (\d+) /g)].map((match) => Number(match[1]));
+  assert(ports.length > 0, `the lane printed no server port:\n${lane.output}`);
+  const port = ports.at(-1);
+  assert.equal(await canConnect(port), false, `the Haxe server on port ${port} still accepts connections`);
+  assert.deepEqual(processesOfPort(port), [], `processes of port ${port} are still running`);
+});
+
+test("a missing.css that a run stopped by SIGKILL left is removed before the first build", async () => {
+  writeMissingCss(MISSING_CSS_CONTENT);
+  const lane = startLane();
+  try {
+    await until(lane, () => lane.output.includes("which an earlier run that was stopped left behind"), "the removal", REACH_TIMEOUT_MS);
+    assert.equal(fs.existsSync(MISSING_CSS), false, "the lane reported the removal but missing.css still exists");
+    lane.child.kill("SIGTERM");
+    await exitOf(lane);
+  } finally {
+    if (lane.child.exitCode === null && lane.child.signalCode === null) lane.child.kill("SIGKILL");
+    removeMissingCss();
+  }
+});
+
+test("a missing.css with other content stops the lane, which names the file and keeps it", async () => {
+  const foreign = "/* not written by the lane */\n";
+  writeMissingCss(foreign);
+  try {
+    const lane = startLane();
+    const result = await exitOf(lane);
+    assert.equal(result.code, 1, `the lane must stop:\n${lane.output}`);
+    assert.match(lane.output, /tests\/page-layouts\/next-app\/app\/negative\/css-missing\/missing\.css must not exist/);
+    assert.equal(fs.readFileSync(MISSING_CSS, "utf8"), foreign, "the lane changed a file that it did not write");
+  } finally {
+    removeMissingCss();
+  }
+});

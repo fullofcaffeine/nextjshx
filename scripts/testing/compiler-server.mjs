@@ -76,7 +76,11 @@
  * defines or its compiler file name, in ignored folders.
  * How: `npm run test:compiler-server`. Each server, and each Haxe step, runs
  * in its own process group, which the script stops when it ends, also after a
- * failure. A step that takes longer than two minutes fails with its name.
+ * failure. A step that takes longer than two minutes fails with its name. On
+ * exit, also after SIGTERM or SIGINT, the script removes every fixture file
+ * that it wrote (see `cleanUp`), and each run first removes what a run that
+ * got SIGKILL left (see `removeLeftovers`). compiler-server.test.mjs checks
+ * both.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -214,9 +218,48 @@ function killGroup(pid, signal, leaderExited = false) {
   }
 }
 
-process.on("exit", () => {
-  for (const pid of runningGroups) killGroup(pid, "SIGKILL", true);
-});
+/**
+ * Fixture files that the test wrote and has not removed yet, each with the
+ * folder below which `removeFixtureFile` removes the folders it empties, and
+ * folders that the test writes as a whole.
+ */
+const ownedFiles = new Map();
+const ownedFolders = new Set();
+
+/**
+ * Stops every process group that still runs and removes every fixture file
+ * and folder that the test wrote. It is synchronous, so it can run on `exit`:
+ * a SIGTERM or SIGINT (for example, from the lane runner at its time limit)
+ * ends the script before its `finally` blocks run, and a file left behind
+ * would break page.layouts, cache.boundaries, or the next run of this test.
+ */
+function cleanUp() {
+  for (const pid of runningGroups) {
+    try {
+      killGroup(pid, "SIGKILL", true);
+    } catch (error) {
+      console.error(`[compiler-server] could not stop process group ${pid}: ${error.message}`);
+    }
+  }
+  runningGroups.clear();
+  for (const [file, root] of ownedFiles) {
+    try {
+      removeFixtureFile(root, file);
+    } catch (error) {
+      console.error(`[compiler-server] could not remove ${path.relative(ROOT, file)}: ${error.message}`);
+    }
+  }
+  for (const folder of ownedFolders) {
+    try {
+      fs.rmSync(folder, { recursive: true, force: true });
+      ownedFolders.delete(folder);
+    } catch (error) {
+      console.error(`[compiler-server] could not remove ${path.relative(ROOT, folder)}: ${error.message}`);
+    }
+  }
+}
+
+process.on("exit", cleanUp);
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => process.exit(1));
 }
@@ -461,8 +504,9 @@ async function fixturePlans() {
   }
 }
 
-/** Writes a fixture file that the test owns, with its folders. */
-function writeFixtureFile(file, content) {
+/** Writes a fixture file that the test owns, with its folders; `cleanUp` removes it if the test stops early. */
+function writeFixtureFile(root, file, content) {
+  ownedFiles.set(file, root);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content, "utf8");
 }
@@ -475,6 +519,26 @@ function removeFixtureFile(root, file) {
     fs.rmdirSync(directory);
     directory = path.dirname(directory);
   }
+  ownedFiles.delete(file);
+}
+
+/**
+ * Removes what an earlier run left when it got SIGKILL, which no handler can
+ * catch. A control file with the content that this test writes is such a
+ * leftover. A control file with other content was not written by this test,
+ * so the test stops and names it rather than delete it.
+ */
+function removeLeftovers() {
+  for (const { root, file, content } of FILE_CONTROLS) {
+    if (!fs.existsSync(file)) continue;
+    const relative = path.relative(ROOT, file);
+    if (!fs.statSync(file).isFile() || fs.readFileSync(file, "utf8") !== content) {
+      throw new CompilerServerFailure(`${relative} must not exist: this test writes and removes it. Remove it, then run the test again.`);
+    }
+    removeFixtureFile(root, file);
+    console.log(`[compiler-server] removed ${relative}, which an earlier run that was stopped left behind`);
+  }
+  fs.rmSync(path.join(ROOT, KEPT_FOLDER), { recursive: true, force: true });
 }
 
 /**
@@ -493,7 +557,7 @@ async function fileControl({ name, build, root, file, content, code, names }) {
   assert(expected?.includes(names), `unexpected fresh failure:\n${shown(fresh.output)}`);
   const server = await startServer(ROOT);
   try {
-    writeFixtureFile(file, content);
+    writeFixtureFile(root, file, content);
     assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file`), `The ${name} build with ${relative}`);
     removeFixtureFile(root, file);
     const missing = await compile(server, ROOT, build, `${name} build without the file`);
@@ -502,7 +566,7 @@ async function fileControl({ name, build, root, file, content, code, names }) {
         `The ${name} build without ${relative} must fail as a fresh build does:\n${shown(expected)}\nIt exited ${missing.status}:\n${shown(missing.output)}`,
       );
     }
-    writeFixtureFile(file, content);
+    writeFixtureFile(root, file, content);
     assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file again`), `The ${name} build with ${relative} again`);
   } finally {
     removeFixtureFile(root, file);
@@ -574,7 +638,8 @@ async function boundaryControl() {
  */
 let keptTime = Math.floor(Date.now() / 1000);
 function writeKeptModule(file, content) {
-  writeFixtureFile(file, content);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, "utf8");
   keptTime += 2;
   fs.utimesSync(file, keptTime, keptTime);
 }
@@ -589,6 +654,8 @@ async function keptBuild(server, label) {
 async function keptSourceControl() {
   const shared = keptTarget("@:next.shared");
   const serverOnly = keptTarget("@:next.serverOnly");
+  const folder = path.join(ROOT, KEPT_FOLDER);
+  ownedFolders.add(folder);
   try {
     writeKeptModule(KEPT_SOURCE_FILE, KEPT_SOURCE);
     // The oracles: fresh builds without a server, with each version of KeptTarget.
@@ -625,11 +692,13 @@ async function keptSourceControl() {
       await server.stop();
     }
   } finally {
-    fs.rmSync(path.join(ROOT, KEPT_FOLDER), { recursive: true, force: true });
+    fs.rmSync(folder, { recursive: true, force: true });
+    ownedFolders.delete(folder);
   }
 }
 
 async function main() {
+  removeLeftovers();
   prepareToolchain();
   await fieldLedger();
   await fixturePlans();

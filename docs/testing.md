@@ -1515,6 +1515,19 @@ Each server, and each Haxe step, runs in its own process group, which the test
 stops at the end, also after a failure. A step that takes longer than two
 minutes fails with its name, before the lane's own limit of 600 seconds.
 
+The lane writes fixture files beside real fixtures, so it also removes them
+when it stops early. A SIGTERM or SIGINT, which a lane runner sends at its time
+limit, ends the script before its `finally` blocks run, so the exit handler
+stops every process group and removes every fixture file that the test wrote.
+A SIGKILL cannot be handled, so each run first removes a leftover control file
+that has the content the test writes; a file with other content stops the run
+with a message that names it. Before this fix, a SIGTERM during the MissingCss
+control left `missing.css`, which broke `page.layouts` and the next run.
+`scripts/testing/compiler-server.test.mjs`, which the npm script runs after
+the lane, sends SIGTERM while `missing.css` exists and requires that no file
+in the fixture folders differs from before and that no process still uses the
+port of the last server. It also checks both leftover cases.
+
 ### Generated snapshots
 
 `npm run test:snapshots` compiles the pinned stable fixture from scratch and

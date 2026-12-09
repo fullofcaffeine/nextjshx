@@ -54,6 +54,9 @@ private final REQUEST_METADATA = ":nextjshx.suspenseRequest";
 
 private var installed = false;
 
+/** The pages that this request typed, as `owner.render`; a kept page is not here. See `requestCall`. */
+private var typedPages = new Map<String, Bool>();
+
 /**
  * Reports a Cache Components page whose request-time work has no Suspense
  * boundary inside its own segment.
@@ -117,6 +120,7 @@ function markSuspensePage(owner:ClassType, page:SuspensePage, position:Position)
 		page.appRoot
 	];
 	owner.meta.add(PAGE_METADATA, values.map(value -> stringLiteral(value, position)), position);
+	typedPages.set('${page.ownerName}.${page.renderField}', true);
 }
 
 /** Marks a class that declares the loading file of a segment, for the after-typing check. */
@@ -180,7 +184,7 @@ private function checkPages(types:Array<ModuleType>, declaredLoading:Map<String,
 	});
 	for (marked in pages) {
 		final page = marked.page;
-		final call = requestCall(marked.owner, page.renderField);
+		final call = requestCall(marked.owner, page);
 		if (call != null && !hasOwnLoading(page, declaredLoading)) {
 			final loading = '@:next.loading("${page.segmentPath}")';
 			// `reportError` does not stop the pass, so each failing page gets its own error, in a build and in an editor.
@@ -202,7 +206,8 @@ private function checkPages(types:Array<ModuleType>, declaredLoading:Map<String,
  * its place, so reading it again could find a call that a fresh build does not
  * report, or miss one that it does.
  */
-private function requestCall(owner:ClassType, renderField:String):Null<RequestCall> {
+private function requestCall(owner:ClassType, page:SuspensePage):Null<RequestCall> {
+	final renderField = page.renderField;
 	for (entry in owner.meta.extract(REQUEST_METADATA)) {
 		switch entry.params {
 			case [{expr: EConst(CString(field, _))}] if (field == renderField):
@@ -214,6 +219,12 @@ private function requestCall(owner:ClassType, renderField:String):Null<RequestCa
 				return {api: api, position: position};
 			case _:
 		}
+	}
+	// A kept page always got its record in the request that typed it, so no known path reaches this.
+	// Its typed code has changed since then, so the check stops rather than read that code.
+	if (!typedPages.exists('${page.ownerName}.$renderField')) {
+		Context.error('Internal error: the Haxe compilation server kept ${page.ownerName}.$renderField without the record of the page Suspense check. Restart the compilation server and build again.',
+			owner.pos);
 	}
 	final call = firstRequestCall(owner, renderField);
 	final position = call == null ? owner.pos : call.position;
