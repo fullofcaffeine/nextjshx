@@ -773,6 +773,28 @@
       "expansion": "none"
     },
     {
+      "id": "compiler.server",
+      "description": "Build through one shared Haxe compilation server (haxe --wait and --connect, as an editor does) and require the verdict of a fresh build. Field Ledger with its real compiler file must pass after the D7 completion request inside the async page render and after a server/invalidate notice for the page file. The cache-boundaries fixture page must report the exact NXHX-CACHE-SUSPENSE-0008 of a fresh build once its handwritten loading.tsx is gone, although every typed module comes from the server, and must pass again when the file is back.",
+      "npmScript": "test:compiler-server",
+      "owners": ["Haxe compilation-server builds"],
+      "paths": ["scripts/testing/compiler-server.mjs", "scripts/benchmarks/d7-editor.mjs", "src/nextjshx/app/SuspenseBoundaryCheck.hx", "src/nextjshx/app/PageLayoutMacro.hx", "src/nextjshx/app/SpecialFileMacro.hx", "examples/todoapp-next/haxe/**", "tests/cache-boundaries/build-negative.hxml", "tests/cache-boundaries/negative/**"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "medium",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 600,
+      "mutatingRoots": ["examples/todoapp-next/.nextjshx", "tests/cache-boundaries/.tmp", "tests/cache-boundaries/next-app/app", "tools/cli/.tmp"],
+      "isolation": "exclusive-worktree",
+      "preparation": ["haxe-libraries", "locked-npm", "cli-runtime"],
+      "artifacts": [],
+      "reproduction": "npm run test:compiler-server",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": false,
+      "expansion": "none"
+    },
+    {
       "id": "codecs",
       "description": "Own exact JSON, form, query, request, and response decoding plus strict output and runtime controls.",
       "npmScript": "test:codecs",

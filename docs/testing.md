@@ -1381,6 +1381,31 @@ the plan first and start; the compiler must delete the staging folder. A
 manifest of the wrong shape must stop dev with a coded diagnostic and stay
 unchanged.
 
+### Compilation-server evidence
+
+An editor keeps one Haxe compilation server (`haxe --wait`). The server
+keeps the typed modules of earlier requests and types again only the modules
+that changed, so build macros do not run again for the other modules. A
+NextJsHx check must give the same verdict there as in a fresh build.
+
+`npm run test:compiler-server` starts a server on a free loopback port and
+builds through it with `haxe --connect` and `--no-output`. Field Ledger, with
+its real compiler file `.nextjshx/toolchain/nextjshx.hxml`, must pass three
+builds: the first one, one after the D7 completion request
+`control.completion.toplevel` inside the async `render` of the detail page,
+and one after a `server/invalidate` notice for that page file, which an
+editor sends after an edit. Before the fix, both later builds failed with a
+wrong `NXHX-CACHE-SUSPENSE-0008`: the page was typed again, but its
+`@:next.loading` declaration came from the server.
+
+The negative control uses the cache-boundaries fixture page
+`NativeLoadingPage`, which only its handwritten `loading.tsx` covers. With the
+file, a build passes. Without it, the next build reuses every typed module and
+must still fail with the exact line of a fresh build without a server. Before
+the fix, that build passed. With the file again, a build passes. Each server
+runs in its own process group, which the test stops at the end, also after a
+failure.
+
 ### Generated snapshots
 
 `npm run test:snapshots` compiles the pinned stable fixture from scratch and

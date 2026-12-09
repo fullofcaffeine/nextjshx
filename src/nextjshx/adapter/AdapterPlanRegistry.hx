@@ -372,16 +372,6 @@ class AdapterPlanRegistry {
 		});
 	}
 
-	/** Tells whether a registered declaration of this kind owns a convention file of the segment. */
-	public static function declaresSegment(kind:AdapterKind, segmentPath:String):Bool {
-		for (registration in registrations) {
-			if (registration.kind == kind && registration.segmentPath == segmentPath) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	/** Registers one typed intent from a NextJsHx declaration build macro. */
 	public static function register(registration:AdapterIntentRegistration):Void {
 		if (!installed) {
