@@ -749,6 +749,17 @@ Genes groups quick file changes into one newest build. It never overlaps Haxe
 compiles. It also checks the filesystem regularly, so a missed operating-system
 notification cannot silently lose an edit.
 
+To see each step and its time, start dev with `NEXTJSHX_DEV_DEBUG=1`. dev
+then prints one `[nextjshx] debug` line for each Genes session event, with
+the time at which Genes recorded it. Examples are `inputs-changed` when the
+watcher sees an edit, `build-started`, `candidate-generated` when Haxe has
+finished, and `generation-accepted`. The variable changes nothing else.
+On a busy computer, the Haxe build was the slow step in our measurements. On
+a 12-core Mac at a load of 6 to 10 runnable processes per core, the watcher
+saw each timed edit within 0.6 s, but the new generation came 33 to 80 s
+after the edit (nxhx-s8y.1.70). When an edit seems to be lost, these lines
+show whether Genes saw it and which step is still running.
+
 The session owns one private Haxe compiler server. Normal source edits reuse
 that server. Changes to compiler inputs restart it. If the server fails, Genes
 uses a bounded direct compile and can create a new server on a later edit.

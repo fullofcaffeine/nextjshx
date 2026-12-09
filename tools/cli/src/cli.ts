@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { cliFailure } from "./cli-diagnostic.js";
 import {
+  DEV_DEBUG_ENVIRONMENT_VARIABLE,
   type DevCommandOptions,
   type DevCommandResult,
   runDevCommand,
@@ -831,6 +832,7 @@ export async function runCli(
             : { configPath: parsed.configPath }),
           nextArgs: parsed.nextArgs,
           ...(runtime === undefined ? {} : { commandRuntime: runtime }),
+          debugEvents: process.env[DEV_DEBUG_ENVIRONMENT_VARIABLE] === "1",
           emit: (event) => {
             const write = event.channel === "stdout" ? stdout : stderr;
             write(`[${event.source}] ${event.line}\n`);
