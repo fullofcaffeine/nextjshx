@@ -1640,6 +1640,9 @@ fails. It checks that the Field Ledger standalone changes still match the
 example, that the starting lockfile keeps only what the app reaches, that
 every page in `docs/` either ships in the Haxe archive or is left out with a
 reason, and that the copied sources of both apps stay inside their fixture.
+It checks that no copied file names the benchmark, apart from an exact
+allowlist of lines in the shipped docs and the CLI. A new line that names
+it fails, and so does an allowlist entry that matches no line.
 Negative controls prove that the isolation check rejects an outside link, an
 absolute repository path, every form of climbing relative path (`'../..'`,
 `"..", ".."`, and others), a large file that is not a known native binary, and

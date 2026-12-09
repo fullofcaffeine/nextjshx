@@ -1633,8 +1633,9 @@ folder, and link in each fixture, `node_modules` included:
 Before it packs anything, the command also fails if a file that a fixture
 copies names the benchmark. It reads each text file that Git tracks in
 every tree that a fixture copies: `examples/todoapp-next`,
-`benchmarks/field-ledger-ts`, and, for Field Ledger, `examples/showcase-ui`
-and the `src/` of the Haxe library. It leaves out the READMEs that the
+`benchmarks/field-ledger-ts`, and, for Field Ledger, `examples/showcase-ui`,
+the `src/` of the Haxe library, the shipped docs, and `tools/cli/src`, from
+which the packed CLI is compiled. It leaves out the READMEs that the
 fixtures leave out and the npm lockfile. A line fails if it has `twin`,
 a form of `benchmark` such as `benchmarked`, `freeze` (but not
 `Object.freeze`), `frozen` (but not `Object.isFrozen`), a benchmark file
@@ -1642,12 +1643,28 @@ name such as `dx-mistakes`, a measure name from `D1` to `D8`, or `d8`. The
 check splits each name at its camelCase and snake_case parts, so it also
 finds `haxeTwin` and `TWIN_DIR`. Such a line tells the agent that its app
 is measured, and the fixtures leave out the docs pages that say so for the
-same reason. Two copied inputs are not read: the shipped docs, which ship
-unchanged with the design reviewer's sign-off, and the packed CLI. Both use
-"benchmark" only about the evidence of the optimized output profile. The
-check came after a Field Ledger comment named the twin and the D4 mistakes
-(review of 31ac30f), and it reads every copied tree and identifiers since
-the review of 53966d4.
+same reason.
+
+Seven lines of the shipped docs and the CLI use such a word about something
+else. Four lines of ADR 0008 and two of `profile.ts` use a form of
+"benchmark" about the evidence that the optimized output profile still
+needs, and `adapter-plan.md` says that the registry "freezes" its request
+set. No line names the twin, the pair, or a measure. `SHIPPED_DOCS_TREE`
+and `CLI_SOURCE_TREE` in `scripts/benchmarks/d8-fixtures.mjs` list these
+lines in `allowed`. Each entry is a file and the text of one line, trimmed,
+with each run of spaces as one space, and it lets one line pass. So a line
+that moves still passes, but a changed word or a new line with the same
+word fails. A line number would break when a line above changes, and one
+word or a count for each file would let a new line pass. The check also
+fails when an entry matches no line, so the list holds only lines that
+exist. The lane `benchmark.d8-fixtures` runs before a commit that changes a
+CLI source or a page with an allowed line. Other pages keep the fast docs
+lanes, so CI, which runs every lane, finds a new line there.
+
+The check came after a Field Ledger comment named the twin and the D4
+mistakes (review of 31ac30f). It reads every copied tree and identifiers
+since the review of 53966d4, and the shipped docs and the CLI since the
+review of 1ea25a4.
 
 Child processes run with no `GIT_*` variables, no npm variables of a parent
 `npm run`, and no `PATH` entry inside the repository. So a fixture command
