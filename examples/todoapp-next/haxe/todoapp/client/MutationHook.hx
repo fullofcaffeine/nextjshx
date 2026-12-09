@@ -79,10 +79,10 @@ class MutationHook {
 	 * makes it unique across page reloads, tabs, and visitors, but it needs a
 	 * secure context (see `WebCrypto`). The readable start,
 	 * `operation:instanceId:sequence`, helps a person who reads the receipt
-	 * file. Other tooling depends on that shape and on the `instanceId` and
-	 * `sequence` lines below, so keep them. "Retry safely" sends the saved
-	 * submission again with its original id, so the server applies one change
-	 * at most once.
+	 * file. Other tooling needs the `instanceId` and `sequence` lines below
+	 * as they are, though not this id format, so keep those two lines.
+	 * "Retry safely" sends the saved submission again with its original id,
+	 * so the server applies one change at most once.
 	 */
 	@:next.hook
 	public static function useTodoMutation(action:TodoServerMutation, operation:TodoMutationOperation, readyMessage:String,

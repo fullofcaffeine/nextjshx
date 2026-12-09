@@ -92,10 +92,14 @@ const sameLabels = (left, right) => [...left.keys()].sort().join(",") === [...ri
  * Each commitment needs a seed that no earlier row has: with an old seed, the
  * reviewer would know the picks before writing the new list. The block draw
  * belongs to the first row with a seed, and that row gives it when it names
- * two blocks: a later seed would give a second chance. The set has two
- * blocks, so the table names at most two, or three when the block draw drops
- * one. The check sees only the table: the owner compares the counts and the
- * hash with candidates.txt, and the blocks with the set, at the approval.
+ * two blocks: a later seed would give a second chance. The list names both
+ * blocks, so the first commitment names both, in one row. Two blocks in two
+ * rows would leave no row that may give the block draw, so a third block could
+ * never come in; the check refuses that split at its first row, before the
+ * seed exists. The set has two blocks, so the table names at most two, or
+ * three when the block draw drops one. The check sees only the table: the
+ * owner compares the counts and the hash with candidates.txt, and the blocks
+ * with the set, at the approval.
  */
 export function drawRecordProblems(rows) {
   const problems = [];
@@ -127,6 +131,12 @@ export function drawRecordProblems(rows) {
       if ([...read.values].some(([label, count]) => label === "keep" || count < 2)) problems.push(`${at}: each place needs at least two candidates, and keep is not a place`);
       // A new block name with a new seed could leave a block behind, so the table names two blocks, and a third only with the block draw.
       const rowBlocks = new Set([...read.values.keys()].filter((label) => label !== "keep").map((label) => label.split("/")[0]));
+      // The second block in a later row: no row could then give keep, so a third block would be refused for good.
+      if (blocks.length === 0 && rowBlocks.size === 1) {
+        problems.push(
+          `${at}: the first commitment names one block, ${[...rowBlocks][0]}; the list names both blocks of the set (step 1), so both go in this one row, and its seed also gives the block draw (keep); with the second block in a later row, no row could give keep`,
+        );
+      }
       for (const block of rowBlocks) {
         if (blocks.includes(block)) continue;
         blocks.push(block);

@@ -25,6 +25,7 @@ import {
   frozenInputProblems,
   haxeLibraryRecords,
   ignoredFiles,
+  ignoredListing,
   isolationProblems,
   LEFT_OUT_DOCS,
   listTree,
@@ -219,6 +220,41 @@ test("a packed folder gets only its tracked files, never an ignored or untracked
   assert.equal(fs.statSync(path.join(destination, "nextjs/Page.hx")).mode & 0o777, 0o640);
   assert.deepEqual(ignoredFiles("src", { root: repo }), ["src/build/Out.hx", "src/nextjs/Page.hx.cache"]);
   assert.throws(() => copyTrackedFolder("missing", path.join(scratch(t), "x"), { root: repo }), /missing has no tracked files/);
+});
+
+// The twin lanes compared only `git status --ignored`, which shows an ignored
+// folder that already exists as one line, so a write into a local
+// node_modules or .next of a twin was invisible (review of 4da35e0).
+test("the ignored-file listing sees a write into an ignored folder that git status shows as one line", (t) => {
+  const repo = scratch(t);
+  gitIn(repo, ["init", "-q"]);
+  write(repo, {
+    ".gitignore": "node_modules/\n.next/\n",
+    "twin/package.json": "{}\n",
+    "twin/node_modules/pkg/index.js": "one\n",
+    "twin/.next/cache/entry": "a\n",
+  });
+  gitIn(repo, ["add", ".gitignore", "twin/package.json"]);
+  // An old time, so that a write in the same clock tick still changes it.
+  const old = new Date("2026-01-01T00:00:00Z");
+  for (const file of ["twin/node_modules/pkg/index.js", "twin/.next/cache/entry"]) fs.utimesSync(path.join(repo, file), old, old);
+  const status = () => gitIn(repo, ["status", "--porcelain=v1", "--ignored", "--", "twin"]);
+  const statusBefore = status();
+  const before = ignoredListing("twin", { root: repo });
+  assert.deepEqual(
+    before.map((line) => line.slice(0, line.indexOf(":"))),
+    ["twin/.next/cache/entry", "twin/node_modules/pkg/index.js"],
+  );
+  assert.deepEqual(ignoredListing("twin", { root: repo }), before, "a run that writes nothing keeps the listing");
+
+  // The same size, a new time; and a new file in the other ignored folder.
+  fs.writeFileSync(path.join(repo, "twin/node_modules/pkg/index.js"), "two\n");
+  fs.writeFileSync(path.join(repo, "twin/.next/cache/new"), "b\n");
+  assert.equal(status(), statusBefore, "git status --ignored cannot see these writes");
+  const after = ignoredListing("twin", { root: repo });
+  assert.notDeepEqual(after, before);
+  assert.ok(after.some((line) => line.startsWith("twin/.next/cache/new: 2 bytes")));
+  assert.ok(!after.includes(before.find((line) => line.startsWith("twin/node_modules/pkg/index.js"))));
 });
 
 test("the packed Haxe library and showcase-ui hold exactly the tracked files of their folders", (t) => {
@@ -580,6 +616,83 @@ test("no app file that a fixture copies names the benchmark", (t) => {
   assert.deepEqual(benchmarkWordProblems({ source: "app", omit: ["README.md"] }, { root: repo }), [
     'app/lib/hook.hx:2: names the benchmark ("frozen")',
   ]);
+});
+
+// The scan missed other word forms, identifiers, and lowercase d8, and it read
+// only the two app folders (review of 53966d4).
+test("the benchmark-name scan finds word forms, words inside identifiers, and lowercase d8, with no false positive", () => {
+  for (const [text, name] of [
+    ["the app was benchmarked last week", "benchmarked"],
+    ["while benchmarking the build", "benchmarking"],
+    ["const haxeTwin = load();", "haxeTwin"],
+    ["const TWIN_DIR = 'x';", "TWIN_DIR"],
+    ["function twinDir() {}", "twinDir"],
+    ["class HTMLTwin {}", "HTMLTwin"],
+    ["the d8 run", "d8"],
+    ["see d8-fixtures.mjs", "d8-fixtures"],
+    ["const d8Fixture = 1;", "d8Fixture"],
+    ["runD8();", "runD8"],
+    ["const D8_DIR = '';", "D8_DIR"],
+    ["new D8Fixture()", "D8Fixture"],
+    ["const dxTokens = 0;", "dxTokens"],
+    ["DX_MISTAKES", "DX_MISTAKES"],
+    ["readFreezeManifest()", "readFreezeManifest"],
+    ["const FREEZE_MANIFEST = '';", "FREEZE_MANIFEST"],
+    ["if (isFrozen) return;", "isFrozen"],
+    ["the inputs stay frozen", "frozen"],
+  ]) {
+    assert.equal(benchmarkWord(text), name, text);
+  }
+  for (const text of [
+    "const items = Object.freeze([1, 2]); Object.isFrozen(items);",
+    "color: #d8d8d8; background: #D8D8D8;",
+    "const mask = 0xD8 | 0xd4;",
+    "const id8 = d1 + d2;",
+    "a sha-d8e hash",
+    "the twine and the entwined",
+    "BenchMarkup",
+  ]) {
+    assert.equal(benchmarkWord(text), null, text);
+  }
+});
+
+test("the benchmark-name scan reads every tree that a fixture copies, less each tree's omitted files", (t) => {
+  // Field Ledger also gets the packed showcase-ui and the Haxe library's src/; the twin gets its own folder only.
+  const [fieldLedger, twin] = FIXTURES;
+  assert.deepEqual(
+    fieldLedger.alsoCopies.map((tree) => [tree.source, [...tree.omit]]),
+    [
+      ["examples/showcase-ui", ["README.md"]],
+      ["src", []],
+    ],
+  );
+  assert.deepEqual(twin.alsoCopies, []);
+
+  const repo = scratch(t);
+  gitIn(repo, ["init", "-q"]);
+  write(repo, {
+    "app/page.ts": "export const page = 1;\n",
+    "ui/README.md": "Shared by the twin apps.\n",
+    "ui/button.tsx": "export const Button = () => null;\n",
+    "ui/icons.ts": "// keep in step with haxeTwin\n",
+    "src/nextjs/Page.hx": "class Page {}\n",
+    "src/nextjs/Runner.hx": "// see d8-fixtures\n",
+  });
+  gitIn(repo, ["add", "."]);
+  const fixture = {
+    source: "app",
+    omit: [],
+    alsoCopies: [
+      { source: "ui", omit: ["README.md"] },
+      { source: "src", omit: [] },
+    ],
+  };
+  assert.deepEqual(benchmarkWordProblems(fixture, { root: repo }), [
+    'ui/icons.ts:1: names the benchmark ("haxeTwin")',
+    'src/nextjs/Runner.hx:1: names the benchmark ("d8-fixtures")',
+  ]);
+  // A tree that moved away fails instead of passing unread.
+  assert.deepEqual(benchmarkWordProblems({ ...fixture, alsoCopies: [{ source: "gone", omit: [] }] }, { root: repo }), ["gone has no tracked files to read"]);
 });
 
 test("--out must be an empty folder outside the repository", (t) => {

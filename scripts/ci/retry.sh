@@ -4,7 +4,8 @@ set -euo pipefail
 # Runs a download command again when it fails, so that one network error does
 # not fail a whole CI job. CI uses it for `lix download`, which fetches the
 # pinned Haxe compiler and Haxe libraries, and for the Haxe formatter install.
-# Those commands try only once.
+# Those commands try only once. The TypeScript twin lanes
+# (scripts/benchmarks/twins.mjs) also use it for the `npm ci` of each twin.
 #
 # The policy is fixed: at most 3 attempts, with a 10-second wait after the
 # first failure and a 30-second wait after the second. The command's own

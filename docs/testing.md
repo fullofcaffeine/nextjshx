@@ -1597,7 +1597,10 @@ folder. It copies the files that Git lists for the twin, untracked files
 included, to a new temporary folder outside the repository. So the lane checks
 a local edit to the twin too. In the copy, the script does these steps:
 
-1. It installs the twin's own lockfile with `npm ci --ignore-scripts`.
+1. It installs the twin's own lockfile with `npm ci --ignore-scripts`. The
+   install downloads from the registry, so it runs through
+   `scripts/ci/retry.sh`, as the CI downloads do: one network error does not
+   fail the lane.
 2. It runs `npm run typecheck`: `next typegen`, then `tsc --noEmit`.
 3. It runs `npm run lint`: ESLint, with no warnings allowed.
 4. It runs `npm run build`: `next build`.
@@ -1613,21 +1616,25 @@ the root `npm run`, and `PATH` holds no repository folder. So a tool that the
 twin does not install cannot come from the root `node_modules`. The D8
 fixtures use the same rule. At the end, the script removes the copy. It fails
 if `git status --ignored` shows the twin folder differently than before the
-run. Playwright keeps the Field Ledger results, with the traces of failed
-tests, in `.nextjshx/twins/field-ledger/playwright-results`. Git ignores that
-folder.
+run. `git status` shows an ignored folder that is already there, such as a
+local `node_modules` or `.next` in the twin, as one line, so it cannot see a
+write into that folder. So the script also lists each ignored file of the twin
+folder with its size and modification time, before and after the run, and
+fails if the two lists differ. Playwright keeps the Field Ledger results, with
+the traces of failed tests, in `.nextjshx/twins/field-ledger/playwright-results`.
+Git ignores that folder.
 
 A change to a twin, to the shared spec, to the root Playwright config, or to
-the commerce smoke selects the lane that uses it. CI runs the Field Ledger
-twin in the `todoapp-production-e2e` job, after the suite of the Haxe app. It
-runs the commerce twin in the `showcase-matrix` job. Both jobs already use
-system Chrome. Measured on a developer laptop on 2026-12-08, over three runs
-of each lane, the Field Ledger lane took 3 to 4 minutes: 30 to 60 seconds for
-`npm ci`, about 10 seconds each for the type check and the lint, about 30
-seconds for the build, and about 100 seconds for the 14 journeys. The commerce
-lane took about 2 minutes: 30 to 60 seconds for `npm ci`, about 10 seconds for
-the type check, about 6 seconds for the lint, about 25 seconds for the build,
-and 25 to 40 seconds for the smoke.
+the commerce smoke and the modules that it imports selects the lane that uses
+it. CI runs the Field Ledger twin in the `todoapp-production-e2e` job, after
+the suite of the Haxe app. It runs the commerce twin in the `showcase-matrix`
+job. Both jobs already use system Chrome. Measured on a developer laptop on
+2026-12-08, over three runs of each lane, the Field Ledger lane took 3 to 4
+minutes: 30 to 60 seconds for `npm ci`, about 10 seconds each for the type
+check and the lint, about 30 seconds for the build, and about 100 seconds for
+the 14 journeys. The commerce lane took about 2 minutes: 30 to 60 seconds for
+`npm ci`, about 10 seconds for the type check, about 6 seconds for the lint,
+about 25 seconds for the build, and 25 to 40 seconds for the smoke.
 
 The nightly `d8-fixture-proof` job also builds the Field Ledger twin and runs
 the shared spec against it, but only in a packed fixture and only on the
