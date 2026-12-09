@@ -36,6 +36,8 @@ type JsonObject = Record<string, unknown>;
 const MANIFEST_SUFFIX = "_client-reference-manifest.js";
 const STATIC_CHUNK_PREFIX = "/_next/static/";
 const MODULE_EVALUATION_SUFFIX = " <module evaluation>";
+// The same test as `path.split("/").some((segment) => segment === "..")`.
+const PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 
 function objectValue(value: unknown): JsonObject | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -129,7 +131,8 @@ function chunkValues(value: unknown): readonly string[] | null {
       !chunk.endsWith(".js") ||
       chunk.includes("\\") ||
       chunk.includes("\0") ||
-      chunk.split("/").some((segment) => segment === "..")
+      // A `..` path segment, found without splitting the path into an array.
+      PARENT_SEGMENT.test(chunk)
     ) {
       return null;
     }

@@ -111,10 +111,15 @@ evaluates the table references and helper calls itself. A manifest in any
 other shape, for example a webpack manifest or a template from a later Next
 release, makes all byte evidence `unavailable` with
 `NXHX-BOUNDARY-MANIFEST-0006`, which names the file and the first place where
-it left the template. The same code covers a manifest that is larger than
-32 MiB, nests deeper than 32 levels, or would decode to more than 2,000,000
-values with each shared list counted where it is used, so a broken or hostile
-file cannot exhaust memory.
+it left the template. The same code covers a manifest file that is larger
+than 32 MiB, nests deeper than 32 levels, or decodes past one of two bounds:
+2,000,000 values, or 32 Mi string characters. Both bounds count each shared
+list again at every place that uses it, as a JSON copy would, and the
+character bound also counts each string of the shared string table, with its
+prefix joined. So reading one manifest file builds at most those values and
+characters, and the checks of its chunk paths read at most those characters.
+Each file has its own bounds; the reader holds the chunk paths that it keeps
+from all files until the report is done.
 `all-client-adapters-observed` means every generated Client Component adapter
 in this Haxe plan had a matching entry; it does not mean the native or
 third-party module graph is otherwise complete.

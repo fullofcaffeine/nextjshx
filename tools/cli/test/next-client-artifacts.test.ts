@@ -500,3 +500,87 @@ test("reports an oversized or amplified manifest with the coded reason instead o
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+/** A compact manifest whose strings share one prefix of `prefixLength` characters. */
+function prefixSource(prefixLength: number, count: number): string {
+  return [
+    "(() => {",
+    `const p0 = "/_next/static/${"a".repeat(prefixLength)}/";`,
+    `const s = [${Array.from({ length: count }, (_, index) => `p0+"${index}.js"`).join(",")}];`,
+    RUNS,
+    FACTORIES,
+    `const m = {"clientModules":{"[project]/app/x.tsx":e(1,r(0,${count}))}};`,
+    '(globalThis.__RSC_MANIFEST ??= {})["/page"] = m;',
+    "})();",
+    "",
+  ].join("\n");
+}
+
+test("bounds the decoded string characters, prefixes joined, before the strings are built", () => {
+  // Review of 8ef89c6: a 1 MB prefix joined into 6,000 strings is 6e9
+  // characters from a 1 MB file, and splitting each chunk path aborted Node.
+  const joined = prefixSource(1_000_000, 6_000);
+  assert(joined.length < 1_100_000);
+  assert.match(
+    unsupportedDetail(joined),
+    new RegExp(`line 3, column \\d+: expected at most ${MANIFEST_DECODING_LIMITS.maxCharacters} decoded string characters`),
+  );
+
+  // Each reference to a shared list costs its characters again, as in a JSON copy.
+  const limits = { ...MANIFEST_DECODING_LIMITS, maxCharacters: 10_000 };
+  const shared = (references: number): string =>
+    [
+      "(() => {",
+      `const s = [${Array.from({ length: 10 }, (_, index) => `"${String(index).padStart(100, "x")}"`).join(",")}];`,
+      `const l = [[${Array.from({ length: 10 }, (_, index) => `s[${index}]`).join(",")}],[]];`,
+      FACTORIES,
+      `const m = {"clientModules":{${Array.from({ length: references }, (_, index) => `"m${index}":e(${index},l[0])`).join(",")}},"x":l[1]};`,
+      '(globalThis.__RSC_MANIFEST ??= {})["/page"] = m;',
+      "})();",
+      "",
+    ].join("\n");
+  assert.equal(decodeClientReferenceManifest(shared(5), limits).status, "decoded");
+  const many = decodeClientReferenceManifest(shared(9), limits);
+  assert.equal(many.status, "unsupported");
+  assert.match(many.detail, /expected at most 10000 decoded string characters/);
+
+  // Within the bounds, a long prefix decodes as Next evaluates it.
+  const fits = prefixSource(1_000, 20);
+  assert.deepEqual(decoded(fits), nextEvaluation(fits, "/page"));
+});
+
+test("reports the prefix amplification through the CLI reader, and checks chunk path segments", () => {
+  const root = fixtureRoot();
+  try {
+    write(path.join(root, ".next/BUILD_ID"), "fixture-build\n");
+    write(
+      path.join(root, ".next/diagnostics/framework.json"),
+      `{"name":"Next.js","version":"${NEXT_VERSION}"}\n`,
+    );
+    const manifest = path.join(root, ".next/server/app/page_client-reference-manifest.js");
+    write(manifest, prefixSource(1_000_000, 6_000));
+    const amplified = inspectNextClientArtifacts(root, NEXT_VERSION);
+    assert.equal(amplified.status, "unavailable");
+    assert.match(amplified.reason, /^NXHX-BOUNDARY-MANIFEST-0006: .* decoded string characters/);
+
+    // A `..` segment drops the module; `..` inside a file name is not a segment.
+    write(path.join(root, ".next/static/chunks/a..b.js"), "ab");
+    write(
+      manifest,
+      [
+        "(() => {",
+        'const s = ["/_next/static/chunks/a..b.js","/_next/static/../x.js"];',
+        FACTORIES,
+        'const m = {"clientModules":{"[project]/app/kept.tsx":e(1,[s[0]]),"[project]/app/dropped.tsx":e(2,[s[1]])}};',
+        '(globalThis.__RSC_MANIFEST ??= {})["/page"] = m;',
+        "})();",
+        "",
+      ].join("\n"),
+    );
+    const evidence = inspectNextClientArtifacts(root, NEXT_VERSION);
+    assert.equal(evidence.status, "available", evidence.reason);
+    assert.deepEqual([...evidence.artifacts.keys()], ["app/kept.tsx"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

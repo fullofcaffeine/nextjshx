@@ -83,6 +83,13 @@ export interface ManifestDecodingLimits {
    * Callers walk each module's chunk list, so this also bounds their work.
    */
   readonly maxValues: number;
+  /**
+   * The most string characters that the decoding may produce: each string of
+   * the `s` table once, with its prefix joined, and each string in the
+   * decoded manifest at every place where it appears, as a JSON copy would
+   * hold it. Callers split each chunk path, so this also bounds their work.
+   */
+  readonly maxCharacters: number;
   /** The deepest nesting of arrays, objects, and helper calls. */
   readonly maxDepth: number;
 }
@@ -94,6 +101,7 @@ export interface ManifestDecodingLimits {
 export const MANIFEST_DECODING_LIMITS: ManifestDecodingLimits = Object.freeze({
   maxSourceLength: 32 * 1024 * 1024,
   maxValues: 2_000_000,
+  maxCharacters: 32 * 1024 * 1024,
   maxDepth: 32,
 });
 
@@ -110,17 +118,23 @@ interface Cursor {
   index: number;
 }
 
-/** The decoded values that one decoding may still produce. */
+/** The decoded values and string characters that one decoding may still produce. */
 interface Budget {
   readonly limits: ManifestDecodingLimits;
   remaining: number;
+  characters: number;
+}
+
+/** What one list of `l` costs at each reference, as charge and chargeCharacters count it. */
+interface ListSize {
+  readonly values: number;
+  readonly characters: number;
 }
 
 interface Tables {
   readonly strings: readonly string[];
   readonly lists: readonly (readonly ManifestValue[])[];
-  /** The values of each list in `lists`, counted as `charge` counts them. */
-  readonly listSizes: readonly number[];
+  readonly listSizes: readonly ListSize[];
   /** `s[i]` and `l[i]` are allowed only in the compact form. */
   readonly references: boolean;
   /** `r(...)` is allowed only after its `const r` line. */
@@ -148,6 +162,14 @@ function charge(cursor: Cursor, budget: Budget, count: number): void {
     shapeError(cursor, `at most ${budget.limits.maxValues} decoded values`);
   }
   budget.remaining -= count;
+}
+
+/** Takes `count` string characters from the budget, before the string is built. */
+function chargeCharacters(cursor: Cursor, budget: Budget, count: number): void {
+  if (count > budget.characters) {
+    shapeError(cursor, `at most ${budget.limits.maxCharacters} decoded string characters`);
+  }
+  budget.characters -= count;
 }
 
 function isManifestObject(value: ManifestValue): value is ManifestObject {
@@ -259,7 +281,9 @@ function parseRuns(cursor: Cursor, tables: Tables): readonly ManifestValue[] {
     // push() overflows the call stack for long runs.
     charge(cursor, tables.budget, length);
     for (let index = start; index < start + length; index += 1) {
-      values.push(tables.strings[index] ?? shapeError(cursor, "a string of s"));
+      const value = tables.strings[index] ?? shapeError(cursor, "a string of s");
+      chargeCharacters(cursor, tables.budget, value.length);
+      values.push(value);
     }
   } while (accept(cursor, ","));
   expect(cursor, ")");
@@ -277,6 +301,9 @@ function parseFactory(
     cursor.text[cursor.index] === '"'
       ? parseString(cursor)
       : Number(sticky(cursor, NUMBER) ?? shapeError(cursor, "a module id"));
+  if (typeof id === "string") {
+    chargeCharacters(cursor, tables.budget, id.length);
+  }
   expect(cursor, ",");
   const chunks = parseExpression(cursor, tables, depth + 1);
   if (!isList(chunks)) {
@@ -310,6 +337,7 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
           cursor.index = keyStart;
           shapeError(cursor, 'an object key other than "__proto__"');
         }
+        chargeCharacters(cursor, tables.budget, key.length);
         expect(cursor, ":");
         charge(cursor, tables.budget, 1);
         entries.push([key, parseExpression(cursor, tables, depth + 1)]);
@@ -330,7 +358,9 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
     return Object.freeze(values);
   }
   if (character === '"') {
-    return parseString(cursor);
+    const value = parseString(cursor);
+    chargeCharacters(cursor, tables.budget, value.length);
+    return value;
   }
   const number = sticky(cursor, NUMBER);
   if (number !== null) {
@@ -349,7 +379,9 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
       if (tables.references) {
         expect(cursor, "[");
         const index = tableIndex(cursor, tables.strings.length, "s");
-        return tables.strings[index] ?? shapeError(cursor, "a string of s");
+        const value = tables.strings[index] ?? shapeError(cursor, "a string of s");
+        chargeCharacters(cursor, tables.budget, value.length);
+        return value;
       }
       break;
     case "l":
@@ -357,7 +389,9 @@ function parseExpression(cursor: Cursor, tables: Tables, depth: number): Manifes
         expect(cursor, "[");
         const index = tableIndex(cursor, tables.lists.length, "l");
         // A shared list costs its full size at each reference, as in a JSON copy.
-        charge(cursor, tables.budget, tables.listSizes[index] ?? 0);
+        const size = tables.listSizes[index] ?? shapeError(cursor, "a list of l");
+        charge(cursor, tables.budget, size.values);
+        chargeCharacters(cursor, tables.budget, size.characters);
         return tables.lists[index] ?? shapeError(cursor, "a list of l");
       }
       break;
@@ -418,9 +452,15 @@ function parseStrings(cursor: Cursor, prefixes: readonly string[], budget: Budge
         shapeError(cursor, `a prefix index below ${prefixes.length}`);
       }
       expect(cursor, "+");
-      strings.push(prefix + parseString(cursor));
+      // The joined string is charged before it is built: one long prefix
+      // joined into many strings is how a small file grows large.
+      const rest = parseString(cursor);
+      chargeCharacters(cursor, budget, prefix.length + rest.length);
+      strings.push(prefix + rest);
     } else {
-      strings.push(parseString(cursor));
+      const value = parseString(cursor);
+      chargeCharacters(cursor, budget, value.length);
+      strings.push(value);
     }
   } while (accept(cursor, ","));
   expect(cursor, "];");
@@ -473,7 +513,7 @@ function decodeJsonForm(lines: readonly string[], budget: Budget): ClientReferen
 
 interface ListTable {
   readonly lists: readonly (readonly ManifestValue[])[];
-  readonly sizes: readonly number[];
+  readonly sizes: readonly ListSize[];
 }
 
 /** `const l = [[s[0]],r(0,20)];`: every entry is a chunk list. */
@@ -482,17 +522,17 @@ function parseLists(cursor: Cursor, strings: readonly string[], runs: boolean, b
   // `l` cannot refer to its own entries, so the list table is empty here.
   const tables: Tables = { strings, lists: [], listSizes: [], references: true, runs, factories: false, budget };
   const lists: (readonly ManifestValue[])[] = [];
-  const sizes: number[] = [];
+  const sizes: ListSize[] = [];
   do {
     const start = cursor.index;
-    const before = budget.remaining;
+    const before = { values: budget.remaining, characters: budget.characters };
     const list = parseExpression(cursor, tables, 1);
     if (!isList(list)) {
       cursor.index = start;
       shapeError(cursor, "a chunk list");
     }
     lists.push(list);
-    sizes.push(before - budget.remaining);
+    sizes.push({ values: before.values - budget.remaining, characters: before.characters - budget.characters });
   } while (accept(cursor, ","));
   expect(cursor, "];");
   expectEnd(cursor);
@@ -575,7 +615,7 @@ export function decodeClientReferenceManifest(
       detail: `the file is longer than ${limits.maxSourceLength} characters`,
     });
   }
-  const budget: Budget = { limits, remaining: limits.maxValues };
+  const budget: Budget = { limits, remaining: limits.maxValues, characters: limits.maxCharacters };
   try {
     const lines = contentLines(source);
     if (lines[0] === JSON_FIRST_LINE) {
