@@ -100,9 +100,18 @@ version-incompatible, or does not expose the adapter.
 Machine output uses sorted arrays and project-relative paths; `projectRoot` is
 the portable `"."`. The reader requires `.next/BUILD_ID`, verifies the recorded
 Next version, rejects evidence when watched Haxe, generated, App Router, or
-identity inputs are newer than that build, reads regular files only, and parses
-the JSON assignment in client-reference manifests without executing their
-JavaScript.
+identity inputs are newer than that build, reads regular files only, and reads
+client-reference manifests as data, never by running them.
+
+Turbopack writes each manifest as a small JavaScript file in one of two
+shapes. The 16.4 line assigns one JSON object. The 16.5 line declares tables of
+shared strings and chunk lists and builds the object with two small helper
+functions. The reader accepts only these two templates, line by line, and
+evaluates the table references and helper calls itself. A manifest in any
+other shape, for example a webpack manifest or a template from a later Next
+release, makes all byte evidence `unavailable` with
+`NXHX-BOUNDARY-MANIFEST-0006`, which names the file and the first place where
+it left the template.
 `all-client-adapters-observed` means every generated Client Component adapter
 in this Haxe plan had a matching entry; it does not mean the native or
 third-party module graph is otherwise complete.
