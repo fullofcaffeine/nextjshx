@@ -63,6 +63,18 @@ private typedef BoundaryReferenceRegistration = {
  *
  * Next remains the final transitive graph oracle. This macro only rejects
  * environment mistakes whose source and target are both visible to Haxe.
+ *
+ * A Haxe compilation server (`haxe --wait`, which editors use) keeps the typed
+ * modules of earlier requests and runs build and expression macros only for
+ * the modules that it types again, so a kept module records no boundary owner
+ * and no generated reference. After the audit, each module that was typed in
+ * this request therefore gets its owner, references, and dependencies as
+ * metadata on its classes, which a kept class keeps. The next request reads
+ * them back for every kept module and does not audit that module again: the
+ * server types a module again when a module that it depends on changes, so
+ * the audit of a kept module cannot give another result, and its typed code
+ * has already been changed by the compiler steps after typing. A fresh build
+ * reads no metadata, so its report and diagnostics do not change.
  */
 class EnvironmentBoundaryMacro {
 	#if macro
@@ -70,12 +82,25 @@ class EnvironmentBoundaryMacro {
 	public static inline final COMPILER_DATA_ID:String = "nextjshx.boundary-plan";
 	static inline final COMPILER_DATA_DEFINE:String = "genes.tooling.compiler-data";
 
+	/** Class metadata on the boundary owner of a module, with its signal; see `writeMarks`. */
+	static inline final OWNER_METADATA:String = ":nextjshx.boundaryOwner";
+
+	/** Class metadata on one class of a module, with every generated reference of the module in order; see `writeMarks`. */
+	static inline final REFERENCES_METADATA:String = ":nextjshx.boundaryReferences";
+
+	/** Class metadata on one class of a module, with the first position of each dependency of the module; see `writeMarks`. */
+	static inline final DEPENDENCIES_METADATA:String = ":nextjshx.boundaryDependencies";
+
 	static final SERVER_APIS = ["nextjs.raw.Cache", "nextjs.raw.Headers", "nextjs.raw.Server"];
 	static var installed:Bool = false;
 	static var registrations = new Map<String, EnvironmentBoundaryRegistration>();
 	static var conflicts:Array<EnvironmentBoundaryConflict> = [];
 	static var dependencies = new Map<String, Map<String, Position>>();
 	static var references = new Map<String, Array<BoundaryReferenceRegistration>>();
+
+	/** The modules whose records come from metadata that a compilation server kept; see `readMarks`. */
+	static var keptModules = new Map<String, Bool>();
+
 	static var projectRoot:String = "";
 	static var outputPath:Null<String> = null;
 
@@ -497,18 +522,163 @@ class EnvironmentBoundaryMacro {
 		}
 	}
 
+	static function textExpr(value:String, position:Position):Expr {
+		return {expr: EConst(CString(value, DoubleQuotes)), pos: position};
+	}
+
+	static function referenceExpr(reference:BoundaryReferenceRegistration):Expr {
+		final text = (value:String) -> textExpr(value, reference.position);
+		return {
+			expr: EArrayDecl([
+				text(reference.kind),
+				text(reference.targetOwner),
+				text(reference.targetField),
+				text(reference.targetPath)
+			]),
+			pos: reference.position
+		};
+	}
+
+	/** The reference that `referenceExpr` wrote, or `null` for a value of another shape, which this class did not write. */
+	static function markedReference(value:Expr):Null<BoundaryReferenceRegistration> {
+		return switch value.expr {
+			case EArrayDecl([
+				{expr: EConst(CString(kind, _))},
+				{expr: EConst(CString(targetOwner, _))},
+				{expr: EConst(CString(targetField, _))},
+				{expr: EConst(CString(targetPath, _))}
+			]):
+				{
+					kind: kind,
+					targetOwner: targetOwner,
+					targetField: targetField,
+					targetPath: targetPath,
+					position: value.pos
+				};
+			case _: null;
+		};
+	}
+
+	/**
+	 * Records the owner, references, and dependencies of each module that a
+	 * compilation server kept from an earlier request.
+	 *
+	 * The first after-typing call receives every type of the compilation, also
+	 * the kept ones. Only a kept class has these marks at this point: a class
+	 * typed in this request gets them from `writeMarks`, after the audit.
+	 */
+	static function readMarks(types:Array<ModuleType>):Void {
+		for (moduleType in types) {
+			switch moduleType {
+				case TClassDecl(reference):
+					final type = reference.get();
+					final moduleName = type.module;
+					for (entry in type.meta.extract(OWNER_METADATA)) {
+						switch entry.params {
+							case [{expr: EConst(CString(signal, _))}]:
+								final kind = kindForSignal(signal);
+								if (kind != null) {
+									keptModules.set(moduleName, true);
+									registrations.set(moduleName, {
+										kind: kind,
+										moduleName: moduleName,
+										ownerName: fullTypeName(type),
+										signal: signal,
+										position: entry.pos
+									});
+								}
+							case _:
+						}
+					}
+					for (entry in type.meta.extract(REFERENCES_METADATA)) {
+						keptModules.set(moduleName, true);
+						final values:Array<BoundaryReferenceRegistration> = [];
+						for (param in entry.params) {
+							final value = markedReference(param);
+							if (value != null) {
+								values.push(value);
+							}
+						}
+						references.set(moduleName, values);
+					}
+					for (entry in type.meta.extract(DEPENDENCIES_METADATA)) {
+						keptModules.set(moduleName, true);
+						final targets = new Map<String, Position>();
+						for (param in entry.params) {
+							switch param.expr {
+								case EConst(CString(targetModule, _)):
+									targets.set(targetModule, param.pos);
+								case _:
+							}
+						}
+						dependencies.set(moduleName, targets);
+					}
+				case _:
+			}
+		}
+	}
+
+	/**
+	 * Writes the owner, references, and dependencies of each module typed in
+	 * this request on its classes, for a later request of a compilation server.
+	 *
+	 * They are written here, after the audit, and not by the macros that
+	 * record them: a build macro may still change the metadata of its class
+	 * later from an older copy, which would drop the new entry. All references
+	 * of a module go into one entry, so a kept module lists them in the order
+	 * of a fresh build.
+	 */
+	static function writeMarks(types:Array<ModuleType>):Void {
+		final written = new Map<String, Bool>();
+		for (moduleType in types) {
+			switch moduleType {
+				case TClassDecl(reference):
+					final type = reference.get();
+					final moduleName = type.module;
+					if (keptModules.exists(moduleName)) {
+						continue;
+					}
+					final owner = registrations.get(moduleName);
+					if (owner != null && owner.ownerName == fullTypeName(type)) {
+						type.meta.add(OWNER_METADATA, [textExpr(owner.signal, owner.position)], owner.position);
+					}
+					if (written.exists(moduleName)) {
+						continue;
+					}
+					written.set(moduleName, true);
+					final moduleReferences = references.get(moduleName);
+					if (moduleReferences != null && moduleReferences.length > 0) {
+						type.meta.add(REFERENCES_METADATA, moduleReferences.map(referenceExpr), moduleReferences[0].position);
+					}
+					final moduleDependencies = dependencies.get(moduleName);
+					if (moduleDependencies != null) {
+						type.meta.add(DEPENDENCIES_METADATA, [
+							for (targetModule => position in moduleDependencies)
+								textExpr(targetModule, position)
+						], type.pos);
+					}
+				case _:
+			}
+		}
+	}
+
 	static function audit(types:Array<ModuleType>):Void {
 		if (conflicts.length > 0) {
 			final conflict = conflicts[0];
 			fail("NXHX-BOUNDARY-METADATA-0001", conflict.message, conflict.position);
 		}
+		readMarks(types);
 		for (type in types) {
 			switch type {
 				case TClassDecl(reference):
-					auditClass(reference.get());
+					final classType = reference.get();
+					if (!keptModules.exists(classType.module)) {
+						auditClass(classType);
+					}
 				case _:
 			}
 		}
+		writeMarks(types);
 	}
 	#end
 
@@ -526,6 +696,7 @@ class EnvironmentBoundaryMacro {
 		conflicts = [];
 		dependencies = new Map<String, Map<String, Position>>();
 		references = new Map<String, Array<BoundaryReferenceRegistration>>();
+		keptModules = new Map<String, Bool>();
 		Compiler.addGlobalMetadata("", "@:build(nextjshx.boundary.EnvironmentBoundaryMacro.build())", true, true, false);
 		Context.onAfterTyping(audit);
 		Context.onAfterGenerate(() -> {

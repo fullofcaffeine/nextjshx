@@ -1429,25 +1429,45 @@ compile failure.
 An editor keeps one Haxe compilation server (`haxe --wait`). The server
 keeps the typed modules of earlier requests and types again only the modules
 that changed, so build macros do not run again for the other modules. A
-NextJsHx check must give the same verdict there as in a fresh build.
+NextJsHx check must give the same verdict there as in a fresh build, and a
+plan must have the same bytes.
 
 `npm run test:compiler-server` starts a server on a free loopback port and
 builds through it with `haxe --connect` and `--no-output`. Field Ledger, with
-its real compiler file `.nextjshx/toolchain/nextjshx.hxml`, must pass three
+its real compiler file `.nextjshx/toolchain/nextjshx.hxml`, must pass four
 builds: the first one, one after the D7 completion request
 `control.completion.toplevel` inside the async `render` of the detail page,
-and one after a `server/invalidate` notice for that page file, which an
-editor sends after an edit. Before the fix, both later builds failed with a
-wrong `NXHX-CACHE-SUSPENSE-0008`: the page was typed again, but its
+one after a `server/invalidate` notice for that page file, which an editor
+sends after an edit, and one more of the unchanged source. Before the first
+fix, the second and third builds failed with a wrong
+`NXHX-CACHE-SUSPENSE-0008`: the page was typed again, but its
 `@:next.loading` declaration came from the server.
+
+Each Field Ledger build also writes the adapter plan and the boundary report,
+which it names with the defines that `nextjshx build` uses
+(`nextjshx.adapter-plan-output` and `nextjshx.boundary-plan-output`), in
+`.nextjshx/compiler-server/`. Both files must have the bytes that a fresh
+build without a server writes. Before the second fix, the plan after the
+completion request listed 6 of the 14 adapters, and the plan of the unchanged
+build listed none: only the modules that the server typed again registered
+their adapters. The boundary report had the same fault.
 
 The negative control uses the cache-boundaries fixture page
 `NativeLoadingPage`, which only its handwritten `loading.tsx` covers. With the
 file, a build passes. Without it, the next build reuses every typed module and
 must still fail with the exact line of a fresh build without a server. Before
-the fix, that build passed. With the file again, a build passes. Each server
-runs in its own process group, which the test stops at the end, also after a
-failure.
+the fix, that build passed. With the file again, a build passes.
+
+The boundary negative control uses the environment-boundaries fixture. A
+build of the positive modules passes and leaves the server-only module
+`ServerSecrets` in the server. The next build adds the client-only module
+`ClientServerOnly`, which calls `ServerSecrets`, and must fail with the exact
+`NXHX-BOUNDARY-IMPORT-0002` line of a fresh build without a server. Before the
+fix, that build passed: `ServerSecrets` came from the server, so the audit did
+not know that it is server-only. The positive build then passes again. Both
+builds have the same `environment_boundary_case` define, so they share one
+cache in the server. Each server runs in its own process group, which the
+test stops at the end, also after a failure.
 
 ### Generated snapshots
 

@@ -154,6 +154,13 @@ expression graph. Next remains the final graph oracle for native source,
 third-party packages, conditional exports, and framework transforms. A green
 Haxe compile never authorizes skipping strict TypeScript or `next build`.
 
+A build through a Haxe compilation server (`haxe --wait`, which editors use)
+gets the diagnostics and the boundary report of a fresh build. The server
+keeps the typed modules of earlier requests and does not run their macros
+again, so the audit stores the owner, generated references, and dependencies
+of each module as metadata on its classes and reads them back for a kept
+module. `npm run test:compiler-server` checks this.
+
 ## Executable evidence
 
 Run the focused gate with the repository's pinned Node 20.19.3 toolchain:
