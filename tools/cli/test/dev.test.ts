@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -12,7 +13,9 @@ import {
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
+import ts from "typescript";
 import type {
   AcceptedGeneration,
   DevelopmentEvent,
@@ -38,6 +41,7 @@ import {
   type NextProjectDiscovery,
   type PublicationResult,
 } from "../src/index.js";
+import { GENES_RECOVERY_MESSAGES } from "../src/dev.js";
 import type { RecoveryResult } from "../src/publisher.js";
 import {
   developmentAllowedRoots,
@@ -392,18 +396,30 @@ class ControlledSession implements DevelopmentSession<DevelopmentAdmissionDiagno
     return accepted;
   }
 
+  /**
+   * A failed revision. `rejected` makes it a candidate that the host
+   * validator refused, with that diagnostic, as Genes reports it.
+   */
   fail(options: {
     readonly recoverable: boolean;
     readonly message: string;
+    readonly rejected?: DevelopmentAdmissionDiagnostic;
   }): void {
     const failure = Object.freeze({
-      phase: "compile" as const,
+      phase: options.rejected === undefined ? "compile" : "validate",
       revision: Math.max(this.#revision, 1),
       recoverable: options.recoverable,
-      diagnostic: Object.freeze({
-        code: "GENES-SESSION-COMPILE-001",
-        message: options.message,
-      }),
+      diagnostic:
+        options.rejected === undefined
+          ? Object.freeze({
+              code: "GENES-SESSION-COMPILE-001",
+              message: options.message,
+            })
+          : Object.freeze({
+              code: "VALIDATION_REJECTED",
+              message: options.message,
+              details: options.rejected,
+            }),
       retained: this.#accepted,
     });
     this.#state =
@@ -674,6 +690,77 @@ test("a failed edit keeps one Next process alive and a later edit recovers", asy
   assert.deepEqual(state.leaseReleases, [1]);
 });
 
+test("a build that finds a Haxe file empty during a save prints a short note, and the next build is accepted", async () => {
+  // nxhx-s8y.1.73: many editors, and fs.writeFile, empty a file before they
+  // write its new bytes. dev's check at the start of a build, and its check
+  // of a candidate, then stop with this note (the commands test that writes
+  // an empty file checks that). Genes reports the first by the message of
+  // the error and the second as a refused candidate.
+  const note =
+    "A Haxe source file is empty, for example while an editor saves it: haxe/app/Page.hx";
+  const skipped = (whenNextRuns: boolean): string =>
+    "nextjshx stdout haxe/app/Page.hx is empty, for example while an editor " +
+    "saves it, so dev skipped this build. dev builds again when the file " +
+    (whenNextRuns
+      ? "changes; Next keeps using the last working generation."
+      : "changes, then starts Next.");
+  const lines = (events: readonly DevOutputEvent[]): readonly string[] =>
+    events.map((event) => `${event.source} ${event.channel} ${event.line}`);
+
+  const session = new ControlledSession(async (active) => {
+    active.accept();
+  });
+  const state = fakeRuntime(session);
+  const running = runDevCommand({
+    start: "/fixture/app",
+    emit: (event) => state.events.push(event),
+    runtime: state.runtime,
+  });
+  await eventually(() => state.nextProcesses.length === 1);
+  const before = state.events.length;
+  session.fail({ recoverable: true, message: `NXHX-CLI-DEV-0010: ${note}` });
+  session.fail({
+    recoverable: true,
+    message: "The host validator rejected the private candidate",
+    rejected: Object.freeze({
+      code: "NXHX-CLI-DEV-0010",
+      message: note,
+      details: Object.freeze(["Subject: haxe/app/Page.hx"]),
+    }),
+  });
+  // The write that finishes the save.
+  session.accept();
+  assert.deepEqual(lines(state.events.slice(before)), [
+    skipped(true),
+    skipped(true),
+    "nextjshx stdout generation 2 ready (1 changed file)",
+  ]);
+  assert.equal(state.nextProcesses.length, 1, "a skipped build keeps Next");
+  state.nextProcesses[0]?.finish(0);
+  assert.equal((await running).exitCode, 0);
+
+  // Before the first generation, Next starts after the save.
+  const first = new ControlledSession(async (active) => {
+    active.fail({ recoverable: true, message: `NXHX-CLI-DEV-0010: ${note}` });
+  });
+  const startup = fakeRuntime(first);
+  const starting = runDevCommand({
+    start: "/fixture/app",
+    emit: (event) => startup.events.push(event),
+    runtime: startup.runtime,
+  });
+  await eventually(() => lines(startup.events).includes(skipped(false)));
+  assert.equal(startup.nextProcesses.length, 0);
+  first.accept();
+  await eventually(() => startup.nextProcesses.length === 1);
+  startup.nextProcesses[0]?.finish(0);
+  assert.equal((await starting).exitCode, 0);
+  for (const line of [...lines(state.events), ...lines(startup.events)]) {
+    assert.equal(line.includes("NXHX-CLI-SETUP-0016"), false, line);
+    assert.equal(line.includes("Haxe build failed"), false, line);
+  }
+});
+
 test("a recoverable first failure waits for a source fix before starting Next", async () => {
   const session = new ControlledSession(async (active) => {
     active.fail({ recoverable: true, message: "fixture first Haxe error" });
@@ -891,6 +978,116 @@ test("a tree without a Genes record or an exact manifest names generate, not .ge
     /^The generated files differ from the list in the ownership manifest, .* Run nextjshx generate, .* then run nextjshx dev again\. If generate stops, follow its resolution first\.$/,
   );
   assert.equal(diagnostic.resolution.includes(".genes"), false);
+});
+
+test("generated files that changed while dev started name that change, not .genes", async () => {
+  // nxhx-s8y.1.69: no Genes record exists, so dev handed Genes its exact
+  // record of the tree, and the tree changed before Genes compared the two.
+  // Only that order of events gives these messages, which is why the review
+  // called them races. Before, they fell to the "other" cause, whose
+  // resolution blames the Genes records in .genes. The dist test below
+  // checks these messages against the pinned genes-ts tooling.
+  const changedMessages = [
+    "existing generation import has no live Genes output",
+    "existing generation import names a different Genes file set",
+    "existing Genes output changed: src-gen/index.tsx",
+    "existing generation file changed: src/app/page.tsx",
+  ];
+  for (const message of changedMessages) {
+    const { diagnostic } = await genesRecoveryDiagnostic(message, true);
+    assert.equal(
+      diagnostic.message,
+      "Development cannot start because the generated files changed while it started.",
+    );
+    assert.equal(diagnostic.subject, "/fixture/app");
+    assert.match(
+      diagnostic.resolution,
+      /^Another process changed the generated files after dev checked them and before the Genes session took them over, .* Stop it, run nextjshx generate, then run nextjshx dev again\.$/,
+    );
+    assert.equal(diagnostic.resolution.includes(".genes"), false);
+  }
+});
+
+/**
+ * The message of each `new Error(...)` in the installed genes-ts tooling,
+ * which package-lock.json pins. A template message gets a sample path in
+ * place of each value.
+ */
+function pinnedGenesErrorMessages(): readonly string[] {
+  const sessionEntry = fileURLToPath(
+    import.meta.resolve("@genes-ts/tooling/session"),
+  );
+  const dist = path.dirname(path.dirname(sessionEntry));
+  const files = readdirSync(dist, { encoding: "utf8", recursive: true })
+    .filter((relative) => relative.endsWith(".js"))
+    .map((relative) => path.join(dist, relative));
+  const messages: string[] = [];
+  for (const file of files) {
+    const visit = (node: ts.Node): void => {
+      const argument = ts.isNewExpression(node)
+        ? node.arguments?.[0]
+        : undefined;
+      if (
+        ts.isNewExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "Error" &&
+        argument !== undefined
+      ) {
+        if (
+          ts.isStringLiteral(argument) ||
+          ts.isNoSubstitutionTemplateLiteral(argument)
+        ) {
+          messages.push(argument.text);
+        } else if (ts.isTemplateExpression(argument)) {
+          messages.push(
+            argument.head.text +
+              argument.templateSpans
+                .map((span) => `src/app/page.tsx${span.literal.text}`)
+                .join(""),
+          );
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(
+      ts.createSourceFile(
+        file,
+        readFileSync(file, "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.JS,
+      ),
+    );
+  }
+  return messages;
+}
+
+test("each Genes message that dev tells recovery causes apart by is one that the pinned genes-ts tooling raises", () => {
+  // nxhx-s8y.1.69: Genes reports every recovery cause with the same phase
+  // and code, so dev reads its message. The tests above copy those messages,
+  // so a genes-ts pin that rewords one would still pass them, while dev
+  // would show the wrong cause. This test reads the messages from the
+  // pinned tooling itself.
+  const messages = pinnedGenesErrorMessages();
+  // A floor that proves that the scan read the tooling.
+  assert(messages.length > 100, `only ${messages.length} Genes messages found`);
+  for (const [cause, patterns] of Object.entries(GENES_RECOVERY_MESSAGES)) {
+    for (const pattern of patterns) {
+      assert(
+        messages.some((message) => pattern.test(message)),
+        `dev reads ${String(pattern)} as the ${cause} cause, but the pinned genes-ts tooling raises no such message`,
+      );
+    }
+  }
+  // Each Genes message gives at most one cause.
+  for (const message of messages) {
+    const causes = Object.entries(GENES_RECOVERY_MESSAGES)
+      .filter(([, patterns]) =>
+        patterns.some((pattern) => pattern.test(message)),
+      )
+      .map(([cause]) => cause);
+    assert(causes.length <= 1, `${message}: ${causes.join(", ")}`);
+  }
 });
 
 test("another Genes recovery failure says that Genes could not recover", async () => {

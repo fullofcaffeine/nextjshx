@@ -54,6 +54,7 @@ import {
 import {
   admitDevelopmentCandidate,
   compilerOutputRecords,
+  skippedEmptyHaxeSource,
 } from "../src/commands.js";
 import {
   createNextJsHxDevelopmentSession,
@@ -3981,6 +3982,94 @@ test("the Genes output guard gives each refused entry its own ownership code", a
       assert.match(error.diagnostic.resolution, /^Fix the permissions/);
     },
   );
+});
+
+test("a Haxe file that a save leaves empty for a moment is a short dev note, not a setup error", async () => {
+  // nxhx-s8y.1.73: many editors, and fs.writeFile, empty a file before they
+  // write its new bytes. Under load, a dev build can start in between. dev
+  // checks the project setup again for each build and for each candidate,
+  // and that check reads the package line of every Haxe file. Before, it
+  // took the empty file for a module without a package and stopped the
+  // build with NXHX-CLI-SETUP-0016.
+  const root = fixtureRoot();
+  try {
+    switchToOptimizedProfile(root);
+    const relative = "haxe/app/Page.hx";
+    const source = path.join(root, ...relative.split("/"));
+    const content = "package app;\n\nclass Page {}\n";
+    mkdirSync(path.dirname(source), { recursive: true });
+    writeFileSync(source, content, "utf8");
+    const runtime = runtimeFor(stateFor(simplePlan("Saved")));
+    const options = { start: root, runtime };
+    const sessionHxml = readFileSync(
+      resolveDevelopmentProject(options).sessionHxmlPath as string,
+    );
+    const isEmptySourceNote = (
+      diagnostic: Readonly<{ code: string; message: string }>,
+    ): void => {
+      assert.notEqual(diagnostic.code, "NXHX-CLI-SETUP-0016");
+      assert.equal(diagnostic.code, "NXHX-CLI-DEV-0010");
+      assert.equal(
+        skippedEmptyHaxeSource(diagnostic.message),
+        relative,
+        diagnostic.message,
+      );
+    };
+
+    // The first half of the save.
+    writeFileSync(source, "");
+    // The check at the start of a build, which Genes reports by message.
+    assert.throws(
+      () => resolveDevelopmentProject(options),
+      (error: unknown) => {
+        assert(error instanceof CliDiagnosticError, String(error));
+        isEmptySourceNote(error.diagnostic);
+        assert.equal(skippedEmptyHaxeSource(error.message), relative);
+        assert.equal(error.diagnostic.subject, relative);
+        assert.equal(error.diagnostic.actual, "an empty file");
+        // Shown only when dev starts with the file empty. During dev, the
+        // terminal shows a one-line note instead (see dev.test.ts).
+        assert.match(
+          error.diagnostic.resolution,
+          /^If an editor was saving the file, run nextjshx dev again\. Otherwise write the module in the file, or delete the file/,
+        );
+        return true;
+      },
+    );
+    // The check of a candidate that Haxe built before the save started.
+    const admission = await admitDevelopmentCandidate(
+      options,
+      recoveredTree(root, []),
+    );
+    assert.equal(admission.ok, false);
+    if (!admission.ok) {
+      isEmptySourceNote(admission.diagnostic);
+    }
+    // A command that does not watch the files still refuses the empty file,
+    // with a setup error that now says that the file is empty.
+    await assert.rejects(
+      runGenerateCommand({ start: root, runtime, validate: false }),
+      (error: unknown) => {
+        assert(error instanceof CliDiagnosticError, String(error));
+        assert.equal(error.diagnostic.code, "NXHX-CLI-SETUP-0016");
+        assert.equal(error.diagnostic.subject, relative);
+        assert.equal(error.diagnostic.actual, "an empty file");
+        assert.match(error.diagnostic.message, /is empty/);
+        return true;
+      },
+    );
+
+    // The second half of the save: the next build resolves the project, and
+    // the empty moment left the compiler-owned session HXML as it was.
+    writeFileSync(source, content, "utf8");
+    const saved = resolveDevelopmentProject(options);
+    assert.deepEqual(
+      readFileSync(saved.sessionHxmlPath as string),
+      sessionHxml,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("dev on a schema-v1 project names the command that migrates it", async () => {

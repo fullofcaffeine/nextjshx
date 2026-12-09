@@ -102,7 +102,7 @@ import {
   REACT_VERSION,
   TYPESCRIPT_VERSION,
 } from "./toolchain-identities.js";
-import { ensureCompilerToolchain } from "./toolchain.js";
+import { emptyHaxeSourcePath, ensureCompilerToolchain } from "./toolchain.js";
 
 export type {
   RouteInterceptionReport,
@@ -1334,11 +1334,66 @@ function packageCommand(
   return Object.freeze({ command: process.execPath, argsPrefix: [binary] });
 }
 
+const EMPTY_HAXE_SOURCE_NOTE =
+  "A Haxe source file is empty, for example while an editor saves it: ";
+
+/**
+ * The project context for dev. dev checks the project setup again when it
+ * starts, at the start of each Genes build, and for each candidate, and
+ * that check reads the package declaration of every Haxe file. Many
+ * editors, and fs.writeFile, empty a file before they write its new bytes,
+ * so under load a build can find the file empty. That is a moment of a
+ * save, not a setup error: Haxe cannot build the empty file either, and the
+ * write that follows starts a new build. So dev reports this short note
+ * instead of NXHX-CLI-SETUP-0016, and prints it as a skipped build.
+ */
+function developmentProjectContext(
+  options: CommandBaseOptions,
+): ProjectContext {
+  try {
+    return projectContext(options);
+  } catch (error) {
+    const empty = emptyHaxeSourcePath(error);
+    if (empty === null) {
+      throw error;
+    }
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      `${EMPTY_HAXE_SOURCE_NOTE}${empty}`,
+      empty,
+      "a Haxe module with a package declaration",
+      "an empty file",
+      "If an editor was saving the file, run nextjshx dev again. Otherwise " +
+        "write the module in the file, or delete the file, then run " +
+        "nextjshx dev again.",
+    );
+  }
+}
+
+/**
+ * The empty Haxe file of a dev build that stopped with the note of
+ * `developmentProjectContext`, from the message of its Genes failure, or
+ * null. Genes reports an error of the build's own check by the error
+ * message (`code: message`), and a refused candidate by the message of its
+ * diagnostic.
+ */
+export function skippedEmptyHaxeSource(message: string): string | null {
+  const coded = "NXHX-CLI-DEV-0010: ";
+  const note = message.startsWith(coded)
+    ? message.slice(coded.length)
+    : message;
+  if (!note.startsWith(EMPTY_HAXE_SOURCE_NOTE)) {
+    return null;
+  }
+  const file = note.slice(EMPTY_HAXE_SOURCE_NOTE.length);
+  return file.length === 0 || file.includes("\n") ? null : file;
+}
+
 /** Resolve the exact package/tool identities used by the long-running dev owner. */
 export function resolveDevelopmentProject(
   options: CommandBaseOptions,
 ): DevelopmentProject {
-  const context = projectContext(options);
+  const context = developmentProjectContext(options);
   const runtime = runtimeValue(options.runtime);
   return Object.freeze({
     discovery: context.discovery,
@@ -2213,7 +2268,7 @@ export async function admitDevelopmentCandidate(
   tree: ValidationTree,
 ): Promise<AdmissionResult<DevelopmentAdmissionDiagnostic>> {
   try {
-    const context = projectContext(options);
+    const context = developmentProjectContext(options);
     if (tree.kind === "recovered-live") {
       return Object.freeze({
         ok: true,
