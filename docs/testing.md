@@ -1381,6 +1381,39 @@ the plan first and start; the compiler must delete the staging folder. A
 manifest of the wrong shape must stop dev with a coded diagnostic and stay
 unchanged.
 
+The test runs dev with `NEXTJSHX_DEV_DEBUG=1` (see [`dev`](cli.md#dev)), so
+each wait for a Haxe result can see the steps of the build. The Genes watcher
+must report each write within 30 s. It compares the inputs every 250 ms, so a
+longer silence means that dev missed the edit. The build then gets 90 s. The
+edit in the webpack session gets 120 s, because that session first builds
+the existing generation again, and the edit waits for that build. The CPU sets
+the time of a Haxe build, a Next compile, and a page render. Thus these
+limits, the waits for Next to serve the page, and the browser waits after an
+edit are multiplied by the 1-minute load average per core, from 1 up to 4. An
+idle host such as CI keeps the base limits. A timeout names the first step
+that did not arrive, for example `the Haxe output of the build
+(candidate-generated)`, gives the time of each earlier step and the host
+load, and shows the last session events. A wait for Next to serve the page
+names the first missing step of the dev start in the same way.
+
+Measured latency on a 12-core macOS host (nxhx-s8y.1.70), from the write of
+the Haxe page to each step, with a Next dev session running beside dev:
+
+| Load per core | Writes | Watcher event | Accepted generation |
+| --- | --- | --- | --- |
+| 3 to 7 | 22 | 8 to 46 ms | 12.7 to 33.7 s |
+| 6 to 10, with 24 extra busy processes | 10 | 11 to 537 ms | 32.7 to 80.0 s |
+
+No write was lost: each of the 32 edits and restorations gave a generation.
+A restoration to the bytes of an earlier generation also gives a new
+generation: the watcher reports every write, and Genes publishes the files
+that differ from the live generation. An in-place write, such as
+`fs.writeFile`, empties the file before it writes the new bytes. Under load,
+Genes can see the empty file first. Then a short build of that state fails,
+and the build of the complete file follows. For this reason, the failure
+step of the test waits for the raw Haxe message of its own edit, not for any
+compile failure.
+
 ### Generated snapshots
 
 `npm run test:snapshots` compiles the pinned stable fixture from scratch and

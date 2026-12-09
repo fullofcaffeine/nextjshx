@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -73,7 +74,41 @@ const COMMAND_ENV = {
   CI: "1",
   NEXT_TELEMETRY_DISABLED: "1",
   NO_COLOR: "1",
+  // dev then prints one "[nextjshx] debug" line for each Genes session event.
+  // The waits below read them to name the step that did not arrive.
+  NEXTJSHX_DEV_DEBUG: "1",
 };
+
+// How long a step that needs the CPU may take (nxhx-s8y.1.70). On a busy
+// macOS host, the Genes watcher reported each Haxe write within 1 s, but the
+// generation came 13 to 34 s after the write at a load of 3 to 7 per core,
+// and 33 to 80 s after it at 6 to 10 per core. No write was lost. A
+// Haxe build, a Next compile, and a page render are CPU-bound, so their
+// limits grow with the host load: a limit is multiplied by the 1-minute load
+// average per core, from 1 (an idle host, such as CI) up to LOAD_FACTOR_CAP.
+// The watcher event has a fixed limit, because Genes compares the inputs
+// every 250 ms.
+const LOAD_FACTOR_CAP = 4;
+const WATCH_EVENT_LIMIT_MS = 30_000;
+
+function hostLoad() {
+  const cores = os.availableParallelism();
+  const average = os.loadavg()[0];
+  return {
+    cores,
+    average,
+    factor: Math.min(LOAD_FACTOR_CAP, Math.max(1, average / cores)),
+  };
+}
+
+// A limit for a CPU-bound step, measured on an idle host, at the current load.
+function loadScaled(baseMs) {
+  return Math.round(baseMs * hostLoad().factor);
+}
+
+function describeLoad(load = hostLoad()) {
+  return `host load average ${load.average.toFixed(1)} on ${load.cores} cores`;
+}
 
 async function run(command, args, cwd = ROOT) {
   await new Promise((resolve, reject) => {
@@ -129,8 +164,126 @@ async function devSessionLeaseExists() {
   }
 }
 
-function acceptedGeneration(value) {
-  return /\[nextjshx\] generation \d+ ready \(\d+ changed files?\)/.test(value);
+// The Genes session events in dev output, from its NEXTJSHX_DEV_DEBUG lines:
+// "[nextjshx] debug <time> #<sequence> <kind> <facts>".
+function sessionEvents(text) {
+  return [
+    ...text.matchAll(/^\[nextjshx\] debug (\S+) #\d+ (\S+)(.*)$/gm),
+  ].map((match) => {
+    const revision = /\brevision=(\d+)/.exec(match[3]);
+    return {
+      at: Date.parse(match[1]),
+      kind: match[2],
+      revision: revision === null ? null : Number(revision[1]),
+      line: match[0],
+    };
+  });
+}
+
+// The steps of one Haxe build after a write, in order, up to its result.
+const GENERATION_STEPS = [
+  ["inputs-changed", "the Genes watcher event for the write"],
+  ["build-started", "the start of the Haxe build"],
+  ["candidate-generated", "the Haxe output of the build"],
+  ["generation-accepted", "the accepted generation"],
+];
+const FAILURE_STEPS = [
+  ["inputs-changed", "the Genes watcher event for the write"],
+  ["build-started", "the start of the Haxe build"],
+  ["failed", "the reported Haxe failure"],
+];
+
+// When each step arrived for the newest revision that the watcher reported
+// after the write. A step of an older revision does not count: an in-place
+// write can first show Genes the emptied file, and the webpack pass starts
+// with a build of the existing generation.
+function stepTimes(events, steps) {
+  const inputs = events.filter((event) => event.kind === "inputs-changed");
+  const newest = inputs.at(-1)?.revision ?? null;
+  return steps.map(([kind, name]) => {
+    const event =
+      kind === "inputs-changed"
+        ? inputs[0]
+        : newest === null
+          ? undefined
+          : events.find(
+              (candidate) =>
+                candidate.kind === kind &&
+                candidate.revision !== null &&
+                candidate.revision >= newest,
+            );
+    return { kind, name, at: event?.at ?? null };
+  });
+}
+
+// Wait for the result of a Haxe write: an accepted generation, or with
+// `failure`, the raw Haxe error. Genes must report the write within
+// WATCH_EVENT_LIMIT_MS; the build then gets baseMs at the host load. A
+// timeout names the first step that did not arrive and shows the last
+// session events.
+async function waitForHaxeResult(
+  label,
+  from,
+  writtenAt,
+  { failure = null, baseMs = 90_000 } = {},
+) {
+  const steps = failure === null ? GENERATION_STEPS : FAILURE_STEPS;
+  let load = hostLoad();
+  for (;;) {
+    if (dev.exitCode !== null || dev.signalCode !== null) {
+      throw new Error(`${label}: dev exited before the Haxe result`);
+    }
+    const text = output.slice(from);
+    const times = stepTimes(sessionEvents(text), steps);
+    const result = times.at(-1).at !== null;
+    if (result && (failure === null || failure.test(text))) {
+      return;
+    }
+    const current = hostLoad();
+    if (current.factor > load.factor) {
+      load = current;
+    }
+    const waited = Date.now() - writtenAt;
+    const watched = times[0].at !== null;
+    const limit = watched
+      ? Math.round(baseMs * load.factor)
+      : WATCH_EVENT_LIMIT_MS;
+    if (waited > limit) {
+      throw new Error(
+        haxeTimeoutDiagnostic({ label, text, writtenAt, waited, limit, load, times }),
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+function haxeTimeoutDiagnostic({
+  label,
+  text,
+  writtenAt,
+  waited,
+  limit,
+  load,
+  times,
+}) {
+  const missing = times.find((step) => step.at === null);
+  const events = sessionEvents(text);
+  const arrival = (step) =>
+    step.at === null ? "never" : `+${step.at - writtenAt} ms`;
+  return [
+    `${label} did not complete within ${waited} ms after the Haxe write ` +
+      `(limit ${limit} ms, ${describeLoad(load)}).`,
+    missing === undefined
+      ? "Every Genes step arrived, but dev did not print the expected Haxe error."
+      : `The first step that did not arrive: ${missing.name} (${missing.kind}).`,
+    `Steps after the write: ${times
+      .map((step) => `${step.kind} ${arrival(step)}`)
+      .join(", ")}.`,
+    events.length === 0
+      ? "Genes reported no session event after the write."
+      : "Last Genes session events after the write:",
+    ...events.slice(-12).map((event) => `  ${event.line}`),
+  ].join("\n");
 }
 
 async function reservePort() {
@@ -439,20 +592,57 @@ function startDev(port, { ownGroup = false, bundlerFlag = null } = {}) {
   }
 }
 
+// The steps of a dev start up to the first page, as dev output shows them.
+const READINESS_STEPS = [
+  [
+    "a Haxe generation",
+    /\[nextjshx\] (generation \d+ ready|verified existing generation)/,
+  ],
+  ["the start of Next dev", /\[nextjshx\] Next dev started/],
+  ["the Next ready line", /^\[next\] .*Ready in/m],
+  ["the Next compile of /haxe", /^\[next\] .*Compiling \/haxe/m],
+  ["a Next answer to GET /haxe", /^\[next\]\s+GET \/haxe \d+/m],
+];
+
+// Wait until Next serves /haxe. The limit grows with the host load, and so
+// does the limit of each request: a request must not be cancelled while Next
+// still compiles or renders the page, because on a busy host that can take
+// longer than any short limit, and then no request could ever succeed
+// (nxhx-s8y.1.70). A timeout names the first step that did not appear.
 async function waitForDev(label, port, timeoutMs) {
-  await eventually(
-    label,
-    async () => {
-      if (dev.exitCode !== null || dev.signalCode !== null) {
-        throw new Error(`dev exited before readiness:\n${output}`);
-      }
-      const response = await fetch(`http://127.0.0.1:${port}/haxe`, {
-        signal: AbortSignal.timeout(1_500),
-      });
-      return response.ok;
-    },
-    timeoutMs,
-  );
+  const limit = loadScaled(timeoutMs);
+  try {
+    await eventually(
+      label,
+      async () => {
+        if (dev.exitCode !== null || dev.signalCode !== null) {
+          throw new Error(`dev exited before readiness:\n${output}`);
+        }
+        const response = await fetch(`http://127.0.0.1:${port}/haxe`, {
+          signal: AbortSignal.timeout(loadScaled(20_000)),
+        });
+        return response.ok;
+      },
+      limit,
+    );
+  } catch (error) {
+    const missing = READINESS_STEPS.find(
+      ([, pattern]) => !pattern.test(output),
+    );
+    const events = sessionEvents(output);
+    throw new Error(
+      [
+        `${error.message} (limit ${limit} ms, ${describeLoad()}).`,
+        missing === undefined
+          ? "Next answered GET /haxe, but not with a success status in time."
+          : `The first step that did not appear: ${missing[0]}.`,
+        events.length === 0
+          ? "Genes reported no session event."
+          : "Last Genes session events:",
+        ...events.slice(-8).map((event) => `  ${event.line}`),
+      ].join("\n"),
+    );
+  }
 }
 
 async function devSessionLease() {
@@ -692,6 +882,7 @@ try {
       (await styledHeader.evaluate(
         (element) => getComputedStyle(element).color,
       )) === EDITED_CSS_COLOR,
+    loadScaled(30_000),
   );
   await fs.writeFile(GLOBAL_CSS, originalCss, "utf8");
   await eventually(
@@ -700,16 +891,18 @@ try {
       (await styledHeader.evaluate(
         (element) => getComputedStyle(element).color,
       )) === ORIGINAL_CSS_COLOR,
+    loadScaled(30_000),
   );
 
   const initialAdapters = await adapterDigests();
   const secondSource = originalSource.replace(ORIGINAL_MARKER, SECOND_MARKER);
   const beforeSecond = output.length;
+  const secondWrittenAt = Date.now();
   await fs.writeFile(SOURCE, secondSource, "utf8");
-  await eventually(
+  await waitForHaxeResult(
     "valid Haxe generation",
-    async () => acceptedGeneration(output.slice(beforeSecond)),
-    90_000,
+    beforeSecond,
+    secondWrittenAt,
   );
   await eventually("valid generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(SECOND_MARKER),
@@ -723,6 +916,7 @@ try {
   await eventually(
     "browser Fast Refresh after a valid Haxe edit",
     async () => (await copy.textContent()) === SECOND_MARKER,
+    loadScaled(30_000),
   );
   const lastGood = await lastGoodDigest();
 
@@ -732,11 +926,18 @@ try {
   );
   assert.notEqual(brokenSource, secondSource, "negative edit anchor drifted");
   const beforeFailure = output.length;
+  const failureWrittenAt = Date.now();
   await fs.writeFile(SOURCE, brokenSource, "utf8");
-  await eventually(
+  // The raw Haxe message of this edit, not any compile failure: an in-place
+  // write can first show Genes the emptied file, and that build fails too.
+  await waitForHaxeResult(
     "raw Haxe compile failure",
-    async () => output.slice(beforeFailure).includes("HAXE_COMPILE_FAILED"),
-    90_000,
+    beforeFailure,
+    failureWrittenAt,
+    {
+      failure:
+        /\[haxe\] haxe\/app\/HaxePage\.hx:\d+: characters \d+-\d+ : Unexpected ;[\s\S]*HAXE_COMPILE_FAILED/,
+    },
   );
   assert.equal(dev.exitCode, null, "Haxe failure terminated the dev owner");
   assert.equal(
@@ -777,11 +978,12 @@ try {
 
   const thirdSource = originalSource.replace(ORIGINAL_MARKER, THIRD_MARKER);
   const beforeRecovery = output.length;
+  const recoveryWrittenAt = Date.now();
   await fs.writeFile(SOURCE, thirdSource, "utf8");
-  await eventually(
+  await waitForHaxeResult(
     "Haxe recovery",
-    async () => acceptedGeneration(output.slice(beforeRecovery)),
-    90_000,
+    beforeRecovery,
+    recoveryWrittenAt,
   );
   await eventually("recovered generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(THIRD_MARKER),
@@ -795,14 +997,16 @@ try {
   await eventually(
     "browser Fast Refresh after Haxe recovery",
     async () => (await copy.textContent()) === THIRD_MARKER,
+    loadScaled(30_000),
   );
 
   const beforeRestoration = output.length;
+  const restorationWrittenAt = Date.now();
   await fs.writeFile(SOURCE, originalSource, "utf8");
-  await eventually(
+  await waitForHaxeResult(
     "fixture restoration generation",
-    async () => acceptedGeneration(output.slice(beforeRestoration)),
-    90_000,
+    beforeRestoration,
+    restorationWrittenAt,
   );
   await eventually("restored generated Haxe bytes", async () =>
     (await fs.readFile(GENERATED_SOURCE, "utf8")).includes(ORIGINAL_MARKER),
@@ -816,6 +1020,7 @@ try {
   await eventually(
     "fixture restoration rebuild",
     async () => (await copy.textContent()) === ORIGINAL_MARKER,
+    loadScaled(30_000),
   );
   // That was the last use of Chrome. Close it now, not at the end, so the
   // bounded close (see bounded-browser.mjs) runs before the later sessions
@@ -873,11 +1078,15 @@ try {
   );
   const webpackSource = originalSource.replace(ORIGINAL_MARKER, WEBPACK_MARKER);
   const beforeWebpackEdit = output.length;
+  const webpackWrittenAt = Date.now();
   await fs.writeFile(SOURCE, webpackSource, "utf8");
-  await eventually(
+  // dev starts with a build of the existing generation, so this edit can wait
+  // for that build to end before its own build starts.
+  await waitForHaxeResult(
     "valid Haxe generation under webpack",
-    async () => acceptedGeneration(output.slice(beforeWebpackEdit)),
-    90_000,
+    beforeWebpackEdit,
+    webpackWrittenAt,
+    { baseMs: 120_000 },
   );
   await eventually(
     "webpack next dev serves the Haxe edit",
@@ -887,7 +1096,7 @@ try {
       });
       return response.ok && (await response.text()).includes(WEBPACK_MARKER);
     },
-    60_000,
+    loadScaled(60_000),
   );
   assert.equal(
     [...output.matchAll(/\[nextjshx\] Next dev started with pid \d+/g)].length,

@@ -45,6 +45,10 @@ import {
   developmentExtraInputKind,
   requireStableDevelopmentExtraInputKind,
 } from "../src/development-session.js";
+import {
+  DEV_DEBUG_ENVIRONMENT_VARIABLE,
+  debugEventLine,
+} from "../src/dev.js";
 import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
 test("development input kind keeps missing paths watchable", () => {
@@ -643,6 +647,155 @@ test("the CLI requires the separator and prefixes output by its source", async (
   assert.equal(rejected, 1);
   assert.equal(stdout, "");
   assert.match(stderr, /NXHX-CLI-USAGE-0001/);
+});
+
+test("NEXTJSHX_DEV_DEBUG=1 prints each Genes event with its time, and dev prints none without it", async () => {
+  const seen: Array<boolean | undefined> = [];
+  const previous = process.env[DEV_DEBUG_ENVIRONMENT_VARIABLE];
+  try {
+    for (const value of ["1", undefined]) {
+      if (value === undefined) {
+        delete process.env[DEV_DEBUG_ENVIRONMENT_VARIABLE];
+      } else {
+        process.env[DEV_DEBUG_ENVIRONMENT_VARIABLE] = value;
+      }
+      await runCli(
+        ["dev", "--"],
+        { cwd: "/fixture/app" },
+        undefined,
+        async (options) => {
+          seen.push(options.debugEvents);
+          return Object.freeze({
+            command: "dev",
+            projectRoot: options.start,
+            nextArguments: Object.freeze([]),
+            exitCode: 0,
+          });
+        },
+      );
+    }
+  } finally {
+    if (previous === undefined) {
+      delete process.env[DEV_DEBUG_ENVIRONMENT_VARIABLE];
+    } else {
+      process.env[DEV_DEBUG_ENVIRONMENT_VARIABLE] = previous;
+    }
+  }
+  assert.deepEqual(seen, [true, false]);
+
+  for (const debugEvents of [true, false]) {
+    const session = new ControlledSession(async (active) => {
+      active.accept();
+    });
+    const state = fakeRuntime(session);
+    const running = runDevCommand({
+      start: "/fixture/app",
+      emit: (event) => state.events.push(event),
+      runtime: state.runtime,
+      debugEvents,
+    });
+    await eventually(() => state.nextProcesses.length === 1);
+    session.fail({ recoverable: true, message: "fixture Haxe type error" });
+    state.nextProcesses[0]?.finish(0);
+    await running;
+    const debugLines = state.events
+      .filter((event) => event.line.startsWith("debug "))
+      .map((event) => {
+        assert.equal(event.source, "nextjshx");
+        return event.line;
+      });
+    if (!debugEvents) {
+      assert.deepEqual(debugLines, []);
+      continue;
+    }
+    // The time is when Genes recorded the event, so a reader can measure
+    // each step, for example from an input change to its build.
+    assert.match(
+      debugLines[0] ?? "",
+      /^debug \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z #1 generation-accepted generation=1 revision=1$/,
+    );
+    assert.match(
+      debugLines[1] ?? "",
+      / #2 failed phase=compile revision=1 code=GENES-SESSION-COMPILE-001$/,
+    );
+    // The usual line still follows each event.
+    assert(
+      state.events.some(
+        (event) => event.line === "generation 1 ready (1 changed file)",
+      ),
+    );
+  }
+});
+
+test("a debug line names the facts of each Genes event kind", () => {
+  const record = (
+    sequence: number,
+    event: DevelopmentEvent<DevelopmentAdmissionDiagnostic>["event"],
+  ): DevelopmentEvent<DevelopmentAdmissionDiagnostic> =>
+    Object.freeze({
+      protocol: "genes.tooling.development-session-event",
+      version: 1,
+      sequence,
+      at: Date.UTC(2026, 11, 9, 8, 40, 36, 701),
+      event,
+    });
+  const time = "2026-12-09T08:40:36.701Z";
+  assert.equal(
+    debugEventLine(
+      record(7, {
+        kind: "inputs-changed",
+        revision: 2,
+        paths: ["haxe/app/HaxePage.hx"],
+      }),
+    ),
+    `debug ${time} #7 inputs-changed revision=2 paths=haxe/app/HaxePage.hx`,
+  );
+  assert.equal(
+    debugEventLine(record(8, { kind: "build-started", revision: 2 })),
+    `debug ${time} #8 build-started revision=2`,
+  );
+  assert.equal(
+    debugEventLine(
+      record(9, {
+        kind: "state",
+        state: { kind: "building", revision: 2, retained: null },
+      }),
+    ),
+    `debug ${time} #9 state state=building revision=2`,
+  );
+  assert.equal(
+    debugEventLine(
+      record(10, {
+        kind: "candidate-generated",
+        revision: 2,
+        manifestDigest: "digest",
+      }),
+    ),
+    `debug ${time} #10 candidate-generated revision=2`,
+  );
+  assert.equal(
+    debugEventLine(
+      record(11, {
+        kind: "candidate-superseded",
+        revision: 2,
+        newestRevision: 3,
+      }),
+    ),
+    `debug ${time} #11 candidate-superseded revision=2 newest=3`,
+  );
+  assert.equal(
+    debugEventLine(
+      record(12, {
+        kind: "compiler-lifecycle",
+        event: { kind: "unexpected-exit", pid: 42 },
+      }),
+    ),
+    `debug ${time} #12 compiler-lifecycle compiler=unexpected-exit`,
+  );
+  assert.equal(
+    debugEventLine(record(13, { kind: "closed" })),
+    `debug ${time} #13 closed`,
+  );
 });
 
 test("a failed edit keeps one Next process alive and a later edit recovers", async () => {
