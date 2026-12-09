@@ -2064,12 +2064,98 @@ function recoveredDevelopmentArtifacts(
 }
 
 /**
+ * Stop with the ownership code that fits why the Genes guard refused an entry
+ * of the Genes output folder. NextJsHx records and publishes only what the
+ * Genes compiler manifest lists, so it never adopts or deletes the entry.
+ *
+ * The guard of the pinned genes-ts tooling (dist/session/genes-output.js)
+ * names a symbolic link or a special file by its absolute path, and an
+ * unlisted file by its path in the folder. Any other failure, such as a
+ * folder that it cannot read, is a filesystem error. `physicalRoot` is where
+ * the guard read the files, which can be a private candidate folder, and
+ * `folder` is the project path of the output folder.
+ */
+function genesOutputEntryFailure(
+  error: unknown,
+  physicalRoot: string,
+  folder: string,
+): never {
+  const message = error instanceof Error ? error.message : String(error);
+  const entry = (absolute: string): string =>
+    path.posix.join(
+      folder,
+      ...path.relative(physicalRoot, absolute).split(path.sep),
+    );
+  const link = /^candidate output contains a symbolic link: (.+)$/.exec(
+    message,
+  )?.[1];
+  if (link !== undefined) {
+    ownershipFailure(
+      "NXHX-OWNERSHIP-SYMLINK-0006",
+      `${folder} holds a symbolic link, and Genes output never follows links.`,
+      entry(link),
+      "real directories and the files that the Genes compiler manifest lists",
+      "symbolic link",
+      `${folder} holds only Genes output. Remove the link from ${folder}, then run the command again.`,
+    );
+  }
+  const special = /^candidate output contains a special file: (.+)$/.exec(
+    message,
+  )?.[1];
+  if (special !== undefined) {
+    ownershipFailure(
+      "NXHX-OWNERSHIP-TARGET-0013",
+      `${folder} holds a special file, such as a pipe or a socket.`,
+      entry(special),
+      "real directories and the files that the Genes compiler manifest lists",
+      "special filesystem entry",
+      `${folder} holds only Genes output. Move the entry out of ${folder}, or delete it if nothing needs it, then run the command again.`,
+    );
+  }
+  if (/^candidate output contains an unowned file: /.test(message)) {
+    ownershipFailure(
+      "NXHX-OWNERSHIP-UNOWNED-0008",
+      `${folder} holds an entry that the Genes compiler manifest does not list (${message}).`,
+      folder,
+      "only the files that the Genes compiler manifest lists",
+      message,
+      `${folder} holds only Genes output. Move the named file out of ${folder}, or delete it if nothing needs it, then run the command again.`,
+    );
+  }
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+      ? error.code
+      : null;
+  const failedPath =
+    typeof error === "object" &&
+    error !== null &&
+    "path" in error &&
+    typeof error.path === "string" &&
+    containedBy(physicalRoot, error.path)
+      ? entry(error.path)
+      : folder;
+  ownershipFailure(
+    "NXHX-OWNERSHIP-TARGET-0013",
+    `NextJsHx cannot check the entries of ${folder} safely.`,
+    failedPath,
+    "readable filesystem metadata",
+    code ?? message,
+    "Fix the permissions or the filesystem error of the named path, then run the command again.",
+  );
+}
+
+/**
  * Record the exact Genes files produced by one successful Haxe compilation.
  *
  * The physical tree can be a private development candidate. `logicalRoot`
- * names where the same bytes will live after publication.
+ * names where the same bytes will live after publication. Exported for the
+ * tests of its ownership guard: in each command, the generated-tree walk of
+ * plan rendering refuses a link or a special file before this guard runs.
  */
-function compilerOutputRecords(
+export function compilerOutputRecords(
   projectRoot: string,
   physicalRoot: string,
   logicalRoot: string,
@@ -2089,19 +2175,10 @@ function compilerOutputRecords(
   try {
     assertCandidateContainsOnlyOwnedFiles(inventory);
   } catch (error) {
-    // NextJsHx records and publishes only what the Genes compiler manifest
-    // lists, so it never adopts or deletes a stray file here. The Genes
-    // message names the entry.
-    const folder = path.relative(root, logical).split(path.sep).join("/");
-    const detail =
-      error instanceof Error ? error.message : "an entry that is not listed";
-    ownershipFailure(
-      "NXHX-OWNERSHIP-UNOWNED-0008",
-      `${folder} holds an entry that the Genes compiler manifest does not list (${detail}).`,
-      folder,
-      "only the files that the Genes compiler manifest lists",
-      detail,
-      `${folder} holds only Genes output. Move the named file out of ${folder}, or delete it if nothing needs it, then run the command again.`,
+    genesOutputEntryFailure(
+      error,
+      physicalRoot,
+      path.relative(root, logical).split(path.sep).join("/"),
     );
   }
   return Object.freeze(
@@ -2271,7 +2348,8 @@ export async function runGenerateCommand(
  * exact tree to Genes, which also checks every file). A folder that holds
  * other files than the record lists is left alone here: an interrupted Genes
  * publication can leave that state, and only the Genes session can finish or
- * roll it back.
+ * roll it back. A folder that holds only the staging folder of an interrupted
+ * one-shot Haxe build counts as empty.
  */
 export async function publishDevelopmentStartingTree(
   options: CommandBaseOptions,
@@ -2303,14 +2381,28 @@ export async function publishDevelopmentStartingTree(
   return generateTransaction(context, options.runtime, false);
 }
 
-/** True only when the configured Genes output folder is absent or empty. */
+// The private staging folder of one Genes compiler build. The compiler
+// writes each file there first, then moves the finished set and its manifest
+// into place, and it deletes the folder when it stages its next build.
+const GENES_STAGING_FOLDER = /^\.genes-output-.+\.stage$/;
+
+/**
+ * True only when the configured Genes output folder is absent or empty. A
+ * folder that holds only Genes staging folders counts as empty: a one-shot
+ * Haxe build that stopped before it moved any file into place, for example
+ * after Ctrl-C during dev's first publication, leaves that state. A Genes
+ * development session never stages in this folder: it builds in a private
+ * candidate folder.
+ */
 function genesOutputFolderIsMissingOrEmpty(context: ProjectContext): boolean {
   const generatedRoot = context.discovery.configuredPaths?.generatedRoot;
   if (generatedRoot === undefined) {
     return false;
   }
   try {
-    return readdirSync(generatedRoot).length === 0;
+    return readdirSync(generatedRoot, { withFileTypes: true }).every(
+      (entry) => entry.isDirectory() && GENES_STAGING_FOLDER.test(entry.name),
+    );
   } catch (error) {
     // Any other failure (a file, a link, no access) is left to the exact
     // checks that dev and Genes run next.

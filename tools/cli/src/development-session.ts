@@ -70,8 +70,15 @@ export function requireStableDevelopmentExtraInputKind(
 ): void {
   const actual = developmentExtraInputKind(absolutePath);
   if (actual !== expected) {
-    throw new Error(
+    // The Genes session reports only the message of this error, so the
+    // message carries the fix too.
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
       "A configured Haxe extra input changed between a file and a directory. Restart nextjshx dev so Genes can register the complete input tree.",
+      absolutePath,
+      expected === "tree" ? "a directory" : "a file or a missing path",
+      actual === "tree" ? "a directory" : "a file or a missing path",
+      "Stop nextjshx dev and start it again, so that Genes watches the input in its new form.",
     );
   }
 }
@@ -308,11 +315,36 @@ function nearestLixProjectRoot(start: string): string {
     }
     const parent = path.dirname(current);
     if (parent === current) {
-      throw new Error(
+      cliFailure(
+        "NXHX-CLI-DEV-0010",
         "NextJsHx dev could not find a real haxe_libraries directory for the project.",
+        path.resolve(start),
+        "a haxe_libraries directory, not a link, in the project folder or a parent folder",
+        "no such directory",
+        "nextjshx dev resolves Haxe libraries with lix, which keeps one .hxml file for each library in haxe_libraries. Install the Haxe libraries of the project with lix, or replace a linked haxe_libraries with a real directory, then run nextjshx dev again.",
       );
     }
     current = parent;
+  }
+}
+
+/**
+ * Require the native Haxe compiler itself: the Genes session starts its own
+ * Haxe compiler server, so it cannot run Haxe through a wrapper command.
+ */
+function requireDirectNativeHaxe(
+  native: Readonly<{ command: string; argsPrefix: readonly string[] }>,
+): void {
+  if (native.argsPrefix.length > 0) {
+    // The Genes session can report only the message, so it names the fix.
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "Genes DevelopmentSession requires a direct native Haxe command without wrapper arguments. Configure the Haxe command as the Haxe executable itself.",
+      native.command,
+      "a native Haxe executable without prefix arguments",
+      `${native.argsPrefix.length} prefix ${native.argsPrefix.length === 1 ? "argument" : "arguments"}`,
+      "Configure the Haxe command as the native Haxe executable, or as a lix Haxe shim without prefix arguments, then run nextjshx dev again.",
+    );
   }
 }
 
@@ -435,7 +467,14 @@ async function createLeasedDevelopmentSession(
   const initialConfig = project.discovery.config;
   const initialConfigPath = project.discovery.configPath;
   if (initialConfig === null || initialConfigPath === null) {
-    throw new Error("NextJsHx dev requires a configured project.");
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "NextJsHx dev requires a configured project.",
+      project.projectRoot,
+      "a nextjshx.config.json in the project",
+      "no NextJsHx configuration",
+      "Run nextjshx setup in the project folder, then run nextjshx dev again.",
+    );
   }
   const initialOutput = publicOutputFile(project);
   const initialProfile = effectiveOutputProfile(initialConfig);
@@ -452,15 +491,9 @@ async function createLeasedDevelopmentSession(
   );
   const requireFromProject = createRequire(project.discovery.packageJsonPath);
   const lixHaxelib = requireFromProject.resolve("lix/bin/haxelibshim.js");
-  const initialNativeHaxe = resolveNativeHaxeCommand(
-    project.haxeCommand,
-    project.projectRoot,
+  requireDirectNativeHaxe(
+    resolveNativeHaxeCommand(project.haxeCommand, project.projectRoot),
   );
-  if (initialNativeHaxe.argsPrefix.length > 0) {
-    throw new Error(
-      "Genes DevelopmentSession requires a direct native Haxe command without wrapper arguments.",
-    );
-  }
   const starting = await developmentStartingGeneration(options, project, lease);
   const projectIdentity = `nextjshx:${
     path.relative(project.discovery.workspaceRoot, project.projectRoot) || "."
@@ -514,8 +547,14 @@ async function createLeasedDevelopmentSession(
           !readFileSync(currentConfigPath).equals(initialConfigBytes) ||
           currentHaxerc !== initialHaxerc
         ) {
-          throw new Error(
+          // The Genes session reports only the message, so it names the fix.
+          cliFailure(
+            "NXHX-CLI-DEV-0010",
             "NextJsHx configuration changed during dev. Restart nextjshx dev so it can establish the new output and input ownership.",
+            currentConfigPath ?? current.projectRoot,
+            "the configuration, output file, and .haxerc that dev started with",
+            "a changed configuration, output file, or .haxerc",
+            "Stop nextjshx dev and start it again, so that it reads the new configuration.",
           );
         }
         for (const [relativePath, kind] of initialExtraInputKinds) {
@@ -528,11 +567,7 @@ async function createLeasedDevelopmentSession(
           current.haxeCommand,
           current.projectRoot,
         );
-        if (nativeHaxe.argsPrefix.length > 0) {
-          throw new Error(
-            "Genes DevelopmentSession requires a direct native Haxe command without wrapper arguments.",
-          );
-        }
+        requireDirectNativeHaxe(nativeHaxe);
         return Object.freeze({
           executable: nativeHaxe.command,
           cwd: current.projectRoot,

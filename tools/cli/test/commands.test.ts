@@ -51,13 +51,17 @@ import {
   runTypecheckCommand,
   verifyLastGoodGeneratedTree,
 } from "../src/index.js";
-import { admitDevelopmentCandidate } from "../src/commands.js";
+import {
+  admitDevelopmentCandidate,
+  compilerOutputRecords,
+} from "../src/commands.js";
 import {
   createNextJsHxDevelopmentSession,
   developmentStartingGeneration,
 } from "../src/development-session.js";
 import { runProcess } from "../src/process.js";
 import { NEXT_VERSION } from "../src/toolchain-identities.js";
+import { versionTwoManifest } from "./support/legacy-manifest.js";
 
 const PLAN_DEFINE = "nextjshx.adapter-plan-output=";
 const BOUNDARY_PLAN_DEFINE = "nextjshx.boundary-plan-output=";
@@ -439,6 +443,7 @@ function writeGenesOutputManifest(
   root: string,
   ownerIdentity: string,
   files: readonly string[],
+  folder = path.join(root, "src-gen"),
 ): void {
   const readable = ownerIdentity.slice(0, 48);
   const digest = createHash("sha256").update(ownerIdentity).digest("hex");
@@ -447,7 +452,7 @@ function writeGenesOutputManifest(
     left < right ? -1 : left > right ? 1 : 0,
   );
   writeFileSync(
-    path.join(root, "src-gen", manifestName),
+    path.join(folder, manifestName),
     [
       "genes-output-manifest-v2",
       `owner-base64:${Buffer.from(ownerIdentity).toString("base64")}`,
@@ -3593,6 +3598,48 @@ test("dev after clean publishes the plan first, as typecheck does, then hands th
           state.requests.map((request) => request.source),
           ["haxe"],
         );
+
+        // nxhx-s8y.1.67: Ctrl-C during that Haxe build can leave only the
+        // staging folder of the Genes compiler, which writes every file
+        // there before it moves the finished set into place. The next start
+        // publishes the plan first again.
+        rmSync(path.join(root, "src-gen"), { recursive: true });
+        const stage = path.join(
+          root,
+          "src-gen",
+          `.genes-output-index.tsx-${createHash("sha256")
+            .update("index.tsx")
+            .digest("hex")}.stage`,
+        );
+        mkdirSync(path.join(stage, "app"), { recursive: true });
+        writeFileSync(path.join(stage, "app/Partial.ts"), "export {};\n");
+        // The Genes compiler deletes its staging folder when it stages again.
+        state.duringHaxe = () => rmSync(stage, { recursive: true });
+        state.requests.length = 0;
+        const afterInterrupt = await startingGeneration(root, runtime, lease);
+        assert.equal(afterInterrupt.publication?.action, "unchanged");
+        assert.deepEqual(
+          state.requests.map((request) => request.source),
+          ["haxe"],
+        );
+        assert.notEqual(afterInterrupt.imported?.import, undefined);
+        assert.equal(read(root, MANIFEST), recorded);
+
+        // Negative control: Ctrl-C while the compiler moves its files into
+        // place can leave some of them without its manifest. dev publishes
+        // nothing first and hands Genes no exact record, so Genes refuses
+        // the tree and dev names generate (see docs/cli.md).
+        rmSync(path.join(root, "src-gen"), { recursive: true });
+        mkdirSync(path.join(root, "src-gen"));
+        writeFileSync(
+          path.join(root, "src-gen/index.tsx"),
+          "export const generatedByHaxe = true;\n",
+        );
+        state.requests.length = 0;
+        const partial = await startingGeneration(root, runtime, lease);
+        assert.equal(partial.publication, null);
+        assert.equal(partial.imported, undefined);
+        assert.deepEqual(state.requests, []);
       } finally {
         lease.release();
       }
@@ -3611,27 +3658,9 @@ test("dev after clean publishes the plan first, as typecheck does, then hands th
         JSON.parse(read(root, MANIFEST)),
       );
       // A version 2 manifest lists the adapters but no Genes file.
-      const canonical = current.outputs
-        .map((output) => `${output.path}\0${output.sha256}\n`)
-        .join("");
       writeFileSync(
         path.join(root, MANIFEST),
-        `${JSON.stringify(
-          {
-            protocol: current.protocol,
-            version: 2,
-            generation: createHash("sha256")
-              .update(`${current.outputProfileFingerprint}\n${canonical}`)
-              .digest("hex"),
-            nextVersion: current.nextVersion,
-            genesVersion: current.genesVersion,
-            outputProfile: current.outputProfile,
-            outputProfileFingerprint: current.outputProfileFingerprint,
-            outputs: current.outputs,
-          },
-          null,
-          2,
-        )}\n`,
+        versionTwoManifest(current),
         "utf8",
       );
       assert.deepEqual(
@@ -3854,6 +3883,106 @@ test("dev after clean publishes the plan first, as typecheck does, then hands th
   });
 });
 
+test("the Genes output guard gives each refused entry its own ownership code", async (t) => {
+  // nxhx-s8y.1.67: before, every refusal of the Genes guard was
+  // NXHX-OWNERSHIP-UNOWNED-0008, even for a link or an unreadable folder.
+  // The guard reads a private candidate folder, as in dev; the diagnostic
+  // names the path that the entry has in the project. `prepare` adds the
+  // entry and may return a function that undoes what would block the
+  // removal of the fixture.
+  const refusal = async (
+    prepare: (candidate: string) => (() => void) | void,
+  ): Promise<OwnershipDiagnosticError> => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "nextjshx-guard-"));
+    try {
+      const candidate = path.join(root, ".nextjshx/candidate");
+      mkdirSync(candidate, { recursive: true });
+      writeFileSync(path.join(candidate, "index.tsx"), "export {};\n", "utf8");
+      writeGenesOutputManifest(root, "index.tsx", ["index.tsx"], candidate);
+      // Oracle: the same folder without the entry passes the guard.
+      assert.deepEqual(
+        compilerOutputRecords(root, candidate, "src-gen", "index.tsx").map(
+          (record) => record.path,
+        ),
+        [
+          "src-gen/.genes-output-index.tsx-" +
+            `${createHash("sha256").update("index.tsx").digest("hex")}.manifest`,
+          "src-gen/index.tsx",
+        ].sort(),
+      );
+      const restore = prepare(candidate);
+      try {
+        let refused: unknown = null;
+        try {
+          compilerOutputRecords(root, candidate, "src-gen", "index.tsx");
+        } catch (error) {
+          refused = error;
+        }
+        assert(refused instanceof OwnershipDiagnosticError, String(refused));
+        assert.notEqual(refused.diagnostic.resolution, "");
+        return refused;
+      } finally {
+        restore?.();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  await t.test("a symbolic link", async () => {
+    const error = await refusal((candidate) => {
+      symlinkSync("index.tsx", path.join(candidate, "link.ts"));
+    });
+    assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-SYMLINK-0006");
+    assert.equal(error.diagnostic.target, "src-gen/link.ts");
+    assert.equal(error.diagnostic.actual, "symbolic link");
+    assert.match(
+      error.diagnostic.resolution,
+      /^src-gen holds only Genes output\. Remove the link/,
+    );
+  });
+
+  await t.test("a special file", async () => {
+    const error = await refusal((candidate) => {
+      const fifo = spawnSync("mkfifo", [path.join(candidate, "pipe")]);
+      assert.equal(fifo.status, 0, "mkfifo could not create a named pipe");
+    });
+    assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-TARGET-0013");
+    assert.equal(error.diagnostic.target, "src-gen/pipe");
+    assert.equal(error.diagnostic.actual, "special filesystem entry");
+    assert.match(
+      error.diagnostic.resolution,
+      /^src-gen holds only Genes output\. Move the entry out of src-gen/,
+    );
+  });
+
+  await t.test("a file that the Genes manifest does not list", async () => {
+    const error = await refusal((candidate) => {
+      writeFileSync(path.join(candidate, "notes.ts"), "export {};\n", "utf8");
+    });
+    assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-UNOWNED-0008");
+    assert.equal(error.diagnostic.target, "src-gen");
+    assert.match(error.diagnostic.actual, /unowned file: notes\.ts$/);
+  });
+
+  await t.test(
+    "a folder that cannot be read",
+    { skip: process.getuid?.() === 0 ? "root reads any folder" : false },
+    async () => {
+      const error = await refusal((candidate) => {
+        const locked = path.join(candidate, "locked");
+        mkdirSync(locked);
+        chmodSync(locked, 0o000);
+        return () => chmodSync(locked, 0o700);
+      });
+      assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-TARGET-0013");
+      assert.equal(error.diagnostic.target, "src-gen/locked");
+      assert.equal(error.diagnostic.actual, "EACCES");
+      assert.match(error.diagnostic.resolution, /^Fix the permissions/);
+    },
+  );
+});
+
 test("dev on a schema-v1 project names the command that migrates it", async () => {
   // fixtureRoot writes a schema-v1 config, which has no session HXML.
   const root = fixtureRoot();
@@ -3876,6 +4005,79 @@ test("dev on a schema-v1 project names the command that migrates it", async () =
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("dev names the fix when its Genes session cannot run Haxe", async (t) => {
+  // nxhx-s8y.1.67: before, each of these was a plain Error, so the CLI
+  // showed NXHX-CLI-PROCESS-0002 without a resolution.
+  const refusal = async (
+    root: string,
+    runtime: CommandRuntime,
+  ): Promise<CliDiagnosticError> => {
+    const error = await createNextJsHxDevelopmentSession({
+      start: root,
+      runtime,
+    }).then(
+      () => assert.fail("dev created its Genes session"),
+      (rejection: unknown) => rejection,
+    );
+    assert(error instanceof CliDiagnosticError, String(error));
+    assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+    // dev gave the project back.
+    assert.equal(existsSync(path.join(root, DEV_SESSION_LEASE)), false);
+    return error;
+  };
+
+  await t.test("no haxe_libraries directory", async () => {
+    const root = fixtureRoot();
+    try {
+      switchToOptimizedProfile(root);
+      const runtime = runtimeFor(stateFor(simplePlan("Libraries")));
+      const error = await refusal(root, runtime);
+      assert.match(error.diagnostic.message, /haxe_libraries/);
+      assert.equal(
+        error.diagnostic.subject,
+        resolveDevelopmentProject({ start: root, runtime }).projectRoot,
+      );
+      assert.match(error.diagnostic.resolution, /with lix/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a Haxe command with wrapper arguments", async () => {
+    const root = fixtureRoot();
+    try {
+      switchToOptimizedProfile(root);
+      mkdirSync(path.join(root, "haxe_libraries"));
+      writeJson(path.join(root, "node_modules/lix/package.json"), {
+        name: "lix",
+        version: "0.0.0",
+      });
+      mkdirSync(path.join(root, "node_modules/lix/bin"));
+      writeFileSync(
+        path.join(root, "node_modules/lix/bin/haxelibshim.js"),
+        "",
+        "utf8",
+      );
+      // A real executable that is not a Haxe shim, with a prefix argument.
+      const runtime: CommandRuntime = {
+        ...runtimeFor(stateFor(simplePlan("Wrapped"))),
+        haxeCommand: { command: process.execPath, argsPrefix: ["haxe.js"] },
+      };
+      const error = await refusal(root, runtime);
+      // The Genes session shows only the message, so it names the fix too.
+      assert.match(
+        error.message,
+        /Configure the Haxe command as the Haxe executable itself/,
+      );
+      assert.equal(error.diagnostic.subject, process.execPath);
+      assert.equal(error.diagnostic.actual, "1 prefix argument");
+      assert.match(error.diagnostic.resolution, /^Configure the Haxe command/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 test("plan collection rejects locally writable control directories", async () => {

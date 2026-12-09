@@ -8,11 +8,11 @@ import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { chromium } from "playwright-core";
 
-import { launchBoundedBrowser } from "./bounded-browser.mjs";
+import { launchBoundedBrowser, parseProcessTable } from "./bounded-browser.mjs";
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -326,21 +326,25 @@ async function eventually(label, condition, timeoutMs = 30_000) {
   );
 }
 
-// A process and all its descendants, from the process table.
-function processTree(root) {
-  const result = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], {
-    encoding: "utf8",
-  });
+// The process table, with the columns that bounded-browser.mjs reads:
+// pid, ppid, pgid, and the full command line.
+function processTable() {
+  const result = spawnSync(
+    "ps",
+    ["-ww", "-A", "-o", "pid=,ppid=,pgid=,args="],
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
   if (result.status !== 0) {
     throw new Error(`ps could not list processes: ${result.stderr}`);
   }
+  return parseProcessTable(result.stdout);
+}
+
+// A process and all its descendants, from the process table.
+function processTree(root, table = processTable()) {
   const children = new Map();
-  for (const line of result.stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
-    if (match !== null) {
-      const ppid = Number(match[2]);
-      children.set(ppid, [...(children.get(ppid) ?? []), Number(match[1])]);
-    }
+  for (const { pid, ppid } of table) {
+    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
   }
   const tree = [root];
   for (let index = 0; index < tree.length; index += 1) {
@@ -535,32 +539,13 @@ async function runCli(label, args) {
 // root. Only that build passes the adapter-plan define; the Genes session
 // starts its own Haxe compiler later and without it.
 function firstPublicationHaxeRuns(root) {
-  const result = spawnSync(
-    "ps",
-    ["-A", "-o", "pid=", "-o", "ppid=", "-o", "args="],
-    { encoding: "utf8" },
-  );
-  if (result.status !== 0) {
-    throw new Error(`ps could not list processes: ${result.stderr}`);
-  }
-  const children = new Map();
-  const args = new Map();
-  for (const line of result.stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (match !== null) {
-      const pid = Number(match[1]);
-      const ppid = Number(match[2]);
-      args.set(pid, match[3]);
-      children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-    }
-  }
-  const tree = [...(children.get(root) ?? [])];
-  for (let index = 0; index < tree.length; index += 1) {
-    tree.push(...(children.get(tree[index]) ?? []));
-  }
-  return tree.some((pid) =>
-    (args.get(pid) ?? "").includes("nextjshx.adapter-plan-output="),
-  );
+  const table = processTable();
+  const args = new Map(table.map((entry) => [entry.pid, entry.args]));
+  return processTree(root, table)
+    .slice(1)
+    .some((pid) =>
+      (args.get(pid) ?? "").includes("nextjshx.adapter-plan-output="),
+    );
 }
 
 async function adaptersPresent() {
@@ -576,33 +561,6 @@ async function adaptersPresent() {
     }
   }
   return present;
-}
-
-// The same adapters as a version 2 manifest, which lists no Genes file.
-function versionTwoManifest(current) {
-  const canonical = [...current.outputs]
-    .sort((left, right) =>
-      Buffer.from(left.path).compare(Buffer.from(right.path)),
-    )
-    .map((output) => `${output.path}\0${output.sha256}\n`)
-    .join("");
-  return `${JSON.stringify(
-    {
-      protocol: current.protocol,
-      version: 2,
-      generation: crypto
-        .createHash("sha256")
-        .update(`${current.outputProfileFingerprint}\n${canonical}`)
-        .digest("hex"),
-      nextVersion: current.nextVersion,
-      genesVersion: current.genesVersion,
-      outputProfile: current.outputProfile,
-      outputProfileFingerprint: current.outputProfileFingerprint,
-      outputs: current.outputs,
-    },
-    null,
-    2,
-  )}\n`;
 }
 
 async function stopDev(child, exitPromise) {
@@ -668,10 +626,14 @@ try {
   await fs.writeFile(CONFIG, DEVELOPMENT_CONFIG, "utf8");
   await removeGeneratedState();
   createdLinks = await linkDependencies();
-  await run(process.execPath, [
-    "tools/cli/scripts/ensure-build.mjs",
-    "runtime",
-  ]);
+  // The test build also compiles the CLI test helpers, and this script
+  // shares versionTwoManifest with the CLI tests.
+  await run(process.execPath, ["tools/cli/scripts/ensure-build.mjs", "test"]);
+  const { versionTwoManifest } = await import(
+    pathToFileURL(
+      path.join(ROOT, "tools/cli/.tmp/test/support/legacy-manifest.js"),
+    ).href
+  );
   const port = await reservePort();
   startDev(port);
   // This one bound includes both the initial Haxe generation and Next's lazy
@@ -855,6 +817,12 @@ try {
     "fixture restoration rebuild",
     async () => (await copy.textContent()) === ORIGINAL_MARKER,
   );
+  // That was the last use of Chrome. Close it now, not at the end, so the
+  // bounded close (see bounded-browser.mjs) runs before the later sessions
+  // load the host (nxhx-s8y.1.68).
+  const usedBrowser = browser;
+  browser = null;
+  await usedBrowser.close();
   assert.equal(
     [...output.matchAll(/\[nextjshx\] shared Haxe compiler is ready/g)].length,
     1,
@@ -889,6 +857,19 @@ try {
     output,
     /^\[next\] .*Next\.js \S+ \(webpack\)$/m,
     `nextjshx dev -- --webpack did not start Next with webpack:\n${output}`,
+  );
+  // The page must serve the old text first, so the check below needs a
+  // recompile by the webpack watcher (nxhx-s8y.1.68).
+  const beforeWebpackPage = await fetch(
+    `http://127.0.0.1:${webpackPort}/haxe`,
+    { signal: AbortSignal.timeout(20_000) },
+  );
+  const beforeWebpackHtml = await beforeWebpackPage.text();
+  assert(
+    beforeWebpackPage.ok &&
+      beforeWebpackHtml.includes(ORIGINAL_MARKER) &&
+      !beforeWebpackHtml.includes(WEBPACK_MARKER),
+    "webpack next dev did not serve the page before the Haxe edit",
   );
   const webpackSource = originalSource.replace(ORIGINAL_MARKER, WEBPACK_MARKER);
   const beforeWebpackEdit = output.length;
@@ -1067,6 +1048,25 @@ try {
   assert.match(afterClean, FOLLOW_RESOLUTION);
   await fs.rm(path.join(FIXTURE, ".genes"), { recursive: true, force: true });
 
+  // nxhx-s8y.1.67: with no Genes record, a tree that the manifest does not
+  // list exactly, here after a hand edit in src-gen, makes dev name
+  // generate. The .genes folder holds no record to delete.
+  const beforeHandEdit = await fs.readFile(GENERATED_SOURCE);
+  await fs.writeFile(GENERATED_SOURCE, `${beforeHandEdit}// edited by hand\n`);
+  const withoutRecord = await refusedDevStart(
+    "dev without a Genes record after a hand edit",
+  );
+  assert.match(
+    withoutRecord,
+    /NXHX-CLI-DEV-0010: Development cannot start because no record lists the generated tree exactly\./,
+  );
+  assert.match(
+    withoutRecord,
+    /resolution: .*Run nextjshx generate, which rebuilds the generated files/,
+  );
+  assert.doesNotMatch(withoutRecord, /delete the \.genes folder/);
+  await fs.writeFile(GENERATED_SOURCE, beforeHandEdit);
+
   // nxhx-s8y.1.65: a Haxe error in the first publication writes no adapter
   // and no manifest. dev stops with the Haxe diagnostic.
   await runCli("clean before a Haxe error", ["clean", "--json"]);
@@ -1147,12 +1147,35 @@ try {
 
   // nxhx-s8y.1.64: with src-gen deleted, the manifest lists files that are
   // gone. dev publishes the plan again first. The source did not change, so
-  // the record of the last dev session fits the new bytes.
+  // the record of the last dev session fits the new bytes. nxhx-s8y.1.67:
+  // here src-gen holds what Ctrl-C during the Haxe build of that first
+  // publication can leave: only the staging folder of the Genes compiler,
+  // which writes every file there before it moves the finished set into
+  // place. The compiler must delete it, and dev must still publish first.
+  const stagedModule = await fs.readFile(GENERATED_SOURCE);
   await fs.rm(path.join(FIXTURE, "src-gen"), { recursive: true, force: true });
+  const stage = path.join(
+    FIXTURE,
+    "src-gen",
+    `.genes-output-index.tsx-${crypto
+      .createHash("sha256")
+      .update("index.tsx")
+      .digest("hex")}.stage`,
+  );
+  await fs.mkdir(path.join(stage, "app"), { recursive: true });
+  await fs.writeFile(path.join(stage, "app/HaxePage.tsx"), stagedModule);
   const deletedPort = await reservePort();
-  await startDevUntilNext("dev after src-gen was deleted", deletedPort);
+  await startDevUntilNext(
+    "dev after src-gen was deleted and a Haxe build stopped",
+    deletedPort,
+  );
   assert.match(output, /\[nextjshx\] published the current plan first/);
   assert.match(output, /\[nextjshx\] verified existing generation \d+/);
+  await assert.rejects(
+    fs.lstat(stage),
+    { code: "ENOENT" },
+    "the Genes compiler left its old staging folder",
+  );
   await stopStartedDev("SIGTERM after src-gen was deleted", deletedPort);
 
   // nxhx-s8y.1.65: a version 2 manifest lists no Genes file, so dev
@@ -1177,7 +1200,7 @@ try {
   assert.equal(await fs.readFile(MANIFEST, "utf8"), wrongManifest);
 
   console.log(
-    "[dev-loop] OK: dev handled CSS and Haxe updates under Turbopack, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, served a Haxe edit under webpack, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
+    "[dev-loop] OK: dev handled CSS and Haxe updates under Turbopack, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, served a Haxe edit under webpack, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published and after a hand edit without a Genes record, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen that held only a Genes staging folder and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL",
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);
