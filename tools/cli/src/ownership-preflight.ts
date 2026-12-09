@@ -872,7 +872,9 @@ export function preflightGeneratedOutputs(
             "repository that commits its adapters, or when adapters from an " +
             "earlier run remain but .nextjshx/ was removed (Git can ignore " +
             "both, so git status is clean), run nextjshx adopt --all, or " +
-            "delete the old adapters by name. Use git clean only as the last " +
+            "delete the old adapters by name. Delete only a leftover " +
+            "adapter: if Git tracks the file or you wrote it, keep it and " +
+            "resolve the route collision. Use git clean only as the last " +
             "step, and run git clean -ndX first: git clean -fdX deletes " +
             "every ignored file, .env.local included.",
           intended.source,

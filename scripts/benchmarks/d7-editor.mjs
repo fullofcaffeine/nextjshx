@@ -689,22 +689,29 @@ export const STEP_TIMEOUT_MS = 120_000;
 const STOP_GRACE_MS = 5_000;
 /** How long a stop waits for a process group after SIGKILL before it fails, also under a heavy load. */
 const KILL_WAIT_MS = 10_000;
-/** The Haxe command and the limits of each step; askCold and askWarm take other values, for the test. */
-const DEFAULTS = Object.freeze({ command: HAXE, timeout: STEP_TIMEOUT_MS, grace: STOP_GRACE_MS });
+/**
+ * The Haxe command, the limit of a server's start (`startTimeout`), the limit
+ * of each other step (`timeout`), and the grace of a stop; askCold and askWarm
+ * take other values, for the test.
+ */
+const DEFAULTS = Object.freeze({ command: HAXE, startTimeout: STEP_TIMEOUT_MS, timeout: STEP_TIMEOUT_MS, grace: STOP_GRACE_MS });
 
 const seconds = (milliseconds) => `${milliseconds / 1000} s`;
 
 /**
  * The guard: a small Node program that runs every Haxe process of this
  * script. Each guard runs in a new process group and starts its command in
- * that group, and it exits with the command's status. When its standard input
- * closes, it stops the whole group with SIGKILL. The script holds the other
- * end of that pipe, and the system closes it when the script ends in any way,
- * also by a SIGKILL, which no exit or signal handler can catch. So no server
- * or compiler of this script outlives the script.
+ * that group. When its standard input closes, it stops the whole group with
+ * SIGKILL. The script holds the other end of that pipe, and the system closes
+ * it when the script ends in any way, also by a SIGKILL, which no exit or
+ * signal handler can catch. When its command exits, the guard writes the
+ * command's status to file descriptor 3 and stops the whole group with
+ * SIGKILL too, so no process that the command left runs on after the guard.
+ * So no server or compiler of this script outlives the script.
  */
 const GUARD = [
   'const { spawn } = require("node:child_process");',
+  'const { writeSync } = require("node:fs");',
   "const [command, ...args] = process.argv.slice(1);",
   'const stop = () => process.kill(-process.pid, "SIGKILL");',
   'process.stdin.on("end", stop).on("error", stop).resume();',
@@ -713,7 +720,13 @@ const GUARD = [
   "  process.stderr.write(`${command}: ${error.message}\\n`);",
   "  process.exit(127);",
   "});",
-  'child.on("exit", (code) => process.exit(code ?? 1));',
+  'child.on("exit", (code) => {',
+  "  try {",
+  "    writeSync(3, String(code ?? 1));",
+  "  } finally {",
+  "    stop();",
+  "  }",
+  "});",
 ].join("\n");
 
 /**
@@ -728,18 +741,21 @@ const groups = new Set();
  * Starts `command args` under the guard, in a new process group. With
  * `output`, `group.closed` resolves when the command and every process that
  * holds its output have ended, and `group.output` then holds stdout and stderr.
+ * `group.status` is then the command's exit status, or null when the group
+ * was stopped before its command exited.
  */
 function startGroup(command, args, { output = false } = {}) {
   const child = spawn(process.execPath, ["-e", GUARD, "--", command, ...args], {
     cwd: EXAMPLE,
     detached: true,
-    stdio: ["pipe", output ? "pipe" : "ignore", output ? "pipe" : "ignore"],
+    // The fourth pipe carries the command's status, because the guard ends by its own SIGKILL.
+    stdio: ["pipe", output ? "pipe" : "ignore", output ? "pipe" : "ignore", "pipe"],
   });
   const group = { pid: child.pid, exited: false, status: null, output: "" };
   if (child.pid !== undefined) groups.add(group);
-  const streams = { stdout: "", stderr: "" };
-  if (output) {
-    for (const name of ["stdout", "stderr"]) child[name].setEncoding("utf8").on("data", (chunk) => (streams[name] += chunk));
+  const streams = { stdout: "", stderr: "", status: "" };
+  for (const [name, stream] of [["stdout", child.stdout], ["stderr", child.stderr], ["status", child.stdio[3]]]) {
+    stream?.setEncoding("utf8").on("data", (chunk) => (streams[name] += chunk));
   }
   group.closed = new Promise((resolve) => {
     child.once("exit", (code) => {
@@ -748,6 +764,7 @@ function startGroup(command, args, { output = false } = {}) {
     });
     child.once("close", () => {
       group.output = `${streams.stdout}\n${streams.stderr}`;
+      if (/^\d+$/.test(streams.status)) group.status = Number(streams.status);
       resolve();
     });
     child.once("error", (error) => {
@@ -824,7 +841,7 @@ async function haxeOutput(args, { command, timeout, grace }, label) {
   });
   await Promise.race([call.closed, killed]);
   clearTimeout(timer);
-  // The call has ended; this stops anything it left in its group.
+  // The guard or the timer has stopped the group; this stops anything still there and waits until no process is left.
   await stopGroup(call, grace);
   if (timedOut) throw new D7EditorFailure(`${label} did not finish within ${seconds(timeout)}`);
   return { output: call.output, status: call.status, milliseconds: Date.now() - started };
@@ -879,19 +896,19 @@ function unwatchGroups() {
   for (const signal of SIGNALS) process.off(signal, onSignal);
 }
 
-/** Starts `haxe --wait <port>` on a free port and resolves when it accepts connections. */
-async function startServer({ command, timeout, grace }) {
+/** Starts `haxe --wait <port>` on a free port and resolves when it accepts connections within `startTimeout` ms. */
+async function startServer({ command, startTimeout, grace }) {
   const port = await freePort();
   const server = startGroup(command, ["--wait", String(port)]);
   server.port = port;
-  const deadline = Date.now() + timeout;
+  const deadline = Date.now() + startTimeout;
   while (!server.exited && Date.now() < deadline) {
     if (await accepts(port)) return server;
     await delay(100);
   }
   const exited = server.exited;
   await stopGroup(server, grace);
-  const problem = exited ? "stopped before it accepted connections" : `did not accept connections within ${seconds(timeout)}`;
+  const problem = exited ? "stopped before it accepted connections" : `did not accept connections within ${seconds(startTimeout)}`;
   throw new D7EditorFailure(`haxe --wait ${port} ${problem}`);
 }
 
@@ -907,8 +924,10 @@ export function askCold(hxml, request, options = {}) {
 /**
  * Asks one question through a new compilation server: start it, build once
  * through it with the same build file, ask, and stop it, also on failure.
- * The build passes `--no-output`, so that no question writes a file. Each
- * step fails after the timeout. `options` as in askCold.
+ * The build passes `--no-output`, so that no question writes a file. The
+ * start fails after `startTimeout`, and the build and the question each fail
+ * after `timeout`. `options` as in askCold, and it can also replace
+ * `startTimeout`.
  */
 export async function askWarm(hxml, request, options = {}) {
   const settings = { ...DEFAULTS, ...options };
