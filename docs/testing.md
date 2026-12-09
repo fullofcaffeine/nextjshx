@@ -1047,7 +1047,12 @@ example also check each example's `.gitignore`. It must end with the exact
 path of each adapter that the example's test expects in the ownership
 manifest, so a manual `nextjshx dev` leaves no untracked file. Git then
 confirms that each line ignores its adapter and that no rule ignores a
-tracked file. See [`setup`](cli.md#setup) for the pattern rules.
+tracked file. See [`setup`](cli.md#setup) for the pattern rules. Only the
+rules that the repository commits count: a personal rule in
+`.git/info/exclude` or the global excludes file exists in one clone only,
+so it does not fail the check. A failure names the rule that Git matched.
+`npm run test:adapter-ignores` tests the check in temporary Git
+repositories.
 
 The build gate creates an owner-only ignored runtime state file, invokes the
 real `nextjshx build -- --turbopack` workflow, compiles the source-owned shadcn

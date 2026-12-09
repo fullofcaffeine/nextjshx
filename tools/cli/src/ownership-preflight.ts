@@ -869,7 +869,9 @@ export function preflightGeneratedOutputs(
           "existing unowned native file",
           "Rename or move the Haxe route, keep the native route, explicitly " +
             "adopt ownership, or remove one source. In a fresh clone of a " +
-            "repository that commits its adapters, run nextjshx adopt --all.",
+            "repository that commits its adapters, or when adapters from an " +
+            "earlier run remain but .nextjshx/ was removed (Git can ignore " +
+            "both, so git status is clean), run nextjshx adopt --all.",
           intended.source,
         );
       }

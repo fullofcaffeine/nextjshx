@@ -1064,11 +1064,31 @@ function gitignoreReport(
   const previousMode = existsSync(absolute)
     ? lstatSync(absolute).mode & 0o777
     : 0o644;
-  const present = new Set(previous.split(/\r?\n/).map((line) => line.trim()));
+  // The last line that names a folder decides, as in Git. `.genes/`,
+  // `/.genes/`, `.genes`, and `/.genes` each ignore the folder at the app
+  // root, and a `!` line keeps it visible. Git drops trailing spaces but
+  // keeps leading ones, so ` .genes/` names another folder.
+  const folder = (pattern: string) => pattern.replace(/^\/|\/$/g, "");
+  const lastLine = new Map<string, string>();
+  for (const line of previous.split(/\r?\n/)) {
+    const pattern = line.replace(/ +$/, "");
+    lastLine.set(folder(pattern.replace(/^!/, "")), pattern);
+  }
+  const negations = groups
+    .flatMap((group) => group.entries)
+    .filter((entry) => lastLine.get(folder(entry))?.startsWith("!"));
+  const kept =
+    negations.length === 0
+      ? ""
+      : `kept the negation ${negations
+          .map((entry) => lastLine.get(folder(entry)))
+          .join(", ")}, so Git does not ignore ${negations.join(", ")}`;
   const additions = groups
     .map((group) => ({
       comment: group.comment,
-      missing: group.entries.filter((entry) => !present.has(entry)),
+      missing: group.entries.filter(
+        (entry) => !lastLine.has(folder(entry)),
+      ),
     }))
     .filter((group) => group.missing.length > 0);
   const missing = additions.flatMap((group) => group.missing);
@@ -1076,13 +1096,20 @@ function gitignoreReport(
     return Object.freeze({
       path: relative,
       action: "unchanged",
-      reason: "all generated and dev-session folders are ignored",
+      reason:
+        kept === ""
+          ? "all generated and dev-session folders are ignored"
+          : `${kept}; all other generated and dev-session folders are ignored`,
     });
   }
+  // New lines end like the first line of the file, so a CRLF file stays CRLF.
+  const eol = /\r?\n/.exec(previous)?.[0] ?? "\n";
   const separator =
-    previous.length === 0 ? "" : previous.endsWith("\n") ? "\n" : "\n\n";
+    previous.length === 0 ? "" : previous.endsWith("\n") ? eol : eol + eol;
   const block = `${separator}${additions
-    .map((group) => `${group.comment}\n${group.missing.join("\n")}\n`)
+    .map((group) =>
+      [group.comment, ...group.missing].map((line) => line + eol).join(""),
+    )
     .join("")}`;
   const temporary = `${absolute}.nextjshx-${uuid()}.tmp`;
   let temporaryCreated = false;
@@ -1113,7 +1140,7 @@ function gitignoreReport(
   return Object.freeze({
     path: relative,
     action: previous.length === 0 ? "created" : "updated",
-    reason: `added ${missing.join(", ")}`,
+    reason: `added ${missing.join(", ")}${kept === "" ? "" : `; ${kept}`}`,
   });
 }
 
