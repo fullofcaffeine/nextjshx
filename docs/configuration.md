@@ -81,11 +81,12 @@ or compiler behavior fail before any setup-owned bytes are written.
 `haxe.sourceRoots` is a non-empty list of Haxe source directories. A source root
 may use parent segments only while remaining inside the discovered workspace,
 which permits an application package to consume a reviewed sibling Haxe
-package. Setup rejects missing roots, symlinks, workspace escapes, and
-default-package application modules that cannot be included safely. It derives
-the compiler HXML, entry point, planner installation, package includes, genes
-defines, output extension, and pinned toolchain identities into the
-manifest-owned `.nextjshx/toolchain/` tree. Those are not user configuration.
+package. Setup rejects missing roots, symlinks, workspace escapes, empty Haxe
+files, and default-package application modules that cannot be included
+safely. It derives the compiler HXML, entry point, planner installation,
+package includes, genes defines, output extension, and pinned toolchain
+identities into the manifest-owned `.nextjshx/toolchain/` tree. Those are not
+user configuration.
 
 `haxe.extraInputs` is optional and defaults to an empty array. It names
 project-relative files or directories that affect Haxe generation but are not

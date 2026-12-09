@@ -12,6 +12,7 @@ import {
   type CommandRuntime,
   type DevelopmentAdmissionDiagnostic,
   type DevelopmentProject,
+  skippedEmptyHaxeSource,
 } from "./commands.js";
 import {
   type DevOutputEmitter,
@@ -309,9 +310,14 @@ function defaultRuntime(
   });
 }
 
-function failureText(
+/** The NextJsHx diagnostic of a candidate that the dev validator refused. */
+function rejectedCandidate(
   failure: SessionFailure<DevelopmentAdmissionDiagnostic>,
-): string {
+): Readonly<{
+  code: string;
+  message: string;
+  context: readonly string[];
+}> | null {
   const diagnostic = failure.diagnostic;
   if (
     diagnostic.code === "VALIDATION_REJECTED" &&
@@ -330,10 +336,26 @@ function failureText(
             (line): line is string => typeof line === "string",
           )
         : [];
-      return [`${details.code}: ${details.message}`, ...context].join("\n");
+      return Object.freeze({
+        code: details.code,
+        message: details.message,
+        context: Object.freeze(context),
+      });
     }
   }
-  return `${diagnostic.code}: ${diagnostic.message}`;
+  return null;
+}
+
+function failureText(
+  failure: SessionFailure<DevelopmentAdmissionDiagnostic>,
+): string {
+  const rejected = rejectedCandidate(failure);
+  if (rejected !== null) {
+    return [`${rejected.code}: ${rejected.message}`, ...rejected.context].join(
+      "\n",
+    );
+  }
+  return `${failure.diagnostic.code}: ${failure.diagnostic.message}`;
 }
 
 function reportSessionEvent(
@@ -355,6 +377,28 @@ function reportSessionEvent(
     return;
   }
   if (event.kind === "failed") {
+    // A save can leave a Haxe file empty for a moment. That build is skipped,
+    // not failed, and the write that follows starts the next one. The note
+    // goes to stdout because usually nothing is wrong; it also says what to
+    // do when the file stays empty, for example a new empty file.
+    const emptySource = event.failure.recoverable
+      ? skippedEmptyHaxeSource(
+          rejectedCandidate(event.failure)?.message ??
+            event.failure.diagnostic.message,
+        )
+      : null;
+    if (emptySource !== null) {
+      friendly(
+        emit,
+        `${emptySource} is empty, for example while an editor saves it, so ` +
+          "dev skipped this build. dev builds again when the file changes" +
+          (event.failure.retained === null
+            ? ", then starts Next."
+            : "; Next keeps using the last working generation.") +
+          " If the file stays empty, write its module or delete the file.",
+      );
+      return;
+    }
     if (event.failure.phase === "compile") {
       outputLines(event.failure.diagnostic.message, "stderr", emit);
       friendly(
@@ -500,21 +544,44 @@ function reportRecovery(
  * - `no-record`: no dev session record exists, and dev could not give Genes
  *   an exact record either, because the ownership manifest does not list the
  *   live tree exactly.
+ * - `changed-while-starting`: no dev session record exists, so dev gave
+ *   Genes an exact record of the tree, and the tree changed after dev
+ *   checked it and before Genes compared the two. Only that order of events
+ *   gives these messages: dev builds its record from the live files.
  * - `other`: any other recovery failure, for example a damaged record, a
  *   lock, or a file that Genes cannot read.
  */
-type GenesRecoveryCause = "stale-record" | "no-record" | "other";
+type GenesRecoveryCause =
+  | "stale-record"
+  | "no-record"
+  | "changed-while-starting"
+  | "other";
 
-// The messages of the pinned genes-ts tooling (dist/session: runtime.js,
-// existing-generation.js, and prepared-files.js) for a record that exists but
-// does not fit the tree. A new pin must keep these tests green.
-const STALE_RECORD_MESSAGES: readonly RegExp[] = [
-  /^the accepted existing Genes output changed$/,
-  /^existing generation import differs at /,
-  /^existing generation import names a different supplemental file set$/,
-  /^accepted supplemental file changed: /,
-];
-const NO_RECORD_MESSAGE = /^existing Genes output has no session marker\b/;
+/**
+ * The messages of the pinned genes-ts tooling (dist/session: runtime.js,
+ * existing-generation.js, and prepared-files.js) that tell the causes apart.
+ * The CLI tests check each pattern against the Error messages in that dist,
+ * so a new pin that rewords one of them fails there.
+ */
+export const GENES_RECOVERY_MESSAGES = Object.freeze({
+  "stale-record": Object.freeze([
+    /^the accepted existing Genes output changed$/,
+    /^existing generation import differs at /,
+    /^existing generation import names a different supplemental file set$/,
+    /^accepted supplemental file changed: /,
+  ]),
+  "no-record": Object.freeze([
+    /^existing Genes output has no session marker\b/,
+  ]),
+  "changed-while-starting": Object.freeze([
+    /^existing generation import has no live Genes output$/,
+    /^existing generation import names a different Genes file set$/,
+    /^existing Genes output changed: /,
+    /^existing generation file changed: /,
+  ]),
+}) satisfies Readonly<
+  Record<Exclude<GenesRecoveryCause, "other">, readonly RegExp[]>
+>;
 
 function genesRecoveryCause(
   failure: SessionFailure<DevelopmentAdmissionDiagnostic>,
@@ -527,12 +594,17 @@ function genesRecoveryCause(
     return null;
   }
   const message = failure.diagnostic.message;
-  if (NO_RECORD_MESSAGE.test(message)) {
-    return "no-record";
+  for (const cause of [
+    "no-record",
+    "stale-record",
+    "changed-while-starting",
+  ] as const) {
+    const patterns: readonly RegExp[] = GENES_RECOVERY_MESSAGES[cause];
+    if (patterns.some((pattern) => pattern.test(message))) {
+      return cause;
+    }
   }
-  return STALE_RECORD_MESSAGES.some((pattern) => pattern.test(message))
-    ? "stale-record"
-    : "other";
+  return "other";
 }
 
 /**
@@ -585,6 +657,21 @@ function genesRecoveryFailure(
         "dev session has recorded them. Run nextjshx generate, which " +
         "rebuilds the generated files and records each of them, then run " +
         "nextjshx dev again. If generate stops, follow its resolution first.",
+    );
+  }
+  if (cause === "changed-while-starting") {
+    // dev's own check finds the same change when it comes before that
+    // check ("A verified generated file changed while dev started").
+    cliFailure(
+      "NXHX-CLI-DEV-0010",
+      "Development cannot start because the generated files changed while it started.",
+      project.projectRoot,
+      "the generated files that dev checked, unchanged until the Genes session takes them over",
+      actual,
+      "Another process changed the generated files after dev checked them " +
+        "and before the Genes session took them over, for example a " +
+        "command in another terminal, an editor, or a file sync tool. Stop " +
+        "it, run nextjshx generate, then run nextjshx dev again.",
     );
   }
   cliFailure(

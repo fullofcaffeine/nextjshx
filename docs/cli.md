@@ -779,6 +779,25 @@ After startup, a Haxe syntax or type error keeps the exact last working files
 and the same Next process alive. Fixing the source publishes the next complete
 result. Tool output uses stable `[haxe]`, `[next]`, and `[nextjshx]` prefixes.
 
+Many editors, and Node's `fs.writeFile`, empty a file before they write its
+new bytes. On a busy machine, a build can start between these two steps.
+Haxe cannot build an empty file, so dev skips that build and prints a note
+such as `[nextjshx] haxe/app/Page.hx is empty, for example while an editor
+saves it, so dev skipped this build`. The last working files stay.
+The write that finishes the save starts the next build. A file that stays
+empty, for example a new empty file, gets the same note at each build, and
+the note tells you to write its module or delete the file. Before
+nxhx-s8y.1.73, dev reported this moment as the setup error
+`NXHX-CLI-SETUP-0016`. Commands that do not watch files, such as `setup` and
+`generate`, still refuse an empty Haxe file with `NXHX-CLI-SETUP-0016`, and
+the message says that the file is empty. When dev starts while a Haxe file is
+empty, it stops with `NXHX-CLI-DEV-0010` and names the file.
+
+Empty means exactly zero bytes, the state that a save leaves. A file that
+holds only whitespace, only a byte order mark, or only comments is not
+empty. Every command, dev too, refuses it with `NXHX-CLI-SETUP-0016` as a
+module with no package declaration.
+
 Reviewed pinned-Next dev flags pass through byte-for-byte only after `--`:
 `--turbopack`/`--turbo` or `--webpack`, `-p`/`--port`,
 `-H`/`--hostname`, `--inspect`, `--disable-source-maps`,
@@ -907,13 +926,19 @@ example after a hand edit in `src-gen/`, the resolution also tells you to run
 `nextjshx generate` first. An edit while dev is stopped is safe when you start
 dev directly: dev continues from its record and then builds the edit.
 
-dev tells two other causes apart, with the same code:
+dev tells three other causes apart, with the same code:
 
 - No dev session has recorded the tree, and the ownership manifest does not
   list it exactly, for example after `generate` and then a hand edit in
   `src-gen/`. The subject is the ownership manifest, and the resolution tells
   you to run `nextjshx generate` and then `nextjshx dev`. `.genes` holds no
   record to delete.
+- No dev session has recorded the tree, so dev gave Genes the exact list
+  from the ownership manifest, and the generated files changed after dev
+  checked them and before Genes took them over. Another process wrote there
+  while dev started, for example a command whose Haxe build was still
+  running. The subject is the project folder, and the resolution tells you
+  to stop that process, run `nextjshx generate`, and then `nextjshx dev`.
 - Genes cannot recover its own state for another reason, for example a
   damaged record or a file that it cannot read. The subject is the `.genes`
   folder, and the resolution tells you to fix the problem that the Genes

@@ -12,7 +12,7 @@ import {
 import path from "node:path";
 
 import { effectiveHaxeDefines, effectiveOutputProfile } from "./config.js";
-import { cliFailure } from "./cli-diagnostic.js";
+import { CliDiagnosticError, cliFailure } from "./cli-diagnostic.js";
 import type { NextProjectDiscovery } from "./discovery.js";
 import {
   GENES_TS_IDENTITY,
@@ -74,6 +74,21 @@ function fail(
     actual,
     resolution,
   );
+}
+
+const EMPTY_SOURCE = "an empty file";
+
+/**
+ * The project path of the empty Haxe source file that `error` refuses, or
+ * null for any other error. Setup reads the package declaration of every
+ * Haxe file in the source roots, and an empty file has none.
+ */
+export function emptyHaxeSourcePath(error: unknown): string | null {
+  return error instanceof CliDiagnosticError &&
+    error.diagnostic.code === "NXHX-CLI-SETUP-0016" &&
+    error.diagnostic.actual === EMPTY_SOURCE
+    ? error.diagnostic.subject
+    : null;
 }
 
 function portable(relative: string): string {
@@ -157,6 +172,20 @@ function haxePackages(
         continue;
       }
       const source = readFileSync(absolute, "utf8");
+      if (source.length === 0) {
+        // Not a module without a package: the file has no bytes. Many
+        // editors leave a file empty for a moment while they save it, and
+        // dev tells this case apart (emptyHaxeSourcePath). Only zero bytes
+        // count: whitespace, a byte order mark, or comments alone are the
+        // state of no save, so they stay "no package declaration" below.
+        fail(
+          "A Haxe source file is empty, so setup cannot read its package declaration.",
+          portable(path.relative(root, absolute)),
+          "a Haxe module with a package declaration",
+          EMPTY_SOURCE,
+          "Write the module in the file, or delete the file, then run the command again.",
+        );
+      }
       const match = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;/m.exec(source);
       if (match === null) {
         if (

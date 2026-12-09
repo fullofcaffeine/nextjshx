@@ -1017,6 +1017,45 @@ try {
     loadScaled(30_000),
   );
 
+  // nxhx-s8y.1.73: many editors, and fs.writeFile, empty a file before they
+  // write its new bytes. Here that moment lasts until dev has built the empty
+  // file. dev must skip that build with a short note, not a setup error, and
+  // keep the last accepted files. The restoration below is the second half
+  // of the save, and its generation must succeed.
+  const beforeEmpty = output.length;
+  const acceptedBeforeEmpty = await lastGoodDigest();
+  const emptyWrittenAt = Date.now();
+  await fs.writeFile(SOURCE, "", "utf8");
+  // Genes reports the skipped build as a failed revision. The wait ends at
+  // the note, or at the setup error or Haxe failure of the old behavior, so
+  // the checks below can name what dev printed.
+  await waitForHaxeResult(
+    "dev's report of a build of the empty Haxe file",
+    beforeEmpty,
+    emptyWrittenAt,
+    {
+      failure:
+        /^\[nextjshx\] haxe\/app\/HaxePage\.hx is empty, |NXHX-CLI-SETUP-0016|Haxe build failed/m,
+    },
+  );
+  assert.match(
+    output.slice(beforeEmpty),
+    /^\[nextjshx\] haxe\/app\/HaxePage\.hx is empty, for example while an editor saves it, so dev skipped this build\. /m,
+    "dev did not report the build of an empty Haxe file as a skipped build",
+  );
+  for (const unwanted of ["NXHX-CLI-SETUP-0016", "Haxe build failed"]) {
+    assert(
+      !output.slice(beforeEmpty).includes(unwanted),
+      `dev reported ${unwanted} for a Haxe file that a save left empty`,
+    );
+  }
+  assert.equal(
+    await lastGoodDigest(),
+    acceptedBeforeEmpty,
+    "a skipped build of an empty Haxe file changed the accepted files",
+  );
+  assert.equal(await copy.textContent(), THIRD_MARKER);
+
   const beforeRestoration = output.length;
   const restorationWrittenAt = Date.now();
   await fs.writeFile(SOURCE, originalSource, "utf8");
@@ -1425,7 +1464,7 @@ try {
   assert.equal(await fs.readFile(MANIFEST, "utf8"), wrongManifest);
 
   console.log(
-    "[dev-loop] OK: dev handled CSS and Haxe updates under Turbopack, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, served a Haxe edit under webpack, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published and after a hand edit without a Genes record, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen that held only a Genes staging folder and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL; " +
+    "[dev-loop] OK: dev handled CSS and Haxe updates under Turbopack, kept exact last-good bytes after an error and against a concurrent typecheck, recovered, skipped the build of a Haxe file that a save left empty, served a Haxe edit under webpack, reused the accepted generation without rewriting it, started again after clean, named the recovery after another command published and after a hand edit without a Genes record, exited 130 on Ctrl-C during its first publication, republished a deleted src-gen that held only a Genes staging folder and a version 2 manifest, refused a Haxe error and a wrong-shape manifest, and left no process or port behind after SIGTERM, Ctrl-C, and a group SIGKILL; " +
       `the largest load factor of its time limits was ${peakLoadFactor.toFixed(2)} ` +
       (STRICT_LIMITS
         ? "(CI: always 1, the strict base limits)"
