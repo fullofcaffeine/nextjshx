@@ -1606,9 +1606,10 @@ test("the draw record check recomputes every pick and each replacement, and the 
       "| 2026-12-13 | replacement, `leaked`, confirmed by the owner |  |  |  | `field-ledger-a/2: 1` |  |",
       // The last candidate leaves: no candidate is left, so the place draws again, with its own commitment and seed.
       "| 2026-12-14 | replacement, `unclear text`, confirmed by the owner |  |  |  | `field-ledger-a/2: none` |  |",
-      `| 2026-12-20 | commitment | \`field-ledger-a/2: 3\` | \`${"b".repeat(64)}\` | \`${DRAW_SEED}\` | \`field-ledger-a/2: 2\` |  |`,
+      // Its own new seed: shasum and Python give the pick 1 for field-ledger-a/2 with 3 candidates.
+      `| 2026-12-20 | commitment | \`field-ledger-a/2: 3\` | \`${"b".repeat(64)}\` | \`5e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b\` | \`field-ledger-a/2: 1\` |  |`,
       // The new draw starts again: its candidates are new, and a replacement takes the next one.
-      "| 2026-12-21 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/2: 0` |  |",
+      "| 2026-12-21 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/2: 2` |  |",
     ),
     [],
   );
@@ -1646,7 +1647,7 @@ test("the draw record check refuses a re-roll: a new commitment for a place that
   // A second list for the same places before the seed: the seed could then go into the row that gives the wanted picks.
   const pending = `| 2026-12-10 | commitment | \`field-ledger-a: 2 3 5 2 2; field-ledger-b: 2 2 3 2 4\` | \`${"a".repeat(64)}\` |  |  |  |`;
   assert.match(check(pending, pending.replace("a".repeat(64), "d".repeat(64))), /field-ledger-a\/1 still has a candidate from the commitment of line 3/);
-  // The block draw is made once: a later commitment cannot draw keep again.
+  // The block draw is made once, in the first row with a seed: a later commitment cannot draw keep again.
   const emptied = [
     "| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/1: 0` |  |",
     "| 2026-12-13 | replacement, `leaked`, confirmed by the owner |  |  |  | `field-ledger-a/1: none` |  |",
@@ -1655,8 +1656,47 @@ test("the draw record check refuses a re-roll: a new commitment for a place that
   assert.equal(check(COMMITMENT, ...emptied, redraw("field-ledger-a/1: 2", `field-ledger-a/1: ${picked}`)), "no problem");
   assert.match(
     check(COMMITMENT, ...emptied, redraw("field-ledger-a/1: 2", `field-ledger-a/1: ${picked}; keep: ${drawPick("c".repeat(32), "keep", 2)}`)),
-    /keep was drawn in the row of line 3; the block draw is made once, so a second one is a re-roll/,
+    /keep belongs to the first row with a seed, the row of line 3; a block draw with a later seed gives a choice between two seeds, so it is a re-roll/,
   );
+});
+
+// The commitment rows after the first review of the draw check (review of 920f864).
+const seededRow = (places, seed, { keep = false } = {}) => {
+  const picks = [...readDrawCell(places).values].map(([label, count]) => `${label}: ${drawPick(seed, label, count)}`);
+  return `| 2026-12-20 | commitment | \`${places}\` | \`${"b".repeat(64)}\` | \`${seed}\` | \`${[...picks, ...(keep ? [`keep: ${drawPick(seed, "keep", 2)}`] : [])].join("; ")}\` |  |`;
+};
+const EMPTIED_A1 = Object.freeze([
+  "| 2026-12-12 | replacement, `wrong test`, confirmed by the owner |  |  |  | `field-ledger-a/1: 0` |  |",
+  "| 2026-12-13 | replacement, `leaked`, confirmed by the owner |  |  |  | `field-ledger-a/1: none` |  |",
+]);
+
+test("each commitment needs a seed that no earlier row has: the reviewer would know an old seed before writing the new list", () => {
+  const check = (...rows) => drawRecordProblems(drawTableRows(drawTable(...rows))).join("\n") || "no problem";
+  assert.equal(check(COMMITMENT, ...EMPTIED_A1, seededRow("field-ledger-a/1: 2", "c".repeat(32))), "no problem");
+  // The new draw of field-ledger-a/1 with the seed of the first row: the reviewer knows the pick of each new list before writing it.
+  assert.match(
+    check(COMMITMENT, ...EMPTIED_A1, seededRow("field-ledger-a/1: 2", DRAW_SEED)),
+    /the draw record row of line 6: the seed is already in the row of line 3; each commitment needs a new seed from the owner/,
+  );
+  // Also a seed of a later row.
+  const learn = seededRow("learn-dashboard-a: 2 2 2 2 2", "c".repeat(32));
+  assert.match(check(COMMITMENT, learn, ...EMPTIED_A1, seededRow("field-ledger-a/1: 2", "c".repeat(32))), /row of line 7: the seed is already in the row of line 4/);
+});
+
+test("the block draw belongs to the first row with a seed, and the table holds two blocks, or three when the block draw drops one", () => {
+  const check = (...rows) => drawRecordProblems(drawTableRows(drawTable(...rows))).join("\n") || "no problem";
+  // The first row with a seed names two blocks, so it gives keep: no later seed can draw it.
+  assert.match(check(COMMITMENT.replace("; keep: 1", "")), /the first row with a seed names two blocks, so its picks give the block draw too: keep: 1/);
+  // A first row with one block needs no keep; a later row cannot draw it, because its seed would be a second chance.
+  const blockA = seededRow("field-ledger-a: 2 3 5 2 2", DRAW_SEED);
+  assert.equal(check(blockA, seededRow("field-ledger-b: 2 2 3 2 4", "c".repeat(32))), "no problem");
+  assert.match(check(blockA, seededRow("field-ledger-b: 2 2 3 2 4", "c".repeat(32), { keep: true })), /keep belongs to the first row with a seed, the row of line 3/);
+  // A block of a later pair replaces the block that keep drops: three blocks, with keep.
+  const learn = seededRow("learn-dashboard-a: 2 2 2 2 2", "c".repeat(32));
+  assert.equal(check(COMMITMENT, learn), "no problem");
+  // A fourth block, or a third one without a block draw, would let a block be left behind for a new one.
+  assert.match(check(COMMITMENT, learn, seededRow("learn-dashboard-b: 2 2 2 2 2", "d".repeat(32))), /learn-dashboard-b is block 4 of the table; the set has two blocks, and a third one only replaces the block that the block draw \(keep\) drops/);
+  assert.match(check(blockA, seededRow("field-ledger-b: 2 2 3 2 4", "c".repeat(32)), seededRow("field-ledger-c: 2 2 2 2 2", "d".repeat(32))), /field-ledger-c is block 3 of the table/);
 });
 
 test("a replacement never comes back to a candidate that left the set: the last one leaves with none, and only then the place is drawn again", () => {

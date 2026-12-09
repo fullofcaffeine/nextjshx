@@ -2429,9 +2429,10 @@ generator.
    Beads comment "from the owner" proves nothing. The proof is the owner's
    own check: at the approval of the sealed set, the owner reads the row of
    the table and compares its hash and its seed with the owner's copy. So a
-   list that changed after the seed, or another seed, does not pass. A row
-   that the owner did not check is not valid, and the approval says that
-   the owner checked it.
+   list that changed after the seed, or another seed, does not pass. The
+   owner also counts the candidates of each place in `candidates.txt` and
+   compares them with the counts of the row. A row that the owner did not
+   check is not valid, and the approval says that the owner checked it.
 4. **The draw.** For the place `<n>` of the block `<block>`, with `<count>`
    candidates, the label is `<block>/<n>`, for example `field-ledger-a/3`.
    The pick is the SHA-256 of the seed, one line feed, and the label, read
@@ -2451,11 +2452,19 @@ generator.
    [`scripts/benchmarks/d8-draw.mjs`](../scripts/benchmarks/d8-draw.mjs))
    computes every pick again from the row's seed, labels, and counts, and
    each replacement from the pick before it. So a row with a wrong pick
-   fails CI. The test also refuses the two draws that step 6 forbids: a
-   re-roll, and a replacement that comes back to a candidate that already
-   left the set. The same test checks the module against a known vector
-   that `shasum` and Python computed, and checks that the command above
-   gives the same picks.
+   fails CI. The test also refuses the draws that step 6 and "The block
+   draw" below forbid: an old seed, a re-roll, a replacement that comes
+   back to a candidate that already left the set, and a block draw outside
+   the first row with a seed. The same test checks the module against a
+   known vector that `shasum` and Python computed, and checks that the
+   command above gives the same picks.
+
+   The test sees only the table as it is now. It checks each count, and
+   each `none` of step 6, against the rows of the table, not against
+   `candidates.txt`. It cannot see a row that someone edited after its
+   commit. So the owner's check of step 3 stays necessary: the counts
+   against `candidates.txt`, and the hash and the seed against the owner's
+   copy.
 5. **The work.** The reviewer then writes the text, the hidden tests, and a
    reference solution for each side, outside the repository. Every scenario
    must fail on the fixture as made and pass on both references, and both
@@ -2480,15 +2489,18 @@ generator.
    of the same task is not a replacement, and it needs no row.
 
    When a place has no candidate left, steps 1 to 4 run again for that
-   place, with a new commitment and a new seed. A place has no candidate
-   left when the task that leaves is its last one: the next candidate in
-   the list already left the set. The row of that replacement gives `none`
-   as the new pick. A replacement never comes back to a candidate that
-   left the set. A new commitment or a new seed for a place that still has
-   a candidate is a re-roll, and so is a second block draw: the test of
-   step 4 refuses both. A task that is hard, or not possible without an
-   escape, on one side stays in the set. The reviewer reports it to the
-   owner with the list, because it is a result.
+   place, with a new commitment and a new seed. The seed must be one that
+   no earlier row has: the reviewer knows an old seed, and could write the
+   new list for it. A place has no candidate left when the task that
+   leaves is its last one: the next candidate in the list already left the
+   set. The row of that replacement gives `none` as the new pick. A
+   replacement never comes back to a candidate that left the set. A new
+   commitment or a new seed for a place that still has a candidate is a
+   re-roll, and so is a second block draw. The test of step 4 refuses an
+   old seed, a re-roll, and a replacement that comes back. A task that is
+   hard, or not possible without an escape, on one side stays in the set.
+   The reviewer reports it to the owner with the list, because it is a
+   result.
 
 **The block draw.** When two blocks run on one pair and a later block of
 another pair replaces one of them, the same seed decides which block stays,
@@ -2496,6 +2508,18 @@ before the first run of either block. The label is `keep`, and the count is
 2: the result `0` keeps the first block in name order, and `1` keeps the
 second. The committed list names the blocks and their candidates, so the
 blocks cannot change after the seed exists.
+
+The block draw belongs to the first row with a seed. When that row names
+two blocks, its picks give `keep`, also when the blocks run on two pairs
+and nobody needs the result. No later row can give `keep`: a later seed
+would give a second chance at the block draw. The test of step 4 refuses
+both a missing `keep` and a later one.
+
+At each approval, every block of the table is in the set, except the block
+that the block draw dropped. A commitment under a new block name, with a
+new seed, would otherwise leave a block behind. The test of step 4 refuses
+a third block when no block draw was made, and a fourth block. It cannot
+see the set, so the owner checks the blocks of the set against the table.
 
 **The draw record.** No list is committed yet. Each commitment gets a row,
 and each replacement gets a row. The last column is empty until the owner
@@ -2511,8 +2535,9 @@ forms (backticks are allowed):
   two candidates. The hash is 64 lower-case hexadecimal characters. The
   seed and the picks stay empty until the owner gives the seed. The seed is
   then 32 lower-case hexadecimal characters, as `openssl rand -hex 16`
-  gives them. The picks cell has the same form as the places cell, with
-  one pick for each place, and `keep: <pick>` for the block draw.
+  gives them. Each seed is new: no earlier row has it. The picks cell has
+  the same form as the places cell, with one pick for each place, and
+  `keep: <pick>` for the block draw in the first row with a seed.
 - **A replacement.** "What" is
   `replacement, <class>, confirmed by the owner`, with one class of step 6.
   The places, hash, and seed cells stay empty. The picks cell gives the new
