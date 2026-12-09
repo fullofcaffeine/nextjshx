@@ -1289,7 +1289,13 @@ export function loadTaskSet(dir, { roots = repositoryRoots(), approved = sealedH
       seed = Object.fromEntries(
         ROLES.map((role) => {
           const text = fs.readFileSync(taskPath(real, task.seed[role], `${where}.seed.${role}`), "utf8");
-          return [role, { sha256: sha256Text(text), changes: parseSeedPatch(text, `${where}.seed.${role}`) }];
+          try {
+            return [role, { sha256: sha256Text(text), changes: parseSeedPatch(text, `${where}.seed.${role}`) }];
+          } catch (error) {
+            // A patch names the files of its defect, so a sealed task's message names none, as a patch that does not apply.
+            if (set.set !== "sealed" || !(error instanceof D8RunnerFailure)) throw error;
+            fail(`${where}.seed.${role} is not a seed patch that the runner reads (no names for a sealed task); the design reviewer checks it with the sealed set`);
+          }
         }),
       );
     }
@@ -1453,9 +1459,9 @@ function authoredNodes(root) {
  * modification times. A file that the patch adds gets the newest time of the
  * fixture's files, and each folder gets its own times back. So the seeded
  * files have no newer time, change time, creation time, or file number than
- * the others. A folder that the patch adds is still new on disk (a newer file
- * number), so a seed should add files in folders that the app has.
- * node_modules does not change.
+ * the others. A new folder would still be new on disk (a newer file number),
+ * so the runner refuses a patch that adds a file in a folder that the app
+ * does not have, before any file changes. node_modules does not change.
  *
  * Gives the run record's entry (the patch's SHA-256, the counts, the tree
  * digest after the seed, and the paths) and the fixture's listing after it.
@@ -1492,6 +1498,13 @@ export function seedFixture(app, seed) {
   const guarded = protectedChanges(planned, packageBefore, packageAfter);
   const grading = [...guarded.vendor, ...guarded.checkConfig, ...touched(planned).filter((file) => file === "AGENTS.md")];
   if (grading.length > 0) fail(`the seed patch changes what grades the run: ${grading.join(", ")}`);
+  // A new folder keeps a newer file number than the app's folders, and that number can show the agent where the seed is.
+  for (const file of planned.added) {
+    const folder = path.dirname(path.join(root, file));
+    if (!(fs.existsSync(folder) && fs.lstatSync(folder).isDirectory())) {
+      fail(`the seed patch adds ${file} in a folder that the fixture does not have; a new folder keeps a newer file number that can show the seed, so a seed adds files only in folders of the app`);
+    }
+  }
 
   const nodes = authoredNodes(root);
   const times = new Map([root, ...nodes.map((node) => node.path)].map((file) => {
