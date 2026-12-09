@@ -193,16 +193,26 @@ treating arbitrary `use*` methods as Hooks. The exact curated-source digest
 changes are recorded in the accepted transition chain and remain guarded by
 the existing navigation/component parity fixtures.
 
-Two intentional narrowings address verified pinned-Next UX shortcomings while
-preserving runtime behavior. `ReadonlyURLSearchParams` does not expose
-`append`, `delete`, `set`, or `sort`, because Next's read-only wrapper rejects
-those operations at runtime. `AppRouterInstance.prefetch` exposes the stable
-one-argument form. Older releases typed its optional second parameter with a
-non-public prefetch enum. The pinned Next release documents that parameter as
-a `kind` string choice and an `onInvalidate` callback, but `next/navigation`
-still does not export its type. Widening the binding needs a projection
-through the public hook, not an import from `next/dist/**`, and a parity
-fixture.
+Three intentional narrowings preserve runtime behavior:
+
+- `ReadonlyURLSearchParams` does not expose `append`, `delete`, `set`, or
+  `sort`, because Next's read-only wrapper rejects those operations at
+  runtime.
+- `AppRouterInstance.prefetch` exposes the stable one-argument form. Older
+  releases typed its optional second parameter with a non-public prefetch
+  enum. The pinned Next release documents that parameter as a `kind` string
+  choice and an `onInvalidate` callback, but `next/navigation` still does not
+  export its type. Widening the binding needs a projection through the public
+  hook, not an import from `next/dist/**`, and a parity fixture.
+- The `prefetch` prop of `LinkProps` accepts only a `Bool`,
+  `LinkPrefetchMode.Auto` (`'auto'`), or `null`. The pinned Next release also
+  accepts `'shell'`, `'prefetch'`, and `'navigation'`; see
+  [Referenced types](#referenced-types). Haxe code cannot pass these three
+  values yet, and every value that it can pass is still valid for Next.
+
+The first two answer verified shortcomings of the pinned Next types. The third
+keeps the choices that were reviewed before Next added the new values.
+`nxhx-s8y.1.83` tracks widening both prefetch bindings.
 
 Large open object graphs such as `Metadata`, `Viewport`, and `NextConfig` use an
 empty structural Haxe representation paired with an exact `@:ts.type`
