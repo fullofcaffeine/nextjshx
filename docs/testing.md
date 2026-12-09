@@ -1688,9 +1688,11 @@ measurement, and through the report. In both modes, they
 must still give 0 of 14 HXX questions and 4 of 6 controls. The report must
 name genes-ts cause 5 as the known blocker of both failing cold controls,
 and cause 6 (a warm server types the field again without the genes-ts build
-macros) as the known blocker of both failing warm controls. Warm, 11 HXX
-questions must fail as markup that no macro processed, and the 3 at the
-offsets 2367 to 2369 must answer from the `@:build` entry of genes-ts
+macros) as the known blocker of both failing warm controls. Warm, the HXX
+questions in markup must answer from the marks that NextJsHx keeps on the
+page class: each completion gets the 195 compiler metadata names, the hover
+on a tag or prop gets `null`, and each definition gets no location. The
+hover at offset 2368 must answer from the `@:build` entry of genes-ts
 `Async.hx`. The recording must hold no machine-local path anywhere in a
 string. CI runs it in the harness job.
 
@@ -1704,7 +1706,12 @@ in the test when they change. Record again also after an edit to a Field Ledger 
 that a recorded answer points at, such as `haxe/todoapp/domain/Todo.hx`
 (the hover on `completed`) or `haxe/todoapp/persistence/TodoStore.hx` (the
 definition of `find`). The replay then fails with that command in its
-message.
+message. Record again also after a change to the NextJsHx macros in
+`src/nextjshx` that changes the marks they keep on a class, such as the
+adapter plan or the environment boundary check. The warm answers in markup
+come from these marks, and the replay cannot see such a change. Two
+recordings of the same sources give the same file, apart from the date in
+`recorded`.
 
 ### DX benchmark freeze evidence
 
