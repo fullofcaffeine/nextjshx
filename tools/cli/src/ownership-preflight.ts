@@ -871,7 +871,10 @@ export function preflightGeneratedOutputs(
             "adopt ownership, or remove one source. In a fresh clone of a " +
             "repository that commits its adapters, or when adapters from an " +
             "earlier run remain but .nextjshx/ was removed (Git can ignore " +
-            "both, so git status is clean), run nextjshx adopt --all.",
+            "both, so git status is clean), run nextjshx adopt --all, or " +
+            "delete the old adapters by name. Use git clean only as the last " +
+            "step, and run git clean -ndX first: git clean -fdX deletes " +
+            "every ignored file, .env.local included.",
           intended.source,
         );
       }

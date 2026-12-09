@@ -52,13 +52,28 @@ NextJsHx Haxe-library capabilities, then creates or validates:
 
 `.genes/` holds the locks and recovery records of the genes-ts dev session.
 genes-ts sets that path, and the first `nextjshx dev` creates the folder.
-Setup adds each missing entry once, below a comment, and keeps every
-existing line of `.gitignore`. An existing line counts when it names the
-same folder with or without a `/` at the start or the end, such as the
-`/.next/` line of create-next-app. As in Git, the last line that names a
-folder decides. When that line is a negation, such as `!.genes/`, setup
-keeps it, adds nothing for that folder, and says so in its report. New
-lines use the line endings of the existing file, LF or CRLF.
+Setup keeps every existing line of `.gitignore` and adds each missing entry
+once, below a comment. New lines use the line endings of the existing file,
+LF or CRLF.
+
+When the app folder is in a Git repository, setup asks Git
+(`git check-ignore`) whether it ignores each folder. Git applies all of its
+rules: wildcards such as `.gen*/`, negations such as `!.*`, a rule for a
+parent folder such as `build/`, and the `.gitignore` files of parent
+folders. A rule in `.git/info/exclude` or in your global excludes file does
+not count, because other clones do not have it. Setup adds an entry only
+when Git does not ignore the folder and no line of `.gitignore` names it. A
+line names a folder with or without a `/` at the start or the end, such as
+the `/.next/` line of create-next-app. When a line names the folder but Git
+still does not ignore it, setup adds nothing and says so in its report.
+Either the last line that names the folder is a negation, such as
+`!.genes/`, or another rule overrides it, such as `!.*` after `.genes/`.
+
+When Git cannot answer, for example outside a Git repository, setup reads
+only the lines that name each folder, and its report says so. As in Git,
+the last such line decides, and a negation keeps the folder visible. Setup
+does not apply wildcard or parent-folder rules then, so its report can
+differ from what Git does later.
 
 Setup does not ignore the generated adapters. They sit beside native routes
 in the App Router directory, and their paths change when the Haxe plan
@@ -95,18 +110,36 @@ Ignored adapters can stay on disk after `.nextjshx/` is gone, for example
 when you delete that folder by hand. Then `git status` is clean, because Git
 ignores both. But NextJsHx no longer owns the adapters, so `typecheck`,
 `generate`, `build`, and `dev` stop with `NXHX-OWNERSHIP-UNOWNED-0008`. To
-recover, do one of these in the app folder (in this repository, the example
-folder):
+remove the adapters, run `nextjshx clean` before you delete `.nextjshx/`.
+After that folder is gone, `clean` finds no manifest and removes nothing.
 
-- Run `nextjshx adopt --all`, as the diagnostic says. It owns each adapter
-  whose bytes equal its planned adapter and creates the missing ones; see
-  [Committed adapters](#committed-adapters). If an old adapter differs from
-  its planned adapter, the command names it and writes nothing. Delete that
-  file and run the command again.
-- Run `git clean -fdX` to delete every file that Git ignores in the folder,
-  and then run `typecheck` or `dev`. This also deletes `.next/`, `src-gen/`,
-  `.genes/`, and any other ignored file, such as a local `node_modules/`.
-  Run `git clean -ndX` first: it lists the files and deletes nothing.
+To recover, try these steps in order, in the app folder (in this
+repository, the example folder):
+
+1. Run `nextjshx adopt --all`, as the diagnostic says. It owns each adapter
+   whose bytes equal its planned adapter and creates the missing ones; see
+   [Committed adapters](#committed-adapters). If an old adapter differs from
+   its planned adapter, the command names it and writes nothing. Delete that
+   file and run the command again.
+2. Delete the old adapters by name, and then run `typecheck` or `dev`. The
+   diagnostic names one adapter in each run. If your `.gitignore` lists each
+   adapter, as the examples in this repository do, those lines name all of
+   them.
+3. Use `git clean` only when you cannot do step 1 or 2. It deletes every
+   file that Git ignores, not only the adapters. Without a path,
+   `git clean -fdX` deletes every ignored file in the app folder. That
+   includes `.env.local`, which can hold secrets that you cannot make
+   again, and `node_modules/`. Give it the App Router folder, such as `app`
+   or `src/app`, and do a dry run first:
+
+   ```sh
+   git clean -ndX -- app
+   ```
+
+   With `-n`, Git lists the files and deletes nothing. Read the list. Only
+   when it names nothing that you want to keep, run `git clean -fdX -- app`.
+   A `proxy.ts` or `mdx-components.tsx` adapter is outside that folder, so
+   delete it by name.
 
 Application config contains source roots, Next capabilities, and output policy;
 it cannot override compiler-owned Genes defines, planner installation, output

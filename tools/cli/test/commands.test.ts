@@ -1244,6 +1244,12 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
           assert.equal(error.diagnostic.code, "NXHX-OWNERSHIP-UNOWNED-0008");
           assert.equal(error.diagnostic.target, "src/app/alpha/page.tsx");
           assert.match(error.diagnostic.resolution, /nextjshx adopt --all/);
+          // git clean comes last, after its dry run, because it also deletes
+          // ignored files that nobody can make again, such as .env.local.
+          assert.match(
+            error.diagnostic.resolution,
+            /adopt --all[^]*by name[^]*git clean -ndX[^]*git clean -fdX[^]*\.env\.local/,
+          );
           return true;
         });
       }

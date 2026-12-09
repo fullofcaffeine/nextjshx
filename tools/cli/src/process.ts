@@ -7,6 +7,8 @@ export interface ProcessRequest {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Text that the process reads from its standard input. */
+  readonly input?: string;
   readonly source: "git" | "haxe" | "next" | "next-build" | "tsc";
 }
 
@@ -23,6 +25,7 @@ export const runProcess: ProcessRunner = (request) => {
     cwd: request.cwd,
     encoding: "utf8",
     env: { ...process.env, ...request.env, NO_COLOR: "1" },
+    ...(request.input === undefined ? {} : { input: request.input }),
     maxBuffer: 16 * 1024 * 1024,
     shell: false,
   });
