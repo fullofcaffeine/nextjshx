@@ -21,6 +21,7 @@ const CONFIG = path.join(ROOT, "config/next-public-entrypoints.json");
 const CHECKED_SURFACE = path.join(ROOT, "surface/next-public-surface.json");
 const CHECKED_IR = path.join(ROOT, "surface/next-binding-ir.json");
 const NEXT_ROOT = path.dirname(fileURLToPath(import.meta.resolve("next/package.json")));
+const PREFETCH_FIXTURES = path.join(ROOT, "tests/next-drift/prefetch-referenced-types");
 
 function run(script, args, expectedStatus = 0, environment = {}) {
   const result = spawnSync(process.execPath, [script, ...args], {
@@ -191,6 +192,178 @@ function unsupportedCandidateReport(tempRoot) {
   return parseJsonOutput(result, "unsupported-construct candidate");
 }
 
+function rehashIr(value) {
+  const withoutHash = { ...value };
+  delete withoutHash.irHash;
+  value.irHash = sha256(withoutHash);
+  return value;
+}
+
+function exportRecord(ir, moduleName, exportName) {
+  const selected = ir.exports.find(
+    (candidate) => candidate.module === moduleName && candidate.name === exportName,
+  );
+  assert(selected !== undefined, `candidate IR is missing ${moduleName}.${exportName}`);
+  return selected;
+}
+
+// Project one side of the prefetch fixture into a candidate binding IR. Each
+// side is a reduced Next package: the bound LinkProps and useRouter
+// declarations are byte-identical, and only the types they reference differ.
+function prefetchFixtureIr(tempRoot, side, id = side, rewrite = (text) => text) {
+  const packageRoot = path.join(tempRoot, `prefetch-${id}`, "next");
+  fs.cpSync(path.join(PREFETCH_FIXTURES, side), packageRoot, { recursive: true });
+  for (const entry of fs.readdirSync(packageRoot, { recursive: true })) {
+    const filePath = path.join(packageRoot, entry);
+    if (filePath.endsWith(".d.ts")) {
+      fs.writeFileSync(filePath, rewrite(fs.readFileSync(filePath, "utf8")), "utf8");
+    }
+  }
+  writeJson(path.join(packageRoot, "package.json"), { name: "next", version: NEXT_VERSION });
+  const surfacePath = path.join(tempRoot, `prefetch-${id}-surface.json`);
+  fs.writeFileSync(
+    surfacePath,
+    run(SURFACE, ["candidate", "--next-package-root", packageRoot]).stdout,
+    "utf8",
+  );
+  const irPath = path.join(tempRoot, `prefetch-${id}-ir.json`);
+  fs.writeFileSync(
+    irPath,
+    run(BINDINGS, [
+      "candidate",
+      "--surface",
+      surfacePath,
+      "--next-package-root",
+      packageRoot,
+      "--format",
+      "ir",
+    ]).stdout,
+    "utf8",
+  );
+  return irPath;
+}
+
+// Reproduce the Link and router prefetch change that the signature-only gate
+// missed during a Next upgrade (nxhx-s8y.1.86): InternalLinkProps gained
+// prefetch values, and PrefetchOptions, reached only through AppRouterInstance,
+// replaced its enum kind with a string union.
+function assertReferencedPrefetchDrift(tempRoot) {
+  const beforePath = prefetchFixtureIr(tempRoot, "before");
+  const afterPath = prefetchFixtureIr(tempRoot, "after");
+  const before = JSON.parse(fs.readFileSync(beforePath, "utf8"));
+  const after = JSON.parse(fs.readFileSync(afterPath, "utf8"));
+  for (const [moduleName, exportName] of [
+    ["next/link", "LinkProps"],
+    ["next/navigation", "useRouter"],
+  ]) {
+    assert.equal(
+      exportRecord(before, moduleName, exportName).signatureHash,
+      exportRecord(after, moduleName, exportName).signatureHash,
+      `${moduleName}.${exportName} must keep its own signature in the prefetch fixture`,
+    );
+  }
+
+  // The old gate: the same IRs without the referenced-type graph, which is
+  // exactly what the IR recorded before. It sees no drift at all.
+  const signatureOnly = (ir, id) => {
+    const stripped = structuredClone(ir);
+    delete stripped.referencedDeclarations;
+    const strippedPath = path.join(tempRoot, `prefetch-${id}-signature-only-ir.json`);
+    writeJson(strippedPath, rehashIr(stripped));
+    return strippedPath;
+  };
+  const oldGate = parseJsonOutput(
+    run(
+      BINDINGS,
+      [
+        "drift",
+        "--ir",
+        signatureOnly(before, "before"),
+        "--candidate",
+        signatureOnly(after, "after"),
+        "--format",
+        "json",
+      ],
+      0,
+    ),
+    "signature-only prefetch drift",
+  );
+  assert.equal(oldGate.decision.status, "clean", "the signature-only control must stay blind");
+  assert.deepEqual(oldGate.changes, []);
+
+  // The new gate fails and names each bound declaration and changed type.
+  const newGate = parseJsonOutput(
+    run(
+      BINDINGS,
+      ["drift", "--ir", beforePath, "--candidate", afterPath, "--format", "json"],
+      1,
+    ),
+    "referenced-type prefetch drift",
+  );
+  assert.equal(newGate.decision.status, "blocked");
+  assert.deepEqual(
+    newGate.changes.map((change) => [
+      change.classification,
+      change.code,
+      `${change.module}.${change.export}`,
+      change.owner,
+      change.fixture,
+      change.message.match(/referenced type (\w+)/)?.[1],
+    ]),
+    [
+      [
+        "breaking",
+        "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+        "next/link.LinkProps",
+        "nxhx-f34.3.4",
+        "tests/next-surface/fixtures.json#p0-components",
+        "InternalLinkProps",
+      ],
+      [
+        "breaking",
+        "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+        "next/navigation.useRouter",
+        "nxhx-f34.3.3",
+        "tests/next-surface/fixtures.json#p0-navigation",
+        "PrefetchKind",
+      ],
+      [
+        "breaking",
+        "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+        "next/navigation.useRouter",
+        "nxhx-f34.3.3",
+        "tests/next-surface/fixtures.json#p0-navigation",
+        "PrefetchOptions",
+      ],
+    ],
+    "referenced prefetch drift was not reported against its bound declarations",
+  );
+  assert.match(newGate.changes[0].message, /next:client\/link\.d\.ts/);
+  assert.match(newGate.changes[1].message, /is no longer reached/);
+  assert.match(newGate.changes[2].message, /changed from sha256:[0-9a-f]{64} to sha256:/);
+  assert(
+    !newGate.changes.some((change) => change.message.includes("AppRouterInstance")),
+    "the unchanged AppRouterInstance must not be reported; only the type it reaches changed",
+  );
+
+  // Formatting noise is not drift: other indentation, CRLF line endings, and
+  // line comments in every file keep every referenced hash.
+  const reformattedPath = prefetchFixtureIr(tempRoot, "before", "before-reformatted", (text) =>
+    text.replace(/ {4}/g, "\t\t").replace(/\n/g, " // formatting only\r\n"),
+  );
+  const reformatted = JSON.parse(fs.readFileSync(reformattedPath, "utf8"));
+  assert.deepEqual(reformatted.referencedDeclarations, before.referencedDeclarations);
+  const formattingOnly = parseJsonOutput(
+    run(
+      BINDINGS,
+      ["drift", "--ir", beforePath, "--candidate", reformattedPath, "--format", "json"],
+      0,
+    ),
+    "formatting-only prefetch drift",
+  );
+  assert.equal(formattingOnly.decision.status, "clean");
+}
+
 const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-next-drift-"));
 try {
   const firstOutput = path.join(temporaryRoot, "stable-first");
@@ -329,10 +502,12 @@ try {
     "equivalent internal declaration move was not classified compatibly",
   );
 
+  assertReferencedPrefetchDrift(temporaryRoot);
+
   run(SURFACE, ["candidate"], 1);
   run(BINDINGS, ["candidate"], 1);
   console.log(
-    "[next-drift] OK: blocking stable report, deterministic package projection, actionable unbuilt-checkout diagnostics, classified removal/kind/unsupported drift, owner/fixture routing, and compatible internal moves",
+    "[next-drift] OK: blocking stable report, deterministic package projection, actionable unbuilt-checkout diagnostics, classified removal/kind/unsupported drift, owner/fixture routing, compatible internal moves, and referenced-type prefetch drift",
   );
 } finally {
   fs.rmSync(temporaryRoot, { recursive: true, force: true });

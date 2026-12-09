@@ -86,10 +86,10 @@ exclusions, internal origins, and reference lists are normalized bytewise, so
 reordering the source arrays produces identical manifest bytes.
 
 The schema-v1 signature is deliberately the selected symbol's declaration set,
-not an automatically expanding graph of every referenced type. The declaration
-ingestion Bead owns that dependency graph and drift classification. This keeps
-the initial promise curated instead of allowing a transitive reference to
-silently publish a new Haxe API.
+not an automatically expanding graph of every referenced type. This keeps the
+promise curated: a transitive reference never silently publishes a new Haxe
+API. The binding IR tracks referenced types separately for drift; see
+[Referenced types](#referenced-types).
 
 ## Public versus internal declarations
 
@@ -118,7 +118,8 @@ behind the 68 reviewed exports from the exact installed packages. A node must
 match its package-relative path, syntax kind, declared name, and declaration
 hash before it can enter the IR. The output records the pinned Next version, TypeScript
 6.0.2, normalized declaration text, documentation hashes, type constructs,
-Haxe ownership, fixture ownership, and generated-artifact digests.
+Haxe ownership, fixture ownership, generated-artifact digests, and the
+[referenced types](#referenced-types) of every export.
 
 This extra stage was needed because the public signature manifest answers
 "which exports do we promise?" but not "which TypeScript constructs can the
@@ -377,6 +378,81 @@ named boundary. Once an owning binding supplies a more precise generic or
 codec, its signature-pinned override can be removed through normal drift
 review.
 
+## Referenced types
+
+A declaration hash covers only the declaration's own text. For example,
+`interface LinkProps extends InternalLinkProps {}` and
+`useRouter(): AppRouterInstance` keep their hashes when `InternalLinkProps` or
+`AppRouterInstance` changes. During a Next upgrade, the gate missed two such
+changes this way: Link gained the `'shell'`, `'prefetch'`, and `'navigation'`
+prefetch values in `InternalLinkProps`, and `PrefetchOptions.kind`, which
+`useRouter` reaches only through `AppRouterInstance`, changed from an enum to
+a string union. A person found both by hand.
+
+The binding IR therefore also records `referencedDeclarations`. The generator
+starts at each export's declarations and follows every type they reference:
+type names, `extends` and `implements` clauses, `typeof` queries, and
+`import("...")` types. It continues through each referenced declaration until
+no new one appears. A reference to a member hashes the whole interface, class,
+enum, or type alias that holds it. Each entry records the package-relative
+path, syntax kind, name, and declaration hash, and lists the exports that
+reach it. The hash uses the same normalization as every other declaration
+hash, so comments, indentation, and line endings do not count.
+
+The walk stops at the Next package boundary:
+
+- It includes the vendored types under `next/dist/compiled/**`, such as the
+  request cookies, `URLPattern`, and font types. They ship inside the Next
+  package, change only with a Next release, and the Haxe bindings use them.
+  Next's imports of its own package (`next/...`) resolve inside the package
+  being read, so a candidate package never mixes in the installed one.
+- It excludes React (`@types/react`), Node (`@types/node`), and the TypeScript
+  DOM and ES libraries. Those packages are pinned on their own, and the IR
+  records the TypeScript version, so a TypeScript change is already a
+  behavioral review. A change in them is not Next drift, and the strict
+  TypeScript fixtures check the Haxe bindings against them on every run.
+- A reference that TypeScript cannot resolve is recorded by name as an
+  `UnresolvedReference` entry. For example, `next/web-vitals` imports `Metric`
+  from a vendored module that ships no declarations. If such a reference
+  starts or stops resolving, drift shows it.
+
+The safety overrides and the type-construct parser still read only each
+export's own declarations. A referenced type cannot change an `any` count or
+the Haxe translation policy, so the reviewed narrowings stay in force.
+
+Drift compares the graph for every export whose own signature and binding
+contract did not change:
+
+| Change | Code | Classification |
+| --- | --- | --- |
+| a referenced declaration changed, is newly reached, or is no longer reached | `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` | breaking |
+| an unchanged referenced declaration moved to another file | `NXHX-DRIFT-REFERENCED-TYPE-MOVED` | compatible |
+| the baseline IR has no graph yet | `NXHX-DRIFT-REFERENCE-GRAPH-ADDED` | behavioral review, once |
+
+Each message names the bound export and the referenced type, for example
+`next/navigation.useRouter: referenced type PrefetchOptions (InterfaceDeclaration in next:dist/shared/lib/app-router-context.shared-runtime.d.ts) changed from ... to ...`.
+A candidate IR without the graph cannot silence drift, because every
+reference then counts as no longer reached.
+
+Expect some review work from internal types. Public signatures can reach them:
+`next/server`'s `NextRequest` reaches internal server request types through
+the constructor options of `NextURL`. A change there fails drift like any
+other referenced change. Review it, and record the transition when the Haxe
+binding does not depend on it.
+
+Positive: the `next.drift` lane projects two reduced Next packages from
+`tests/next-drift/prefetch-referenced-types`. Their `LinkProps` and
+`useRouter` declarations are identical; only `InternalLinkProps` and
+`PrefetchOptions` change. The new gate exits 1 and names
+`next/link.LinkProps` with `InternalLinkProps`, and `next/navigation.useRouter`
+with `PrefetchOptions` and the no longer reached `PrefetchKind`. It does not
+report the unchanged `AppRouterInstance`.
+
+Negative: the same two IRs without the graph, which is what the IR recorded
+before, give a clean report. A copy of the first package with other
+indentation, CRLF line endings, and added line comments also gives a clean
+report.
+
 ## Classified drift and review gate
 
 The checked machine report is
@@ -387,10 +463,10 @@ diagnostic code, and required action for every change.
 
 | Classification | Example | Drift command exit | Update policy |
 | --- | --- | ---: | --- |
-| compatible | unchanged signature moved between internal declaration files | 0 | review the move; never import the internal path |
+| compatible | unchanged signature or referenced type moved between internal declaration files | 0 | review the move; never import the internal path |
 | additive | a new reviewed export appears | 2 | assign and implement or explicitly defer its binding and fixture |
 | behavioral review required | declaration docs, stability, or package version changes without a structural break | 2 | inspect upstream behavior and update guidance/fixtures |
-| breaking | an export disappears, its signature changes, or its Haxe/safety contract changes | 1 | baseline update is blocked until the owning binding and fixture are fixed |
+| breaking | an export disappears, its signature or a referenced Next type changes, or its Haxe/safety contract changes | 1 | baseline update is blocked until the owning binding and fixture are fixed |
 | unsupported construct | ingestion encounters a TypeScript form with no general translation rule | 1 | add generalized parser support and regression evidence first |
 
 `npm run bindings:next:update` is disabled in CI. Outside the initial B02
@@ -521,6 +597,14 @@ npm run test:next-surface
 node scripts/bindings/sync-next-bindings.mjs render --artifact ir > candidate-binding-ir.json
 node scripts/bindings/sync-next-bindings.mjs drift --candidate candidate-binding-ir.json
 ```
+
+To compare two Next package roots without the installed one, write each
+candidate surface with `node scripts/bindings/next-surface.mjs candidate
+--next-package-root <dir>`, project it with `node
+scripts/bindings/sync-next-bindings.mjs candidate --surface <surface>
+--next-package-root <dir> --format ir`, and compare the two IRs with `drift
+--ir <first> --candidate <second>`. The referenced-type prefetch test in
+`scripts/testing/next-drift.mjs` uses these steps.
 
 Update the owning bindings, fixtures, implementation manifest, override
 snapshot, and documentation.

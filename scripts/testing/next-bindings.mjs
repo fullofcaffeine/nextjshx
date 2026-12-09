@@ -531,6 +531,95 @@ try {
     },
   );
 
+  // The checked graph reaches the two prefetch types that the signature-only
+  // gate missed: InternalLinkProps behind LinkProps, and PrefetchOptions behind
+  // useRouter through AppRouterInstance.
+  const reachedFrom = (moduleName, exportName) =>
+    ir.referencedDeclarations
+      .filter((declaration) =>
+        declaration.referencedBy.some(
+          (reference) => reference.module === moduleName && reference.export === exportName,
+        ),
+      )
+      .map((declaration) => declaration.declaredName);
+  assert(reachedFrom("next/link", "LinkProps").includes("InternalLinkProps"));
+  assert(reachedFrom("next/navigation", "useRouter").includes("AppRouterInstance"));
+  assert(reachedFrom("next/navigation", "useRouter").includes("PrefetchOptions"));
+  assert(
+    ir.referencedDeclarations.every((declaration) => declaration.package === "next"),
+    "the referenced-type graph must stop at the Next package",
+  );
+
+  driftCandidate(
+    temporaryRoot,
+    "referenced-type-change",
+    ir,
+    (candidate) => {
+      candidate.referencedDeclarations.find(
+        (declaration) => declaration.declaredName === "InternalLinkProps",
+      ).declarationHash = sha256("changed InternalLinkProps");
+    },
+    1,
+    (report) => {
+      assert.equal(report.decision.status, "blocked");
+      assert.deepEqual(
+        report.changes.map((change) => [change.code, `${change.module}.${change.export}`]),
+        [
+          ["NXHX-DRIFT-REFERENCED-TYPE-CHANGED", "next/link.LinkProps"],
+          ["NXHX-DRIFT-REFERENCED-TYPE-CHANGED", "next/link.default"],
+        ],
+      );
+      assert.match(report.changes[0].message, /referenced type InternalLinkProps/);
+    },
+  );
+
+  driftCandidate(
+    temporaryRoot,
+    "referenced-type-move",
+    ir,
+    (candidate) => {
+      candidate.referencedDeclarations.find(
+        (declaration) => declaration.declaredName === "PrefetchOptions",
+      ).path = "dist/moved/app-router-context.shared-runtime.d.ts";
+    },
+    0,
+    (report) => {
+      assert.equal(report.decision.status, "compatible");
+      assert.deepEqual(
+        report.changes.map((change) => [change.code, `${change.module}.${change.export}`]),
+        [["NXHX-DRIFT-REFERENCED-TYPE-MOVED", "next/navigation.useRouter"]],
+      );
+    },
+  );
+
+  // A baseline from before the graph asks for one review. Dropping the graph
+  // from a candidate cannot silence drift: every reference counts as lost.
+  const withoutGraph = structuredClone(ir);
+  delete withoutGraph.referencedDeclarations;
+  const withoutGraphPath = path.join(temporaryRoot, "without-graph.json");
+  writeJson(withoutGraphPath, rehashIr(withoutGraph));
+  const graphAdded = JSON.parse(
+    runGenerator(
+      ["drift", "--ir", withoutGraphPath, "--candidate", IR, "--format", "json"],
+      2,
+    ).stdout,
+  );
+  assert.deepEqual(
+    graphAdded.changes.map((change) => [change.classification, change.code]),
+    [["behavioral-review-required", "NXHX-DRIFT-REFERENCE-GRAPH-ADDED"]],
+  );
+  const graphDropped = JSON.parse(
+    runGenerator(["drift", "--candidate", withoutGraphPath, "--format", "json"], 1).stdout,
+  );
+  assert(graphDropped.changes.length > 0);
+  assert(
+    graphDropped.changes.every(
+      (change) =>
+        change.code === "NXHX-DRIFT-REFERENCED-TYPE-CHANGED" &&
+        change.message.includes("is no longer reached"),
+    ),
+  );
+
   const changedGenerator = structuredClone(overrides);
   changedGenerator.generators[0].values[0].haxe = "NodeRuntime";
   const changedGeneratorPath = path.join(temporaryRoot, "changed-generator.json");
@@ -586,7 +675,7 @@ try {
   assert.match(ciUpdate.stderr, /binding updates are disabled in CI/);
 
   console.log(
-    "[next-bindings-test] OK: 68 exports, 78 declarations, 65 curated B03-B05 symbols, 8 reviewed safety overrides, deterministic generation, fail-closed parsing, and classified drift",
+    "[next-bindings-test] OK: 68 exports, 78 declarations, 65 curated B03-B05 symbols, 8 reviewed safety overrides, deterministic generation, fail-closed parsing, and classified drift including referenced types",
   );
 } finally {
   fs.rmSync(temporaryRoot, { recursive: true, force: true });
