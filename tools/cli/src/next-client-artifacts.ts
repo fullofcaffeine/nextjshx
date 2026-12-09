@@ -14,6 +14,8 @@ import {
 
 /** A client-reference manifest whose shape the decoder does not know. */
 export const MANIFEST_SHAPE_CODE = "NXHX-BOUNDARY-MANIFEST-0006";
+/** A client module that a manifest lists, but whose chunks cannot be measured. */
+export const UNMEASURED_CHUNKS_CODE = "NXHX-BOUNDARY-CHUNKS-0007";
 
 export interface NextClientArtifact {
   readonly chunks: readonly string[];
@@ -25,6 +27,11 @@ export interface NextClientArtifactEvidence {
   readonly status: "available" | "unavailable";
   readonly reason: string;
   readonly artifacts: ReadonlyMap<string, NextClientArtifact>;
+  /**
+   * Modules that a manifest lists but whose chunks cannot be measured, with
+   * the coded reason. A module is in `artifacts` or here, never in both.
+   */
+  readonly unmeasured: ReadonlyMap<string, string>;
 }
 
 export interface NextClientArtifactInspection {
@@ -118,27 +125,65 @@ function readManifestClientModules(
     : { clientModules };
 }
 
-function chunkValues(value: unknown): readonly string[] | null {
-  const module = objectValue(value);
-  if (module === null || !Array.isArray(module.chunks)) {
+/** A static JavaScript chunk URL inside `/_next/static/`, as `static/...`. */
+function staticChunk(url: unknown): string | null {
+  if (
+    typeof url !== "string" ||
+    !url.startsWith(STATIC_CHUNK_PREFIX) ||
+    !url.endsWith(".js") ||
+    url.includes("\\") ||
+    url.includes("\0") ||
+    // A `..` path segment, found without splitting the path into an array.
+    PARENT_SEGMENT.test(url)
+  ) {
     return null;
   }
-  const chunks: string[] = [];
-  for (const chunk of module.chunks) {
-    if (
-      typeof chunk !== "string" ||
-      !chunk.startsWith(STATIC_CHUNK_PREFIX) ||
-      !chunk.endsWith(".js") ||
-      chunk.includes("\\") ||
-      chunk.includes("\0") ||
-      // A `..` path segment, found without splitting the path into an array.
-      PARENT_SEGMENT.test(chunk)
-    ) {
-      return null;
-    }
-    chunks.push(chunk.slice("/_next/".length));
+  return url.slice("/_next/".length);
+}
+
+/**
+ * `[url, componentPaths, componentSizes]`: a merged chunk. Next writes this
+ * form when `experimental.turbopackChunking.generateComponentChunks` is set
+ * (`ClientChunk::Merged` in client_reference_manifest.rs). The browser loads
+ * the file at `url`, which holds the code of every component chunk, or only
+ * the components that it does not have yet. The URL is the whole chunk, the
+ * one a first page load fetches, so it is the chunk measured; counting the
+ * components as well would count the same code twice.
+ */
+function mergedChunkUrl(chunk: readonly unknown[]): unknown {
+  const [url, paths, sizes]: readonly unknown[] = chunk;
+  return chunk.length === 3 &&
+    isList(paths) &&
+    isList(sizes) &&
+    paths.length === sizes.length &&
+    paths.every((component) => typeof component === "string") &&
+    sizes.every((size) => typeof size === "number" && Number.isSafeInteger(size) && size >= 0)
+    ? url
+    : null;
+}
+
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+/** The static chunks of one client module, or why they cannot be measured. */
+function chunkValues(entry: unknown): { readonly chunks: readonly string[] } | { readonly unreadable: string } {
+  const module = objectValue(entry);
+  if (module === null || !isList(module.chunks)) {
+    return { unreadable: "its entry has no chunk list" };
   }
-  return Object.freeze(chunks);
+  const chunks: string[] = [];
+  for (const [index, chunk] of module.chunks.entries()) {
+    const url = isList(chunk) ? mergedChunkUrl(chunk) : chunk;
+    const relative = staticChunk(url);
+    if (relative === null) {
+      return {
+        unreadable: `chunk ${index + 1} is neither a static JavaScript URL inside ${STATIC_CHUNK_PREFIX} nor a merged chunk [url, paths, sizes] with one`,
+      };
+    }
+    chunks.push(relative);
+  }
+  return { chunks: Object.freeze(chunks) };
 }
 
 function moduleTarget(moduleKey: string, projectRoot: string): string | null {
@@ -244,6 +289,35 @@ function completedBuildReason(
   return freshnessReason(buildId, freshnessInputs);
 }
 
+/** The total size of the chunk files, or why one of them cannot be measured. */
+function chunkBytes(nextRoot: string, chunks: readonly string[]): { readonly bytes: number } | { readonly unreadable: string } {
+  let bytes = 0;
+  for (const chunk of chunks) {
+    const file = containedRegularFile(nextRoot, chunk);
+    if (file === null) {
+      return { unreadable: `its chunk .next/${chunk} is not a regular file inside .next` };
+    }
+    bytes += statSync(file).size;
+  }
+  return { bytes };
+}
+
+function unavailableEvidence(reason: string): NextClientArtifactEvidence {
+  return Object.freeze({
+    status: "unavailable" as const,
+    reason,
+    artifacts: new Map<string, NextClientArtifact>(),
+    unmeasured: new Map<string, string>(),
+  });
+}
+
+interface Observation {
+  readonly chunks: Set<string>;
+  readonly manifests: Set<string>;
+  /** The first reason why a chunk that a manifest lists cannot be read. */
+  unreadable: string | null;
+}
+
 export function inspectNextClientArtifacts(
   projectRoot: string,
   nextVersion: string,
@@ -255,82 +329,80 @@ export function inspectNextClientArtifacts(
     options.freshnessInputs ?? [],
   );
   if (unavailable !== null) {
-    return Object.freeze({
-      status: "unavailable" as const,
-      reason: unavailable,
-      artifacts: new Map<string, NextClientArtifact>(),
-    });
+    return unavailableEvidence(unavailable);
   }
   const nextRoot = path.join(projectRoot, ".next");
   const manifests = walkManifestFiles(path.join(nextRoot, "server/app"));
   if (manifests.length === 0) {
-    return Object.freeze({
-      status: "unavailable" as const,
-      reason: "The completed build exposes no App Router client-reference manifests.",
-      artifacts: new Map<string, NextClientArtifact>(),
-    });
+    return unavailableEvidence("The completed build exposes no App Router client-reference manifests.");
   }
-  const observations = new Map<string, { chunks: Set<string>; manifests: Set<string> }>();
+  const observations = new Map<string, Observation>();
   for (const manifest of manifests) {
     const relativeManifest = path.relative(projectRoot, manifest).split(path.sep).join("/");
     const read = readManifestClientModules(manifest);
     if ("unsupported" in read) {
       // Fail closed: a manifest that cannot be read as data gives no evidence
       // at all, rather than a partial byte count from the other manifests.
-      return Object.freeze({
-        status: "unavailable" as const,
-        reason:
-          `${MANIFEST_SHAPE_CODE}: ${relativeManifest} is not a client-reference manifest shape that this NextJsHx release reads (${read.unsupported}). ` +
+      return unavailableEvidence(
+        `${MANIFEST_SHAPE_CODE}: ${relativeManifest} is not a client-reference manifest shape that this NextJsHx release reads (${read.unsupported}). ` +
           "NextJsHx reads these files as data and never runs them. Build with the configured Next release and Turbopack, or update NextJsHx for the new shape.",
-        artifacts: new Map<string, NextClientArtifact>(),
-      });
+      );
     }
     for (const [moduleKey, value] of Object.entries(read.clientModules)) {
       const target = moduleTarget(moduleKey, projectRoot);
-      const chunks = chunkValues(value);
-      if (target === null || chunks === null) {
+      if (target === null) {
         continue;
       }
       const observation = observations.get(target) ?? {
         chunks: new Set<string>(),
         manifests: new Set<string>(),
+        unreadable: null,
       };
-      for (const chunk of chunks) {
+      observations.set(target, observation);
+      observation.manifests.add(relativeManifest);
+      const listed = chunkValues(value);
+      if ("unreadable" in listed) {
+        // Fail closed for this module only: the chunks that can be read
+        // would give fewer bytes than the browser loads.
+        observation.unreadable ??= `${relativeManifest} lists it, but ${listed.unreadable}`;
+        continue;
+      }
+      for (const chunk of listed.chunks) {
         observation.chunks.add(chunk);
       }
-      observation.manifests.add(relativeManifest);
-      observations.set(target, observation);
     }
   }
   const artifacts = new Map<string, NextClientArtifact>();
+  const unmeasured = new Map<string, string>();
   for (const [target, observation] of [...observations].sort(([left], [right]) =>
     Buffer.from(left).compare(Buffer.from(right))
   )) {
     const chunks = [...observation.chunks].sort((left, right) =>
       Buffer.from(left).compare(Buffer.from(right))
     );
-    let bytes = 0;
-    let valid = true;
-    for (const chunk of chunks) {
-      const file = containedRegularFile(nextRoot, chunk);
-      if (file === null) {
-        valid = false;
-        break;
-      }
-      bytes += statSync(file).size;
+    const measured =
+      observation.unreadable === null
+        ? chunkBytes(nextRoot, chunks)
+        : { unreadable: observation.unreadable };
+    if ("unreadable" in measured) {
+      unmeasured.set(
+        target,
+        `${UNMEASURED_CHUNKS_CODE}: the compatible build lists this generated adapter as a client reference, but its chunks cannot be measured: ${measured.unreadable}. ` +
+          "It gets no byte count rather than a partial one. Rebuild with the configured Next release, or update NextJsHx if Next writes a new chunk form.",
+      );
+      continue;
     }
-    if (valid) {
-      artifacts.set(target, Object.freeze({
-        chunks: Object.freeze(chunks.map((chunk) => `.next/${chunk}`)),
-        bytes,
-        manifests: Object.freeze([...observation.manifests].sort()),
-      }));
-    }
+    artifacts.set(target, Object.freeze({
+      chunks: Object.freeze(chunks.map((chunk) => `.next/${chunk}`)),
+      bytes: measured.bytes,
+      manifests: Object.freeze([...observation.manifests].sort()),
+    }));
   }
   return Object.freeze({
     status: "available" as const,
     reason:
       "Observed from a compatible completed Next production build; native and third-party transitive graph completeness remains Next-owned.",
     artifacts,
+    unmeasured,
   });
 }

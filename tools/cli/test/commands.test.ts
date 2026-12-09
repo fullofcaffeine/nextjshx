@@ -4484,6 +4484,31 @@ test("boundaries joins sanitized Haxe evidence to compatible final Next chunks",
       /Move the client boundary to the smallest interactive leaf/,
     );
     assert.equal(stdout.includes(root), false);
+
+    // A chunk entry that the reader does not know leaves the adapter without
+    // bytes, and the report says why with a code instead of "did not expose".
+    writeFileSync(
+      manifestPath,
+      readFileSync(manifestPath, "utf8").replace("e(1,[s[0]])", "e(1,[s[0],[s[0]]])"),
+      "utf8",
+    );
+    const unmeasured = await runBoundariesCommand({
+      start: root,
+      runtime: runtimeFor(state),
+    });
+    assert.deepEqual(unmeasured.evidence, { haxe: "complete", next: "unavailable" });
+    const unmeasuredBoundary = unmeasured.boundaries[0];
+    assert(unmeasuredBoundary !== undefined);
+    assert.equal(unmeasuredBoundary.nextArtifacts.evidence, "unavailable");
+    assert.equal(unmeasuredBoundary.nextArtifacts.bytes, null);
+    assert.match(
+      unmeasuredBoundary.nextArtifacts.reason,
+      /^NXHX-BOUNDARY-CHUNKS-0007: the compatible build lists this generated adapter as a client reference, but its chunks cannot be measured: \.next\/server\/app\/page_client-reference-manifest\.js lists it, but chunk 2 is neither/,
+    );
+    assert.deepEqual(
+      unmeasuredBoundary.warnings.map((warning) => warning.evidence),
+      ["haxe-known"],
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

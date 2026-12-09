@@ -92,8 +92,16 @@ Budgets are warnings, not type or security proofs:
 `maxObservedClientBytes` sums distinct static chunks listed for that generated
 adapter by compatible Next client-reference manifests. Shared runtime chunks
 are included because this is an observed loading closure, not an attribution
-estimate. No byte warning is produced when the build is absent, incomplete,
-version-incompatible, or does not expose the adapter.
+estimate. With `experimental.turbopackChunking.generateComponentChunks`, Next
+lists a merged chunk as `[url, paths, sizes]`. The file at `url` holds the code
+of all its component chunks and is what a first page load fetches, so the
+report counts that one file and not the components. No byte warning is
+produced when the build is absent, incomplete, version-incompatible, or does
+not expose the adapter. When a manifest lists the adapter but one of its
+chunks is in an unknown form, or is not a regular file inside `.next`, the
+adapter gets no byte count and its reason starts with
+`NXHX-BOUNDARY-CHUNKS-0007`. A partial count would be smaller than what the
+browser loads.
 
 ## Determinism and CI safety
 
@@ -120,6 +128,17 @@ prefix joined. So reading one manifest file builds at most those values and
 characters, and the checks of its chunk paths read at most those characters.
 Each file has its own bounds; the reader holds the chunk paths that it keeps
 from all files until the report is done.
+
+These bounds leave wide room for real apps. With the pinned Next release, the
+largest manifest of the showcase and Field Ledger builds uses under 0.03% of
+each bound. The cost grows with the Client Component references on one page
+and the chunks that each one lists. Next stops adding client chunks to a group
+at about 40 by default (`maxChunkCountPerGroup`). At that cap, generated pages
+cost about 106 values and 3,700 characters per reference: a page with 4,000
+references uses 21% of the value bound and 44% of the character bound. Only a
+page with about 9,000 references, or a raised chunk cap, reaches a bound, and
+then the evidence is unavailable with `NXHX-BOUNDARY-MANIFEST-0006`.
+
 `all-client-adapters-observed` means every generated Client Component adapter
 in this Haxe plan had a matching entry; it does not mean the native or
 third-party module graph is otherwise complete.

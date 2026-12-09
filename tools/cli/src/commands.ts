@@ -3265,6 +3265,11 @@ export async function runBoundariesCommand(
         generatedTarget === null
           ? undefined
           : nextEvidence.artifacts.get(generatedTarget);
+      // Listed by the build, but with chunks that cannot be measured.
+      const unmeasured =
+        generatedTarget === null
+          ? undefined
+          : nextEvidence.unmeasured.get(generatedTarget);
       const byteBudget = context.config.boundaries.maxObservedClientBytes;
       if (
         boundary.kind === "client" &&
@@ -3304,7 +3309,8 @@ export async function runBoundariesCommand(
                   nextEvidence.status === "unavailable"
                     ? nextEvidence.reason
                     : boundary.kind === "client"
-                      ? "The compatible build did not expose this generated adapter as a client reference."
+                      ? unmeasured ??
+                        "The compatible build did not expose this generated adapter as a client reference."
                       : "This Haxe classification does not identify a generated client entry.",
                 chunks: Object.freeze([]),
                 bytes: null,
