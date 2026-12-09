@@ -191,8 +191,11 @@ The check applies when Cache Components are on. It follows these rules:
 - A build through a Haxe compilation server (`haxe --wait`, which editors
   use) gets the verdict of a fresh build. The check reads every page and
   `@:next.loading` declaration of the program, also the modules that the
-  server keeps from an earlier request. Editor requests, such as a completion,
-  do not run the check; the build reports the mistake.
+  server keeps from an earlier request. Display requests, such as a
+  completion, do not run the check; the build reports the mistake. A
+  diagnostics request is not a display request, so it runs the check.
+- The check reports every failing page, each at its own call, in the order of
+  the page names.
 
 `npm run test:example:todoapp:dev` loads every Field Ledger page in `next dev`
 and fails unless Next passes every navigation depth. It also covers the calls

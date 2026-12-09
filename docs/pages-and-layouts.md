@@ -335,7 +335,11 @@ The CSS request must be a literal `.css` path, relative files must already
 exist beside the layout, duplicate imports fail at the second annotation, and
 page-owned requests fail with a message directing the author to a layout. That
 means these mistakes are reported at the Haxe annotation before generated
-files are published. Package requests such as
+files are published. A relative stylesheet is a file of the layout's Haxe
+module, so a Haxe compilation server (`haxe --wait`, which editors use) types
+the layout again when the stylesheet changes or is deleted. A build through
+the server then reports a deleted stylesheet as a fresh build does. Package
+requests such as
 `@:next.css("design-system/theme.css")` are left for Next.js to resolve against
 the package's public exports.
 
