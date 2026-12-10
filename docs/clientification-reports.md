@@ -64,11 +64,13 @@ class CatalogueDashboard {
 
 This is valid, but the boundary sends the otherwise static catalogue module to
 the browser. The focused fixture renders the same catalogue and counter through
-both designs. With the pinned toolchain, it observes 61,346 client bytes for
-the leaf and 64,798 for the high boundary. Exact names and byte counts may
+both designs. With the pinned toolchain, it observes 17,100 client bytes for
+the leaf and 20,545 for the high boundary. Exact names and byte counts may
 change when Next or the source changes; the invariant is that the negative
 control is larger and its `haxe-known` dependencies include the substantial
-shared view.
+shared view. `npm run test:clientification-boundaries` fails when it observes
+byte counts other than these two, so a change that moves them must update this
+paragraph too.
 
 The remediation is concrete: move the Client Component boundary to the
 smallest interactive leaf. When an interactive shell needs server-rendered

@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/clientification-boundaries/next-app");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
+const DOC_NAME = "docs/clientification-reports.md";
+const DOC = path.join(ROOT, DOC_NAME);
 const LINKED_PACKAGES = ["next", "react", "react-dom", "typescript"];
 const GENERATED = [
   "app/_nextjshx",
@@ -145,6 +147,27 @@ function verifyReport() {
     `clientification boundaries: leaf=${leaf.nextArtifacts.bytes} bytes, ` +
       `high=${high.nextArtifacts.bytes} bytes, delta=` +
       `${high.nextArtifacts.bytes - leaf.nextArtifacts.bytes} bytes\n`,
+  );
+  verifyDocumentedBytes(leaf.nextArtifacts.bytes, high.nextArtifacts.bytes);
+}
+
+/**
+ * The page that explains this fixture quotes its two byte counts. Those were
+ * once left at old values for months, so the proof now reads them from the
+ * page and fails when they differ from what this build observed.
+ */
+function verifyDocumentedBytes(leafBytes, highBytes) {
+  const text = fs.readFileSync(DOC, "utf8").replace(/\s+/g, " ");
+  const quoted = /it observes ([\d,]+) client bytes for the leaf and ([\d,]+) for the high boundary/.exec(text);
+  assert(quoted !== null, `${DOC_NAME} no longer quotes the leaf and high byte counts in the expected sentence`);
+  // The page writes numbers in English, with a comma between thousands.
+  const written = (bytes) => String(bytes).replace(/\B(?=(\d{3})+$)/g, ",");
+  assert.deepEqual(
+    [quoted[1], quoted[2]],
+    [written(leafBytes), written(highBytes)],
+    `${DOC_NAME} quotes ${quoted[1]} and ${quoted[2]} client bytes, but this build observed ` +
+      `${written(leafBytes)} for the leaf and ${written(highBytes)} for the high boundary; ` +
+      "put the observed numbers in the page",
   );
 }
 
