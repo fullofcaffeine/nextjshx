@@ -362,12 +362,25 @@ function unmanagedCopyFinding(file, text, version, managed) {
   return [`${file}:${where.join(",")}`];
 }
 
-/** Counts the managed copies of `pin`, current or stale, that `text` holds for `file`. */
+/**
+ * Counts the managed copies of `pin`, current or stale, that `text` holds for
+ * `file`. Like planVersionSync, each copy shape owns at most as many matches
+ * as its `expected` says, so a pin-shaped match that the sync does not own,
+ * such as a "next" key outside the dependency sections, stays unmanaged.
+ */
 function managedCopyCount(pin, file, text) {
   const owners = MANAGED_COPIES.filter(
     (copy) => copy.pin === pin && (copy.file === undefined ? copy.discover([file]).includes(file) : copy.file === file),
   );
-  return owners.reduce((sum, copy) => sum + (text.match(copy.pattern)?.length ?? 0), 0);
+  return owners.reduce((sum, copy) => {
+    let expected;
+    try {
+      expected = copy.expected === undefined ? 1 : copy.expected(text);
+    } catch (error) {
+      throw new Error(`${file}: cannot read the ${copy.label}: ${error.message}`);
+    }
+    return sum + Math.min(text.match(copy.pattern)?.length ?? 0, expected);
+  }, 0);
 }
 
 /** The problem text for unmanaged copies of `pin`, with the fix for each kind of file. */
@@ -429,6 +442,11 @@ export function findStagedUnmanagedVersionCopies(root = ROOT, { env = process.en
   const staged = new Set(output(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT"]).split("\0"));
   return Object.entries(versions).map(([pin, version]) => {
     const grep = run(["grep", "--cached", "-l", "-z", "-I", "-F", "-e", version]);
+    // git grep reports a blob that it cannot read on stderr and still exits
+    // 0 or 1, so any message fails the check instead of passing that file.
+    if (grep.error === undefined && grep.stderr.trim() !== "") {
+      throw new Error(`git grep --cached could not read every staged file: ${grep.stderr.trim()}`);
+    }
     if (grep.status === 1) {
       return { pin, version, findings: [] };
     }
@@ -439,7 +457,8 @@ export function findStagedUnmanagedVersionCopies(root = ROOT, { env = process.en
       .split("\0")
       .filter((file) => file !== "" && staged.has(file) && !isUnmanagedVersionPath(file))
       .flatMap((file) => {
-        const text = output(["cat-file", "blob", `:${file}`]);
+        // Stage 0 by name: ":1:notes.md" would mean stage 1 of notes.md.
+        const text = output(["cat-file", "blob", `:0:${file}`]);
         return unmanagedCopyFinding(file, text, version, managedCopyCount(pin, file, text));
       });
     return { pin, version, findings };

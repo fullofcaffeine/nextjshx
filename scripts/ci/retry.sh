@@ -4,8 +4,10 @@ set -euo pipefail
 # Runs a download command again when it fails, so that one network error does
 # not fail a whole CI job. CI uses it for `lix download`, which fetches the
 # pinned Haxe compiler and Haxe libraries, and for the Haxe formatter install.
-# Those commands try only once. The TypeScript twin lanes
-# (scripts/benchmarks/twins.mjs) also use it for the `npm ci` of each twin.
+# Lix tries a download only once. haxelib 4.1.1, the version in the pinned
+# Haxe, tries a library file 3 times, only 1 second apart. The TypeScript twin
+# lanes (scripts/benchmarks/twins.mjs) also use it for the `npm ci` of each
+# twin.
 #
 # The policy is fixed: at most 3 attempts, with a 10-second wait after the
 # first failure and a 30-second wait after the second. The command's own
@@ -22,6 +24,20 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
+# GitHub reads each output line that starts with "::" as a workflow command,
+# so a newline in an argument could add one. This escapes the message text as
+# GitHub's workflow-command rules say: % first, then CR and LF.
+escape_message() {
+  local text="$1"
+  text="${text//'%'/%25}"
+  text="${text//$'\r'/%0D}"
+  text="${text//$'\n'/%0A}"
+  printf '%s' "$text"
+}
+
+command_text="$(escape_message "$*")"
+readonly command_text
+
 attempt=1
 while true; do
   status=0
@@ -30,11 +46,11 @@ while true; do
     exit 0
   fi
   if ((attempt >= MAX_ATTEMPTS)); then
-    echo "[retry] ERROR: attempt $attempt of $MAX_ATTEMPTS failed with exit status $status; giving up: $*" >&2
+    echo "[retry] ERROR: attempt $attempt of $MAX_ATTEMPTS failed with exit status $status; giving up: $command_text" >&2
     exit "$status"
   fi
   wait_seconds="${WAIT_SECONDS[attempt - 1]}"
-  message="attempt $attempt of $MAX_ATTEMPTS failed with exit status $status; trying again in ${wait_seconds}s: $*"
+  message="attempt $attempt of $MAX_ATTEMPTS failed with exit status $status; trying again in ${wait_seconds}s: $command_text"
   echo "[retry] $message" >&2
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
     echo "::warning title=Download retried::$message"

@@ -103,6 +103,28 @@ test("on GitHub Actions each retry writes a warning for the run summary", () => 
   assert.match(warnings[0], /attempt 1 of 3 failed with exit status 244; trying again in 10s/);
 });
 
+// The messages show the command's arguments. GitHub reads each output line
+// that starts with "::" as a workflow command, so an argument with a newline
+// could add one (nxhx-s8y.1.59). The script escapes %, CR, and LF as GitHub's
+// workflow-command rules say, in the warning and in its own log lines.
+test("an argument with a newline cannot start a workflow command", () => {
+  const injected = "x\n::error title=Injected::from an argument\r\n::add-mask::secret";
+  const { result } = runRetry({ failures: 99, githubActions: "true", args: [injected, "100%"] });
+  assert.equal(result.status, 244);
+  const lines = `${result.stdout}${result.stderr}`.split("\n");
+  const commands = lines.filter((line) => line.startsWith("::"));
+  assert.equal(commands.length, 2, commands.join("\n"));
+  for (const warning of commands) {
+    assert.match(warning, /^::warning title=Download retried::attempt [12] of 3 failed/);
+    assert(
+      warning.endsWith(" x%0A::error title=Injected::from an argument%0D%0A::add-mask::secret 100%25"),
+      warning,
+    );
+  }
+  const giveUp = lines.find((line) => line.startsWith("[retry] ERROR:"));
+  assert(giveUp.endsWith("%0A::add-mask::secret 100%25"), giveUp);
+});
+
 test("no command is a usage error, not a pass", () => {
   const result = spawnSync("bash", [RETRY], { encoding: "utf8", timeout: 30_000 });
   assert.equal(result.status, 2);
