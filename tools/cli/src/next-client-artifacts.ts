@@ -17,9 +17,18 @@ export const MANIFEST_SHAPE_CODE = "NXHX-BOUNDARY-MANIFEST-0006";
 /** A client module that a manifest lists, but whose chunks cannot be measured. */
 export const UNMEASURED_CHUNKS_CODE = "NXHX-BOUNDARY-CHUNKS-0007";
 
+/**
+ * The largest single page load of one client module. Each client-reference
+ * manifest belongs to one page, and lists the static chunks that the browser
+ * loads for the module on that page. Different pages can list the same code
+ * in different chunk files, so the chunks of all pages are never added up.
+ */
 export interface NextClientArtifact {
+  /** The static chunks of the largest page load, as `.next/...` paths. */
   readonly chunks: readonly string[];
+  /** The total size of those chunks. */
   readonly bytes: number;
+  /** Each manifest that lists exactly those chunks for the module. */
   readonly manifests: readonly string[];
 }
 
@@ -148,7 +157,8 @@ function staticChunk(url: unknown): string | null {
  * the file at `url`, which holds the code of every component chunk, or only
  * the components that it does not have yet. The URL is the whole chunk, the
  * one a first page load fetches, so it is the chunk measured; counting the
- * components as well would count the same code twice.
+ * components as well would count the same code twice. Another page can list a
+ * component's own chunk instead, which is why each page is measured alone.
  */
 function mergedChunkUrl(chunk: readonly unknown[]): unknown {
   const [url, paths, sizes]: readonly unknown[] = chunk;
@@ -312,10 +322,50 @@ function unavailableEvidence(reason: string): NextClientArtifactEvidence {
 }
 
 interface Observation {
-  readonly chunks: Set<string>;
-  readonly manifests: Set<string>;
+  /** The static chunks that each manifest, one page, lists for the module. */
+  readonly pages: Map<string, Set<string>>;
   /** The first reason why a chunk that a manifest lists cannot be read. */
   unreadable: string | null;
+}
+
+function byteOrder(left: string, right: string): number {
+  return Buffer.from(left).compare(Buffer.from(right));
+}
+
+/**
+ * The largest page load among the pages that list a module, or why one of
+ * them cannot be measured. Every page is measured, because the one that
+ * cannot be measured could be the largest. Pages are visited in byte order,
+ * so a tie keeps the first chunk set.
+ */
+function largestPageLoad(
+  nextRoot: string,
+  pages: ReadonlyMap<string, ReadonlySet<string>>,
+): NextClientArtifact | { readonly unreadable: string } {
+  let largest: { chunks: readonly string[]; key: string; bytes: number; manifests: string[] } | null = null;
+  for (const [manifest, pageChunks] of [...pages].sort(([left], [right]) => byteOrder(left, right))) {
+    const chunks = [...pageChunks].sort(byteOrder);
+    const measured = chunkBytes(nextRoot, chunks);
+    if ("unreadable" in measured) {
+      return measured;
+    }
+    // A chunk path never holds "\0" (see staticChunk), so this key is exact.
+    const key = chunks.join("\0");
+    if (largest === null || measured.bytes > largest.bytes) {
+      largest = { chunks, key, bytes: measured.bytes, manifests: [manifest] };
+    } else if (key === largest.key) {
+      largest.manifests.push(manifest);
+    }
+  }
+  if (largest === null) {
+    // Not reached: the manifest that adds a module also adds its page.
+    return { unreadable: "no manifest lists chunks for it" };
+  }
+  return Object.freeze({
+    chunks: Object.freeze(largest.chunks.map((chunk) => `.next/${chunk}`)),
+    bytes: largest.bytes,
+    manifests: Object.freeze(largest.manifests),
+  });
 }
 
 export function inspectNextClientArtifacts(
@@ -354,12 +404,14 @@ export function inspectNextClientArtifacts(
         continue;
       }
       const observation = observations.get(target) ?? {
-        chunks: new Set<string>(),
-        manifests: new Set<string>(),
+        pages: new Map<string, Set<string>>(),
         unreadable: null,
       };
       observations.set(target, observation);
-      observation.manifests.add(relativeManifest);
+      // One manifest can list a module twice, as itself and as its
+      // `<module evaluation>`; both are part of the same page load.
+      const page = observation.pages.get(relativeManifest) ?? new Set<string>();
+      observation.pages.set(relativeManifest, page);
       const listed = chunkValues(value);
       if ("unreadable" in listed) {
         // Fail closed for this module only: the chunks that can be read
@@ -368,21 +420,16 @@ export function inspectNextClientArtifacts(
         continue;
       }
       for (const chunk of listed.chunks) {
-        observation.chunks.add(chunk);
+        page.add(chunk);
       }
     }
   }
   const artifacts = new Map<string, NextClientArtifact>();
   const unmeasured = new Map<string, string>();
-  for (const [target, observation] of [...observations].sort(([left], [right]) =>
-    Buffer.from(left).compare(Buffer.from(right))
-  )) {
-    const chunks = [...observation.chunks].sort((left, right) =>
-      Buffer.from(left).compare(Buffer.from(right))
-    );
+  for (const [target, observation] of [...observations].sort(([left], [right]) => byteOrder(left, right))) {
     const measured =
       observation.unreadable === null
-        ? chunkBytes(nextRoot, chunks)
+        ? largestPageLoad(nextRoot, observation.pages)
         : { unreadable: observation.unreadable };
     if ("unreadable" in measured) {
       unmeasured.set(
@@ -392,11 +439,7 @@ export function inspectNextClientArtifacts(
       );
       continue;
     }
-    artifacts.set(target, Object.freeze({
-      chunks: Object.freeze(chunks.map((chunk) => `.next/${chunk}`)),
-      bytes: measured.bytes,
-      manifests: Object.freeze([...observation.manifests].sort()),
-    }));
+    artifacts.set(target, measured);
   }
   return Object.freeze({
     status: "available" as const,

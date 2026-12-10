@@ -52,6 +52,27 @@ const COMPONENT_CHUNKS_FIXTURE = path.join(
   "tools/cli/test/fixtures/client-reference-manifests/turbopack-component-chunks/page_client-reference-manifest.js",
 );
 
+// The real manifests of two pages of one app. /a/page uses app/counter.jsx,
+// and /b/page uses app/counter.jsx and app/toggle.jsx. Turbopack wrote them in
+// `next build` with the pinned Next release, once with
+// `experimental.turbopackChunking.generateComponentChunks` (component-chunks)
+// and once without it (default). With component chunks, /a/page lists the
+// counter's own chunk, and /b/page lists a merged chunk that holds the code of
+// the counter and the toggle. They name project-relative paths only.
+const SHARED_COMPONENTS_FIXTURES = path.join(
+  REPOSITORY_ROOT,
+  "tools/cli/test/fixtures/client-reference-manifests/turbopack-shared-components",
+);
+// The browser chunks of those builds, with their sizes in bytes: the shared
+// runtime chunk, the counter's own chunk, the chunk that holds the counter and
+// the toggle, and the toggle's own chunk.
+const SHARED_COMPONENT_CHUNK_SIZES: ReadonlyMap<string, number> = new Map([
+  ["static/chunks/12zzghlqdi8c5.js", 13_756],
+  ["static/chunks/1idgksxtenno9.js", 9_994],
+  ["static/chunks/0g1nd2qyik-xt.js", 19_870],
+  ["static/chunks/39oxlxlio6m3v.js", 9_993],
+]);
+
 // The fixed helper lines of the compact form, byte for byte as Next writes them.
 const RUNS =
   "const r = (...a) => { const parts = []; for (let i = 0; i < a.length; i += 2) parts.push(s.slice(a[i], a[i] + a[i + 1])); return parts.length === 1 ? parts[0] : [].concat(...parts); };";
@@ -278,6 +299,13 @@ test("decodes the real manifest to what Next gets when it loads the file", () =>
 
   const merged = readFileSync(COMPONENT_CHUNKS_FIXTURE, "utf8");
   assert.deepEqual(decoded(merged), nextEvaluation(merged, "/b/page"));
+
+  for (const build of ["component-chunks", "default"]) {
+    for (const page of ["a", "b"]) {
+      const source = readFileSync(path.join(SHARED_COMPONENTS_FIXTURES, build, page, "page_client-reference-manifest.js"), "utf8");
+      assert.deepEqual(decoded(source), nextEvaluation(source, `/${page}/page`), `${build}/${page}`);
+    }
+  }
 });
 
 test("measures a merged chunk of a real manifest by its URL, the whole chunk", () => {
@@ -327,6 +355,85 @@ test("measures a merged chunk of a real manifest by its URL, the whole chunk", (
     assert.deepEqual([...evidence.unmeasured], []);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("counts the largest single page load of a component that two pages list in different chunk forms", () => {
+  // Review of 148157b: /a/page lists the counter's own chunk and /b/page the
+  // merged chunk that holds it. A sum over the chunks of both pages counted
+  // the counter's code twice, 43,620 bytes, but no page loads more than
+  // 33,626. A build without component chunks gives the same two page loads.
+  const bytesOf = (chunks: readonly string[]): number =>
+    chunks.reduce((sum, chunk) => {
+      const size = SHARED_COMPONENT_CHUNK_SIZES.get(chunk.slice(".next/".length));
+      assert(size !== undefined, `the fixture lists an unknown chunk ${chunk}`);
+      return sum + size;
+    }, 0);
+  for (const build of ["component-chunks", "default"]) {
+    const root = fixtureRoot();
+    try {
+      completedBuild(root);
+      for (const [chunk, size] of SHARED_COMPONENT_CHUNK_SIZES) {
+        write(path.join(root, ".next", chunk), "x".repeat(size));
+      }
+      // The oracle: the chunk URLs that Next gets for the counter on each page.
+      const loads = new Map<string, readonly string[]>();
+      for (const page of ["a", "b"]) {
+        const relative = `server/app/${page}/page_client-reference-manifest.js`;
+        const source = readFileSync(path.join(SHARED_COMPONENTS_FIXTURES, build, page, "page_client-reference-manifest.js"), "utf8");
+        write(path.join(root, ".next", relative), source);
+        const chunks = oracleChunks(nextEvaluation(source, `/${page}/page`), "[project]/app/counter.jsx");
+        loads.set(`.next/${relative}`, chunks.map((chunk) => {
+          const url: unknown = Array.isArray(chunk) ? chunk[0] : chunk;
+          assert(typeof url === "string" && url.startsWith("/_next/static/chunks/"), `${build}: ${JSON.stringify(chunk)}`);
+          return `.next/${url.slice("/_next/".length)}`;
+        }).sort());
+      }
+      const pageA = loads.get(".next/server/app/a/page_client-reference-manifest.js") ?? [];
+      const pageB = loads.get(".next/server/app/b/page_client-reference-manifest.js") ?? [];
+      assert.deepEqual([bytesOf(pageA), bytesOf(pageB)], [23_750, 33_626], build);
+      // The probe shape: the pages share a chunk, and each lists one the other does not.
+      assert.equal(bytesOf([...new Set([...pageA, ...pageB])]), 43_620, build);
+
+      const evidence = inspectNextClientArtifacts(root, NEXT_VERSION);
+      assert.equal(evidence.status, "available", `${build}: ${evidence.reason}`);
+      for (const target of ["app/counter.jsx", "app/toggle.jsx"]) {
+        const artifact = evidence.artifacts.get(target);
+        assert(artifact !== undefined, `${build}: ${target} has no evidence`);
+        assert.equal(artifact.bytes, 33_626, `${build}: ${target}`);
+        assert.deepEqual(artifact.chunks, pageB, `${build}: ${target}`);
+        assert.deepEqual(artifact.manifests, [".next/server/app/b/page_client-reference-manifest.js"], `${build}: ${target}`);
+      }
+
+      // Pages with the same largest load are all named.
+      const pageD = readFileSync(path.join(root, ".next/server/app/b/page_client-reference-manifest.js"), "utf8")
+        .replace('["/b/page"]', '["/d/page"]');
+      write(path.join(root, ".next/server/app/d/page_client-reference-manifest.js"), pageD);
+      assert.deepEqual(
+        inspectNextClientArtifacts(root, NEXT_VERSION).artifacts.get("app/counter.jsx")?.manifests,
+        [
+          ".next/server/app/b/page_client-reference-manifest.js",
+          ".next/server/app/d/page_client-reference-manifest.js",
+        ],
+        build,
+      );
+
+      // A chunk of a smaller page that cannot be measured still leaves the
+      // counter with no byte count: that page could be the largest.
+      rmSync(path.join(root, ".next/static/chunks/1idgksxtenno9.js"));
+      const missing = inspectNextClientArtifacts(root, NEXT_VERSION);
+      assert.equal(missing.artifacts.has("app/counter.jsx"), false, build);
+      assert.match(
+        missing.unmeasured.get("app/counter.jsx") ?? "",
+        /^NXHX-BOUNDARY-CHUNKS-0007: .*: its chunk \.next\/static\/chunks\/1idgksxtenno9\.js is not a regular file inside \.next\./,
+        build,
+      );
+      // The toggle's pages list that file only as a component of a merged
+      // chunk, or not at all, so the toggle keeps its count.
+      assert.equal(missing.artifacts.get("app/toggle.jsx")?.bytes, 33_626, build);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 

@@ -565,7 +565,7 @@ for (const scenario of WILDCARD_CASES) {
         const before = readFileSync(path.join(root, ".gitignore"), "utf8");
         const second = runInitCommand({
           start: root,
-          runtime: runtime([], "real"),
+          runtime: runtime([], gitMode),
         });
         assert.equal(
           second.files.find((file) => file.path === ".gitignore")?.action,
@@ -633,6 +633,26 @@ test("setup counts only committed .gitignore rules, and reads the lines when git
 
 test("setup asks the real git outside a repository and then reads the lines", () => {
   const root = fixtureRoot();
+  const requests: ProcessRequest[] = [];
+  const real = runtime(requests, "real");
+  // A user whose git speaks German. Setup reads git's English error text,
+  // so it must ask git for English whatever the user's locale is. The
+  // variables come first, so setup's own environment for git overrides them,
+  // as it overrides the user's environment in runProcess.
+  const german = {
+    ...real,
+    processRunner: (request: ProcessRequest): ProcessResult =>
+      real.processRunner({
+        ...request,
+        env: {
+          LANG: "de_DE.UTF-8",
+          LANGUAGE: "de",
+          LC_ALL: "de_DE.UTF-8",
+          LC_MESSAGES: "de_DE.UTF-8",
+          ...request.env,
+        },
+      }),
+  };
   try {
     writeFileSync(path.join(root, ".gitignore"), "/.next/\n", "utf8");
     // Outside a repository, git exits at once without reading the probe
@@ -641,7 +661,7 @@ test("setup asks the real git outside a repository and then reads the lines", ()
     for (let run = 0; run < 10; run += 1) {
       const result = runInitCommand({
         start: root,
-        runtime: runtime([], "real"),
+        runtime: run % 2 === 0 ? real : german,
       });
       assert.equal(
         gitignoreReason(result),
@@ -650,6 +670,11 @@ test("setup asks the real git outside a repository and then reads the lines", ()
           : `all generated and dev-session folders are ignored; ${LINES_ONLY}`,
       );
     }
+    // Also where git has no translations installed, as on many CI machines.
+    const locales = requests
+      .filter((request) => request.source === "git")
+      .map((request) => request.env?.LC_ALL);
+    assert.deepEqual(locales, Array.from({ length: 10 }, () => "C"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -670,6 +695,22 @@ test("the process runner returns the result of a process that exits before it re
     exitCode: 128,
     stdout: "",
     stderr: "fatal: early",
+  });
+
+  // The documented contract of `input`: a process that exits 0 after it
+  // read only part of the input is a success too, so a caller that sends
+  // input checks the output itself.
+  const partial = runProcess({
+    command: process.execPath,
+    args: ["-e", "process.stdout.write('one record'); process.exit(0)"],
+    cwd: os.tmpdir(),
+    input: "x".repeat(1 << 20),
+    source: "git",
+  });
+  assert.deepEqual(partial, {
+    exitCode: 0,
+    stdout: "one record",
+    stderr: "",
   });
 });
 

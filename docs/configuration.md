@@ -97,9 +97,10 @@ the paths grant no generated-output ownership.
 `boundaries` is optional and defaults to an empty object. Its non-negative
 integer fields enable `nextjshx boundaries` warnings:
 `maxDirectDependencies` covers project-local direct Haxe edges, while
-`maxObservedClientBytes` covers distinct final static chunks exposed for an
-exact generated adapter by a compatible completed Next build. Missing evidence
-stays explicitly unavailable instead of being estimated. See
+`maxObservedClientBytes` covers the largest single page load of the final
+static chunks that a compatible completed Next build lists for an exact
+generated adapter. Missing evidence stays explicitly unavailable instead of
+being estimated. See
 [component-boundary reports](clientification-reports.md).
 
 `next.cacheComponents` defaults to `false`. When true, it authorizes semantic

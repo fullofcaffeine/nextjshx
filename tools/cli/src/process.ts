@@ -7,7 +7,17 @@ export interface ProcessRequest {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
-  /** Text that the process reads from its standard input. */
+  /**
+   * Text that the process reads from its standard input.
+   *
+   * The process can exit before it reads all of this text, as git does
+   * outside a repository. runProcess then still returns the exit status and
+   * the output as the result, because they are complete. This is also true
+   * for an exit status of 0, so the result does not prove that the process
+   * read all of the input. A caller that sends input must check that the
+   * output answers all of it. Setup does this: it accepts the output of git
+   * check-ignore only when it has one record for each probe.
+   */
   readonly input?: string;
   readonly source: "git" | "haxe" | "next" | "next-build" | "tsc";
 }
