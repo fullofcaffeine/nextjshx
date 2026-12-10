@@ -135,7 +135,8 @@ PINNED_SCRIPTS = (
         "test:security-tooling",
         "python3 scripts/ci/check_security_tooling.py && "
         "node --test scripts/security/run-beads-gitleaks.test.mjs "
-        "scripts/security/audit-lockfiles.test.mjs scripts/ci/retry.test.mjs",
+        "scripts/security/audit-lockfiles.test.mjs scripts/ci/retry.test.mjs "
+        "scripts/ci/check_security_tooling.test.mjs",
     ),
     ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
     ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
@@ -476,28 +477,31 @@ def validate_workflows() -> int:
             )
 
     # Two jobs need the full history: the secret scan reads every revision,
-    # and the diagnostics inventory (in the harness) reads its baseline at the
-    # merge base. Without the base variable, a push to main would compare the
-    # baseline with itself.
-    for job_id, fragments in (
-        ("secret-scan", ("fetch-depth: 0\n", "bash scripts/security/run-gitleaks.sh\n")),
+    # and the diagnostics inventory (in the harness) compares its baseline
+    # with every earlier version. The nightly release watch must not turn the
+    # run red, even when its install fails, so the whole job continues on
+    # error; its step-level continue-on-error does not cover the install.
+    # Each line must be a whole line, with its YAML indentation, once trailing
+    # spaces and tabs are trimmed. So a commented-out line, an appended
+    # `|| true`, or a key at another level (a step's continue-on-error in
+    # place of the job's) fails. This does not prove what YAML structure
+    # holds the line: reviewers own that.
+    for job_id, required_lines in (
         (
-            "baseline-test-harness",
-            (
-                "fetch-depth: 0\n",
-                "NEXTJSHX_DIAGNOSTIC_BASE: "
-                "${{ github.event.pull_request.base.sha || github.event.before }}\n",
-                "run: npm run test:harness\n",
-            ),
+            "secret-scan",
+            ("          fetch-depth: 0", "        run: bash scripts/security/run-gitleaks.sh"),
         ),
+        ("baseline-test-harness", ("          fetch-depth: 0", "        run: npm run test:harness")),
+        ("stable-release-watch", ("    continue-on-error: true",)),
     ):
         job = re.search(
             rf"(?ms)^  {re.escape(job_id)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow
         )
-        for fragment in fragments:
-            if job is None or fragment not in job.group(1):
+        lines = set() if job is None else {line.rstrip(" \t") for line in job.group(1).split("\n")}
+        for required in required_lines:
+            if required not in lines:
                 raise SecurityToolingFailure(
-                    f"governance job {job_id} lost required guard: {fragment.strip()}"
+                    f"governance job {job_id} lost required line: {required.strip()}"
                 )
 
     dependabot = read_text(DEPENDABOT)

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  checkLockedInstall,
   ciReachedScripts,
   compilePattern,
+  installDrift,
   loadManifest,
   npmScriptReferences,
   planValue,
@@ -425,7 +428,12 @@ test("every root script that CI reaches has an exact pin in the security checker
   const result = spawnSync("python3", ["-I", "-B", "-c", listPins, path.join(ROOT, "scripts/ci")], {
     encoding: "utf8",
   });
-  assert.equal(result.status, 0, `cannot list the security checker's pins: ${result.stderr}`);
+  // Without python3, spawnSync sets error and no stderr.
+  assert.equal(
+    result.status,
+    0,
+    `cannot list the security checker's pins: ${result.error?.message ?? result.stderr}`,
+  );
   const pinned = new Set(JSON.parse(result.stdout));
   const reached = [...ciReachedScripts(packageValue.scripts, workflow)];
   assert(reached.length > 0, "the workflow reader found no CI-reached scripts");
@@ -817,5 +825,127 @@ test("quoted escapes, folded scalars, and other runners do not count", () => {
   };
   for (const [label, source] of Object.entries(cases)) {
     requireUncovered(label, source, MIXED_UNCOVERED);
+  }
+});
+
+// npm records the tree that it installed in node_modules/.package-lock.json.
+// A merge or checkout that changes package-lock.json leaves node_modules as it
+// was, and a lane then failed with "react installation drifted"
+// (nxhx-s8y.1.9). The runner compares the two files before the first lane.
+const LOCKED_TREE = {
+  name: "demo",
+  lockfileVersion: 3,
+  packages: {
+    "": { name: "demo", workspaces: ["app"] },
+    app: { name: "demo-app", version: "1.0.0" },
+    "node_modules/demo-app": { resolved: "app", link: true },
+    "node_modules/react": {
+      version: "9.8.7",
+      resolved: "https://registry.npmjs.org/react/-/react-9.8.7.tgz",
+      integrity: "sha512-locked",
+      license: "MIT",
+    },
+    "node_modules/@next/swc-linux-x64-gnu": {
+      version: "16.4.6",
+      optional: true,
+      os: ["linux"],
+      cpu: ["x64"],
+    },
+  },
+};
+
+// What npm writes after an install on a platform that skips the Linux build.
+function installedTree(locked = LOCKED_TREE) {
+  const packages = structuredClone(locked.packages);
+  delete packages[""];
+  delete packages["node_modules/@next/swc-linux-x64-gnu"];
+  return { name: locked.name, lockfileVersion: locked.lockfileVersion, packages };
+}
+
+function checkoutWith(locked, installed) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-install-"));
+  fs.writeFileSync(path.join(root, "package-lock.json"), JSON.stringify(locked));
+  if (installed !== undefined) {
+    fs.mkdirSync(path.join(root, "node_modules"));
+    fs.writeFileSync(path.join(root, "node_modules/.package-lock.json"), JSON.stringify(installed));
+  }
+  return root;
+}
+
+test("an install that matches package-lock.json passes without the optional packages of other platforms", () => {
+  assert.deepEqual(installDrift(LOCKED_TREE, installedTree()), []);
+  const root = checkoutWith(LOCKED_TREE, installedTree());
+  try {
+    assert.doesNotThrow(() => checkLockedInstall(root));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a lockfile change that npm ci has not installed fails first, in one line that says run npm ci", () => {
+  const installed = installedTree();
+  installed.packages["node_modules/react"] = {
+    version: "9.7.0",
+    resolved: "https://registry.npmjs.org/react/-/react-9.7.0.tgz",
+    integrity: "sha512-old",
+  };
+  const root = checkoutWith(LOCKED_TREE, installed);
+  try {
+    assert.throws(
+      () => checkLockedInstall(root),
+      (error) => {
+        assert.equal(
+          error.message,
+          "node_modules does not match package-lock.json: node_modules/react is 9.7.0 in node_modules " +
+            "but 9.8.7 in package-lock.json. Run npm ci in this checkout, then try again.",
+        );
+        return true;
+      },
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("added, removed, relinked, and re-downloaded packages are differences too", () => {
+  const locked = structuredClone(LOCKED_TREE);
+  locked.packages["node_modules/zod"] = { version: "4.1.0", resolved: "https://example.test/zod.tgz", integrity: "sha512-z" };
+  locked.packages["node_modules/demo-app"] = { resolved: "examples/app", link: true };
+  const installed = installedTree();
+  installed.packages["node_modules/left-pad"] = { version: "1.3.0" };
+  installed.packages["node_modules/react"].integrity = "sha512-other";
+  assert.deepEqual(installDrift(locked, installed), [
+    "node_modules/demo-app is a link to app in node_modules but a link to examples/app in package-lock.json",
+    "node_modules/react 9.8.7 has a different integrity in node_modules than in package-lock.json",
+    "node_modules/zod 4.1.0 is in package-lock.json but not in node_modules",
+    "node_modules/left-pad 1.3.0 is in node_modules but not in package-lock.json",
+  ]);
+  // A missing package that is not optional is a difference, even when the
+  // lockfile names a platform for it.
+  const required = structuredClone(LOCKED_TREE);
+  delete required.packages["node_modules/@next/swc-linux-x64-gnu"].optional;
+  assert.deepEqual(installDrift(required, installedTree()), [
+    "node_modules/@next/swc-linux-x64-gnu 16.4.6 is in package-lock.json but not in node_modules",
+  ]);
+  const root = checkoutWith(locked, installed);
+  try {
+    assert.throws(() => checkLockedInstall(root), / \(and 3 more\)\. Run npm ci in this checkout, then try again\.$/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Without node_modules, Node cannot load the runner itself and names the
+// missing package. A tool cache can create node_modules without an install.
+test("a node_modules without npm's install record fails with the same advice", () => {
+  const root = checkoutWith(LOCKED_TREE, undefined);
+  fs.mkdirSync(path.join(root, "node_modules/.cache"), { recursive: true });
+  try {
+    assert.throws(
+      () => checkLockedInstall(root),
+      /^Error: node_modules\/\.package-lock\.json is missing, so the locked npm packages are not installed in this checkout\. Run npm ci, then try again\.$/,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

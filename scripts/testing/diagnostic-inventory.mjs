@@ -14,11 +14,14 @@
 // a new code without a test fails, and a listed code that a lane now asserts
 // (or that the source no longer raises) must be removed from the list.
 //
-// The list is also compared with its copy at the merge base, so a change
-// cannot pass by adding a code to it. The merge base is taken between HEAD
-// and NEXTJSHX_DIAGNOSTIC_BASE (CI sets it to the pull request base or to
-// the previous main tip) or, when that is unset, origin/main. Outside GitHub
-// Actions, a clone without origin/main skips only this comparison.
+// The list is also compared with every committed version of this file on the
+// first-parent history of HEAD, so a change cannot pass by adding a code to
+// it. On main that history holds every pushed commit, also those of a push
+// whose CI run a newer push replaced, or whose run failed (nxhx-s8y.1.18). For
+// a pull request, CI checks out a merge commit whose first parent is the base
+// branch. The commits of a merged branch do not count. Git follows a rename of
+// this file. In GitHub Actions a shallow clone fails; elsewhere it compares
+// only the history that it has.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -34,7 +37,9 @@ const CODE = /NXHX-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]{4}/g;
 const RAISING_ROOTS = ["src/", "tools/cli/src/"];
 const SCRIPT_FILE = /\.(?:[cm]?js|ts|json)$/;
 const REPOSITORY_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:[cm]?js|json)$/;
-const BASE_VARIABLE = "NEXTJSHX_DIAGNOSTIC_BASE";
+// Git must read the repository at its working directory, not one that a Git
+// hook names in GIT_DIR or GIT_INDEX_FILE.
+const GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
 
 const UNASSERTED_BASELINE = [
   "NXHX-BOUNDARY-BUDGET-0001",
@@ -112,43 +117,64 @@ function trackedFiles() {
   return result.stdout.split("\0").filter(Boolean);
 }
 
-function runGit(args) {
-  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+function runGit(args, root) {
+  const result = spawnSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   if (result.error !== undefined) {
     throw result.error;
   }
   return result;
 }
 
-// Returns the merge base to compare the baseline with, or undefined when a
-// local clone has no origin/main. An all-zero revision (GitHub's "no previous
-// commit") counts as unset. In GitHub Actions a missing merge base fails.
-function mergeBase() {
-  const requested = (process.env[BASE_VARIABLE] ?? "").trim();
-  const other = requested === "" || /^0+$/.test(requested) ? "origin/main" : requested;
-  const result = runGit(["merge-base", "HEAD", other]);
-  if (result.status === 0) {
-    return result.stdout.trim();
-  }
-  if (other === requested || process.env.GITHUB_ACTIONS === "true") {
-    throw new InventoryFailure(
-      `cannot find the merge base of HEAD and ${other} (CI needs fetch-depth: 0): ${result.stderr.trim()}`,
-    );
-  }
-  return undefined;
-}
-
-// Reads UNASSERTED_BASELINE as this file declared it at `revision`.
-function baselineAt(revision) {
-  const result = runGit(["show", `${revision}:${SELF}`]);
+// Reads UNASSERTED_BASELINE as `file` declared it at `revision`.
+function baselineAt(root, revision, file) {
+  const result = runGit(["show", `${revision}:${file}`], root);
   if (result.status !== 0) {
-    throw new InventoryFailure(`cannot read ${SELF} at ${revision}: ${result.stderr.trim()}`);
+    throw new InventoryFailure(`cannot read ${file} at ${revision}: ${result.stderr.trim()}`);
   }
   const list = /^const UNASSERTED_BASELINE = \[([^\]]*)\];$/m.exec(result.stdout);
   if (list === null) {
-    throw new InventoryFailure(`${SELF} at ${revision} declares no UNASSERTED_BASELINE list`);
+    throw new InventoryFailure(`${file} at ${revision} declares no UNASSERTED_BASELINE list`);
   }
   return new Set(list[1].match(CODE) ?? []);
+}
+
+// Returns each committed version of the list on the first-parent history of
+// HEAD, newest first, as { revision, codes }, and whether the clone is
+// shallow. A commit that deletes the file has no version.
+export function baselineHistory(root = ROOT, inActions = process.env.GITHUB_ACTIONS === "true") {
+  const shallow = runGit(["rev-parse", "--is-shallow-repository"], root).stdout.trim() === "true";
+  if (shallow && inActions) {
+    throw new InventoryFailure(
+      "this clone is shallow, so it lacks earlier versions of UNASSERTED_BASELINE (CI needs fetch-depth: 0)",
+    );
+  }
+  // With --follow, --name-only gives the file's path in each commit, so a
+  // rename keeps the older versions.
+  const log = runGit(
+    ["log", "--first-parent", "--follow", "--diff-filter=d", "--format=%H", "--name-only", "HEAD", "--", SELF],
+    root,
+  );
+  if (log.status !== 0) {
+    throw new InventoryFailure(`cannot list the history of ${SELF}: ${log.stderr.trim()}`);
+  }
+  const lines = log.stdout.split("\n").filter((line) => line !== "");
+  const versions = [];
+  for (let index = 0; index + 1 < lines.length; index += 2) {
+    versions.push({ revision: lines[index], codes: baselineAt(root, lines[index], lines[index + 1]) });
+  }
+  if (versions.length === 0 && inActions) {
+    throw new InventoryFailure(`found no committed version of ${SELF} on the history of HEAD`);
+  }
+  return { versions, shallow };
+}
+
+// Returns each code in `current` that an earlier version did not list, with
+// the newest such version.
+export function addedCodes(current, versions) {
+  return current.flatMap((code) => {
+    const without = versions.find((version) => !version.codes.has(code));
+    return without === undefined ? [] : [{ code, revision: without.revision }];
+  });
 }
 
 function codesIn(texts) {
@@ -366,35 +392,35 @@ function main() {
       `remove these codes from UNASSERTED_BASELINE (a lane asserts them or the source no longer raises them): ${stale.join(", ")}`,
     );
   }
-  const base = mergeBase();
-  if (base !== undefined) {
-    const allowed = baselineAt(base);
-    const added = UNASSERTED_BASELINE.filter((code) => !allowed.has(code));
-    if (added.length > 0) {
-      failures.push(
-        `UNASSERTED_BASELINE may only shrink, but it adds codes that merge base ${base.slice(0, 12)} does not list: ${added.join(", ")}. Assert each code in a test lane instead`,
-      );
-    }
+  const { versions, shallow } = baselineHistory();
+  const added = addedCodes(UNASSERTED_BASELINE, versions);
+  if (added.length > 0) {
+    const named = added.map(({ code, revision }) => `${code} (not listed at ${revision.slice(0, 12)})`);
+    failures.push(
+      `UNASSERTED_BASELINE may only shrink, but it lists codes that an earlier commit on the first-parent history of HEAD did not: ${named.join(", ")}. Assert each code in a test lane instead`,
+    );
   }
   if (failures.length > 0) {
     throw new InventoryFailure(failures.join("\n"));
   }
-  const compared =
-    base === undefined
-      ? "not compared with a merge base (no origin/main)"
-      : `no larger than at merge base ${base.slice(0, 12)}`;
+  const compared = `no larger than its ${versions.length} committed version(s)${shallow ? " in this shallow clone" : ""}`;
   console.log(
     `[diagnostic-inventory] OK: ${raised.size} raised codes, ${raised.size - unasserted.length} asserted by ${files} lane files, ${unasserted.length} in the shrink-only baseline, ${compared}`,
   );
 }
 
-try {
-  main();
-} catch (error) {
-  if (error instanceof InventoryFailure) {
-    console.error(`[diagnostic-inventory] ERROR: ${error.message}`);
-    process.exitCode = 1;
-  } else {
-    throw error;
+// Run only as a script, not when a test imports this module. Node gives the
+// module its real path, so compare with the real path of the script argument:
+// a script path through a symbolic link must still run the check.
+if (process.argv[1] !== undefined && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main();
+  } catch (error) {
+    if (error instanceof InventoryFailure) {
+      console.error(`[diagnostic-inventory] ERROR: ${error.message}`);
+      process.exitCode = 1;
+    } else {
+      throw error;
+    }
   }
 }

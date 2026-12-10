@@ -202,13 +202,17 @@ jobs:
     # stable next or react is newer than support_matrix.json, and names the
     # upgrade steps in a warning annotation. The registry changes without a
     # commit, so the job runs on the nightly schedule and on manual runs only.
-    # It never blocks: its step continues on error, like the canary drift
-    # step, and governance-result does not need this job. It writes no file.
-    # The script uses only Node built-ins, but it reads the react peer range
-    # of the pinned Next from the installed next package, so the job installs
-    # the locked packages first.
+    # It never blocks: the whole job continues on error, so a failed install
+    # or a registry outage does not turn the nightly run red, and
+    # governance-result does not need this job. Its check step also continues
+    # on error, like the canary drift step, so a reported release leaves the
+    # job green and shows as a warning. It writes no file. The script uses
+    # only Node built-ins, but it reads the react peer range of the pinned
+    # Next from the installed next package, so the job installs the locked
+    # packages first.
     name: New stable Next or React release (nightly, non-blocking)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -233,8 +237,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # The diagnostics inventory lane reads its shrink-only baseline at the
-      # merge base, so this job needs the full history.
+      # The diagnostics inventory lane compares its shrink-only baseline with
+      # every earlier version on the first-parent history, so this job needs
+      # the full history.
       - name: Check out full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -252,9 +257,6 @@ jobs:
           bash scripts/ci/retry.sh npx --no-install lix download
 
       - name: Run the reusable evidence harness
-        env:
-          # Empty on nightly and manual runs; the inventory then uses origin/main.
-          NEXTJSHX_DIAGNOSTIC_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm run test:harness
 
   showcase-matrix:
