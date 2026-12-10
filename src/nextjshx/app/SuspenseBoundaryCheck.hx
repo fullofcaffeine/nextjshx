@@ -6,6 +6,10 @@ import haxe.macro.Context;
 import haxe.macro.Expr;
 import haxe.macro.Type;
 import haxe.macro.TypedExprTools;
+import nextjshx.compiler.MarkPosition.markPosition;
+import nextjshx.compiler.MarkPosition.markText;
+import nextjshx.compiler.MarkPosition.markedPosition;
+import nextjshx.compiler.MarkPosition.positionValue;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -110,8 +114,12 @@ function installSuspenseBoundaryCheck():Void {
 	Context.onAfterTyping(types -> checkPages(types, declaredLoading));
 }
 
-/** Marks a page on the class that declares it, for the after-typing check. */
-function markSuspensePage(owner:ClassType, page:SuspensePage, position:Position):Void {
+/**
+ * Marks a page on the class that declares it, for the after-typing check.
+ * Like every mark here, it has no position of its own, so that it answers no
+ * editor request; see `MarkPosition`.
+ */
+function markSuspensePage(owner:ClassType, page:SuspensePage):Void {
 	final values = [
 		page.ownerName,
 		page.renderField,
@@ -119,17 +127,13 @@ function markSuspensePage(owner:ClassType, page:SuspensePage, position:Position)
 		page.publicPath,
 		page.appRoot
 	];
-	owner.meta.add(PAGE_METADATA, values.map(value -> stringLiteral(value, position)), position);
+	owner.meta.add(PAGE_METADATA, values.map(markText), markPosition());
 	typedPages.set('${page.ownerName}.${page.renderField}', true);
 }
 
 /** Marks a class that declares the loading file of a segment, for the after-typing check. */
-function markLoadingSegment(owner:ClassType, segmentPath:String, position:Position):Void {
-	owner.meta.add(LOADING_METADATA, [stringLiteral(segmentPath, position)], position);
-}
-
-private function stringLiteral(value:String, position:Position):Expr {
-	return {expr: EConst(CString(value, DoubleQuotes)), pos: position};
+function markLoadingSegment(owner:ClassType, segmentPath:String):Void {
+	owner.meta.add(LOADING_METADATA, [markText(segmentPath)], markPosition());
 }
 
 /** The strings of a mark, or `null` for an entry of another shape, which this module did not write. */
@@ -212,11 +216,11 @@ private function requestCall(owner:ClassType, page:SuspensePage):Null<RequestCal
 		switch entry.params {
 			case [{expr: EConst(CString(field, _))}] if (field == renderField):
 				return null;
-			case [
-				{expr: EConst(CString(field, _))},
-				{expr: EConst(CString(api, _)), pos: position}
-			] if (field == renderField):
-				return {api: api, position: position};
+			case [{expr: EConst(CString(field, _))}, {expr: EConst(CString(api, _))}, positionMark] if (field == renderField):
+				final position = markedPosition(positionMark);
+				if (position != null) {
+					return {api: api, position: position};
+				}
 			case _:
 		}
 	}
@@ -227,9 +231,8 @@ private function requestCall(owner:ClassType, page:SuspensePage):Null<RequestCal
 			owner.pos);
 	}
 	final call = firstRequestCall(owner, renderField);
-	final position = call == null ? owner.pos : call.position;
-	final values = call == null ? [renderField] : [renderField, call.api];
-	owner.meta.add(REQUEST_METADATA, values.map(value -> stringLiteral(value, position)), position);
+	final values = call == null ? [markText(renderField)] : [markText(renderField), markText(call.api), positionValue(call.position)];
+	owner.meta.add(REQUEST_METADATA, values, markPosition());
 	return call;
 }
 

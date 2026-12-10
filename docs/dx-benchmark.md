@@ -1267,9 +1267,8 @@ editor asks a warm server, not a new process, so this is the result that a
 user sees. On a warm server, 4 of the 6 controls work, but not the same four
 as cold: the two controls in the `@:async` function `render` fail, and the
 parameter control works. A cause that the cold mode cannot show (cause 6
-below) decides the warm answer of all 14 HXX questions. The warm answers in
-markup come from metadata whose position holds the cursor: marks that
-NextJsHx keeps on the page class, and one entry in a genes-ts file.
+below) decides the warm answer of all 14 HXX questions. Three of these
+answers also depend on where one entry is in a genes-ts file.
 
 Measured on 2026-12-09 on top of commit `0387432`, with Haxe 4.3.7, genes-ts
 1.50.0 at genes-ts commit `603ed83` (the commit that
@@ -1283,14 +1282,27 @@ the guard of nxhx-s8y.2.12, recorded the same answers.
 **Recorded again on 2026-12-09 (nxhx-s8y.2.15).** A run on top of commit
 `a424de8` changed 11 warm HXX answers. The verdicts and the counts did not
 change. The sources changed, not the run: nxhx-s8y.1.72, merged after
-`f73b72d`, keeps two marks on each page class for a warm server, and these
-marks now give those answers (see below). With the `src` folder of
-`f73b72d` and all else from `a424de8`, the warm questions get the old
-answers again. Four recordings on top of `a424de8` gave the same answers:
-in a new worktree, again in the same worktree, in a new copy at another
-path, and again in the first worktree after its generated files and its
-CLI build output were deleted. Only the date in `recorded` can differ. The
-table shows the answers on top of `a424de8`.
+`f73b72d`, keeps marks on each page class for a warm server, and these marks
+gave those answers. With the `src` folder of `f73b72d` and all else from
+`a424de8`, the warm questions got the old answers again. Four recordings on
+top of `a424de8` gave the same answers: in a new worktree, again in the same
+worktree, in a new copy at another path, and again in the first worktree
+after its generated files and its CLI build output were deleted. Only the
+date in `recorded` can differ.
+
+**Recorded again on 2026-12-10 (nxhx-s8y.1.92).** That fix removed the
+answers of the marks. To give a warm server the answers of a fresh build,
+NextJsHx keeps some facts as metadata on the page class (marks), and from
+commit `5240661` the marks had the position of the class, a field, or a call.
+For a display request, Haxe also looks at the metadata of the classes in the
+file: an entry or a value whose position holds the cursor answers the
+request, and Haxe compares only offsets, not files. So 4 completions got the
+195 compiler metadata names, the hovers on `Link` and `href` got
+`Literal null`, and the 5 definitions got no location. Now each mark has an
+empty position (`src/nextjshx/compiler/MarkPosition.hx`), and
+`npm run test:compiler-server` fails when metadata answers a question in this
+markup. A recording with the fix gave the answers of the first run again. The
+table shows them, with the expected spans of the current files.
 `benchmarks/d7-editor-answers.json` holds the answers of both modes.
 
 | Question | Position (offset) | Expected | Cold | Cold answer | Warm | Warm answer |
@@ -1301,36 +1313,29 @@ table shows the answers on top of `a424de8`.
 | control.hover.field: field `completed` | `haxe/todoapp/app/TodoDetailPage.hx:73:24` (2098) | ClassField `completed`: Bool, declared at haxe/todoapp/domain/Todo.hx:6:2-6:22 | works | ClassField `completed`: Bool, declared at haxe/todoapp/domain/Todo.hx:6:2-6:22 | works | ClassField `completed`: Bool, declared at haxe/todoapp/domain/Todo.hx:6:2-6:22 |
 | control.definition.function: function `find` | `haxe/todoapp/app/TodoDetailPage.hx:60:17` (1760) | haxe/todoapp/persistence/TodoStore.hx:47:10-47:13 | fails | haxe/todoapp/persistence/TodoStore.hx:47:1-49:1 (known blocker: genes-ts cause 5, the Async macro drops the function name position) | fails | no location (null) (known blocker: genes-ts cause 6, a warm server types the @:async function `render` again without the Async macro) |
 | control.definition.parameter: parameter `todo` | `haxe/todoapp/app/TodoDetailPage.hx:73:18` (2092) | haxe/todoapp/app/TodoDetailPage.hx:72:29-72:32 | fails | no location ([null]) (known blocker: genes-ts cause 5, the Async macro drops the parameter name position) | works | haxe/todoapp/app/TodoDetailPage.hx:72:29-72:32 |
-| hxx.completion.tag: tag name `<Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:8` (2501) | a list with Type `Link` | fails | 195 items (Metadata); lacks Type `Link` | fails | 195 items (Metadata); lacks Type `Link` |
-| hxx.completion.tag-typing: just-typed tag name `<FailurePr` | `haxe/todoapp/app/TodoDetailPage.hx:80:15` (2462, edited buffer) | a list with Local `FailureProbe` | fails | error: haxe/todoapp/app/TodoDetailPage.hx:80: characters 6-15 : Unknown identifier : FailurePr | fails | 195 items (Metadata); lacks Local `FailureProbe` |
-| hxx.completion.prop: prop name `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | a list with ClassField `recordTitle` | fails | 195 items (Metadata); lacks ClassField `recordTitle` | fails | 195 items (Metadata); lacks ClassField `recordTitle` |
+| hxx.completion.tag: tag name `<Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:8` (2501) | a list with Type `Link` | fails | 195 items (Metadata); lacks Type `Link` | fails | error: Markup literals must be processed by a macro |
+| hxx.completion.tag-typing: just-typed tag name `<FailurePr` | `haxe/todoapp/app/TodoDetailPage.hx:80:15` (2462, edited buffer) | a list with Local `FailureProbe` | fails | error: haxe/todoapp/app/TodoDetailPage.hx:80: characters 6-15 : Unknown identifier : FailurePr | fails | error: Markup literals must be processed by a macro |
+| hxx.completion.prop: prop name `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | a list with ClassField `recordTitle` | fails | 195 items (Metadata); lacks ClassField `recordTitle` | fails | error: Markup literals must be processed by a macro |
 | hxx.completion.expr-field: field in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:17` (2369) | a list with ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` |
 | hxx.completion.expr-field-typing: field after a just-typed `{todo.}` | `haxe/todoapp/app/TodoDetailPage.hx:78:15` (2367, edited buffer) | a list with ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` |
-| hxx.completion.expr-toplevel: identifier `state` in `{state}` | `haxe/todoapp/app/TodoDetailPage.hx:86:49` (2824) | a list with Local `todo` | fails | 195 items (Metadata); lacks Local `todo` | fails | 195 items (Metadata); lacks Local `todo` |
-| hxx.hover.tag: tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | Type `Link`: Class<nextjs.raw.components.Link>, declared at ../../src/nextjs/raw/components/Link.hx:15:8-19:1 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | Literal `null`: Null<TMono> |
-| hxx.hover.prop: prop `href` | `haxe/todoapp/app/TodoDetailPage.hx:81:34` (2527) | ClassField `href`: EitherType<String, LinkUrlObject>, declared at ../../src/nextjs/raw/components/LinkProps.hx:49:2-49:50 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | Literal `null`: Null<TMono> |
+| hxx.completion.expr-toplevel: identifier `state` in `{state}` | `haxe/todoapp/app/TodoDetailPage.hx:86:49` (2824) | a list with Local `todo` | fails | 195 items (Metadata); lacks Local `todo` | fails | error: Markup literals must be processed by a macro |
+| hxx.hover.tag: tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | Type `Link`: Class<nextjs.raw.components.Link>, declared at ../../src/nextjs/raw/components/Link.hx:15:8-19:1 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.hover.prop: prop `href` | `haxe/todoapp/app/TodoDetailPage.hx:81:34` (2527) | ClassField `href`: EitherType<String, LinkUrlObject>, declared at ../../src/nextjs/raw/components/LinkProps.hx:49:2-49:50 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
 | hxx.hover.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | ClassField `title`: String, declared at haxe/todoapp/domain/Todo.hx:8:2-8:20 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | Metadata `@:build`: no type |
-| hxx.definition.tag: extern tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | ../../src/nextjs/raw/components/Link.hx:15:14-15:17 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | no location ([]) |
-| hxx.definition.local-tag: local tag `FailureProbe` | `haxe/todoapp/app/TodoDetailPage.hx:80:8` (2455) | haxe/todoapp/app/TodoDetailPage.hx:74:9-74:20 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | no location ([]) |
-| hxx.definition.prop: prop `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | haxe/todoapp/client/FailureRecoveryProbe.hx:10:8-10:18 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | no location ([]) |
-| hxx.definition.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | haxe/todoapp/domain/Todo.hx:8:8-8:12 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | no location ([]) |
-| hxx.definition.prop-value: `TodoListPage` in a prop value | `haxe/todoapp/app/TodoDetailPage.hx:81:41` (2534) | haxe/todoapp/app/TodoListPage.hx:30:7-30:18 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | no location ([]) |
+| hxx.definition.tag: extern tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | ../../src/nextjs/raw/components/Link.hx:15:14-15:17 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.local-tag: local tag `FailureProbe` | `haxe/todoapp/app/TodoDetailPage.hx:80:8` (2455) | haxe/todoapp/app/TodoDetailPage.hx:74:9-74:20 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.prop: prop `recordTitle` | `haxe/todoapp/app/TodoDetailPage.hx:80:22` (2469) | haxe/todoapp/client/FailureRecoveryProbe.hx:10:8-10:18 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | haxe/todoapp/domain/Todo.hx:8:8-8:12 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.definition.prop-value: `TodoListPage` in a prop value | `haxe/todoapp/app/TodoDetailPage.hx:81:41` (2534) | haxe/todoapp/app/TodoListPage.hx:30:7-30:18 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
 
 Controls: 4 of 6 work cold, and 4 of 6 work warm. HXX: 0 of 14 work cold,
 and 0 of 14 work warm.
 
 **What changes on a warm server.**
 
-- Inside markup, 11 HXX questions answer from two marks that NextJsHx
-  keeps on the page class for a warm server (nxhx-s8y.1.72). The
-  `:nextjshx.boundaryDependencies` mark has the position of the whole
-  class, so the 4 completions get the 195 compiler metadata names. The
-  `:nextjshx.adapterIntent` mark holds `null` values, and one of them has
-  the position of the whole class. So the 2 hovers on a tag and a prop get
-  the literal `null`, and the 5 definitions get no location (`[]`). Before
-  these marks, all 11 failed with "Markup literals must be processed by a
-  macro". Cold, the same questions fail with "jsx() expects a string
-  literal", with the 195 compiler metadata names, or with "Unknown
+- Inside markup, 11 HXX questions fail with "Markup literals must be
+  processed by a macro". Cold, the same questions fail with "jsx() expects a
+  string literal", with the 195 compiler metadata names, or with "Unknown
   identifier".
 - The other 3 HXX questions ask in `{todo.title}` and `{todo.}`, at the
   offsets 2367 to 2369 of `TodoDetailPage.hx`. Warm, no markup gets to
@@ -1340,17 +1345,13 @@ and 0 of 14 work warm.
   So the hover on `title` answers that entry, and the two completions get
   the 195 compiler metadata names. Cold, the two completions get the same
   list, but because of cause 2.
-- The hover on `title` changes when a genes-ts change moves that entry in
+- These 3 answers change when a genes-ts change moves that entry in
   `Async.hx`, or when a change to `TodoDetailPage.hx` moves the cursor out
-  of that range. In a check on 2026-12-09, before the marks of
-  nxhx-s8y.1.72, an edited buffer put a comment line at the start of the
-  file. With 20 more characters before the cursor, the hover and the
-  completion in `{todo.title}` still answered from the entry. With 100
-  more, both failed with "Markup literals must be processed by a macro".
-- The other markup answers change when NextJsHx changes the marks that it
-  keeps on a class. Haxe matches a display position by its offsets only,
-  not by its file. So a mark with the position of the whole class answers
-  every display request in the class that the typed field does not answer.
+  of that range. In a check on 2026-12-09, an edited buffer put a comment
+  line at the start of the file. With 20 more characters before the cursor,
+  the hover and the completion in `{todo.title}` still answered from the
+  entry. With 100 more, both failed with "Markup literals must be processed
+  by a macro".
 - In the `@:async` function `render`, the top-level completion and
   go-to-definition on `find` get an empty answer (`null`). A hover on
   `waitForDetail` in `render` is also empty warm, and it works cold. In the
@@ -1366,11 +1367,9 @@ every type: `genes.react.InlineMarkup` turns markup into `jsx()` calls, and
 keeps the typed modules. For a display request, Haxe parses the file again,
 types only the field under the cursor, and does not run the `@:build` macros
 for that field. So the markup in `renderTodo` gets to the typer as a raw
-markup literal, which Haxe cannot type. Haxe then answers from a metadata
-entry whose position holds the cursor: a NextJsHx mark on the class, or at
-the offsets 2367 to 2369 the `@:build` entry (see above). Without such an
-entry, Haxe gives its own message for a markup literal that no macro has
-processed, as it did before nxhx-s8y.1.72. `render` is typed without the Async
+markup literal, and Haxe stops with its own message for a markup literal
+that no macro has processed. At the offsets 2367 to 2369, Haxe answers from
+the `@:build` entry instead (see above). `render` is typed without the Async
 rewrite, and its answers are empty. Also, the Async macro does not rebuild
 the parameters of the field, so the parameter keeps its name position. A
 fix for causes 1 to 5 that is tested only with new processes does not fix

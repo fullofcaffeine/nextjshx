@@ -1497,6 +1497,23 @@ completion request listed 6 of the 14 adapters, and the plan of the unchanged
 build listed none: only the modules that the server typed again registered
 their adapters. The boundary report had the same fault.
 
+Those fixes keep facts as metadata on the page class (marks), which the
+server keeps with the class. For an editor question, Haxe also looks at the
+metadata of each class in the file: an entry or a value whose position holds
+the cursor answers the question, and Haxe compares only offsets, not files.
+So, after those builds, the test asks on the same server two D7 questions
+inside the markup of the detail page: `hxx.hover.tag`, then one more build,
+which must also write the plans of a fresh build, then `hxx.completion.tag`.
+Each question is the first request after a build, as in the warm mode of
+`npm run benchmark:d7-editor`. Neither answer may come from metadata: no
+list of metadata names, and no hover on a metadata entry or a literal. The
+cursor is on the tag name `Link`, where the file has no metadata and no
+literal. Before the third fix (nxhx-s8y.1.92), the marks had the position of
+the class, so the completion got the 195 compiler metadata names and the
+hover got `Literal null`. Now every mark has the empty position of
+`src/nextjshx/compiler/MarkPosition.hx`, which holds no offset, and a source
+position that a mark keeps is a value in it.
+
 Three negative controls each depend on one file. With the file, a build
 passes. Without it, the next build must fail with the exact line of a fresh
 build without a server. With the file again, a build passes.
@@ -1688,12 +1705,14 @@ measurement, and through the report. In both modes, they
 must still give 0 of 14 HXX questions and 4 of 6 controls. The report must
 name genes-ts cause 5 as the known blocker of both failing cold controls,
 and cause 6 (a warm server types the field again without the genes-ts build
-macros) as the known blocker of both failing warm controls. Warm, the HXX
-questions in markup must answer from the marks that NextJsHx keeps on the
-page class: each completion gets the 195 compiler metadata names, the hover
-on a tag or prop gets `null`, and each definition gets no location. The
-hover at offset 2368 must answer from the `@:build` entry of genes-ts
-`Async.hx`. The recording must hold no machine-local path anywhere in a
+macros) as the known blocker of both failing warm controls. Warm, 11 HXX
+questions must fail as markup that no macro processed, and the 3 at the
+offsets 2367 to 2369 must answer from the `@:build` entry of genes-ts
+`Async.hx`. From commit `5240661` until nxhx-s8y.1.92, the 11 answered from
+the marks that NextJsHx keeps on the page class instead (the 195 compiler
+metadata names, `Literal null`, or no location); now the marks have no
+position of their own, and `npm run test:compiler-server` fails when
+metadata answers a markup question. The recording must hold no machine-local path anywhere in a
 string. CI runs it in the harness job.
 
 The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
@@ -1707,11 +1726,11 @@ that a recorded answer points at, such as `haxe/todoapp/domain/Todo.hx`
 (the hover on `completed`) or `haxe/todoapp/persistence/TodoStore.hx` (the
 definition of `find`). The replay then fails with that command in its
 message. Record again also after a change to the NextJsHx macros in
-`src/nextjshx` that changes the marks they keep on a class, such as the
-adapter plan or the environment boundary check. The warm answers in markup
-come from these marks, and the replay cannot see such a change. Two
-recordings of the same sources give the same file, apart from the date in
-`recorded`.
+`src/nextjshx` that changes the metadata they keep on a class, such as the
+marks of the adapter plan or the environment boundary check. Until
+nxhx-s8y.1.92, the warm answers in markup came from these marks, and the
+replay cannot see such a change. Two recordings of the same sources give the
+same file, apart from the date in `recorded`.
 
 ### DX benchmark freeze evidence
 
