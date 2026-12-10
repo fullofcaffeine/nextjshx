@@ -31,6 +31,19 @@
  *   of the unchanged source does, and must write the adapter plan and the
  *   boundary report of a fresh build without a server, byte for byte. The
  *   builds name both files with the defines that `nextjshx build` uses.
+ *   Then, on the same server, two D7 questions inside the markup of the same
+ *   page: `hxx.hover.tag`, a build that must pass with the plans of a fresh
+ *   build, and `hxx.completion.tag`. NextJsHx keeps facts for a later
+ *   request as metadata on the page class (marks). For an editor question,
+ *   Haxe also looks at that metadata: an entry or a value whose position holds
+ *   the cursor answers it, and Haxe compares only offsets, not files. Once, the
+ *   marks had the position of the class, so these questions got the list of
+ *   compiler metadata names and the hover `Literal null`. Neither answer may
+ *   come from metadata: no list of metadata names, and no hover on a metadata
+ *   entry or a literal. The cursor is on the tag name `Link`, where the file
+ *   has no metadata and no literal, and the only other metadata entry of the
+ *   class, the `@:build` entry of genes-ts, has other offsets
+ *   (scripts/benchmarks/d7-editor.test.mjs records them).
  * - The page-layouts and metadata-segment fixtures, whose adapter plans hold
  *   what the Field Ledger plan lacks: CSS imports and every kind of segment
  *   config value. A first and an unchanged build through the server must
@@ -98,6 +111,10 @@ const CLI_INDEX = path.join(ROOT, "tools/cli/.tmp/src/index.js");
 const TOOLCHAIN_HXML = ".nextjshx/toolchain/nextjshx.hxml";
 const DETAIL = "haxe/todoapp/app/TodoDetailPage.hx";
 const COMPLETION = "control.completion.toplevel";
+/** D7 questions inside the markup of DETAIL, which no metadata may answer; see `markupQuestion`. */
+const MARKUP_QUESTIONS = Object.freeze(["hxx.hover.tag", "hxx.completion.tag"]);
+/** The `mode.kind` of a completion list of metadata names in the Haxe display protocol (`CompletionModeKind.Metadata`). */
+const METADATA_COMPLETION = 3;
 /** The cache-boundaries build of one fixture case; the case define selects the pages. */
 const fixtureBuild = (name) =>
   Object.freeze([
@@ -446,7 +463,8 @@ async function fieldLedger() {
   const query = QUERIES.find((entry) => entry.id === COMPLETION);
   assert(query !== undefined, `scripts/benchmarks/d7-editor.mjs lost the question ${COMPLETION}`);
   assert.equal(query.file, DETAIL, `${COMPLETION} must ask inside the render function of ${DETAIL}`);
-  const { request } = prepareQuery(query, (file) => fs.readFileSync(path.resolve(EXAMPLE, file), "utf8"));
+  const readFile = (file) => fs.readFileSync(path.resolve(EXAMPLE, file), "utf8");
+  const { request } = prepareQuery(query, readFile);
   const invalidate = { jsonrpc: "2.0", id: 2, method: "server/invalidate", params: { file: DETAIL } };
   // The oracle: a fresh build without a server writes the plans of the whole program.
   removePlans();
@@ -461,8 +479,8 @@ async function fieldLedger() {
     assertBuildPasses(await compile(server, EXAMPLE, build, label), label);
     assertPlansMatch(label, freshPlans);
   };
-  const display = async (request, label) =>
-    assertAnswered(await compile(server, EXAMPLE, [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--display", JSON.stringify(request)], label), label);
+  const ask = (question, label) => compile(server, EXAMPLE, [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--display", JSON.stringify(question)], label);
+  const display = async (question, label) => assertAnswered(await ask(question, label), label);
   try {
     await serverBuild("The first Field Ledger build");
     await display(request, `The completion request ${COMPLETION}`);
@@ -470,9 +488,48 @@ async function fieldLedger() {
     await display(invalidate, `The server/invalidate notice for ${DETAIL}`);
     await serverBuild(`The Field Ledger build after ${DETAIL} changed`);
     await serverBuild("The Field Ledger build of the unchanged source");
+    // After the sequences above, so that these questions change none of them. Each one is the first request
+    // after a build: an answer can depend on the questions before it (see scripts/benchmarks/d7-editor.mjs).
+    const [hover, completion] = MARKUP_QUESTIONS;
+    await markupQuestion(ask, hover, readFile);
+    await serverBuild(`The Field Ledger build after ${hover}`);
+    await markupQuestion(ask, completion, readFile);
   } finally {
     await server.stop();
     removePlans();
+  }
+}
+
+/** Describes an answer that metadata gives, or returns `null` for another answer. */
+function metadataAnswer(result) {
+  if (Array.isArray(result?.items) && result.mode?.kind === METADATA_COMPLETION) {
+    return `a list of ${result.items.length} metadata names`;
+  }
+  const item = result?.item;
+  if (item?.kind === "Metadata" || item?.kind === "Literal") {
+    const range = result.range === undefined ? "" : `, for lines ${result.range.start.line + 1}-${result.range.end.line + 1}`;
+    return `the hover ${item.kind} \`${item.args?.name ?? "?"}\`${range}`;
+  }
+  return null;
+}
+
+/**
+ * Asks one D7 question inside the markup of DETAIL with `ask`, and fails when
+ * metadata answers it. Other answers, such as the genes-ts error for a markup
+ * literal that no macro processed, are D7's to judge.
+ */
+async function markupQuestion(ask, id, readFile) {
+  const query = QUERIES.find((entry) => entry.id === id);
+  assert(query !== undefined, `scripts/benchmarks/d7-editor.mjs lost the question ${id}`);
+  assert.equal(query.file, DETAIL, `${id} must ask in ${DETAIL}`);
+  const { request, location } = prepareQuery(query, readFile);
+  const label = `The question ${id} at ${location}`;
+  const answer = parseAnswer((await ask(request, label)).output);
+  const from = answer.error === undefined ? metadataAnswer(answer.result) : null;
+  if (from !== null) {
+    throw new CompilerServerFailure(
+      `${label} got ${from}. The cursor is on the tag name, so this answer comes from metadata that a NextJsHx macro wrote on the page class. Give each such mark the empty position of src/nextjshx/compiler/MarkPosition.hx.`,
+    );
   }
 }
 

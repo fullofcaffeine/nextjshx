@@ -501,7 +501,7 @@ class SpecialFileMacro {
 			config: []
 		});
 		if (value.kind == Loading) {
-			markLoadingSegment(type, pattern.filesystemPath, value.metadata.pos);
+			markLoadingSegment(type, pattern.filesystemPath);
 		}
 		return fields;
 	}

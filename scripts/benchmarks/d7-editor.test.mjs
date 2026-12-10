@@ -639,7 +639,9 @@ test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4
   assert.equal(parameter.warm.actual, parameter.expected, again);
   assert.equal(hover.warm.actual, hover.expected, again);
   // Cause 6 decides all 14 warm HXX answers. The server types the markup without the inline-markup macro, so
-  // jsx() never runs, and 11 questions get the error of a markup literal that no macro processed.
+  // jsx() never runs, and 11 questions get the error of a markup literal that no macro processed. When the
+  // class marks of NextJsHx had the position of the class, these 11 got answers from the marks instead: 4 lists
+  // of metadata names, 2 hovers `Literal null`, and 5 definitions without a location (nxhx-s8y.1.92).
   const markup = "error: Markup literals must be processed by a macro";
   const atBuildEntry = ["hxx.completion.expr-field", "hxx.completion.expr-field-typing", "hxx.hover.expr"];
   for (const id of hxx.filter((id) => !atBuildEntry.includes(id))) assert.equal(entry(id).warm.actual, markup, `${id}. ${again}`);

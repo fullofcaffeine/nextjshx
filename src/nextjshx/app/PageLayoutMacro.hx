@@ -1128,7 +1128,7 @@ class PageLayoutMacro {
 				segmentPath: pattern.filesystemPath,
 				publicPath: pattern.publicPath,
 				appRoot: portableDefine(APP_ROOT_DEFINE, value.metadata.pos).join("/")
-			}, value.metadata.pos);
+			});
 		}
 		if (value.kind == Page) {
 			final marker = hrefPattern(type, pattern, value.metadata.pos);

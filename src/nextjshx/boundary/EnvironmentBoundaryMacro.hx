@@ -13,6 +13,11 @@ import haxe.macro.TypedExprTools;
 #if nextjshx_genes_compiler_data
 import genes.tooling.CompilerData.writeUtf8;
 #end
+import nextjshx.compiler.MarkPosition.markPosition;
+import nextjshx.compiler.MarkPosition.markText;
+import nextjshx.compiler.MarkPosition.markValue;
+import nextjshx.compiler.MarkPosition.markedPosition;
+import nextjshx.compiler.MarkPosition.positionValue;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -74,7 +79,9 @@ private typedef BoundaryReferenceRegistration = {
  * server types a module again when a module that it depends on changes, so
  * the audit of a kept module cannot give another result, and its typed code
  * has already been changed by the compiler steps after typing. A fresh build
- * reads no metadata, so its report and diagnostics do not change.
+ * reads no metadata, so its report and diagnostics do not change. The marks
+ * keep their source positions as values and have no position of their own, so
+ * that they answer no editor request; see `MarkPosition`.
  */
 class EnvironmentBoundaryMacro {
 	#if macro
@@ -522,21 +529,15 @@ class EnvironmentBoundaryMacro {
 		}
 	}
 
-	static function textExpr(value:String, position:Position):Expr {
-		return {expr: EConst(CString(value, DoubleQuotes)), pos: position};
-	}
-
+	/** One reference as a value of a mark; its position is a value too, see `MarkPosition`. */
 	static function referenceExpr(reference:BoundaryReferenceRegistration):Expr {
-		final text = (value:String) -> textExpr(value, reference.position);
-		return {
-			expr: EArrayDecl([
-				text(reference.kind),
-				text(reference.targetOwner),
-				text(reference.targetField),
-				text(reference.targetPath)
-			]),
-			pos: reference.position
-		};
+		return markValue(EArrayDecl([
+			markText(reference.kind),
+			markText(reference.targetOwner),
+			markText(reference.targetField),
+			markText(reference.targetPath),
+			positionValue(reference.position)
+		]));
 	}
 
 	/** The reference that `referenceExpr` wrote, or `null` for a value of another shape, which this class did not write. */
@@ -546,14 +547,16 @@ class EnvironmentBoundaryMacro {
 				{expr: EConst(CString(kind, _))},
 				{expr: EConst(CString(targetOwner, _))},
 				{expr: EConst(CString(targetField, _))},
-				{expr: EConst(CString(targetPath, _))}
+				{expr: EConst(CString(targetPath, _))},
+				positionMark
 			]):
-				{
+				final position = markedPosition(positionMark);
+				position == null ? null : {
 					kind: kind,
 					targetOwner: targetOwner,
 					targetField: targetField,
 					targetPath: targetPath,
-					position: value.pos
+					position: position
 				};
 			case _: null;
 		};
@@ -575,16 +578,17 @@ class EnvironmentBoundaryMacro {
 					final moduleName = type.module;
 					for (entry in type.meta.extract(OWNER_METADATA)) {
 						switch entry.params {
-							case [{expr: EConst(CString(signal, _))}]:
+							case [{expr: EConst(CString(signal, _))}, positionMark]:
 								final kind = kindForSignal(signal);
-								if (kind != null) {
+								final position = markedPosition(positionMark);
+								if (kind != null && position != null) {
 									keptModules.set(moduleName, true);
 									registrations.set(moduleName, {
 										kind: kind,
 										moduleName: moduleName,
 										ownerName: fullTypeName(type),
 										signal: signal,
-										position: entry.pos
+										position: position
 									});
 								}
 							case _:
@@ -606,8 +610,11 @@ class EnvironmentBoundaryMacro {
 						final targets = new Map<String, Position>();
 						for (param in entry.params) {
 							switch param.expr {
-								case EConst(CString(targetModule, _)):
-									targets.set(targetModule, param.pos);
+								case EArrayDecl([{expr: EConst(CString(targetModule, _))}, positionMark]):
+									final position = markedPosition(positionMark);
+									if (position != null) {
+										targets.set(targetModule, position);
+									}
 								case _:
 							}
 						}
@@ -640,7 +647,7 @@ class EnvironmentBoundaryMacro {
 					}
 					final owner = registrations.get(moduleName);
 					if (owner != null && owner.ownerName == fullTypeName(type)) {
-						type.meta.add(OWNER_METADATA, [textExpr(owner.signal, owner.position)], owner.position);
+						type.meta.add(OWNER_METADATA, [markText(owner.signal), positionValue(owner.position)], markPosition());
 					}
 					if (written.exists(moduleName)) {
 						continue;
@@ -648,14 +655,14 @@ class EnvironmentBoundaryMacro {
 					written.set(moduleName, true);
 					final moduleReferences = references.get(moduleName);
 					if (moduleReferences != null && moduleReferences.length > 0) {
-						type.meta.add(REFERENCES_METADATA, moduleReferences.map(referenceExpr), moduleReferences[0].position);
+						type.meta.add(REFERENCES_METADATA, moduleReferences.map(referenceExpr), markPosition());
 					}
 					final moduleDependencies = dependencies.get(moduleName);
 					if (moduleDependencies != null) {
 						type.meta.add(DEPENDENCIES_METADATA, [
 							for (targetModule => position in moduleDependencies)
-								textExpr(targetModule, position)
-						], type.pos);
+								markValue(EArrayDecl([markText(targetModule), positionValue(position)]))
+						], markPosition());
 					}
 				case _:
 			}

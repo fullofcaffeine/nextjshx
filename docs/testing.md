@@ -1497,6 +1497,22 @@ completion request listed 6 of the 14 adapters, and the plan of the unchanged
 build listed none: only the modules that the server typed again registered
 their adapters. The boundary report had the same fault.
 
+Those fixes keep facts as metadata on the page class (marks), which the
+server keeps with the class. For an editor question, Haxe also looks at the
+metadata of each class in the file: an entry or a value whose position holds
+the cursor answers the question, and Haxe compares only offsets, not files.
+So, after those builds, the test asks on the same server two D7 questions
+inside the markup of the detail page: `hxx.hover.tag`, then one more build,
+which must also write the plans of a fresh build, then `hxx.completion.tag`.
+Each question is the first request after a build, as in the warm mode of
+`npm run benchmark:d7-editor`. Neither answer may come from metadata: no list of metadata names, and no hover on a
+metadata entry or a literal. The cursor is on the tag name `Link`, where the
+file has no metadata and no literal. Before the third fix, the marks had the
+position of the class, so the completion got the 195 compiler metadata names
+and the hover got `Literal null`. Now every mark has the empty position of
+`src/nextjshx/compiler/MarkPosition.hx`, which holds no offset, and a source
+position that a mark keeps is a value in it.
+
 Three negative controls each depend on one file. With the file, a build
 passes. Without it, the next build must fail with the exact line of a fresh
 build without a server. With the file again, a build passes.

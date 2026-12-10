@@ -14,6 +14,11 @@ import genes.tooling.CompilerData.writeUtf8;
 import nextjshx.adapter.AdapterConfig.AdapterConfigValue;
 import nextjshx.adapter.AdapterExport.AdapterExportKind;
 import nextjshx.boundary.EnvironmentBoundaryMacro;
+import nextjshx.compiler.MarkPosition.markPosition;
+import nextjshx.compiler.MarkPosition.markText;
+import nextjshx.compiler.MarkPosition.markValue;
+import nextjshx.compiler.MarkPosition.markedPosition;
+import nextjshx.compiler.MarkPosition.positionValue;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -64,7 +69,9 @@ private typedef RegisteredIntent = {
  * nothing. The finalization pass therefore also writes each registration as
  * metadata on the class that made it, which a kept class keeps, and reads the
  * metadata of every class that registered nothing in this request. A fresh
- * build reads no metadata, so its plan and diagnostics do not change.
+ * build reads no metadata, so its plan and diagnostics do not change. The
+ * metadata keeps the source positions as values and has no position of its
+ * own, so that it answers no editor request; see `MarkPosition`.
  */
 class AdapterPlanRegistry {
 	#if macro
@@ -326,73 +333,71 @@ class AdapterPlanRegistry {
 		return '${type.module}\x00${type.name}';
 	}
 
-	static function textExpr(value:String, position:Position):Expr {
-		return {expr: EConst(CString(value, DoubleQuotes)), pos: position};
+	/** `null`, for a missing import alias. */
+	static function nullExpr():Expr {
+		return markValue(EConst(CIdent("null")));
 	}
 
-	/** `null`; it marks a missing import alias, or it carries only its position. */
-	static function nullExpr(position:Position):Expr {
-		return {expr: EConst(CIdent("null")), pos: position};
+	static function flagExpr(value:Bool):Expr {
+		return markValue(EConst(CIdent(value ? "true" : "false")));
 	}
 
-	static function flagExpr(value:Bool, position:Position):Expr {
-		return {expr: EConst(CIdent(value ? "true" : "false")), pos: position};
+	static function listExpr(values:Array<Expr>):Expr {
+		return markValue(EArrayDecl(values));
 	}
 
-	static function listExpr(values:Array<Expr>, position:Position):Expr {
-		return {expr: EArrayDecl(values), pos: position};
-	}
-
-	static function configExpr(value:AdapterConfigValue, position:Position):Expr {
-		final call = (name:String, argument:Expr) -> ({expr: ECall({expr: EConst(CIdent(name)), pos: position}, [argument]), pos: position} : Expr);
+	static function configExpr(value:AdapterConfigValue):Expr {
+		final call = (name:String, argument:Expr) -> markValue(ECall(markValue(EConst(CIdent(name))), [argument]));
 		return switch value {
-			case StringValue(text): call("StringValue", textExpr(text, position));
-			case IntegerValue(number): call("IntegerValue", {expr: EConst(CInt(Std.string(number))), pos: position});
-			case BooleanValue(flag): call("BooleanValue", flagExpr(flag, position));
-			case StringArrayValue(texts): call("StringArrayValue", listExpr([for (text in texts) textExpr(text, position)], position));
+			case StringValue(text): call("StringValue", markText(text));
+			case IntegerValue(number): call("IntegerValue", markValue(EConst(CInt(Std.string(number)))));
+			case BooleanValue(flag): call("BooleanValue", flagExpr(flag));
+			case StringArrayValue(texts): call("StringArrayValue", listExpr([for (text in texts) markText(text)]));
 		};
 	}
 
-	/** The metadata parameters of one registration; `markedIntent` reads them back. */
+	/**
+	 * The metadata parameters of one registration; `markedIntent` reads them
+	 * back. Every parameter has the empty position of a mark, so that no editor
+	 * request finds it, and the three source positions are values.
+	 */
 	static function intentMark(registration:AdapterIntentRegistration):Array<Expr> {
-		final position = registration.metadataPosition;
-		final text = (value:String) -> textExpr(value, position);
 		final sideEffectImports = registration.sideEffectImports == null ? [] : registration.sideEffectImports;
 		return [
-			text(registration.kind),
-			text(registration.sourceType),
-			text(registration.sourceField),
-			nullExpr(registration.typePosition),
-			nullExpr(registration.fieldPosition),
-			nullExpr(registration.metadataPosition),
-			text(registration.segmentPath),
-			text(registration.targetPath),
-			text(registration.implementation.modulePath),
-			text(registration.implementation.symbol),
-			listExpr([for (value in sideEffectImports) text(value)], position),
+			markText(registration.kind),
+			markText(registration.sourceType),
+			markText(registration.sourceField),
+			positionValue(registration.typePosition),
+			positionValue(registration.fieldPosition),
+			positionValue(registration.metadataPosition),
+			markText(registration.segmentPath),
+			markText(registration.targetPath),
+			markText(registration.implementation.modulePath),
+			markText(registration.implementation.symbol),
+			listExpr([for (value in sideEffectImports) markText(value)]),
 			listExpr([
 				for (value in registration.imports)
 					listExpr([
-						text(value.modulePath),
-						text(value.symbol),
-						value.alias == null ? nullExpr(position) : text(value.alias),
-						flagExpr(value.typeOnly, position)
-					], position)
-			], position),
-			listExpr([for (value in registration.directives) text(value)], position),
+						markText(value.modulePath),
+						markText(value.symbol),
+						value.alias == null ? nullExpr() : markText(value.alias),
+						flagExpr(value.typeOnly)
+					])
+			]),
+			listExpr([for (value in registration.directives) markText(value)]),
 			listExpr([
 				for (value in registration.exports)
 					listExpr([
-						text(value.kind),
-						text(value.name),
-						text(value.sourceField),
-						text(value.signature)
-					], position)
-			], position),
+						markText(value.kind),
+						markText(value.name),
+						markText(value.sourceField),
+						markText(value.signature)
+					])
+			]),
 			listExpr([
 				for (value in registration.config)
-					listExpr([text(value.name), configExpr(value.value, position)], position)
-			], position)
+					listExpr([markText(value.name), configExpr(value.value)])
+			])
 		];
 	}
 
@@ -486,9 +491,9 @@ class AdapterPlanRegistry {
 				{expr: EConst(CString(kindName, _))},
 				{expr: EConst(CString(sourceType, _))},
 				{expr: EConst(CString(sourceField, _))},
-				{pos: typePosition},
-				{pos: fieldPosition},
-				{pos: metadataPosition},
+				typePositionValue,
+				fieldPositionValue,
+				metadataPositionValue,
 				{expr: EConst(CString(segmentPath, _))},
 				{expr: EConst(CString(targetPath, _))},
 				{expr: EConst(CString(implementationModule, _))},
@@ -500,12 +505,16 @@ class AdapterPlanRegistry {
 				configList
 			]:
 				final kind = kindNamed(kindName);
+				final typePosition = markedPosition(typePositionValue);
+				final fieldPosition = markedPosition(fieldPositionValue);
+				final metadataPosition = markedPosition(metadataPositionValue);
 				final sideEffectImports = markedList(sideEffectImportList, markedText);
 				final imports = markedList(importList, markedImport);
 				final directives = markedList(directiveList, markedText);
 				final exports = markedList(exportList, markedExport);
 				final config = markedList(configList, markedConfig);
-				if (kind == null || sideEffectImports == null || imports == null || directives == null || exports == null || config == null) {
+				if (kind == null || typePosition == null || fieldPosition == null || metadataPosition == null || sideEffectImports == null
+					|| imports == null || directives == null || exports == null || config == null) {
 					null;
 				} else {
 					{
@@ -549,7 +558,7 @@ class AdapterPlanRegistry {
 					final registered = classRegistrations.get(classKey(owner));
 					if (registered != null) {
 						for (registration in registered) {
-							owner.meta.add(INTENT_METADATA, intentMark(registration), registration.metadataPosition);
+							owner.meta.add(INTENT_METADATA, intentMark(registration), markPosition());
 						}
 					} else {
 						for (entry in owner.meta.extract(INTENT_METADATA)) {

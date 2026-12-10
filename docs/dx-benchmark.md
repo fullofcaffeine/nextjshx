@@ -1280,6 +1280,19 @@ verdicts above. `benchmarks/d7-editor-answers.json` holds the answers of
 both modes. A run on top of commit `f73b72d`, with the time limits and the
 guard of nxhx-s8y.2.12, recorded the same answers.
 
+From commit `5240661` until the fix of nxhx-s8y.1.92, 11 warm HXX answers
+were different. To give a warm server the answers of a fresh build, NextJsHx
+keeps some facts as metadata on the page class (marks), and the marks had
+the position of the class, a field, or a call. For a display request, Haxe
+also looks at the metadata of the classes in the file: an entry or a value
+whose position holds the cursor answers the request, and Haxe compares only
+offsets, not files. So 4 completions got the 195 compiler metadata names, the
+hovers on `Link` and `href` got `Literal null`, and the 5 definitions got no
+location. Now each mark has an empty position
+(`src/nextjshx/compiler/MarkPosition.hx`), and `npm run test:compiler-server`
+fails when metadata answers a question in this markup. A recording on top of
+commit `a424de8` with that fix gave the answers below again.
+
 | Question | Position (offset) | Expected | Cold | Cold answer | Warm | Warm answer |
 | --- | --- | --- | --- | --- | --- | --- |
 | control.completion.field: field after `todo.` | `haxe/todoapp/app/TodoDetailPage.hx:73:23` (2097) | a list with ClassField `note` | works | 7 items (ClassField); includes ClassField `note` | works | 7 items (ClassField); includes ClassField `note` |
