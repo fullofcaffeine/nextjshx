@@ -364,6 +364,8 @@ class PageLayoutMacro {
 				field.pos);
 		}
 		// No position, so that the request answers no editor question inside the field (see MarkPosition.hx).
+		// The request keeps the module-level name of the field. Haxe rejects a type with that name in the
+		// module, and ReactAnalyzerFunctionMacro a React request with it, so it needs no collision check here.
 		metadata.push({name: metadataName, params: [markText(field.name)], pos: markPosition()});
 		field.meta = metadata;
 	}

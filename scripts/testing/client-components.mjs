@@ -299,6 +299,15 @@ tests/client-components/negative/client_components_negative/WrongQueryUpdater.hx
     "mixed-string-literal-domains",
     "tests/client-components/negative/client_components_negative/MixedStringLiteralDomains.hx:18: characters 77-102 : [NXHX-NUQS-LITERAL-0003] Every valid value and the default must belong to the same closed Haxe string domain; expected client_components_negative.MixedStringLiteralDomains.PrimaryLiteralView<>, received client_components_negative.MixedStringLiteralDomains.SecondaryLiteralView<>.",
   ],
+  // genes-ts reports these collisions without a file or line, because NextJsHx gives its requests no position.
+  [
+    "component-name-collision",
+    "tests/client-components/negative/client_components_negative/ComponentNameCollision.hx:14: lines 14-18 : [NXHX-REACT-ANALYZER-COLLISION-0007] The render function of Client Component client_components_negative.ComponentNameCollision becomes the module-level function ComponentNameCollisionComponent, which React's analyzers check, but module client_components_negative.ComponentNameCollision already declares typedef ComponentNameCollisionComponent. Rename one of them, or move one of them to another module.",
+  ],
+  [
+    "hook-name-collision",
+    "tests/client-components/negative/client_components_negative/HookNameCollision.hx:10: lines 10-12 : [NXHX-REACT-ANALYZER-COLLISION-0007] Haxe-authored Hook client_components_negative.HookNameCollision.useLabel becomes the module-level function useLabel, which React's analyzers check, but module client_components_negative.HookNameCollision already declares module-level field useLabel. Rename one of them, or move one of them to another module.",
+  ],
 ]);
 
 const REACT_LINTER = new ESLint({

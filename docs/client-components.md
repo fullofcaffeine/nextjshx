@@ -285,6 +285,7 @@ behavior remain independent oracles.
 | `NXHX-REACT-USE-0003` | React `use` is outside render, nested, or protected by `try`/`catch` | Call it directly in a Component/Hook; use conditions freely and an Error Boundary for rejection |
 | `NXHX-REACT-PURITY-0004` | A known non-idempotent call or non-local static mutation runs during render | Supply stable data or move the effect outside render |
 | `NXHX-REACT-METADATA-0005` | Reviewed Hook metadata is duplicated, parameterized, or attached to an unsupported field | Keep one zero-argument marker on a static/module-level function |
+| `NXHX-REACT-ANALYZER-COLLISION-0007` | The module-level function that React's analyzers check (`<Name>Component` for a Client Component, the Hook name for a Hook) has the name of another type, module-level field, or such function in the same module | Rename one of them, or move one of them to another module |
 | `GTS-REACT-STATE-001` | An eager semantic state value may be callable and React could execute it as an initializer | Use `useStateLazy(() -> value)` from `genes.react.React` |
 | `GTS-REACT-DEPS-001/002` | Semantic memo dependencies are not one direct closed `deps(...)` expression, or a computed dependency lacks a safe named snapshot | Inline the explicit dependencies through `genes.react.React.deps`, name computed snapshots, or deliberately use the raw memo binding |
 | `NXHX-REACT-EXPORT-0002` | A Hook publication request is not one public static use-prefixed reviewed Haxe Hook | Correct the Hook declaration or remove `@:next.exportHook` |
