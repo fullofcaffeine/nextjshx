@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 
 /**
@@ -40,7 +40,15 @@ function linuxBootIdentity(): string {
   return bootIdentity;
 }
 
-function linuxStartTime(pid: number): string | null {
+/** What `/proc/<pid>/stat` tells about a Linux process. */
+interface LinuxProcessStat {
+  readonly ppid: number;
+  readonly pgid: number;
+  /** As processStartTime gives it. */
+  readonly started: string;
+}
+
+function linuxProcessStat(pid: number): LinuxProcessStat | null {
   let stat: string;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -48,27 +56,106 @@ function linuxStartTime(pid: number): string | null {
     return null;
   }
   // The command name in field 2 may contain spaces and parentheses, so count
-  // the fields after its closing parenthesis. Field 22 is the start time in
-  // clock ticks since boot.
+  // the fields after its closing parenthesis. Field 4 is the parent, field 5
+  // the process group, and field 22 the start time in clock ticks since boot.
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  const ticks = fields[19];
-  return ticks !== undefined && /^[0-9]+$/.test(ticks)
-    ? `linux:${linuxBootIdentity()}:${ticks}`
+  const [ppid, pgid, ticks] = [fields[1], fields[2], fields[19]];
+  return ppid !== undefined &&
+    pgid !== undefined &&
+    ticks !== undefined &&
+    /^[0-9]+$/.test(ppid) &&
+    /^[0-9]+$/.test(pgid) &&
+    /^[0-9]+$/.test(ticks)
+    ? Object.freeze({
+        ppid: Number(ppid),
+        pgid: Number(pgid),
+        started: `linux:${linuxBootIdentity()}:${ticks}`,
+      })
     : null;
 }
 
-function psStartTime(pid: number): string | null {
-  // The C locale and UTC make the text the same in every process that asks.
-  const result = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+// `ps` and `pgrep` come from these folders, never from PATH: a project's
+// PATH can hold another program with the same name, and another output
+// format would make a live process read as gone. The C locale and UTC make
+// `ps` print a start time as the same text in every process that asks.
+const SYSTEM_TOOL_FOLDERS = ["/bin", "/usr/bin"] as const;
+const SYSTEM_TOOL_ENV = Object.freeze({
+  PATH: SYSTEM_TOOL_FOLDERS.join(":"),
+  LC_ALL: "C",
+  TZ: "UTC0",
+});
+// Room for the process table of a large host.
+const SYSTEM_TOOL_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+function systemTool(name: "ps" | "pgrep"): string | null {
+  for (const folder of SYSTEM_TOOL_FOLDERS) {
+    const file = `${folder}/${name}`;
+    try {
+      if (statSync(file).isFile()) {
+        return file;
+      }
+    } catch {
+      // Try the next folder.
+    }
+  }
+  return null;
+}
+
+/**
+ * The standard output of a system tool, or null when the tool is missing,
+ * cannot start, or ends with a status outside `statuses`. `pgrep` ends with
+ * 1 when no process matches.
+ */
+function runSystemTool(
+  name: "ps" | "pgrep",
+  args: readonly string[],
+  statuses: readonly number[] = [0],
+): string | null {
+  const file = systemTool(name);
+  if (file === null) {
+    return null;
+  }
+  const result = spawnSync(file, [...args], {
     encoding: "utf8",
-    env: { ...process.env, LC_ALL: "C", TZ: "UTC0" },
+    env: SYSTEM_TOOL_ENV,
+    maxBuffer: SYSTEM_TOOL_OUTPUT_BYTES,
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 5_000,
   });
-  if (result.error !== undefined || result.status !== 0) {
-    return null;
+  return result.error === undefined &&
+    result.status !== null &&
+    statuses.includes(result.status)
+    ? result.stdout
+    : null;
+}
+
+/** runSystemTool without blocking this process. */
+function runSystemToolAsync(
+  name: "ps",
+  args: readonly string[],
+): Promise<string | null> {
+  const file = systemTool(name);
+  if (file === null) {
+    return Promise.resolve(null);
   }
-  const started = result.stdout.trim().replace(/\s+/g, " ");
+  return new Promise((resolve) => {
+    execFile(
+      file,
+      [...args],
+      {
+        encoding: "utf8",
+        env: SYSTEM_TOOL_ENV,
+        maxBuffer: SYSTEM_TOOL_OUTPUT_BYTES,
+        timeout: 5_000,
+      },
+      (error, stdout) => resolve(error === null ? stdout : null),
+    );
+  });
+}
+
+function psStartTime(pid: number): string | null {
+  const output = runSystemTool("ps", ["-o", "lstart=", "-p", String(pid)]);
+  const started = output?.trim().replace(/\s+/g, " ") ?? "";
   return started === "" ? null : `ps:${started}`;
 }
 
@@ -77,8 +164,8 @@ function psStartTime(pid: number): string | null {
  * null when this platform does not report it. A PID can name a later process
  * after the first one exits; in a container, PIDs start again after each
  * restart. Linux reads the boot ID and the start time in clock ticks from
- * `/proc`. macOS and other Unix systems ask `ps` for the start time to the
- * second.
+ * `/proc`. macOS and other Unix systems ask the system `ps` for the start
+ * time to the second; a macOS sandbox that refuses `ps` gives null.
  */
 export function processStartTime(pid: number): string | null {
   if (pid === process.pid && ownStartTime !== undefined) {
@@ -86,7 +173,7 @@ export function processStartTime(pid: number): string | null {
   }
   const started =
     process.platform === "linux"
-      ? linuxStartTime(pid)
+      ? (linuxProcessStat(pid)?.started ?? null)
       : process.platform === "win32"
         ? null
         : psStartTime(pid);
@@ -105,7 +192,8 @@ export function currentProcess(): Required<RecordedProcess> {
   });
 }
 
-function processIsRunning(pid: number): boolean {
+/** Whether a process with this PID exists. */
+export function processIsRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -148,4 +236,206 @@ export function recordedProcessHasExited(record: RecordedProcess): boolean {
     return !processIsRunning(record.pid);
   }
   return started !== record.startTime;
+}
+
+/** One row of the process table. */
+export interface ProcessEntry {
+  readonly pid: number;
+  readonly ppid: number;
+  /**
+   * The process group. In a table from `pgrep`, 0: the group of the process
+   * that read the table, as in `pgrep -g 0`.
+   */
+  readonly pgid: number;
+  /** As processStartTime gives it, or null in a table from `pgrep`. */
+  readonly started: string | null;
+}
+
+export type ProcessTable = ReadonlyMap<number, ProcessEntry>;
+
+/** Whether two entries, from two tables, are the same process. */
+export function sameProcess(left: ProcessEntry, right: ProcessEntry): boolean {
+  return (
+    left.pid === right.pid &&
+    left.pgid === right.pgid &&
+    left.started === right.started
+  );
+}
+
+// The arguments are the same for macOS and Linux `ps`. `lstart` is last
+// because its text has spaces.
+const PS_TABLE_ARGS = Object.freeze([
+  "-A",
+  "-o",
+  "pid=",
+  "-o",
+  "ppid=",
+  "-o",
+  "pgid=",
+  "-o",
+  "lstart=",
+]);
+
+function linuxProcessTable(): ProcessTable | null {
+  let names: string[];
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return null;
+  }
+  const table = new Map<number, ProcessEntry>();
+  for (const name of names.filter((entry) => /^[0-9]+$/.test(entry))) {
+    const pid = Number(name);
+    const stat = linuxProcessStat(pid);
+    if (stat !== null) {
+      table.set(pid, Object.freeze({ pid, ...stat }));
+    }
+  }
+  return table.size > 0 ? table : null;
+}
+
+function psProcessTable(output: string | null): ProcessTable | null {
+  if (output === null) {
+    return null;
+  }
+  const table = new Map<number, ProcessEntry>();
+  for (const line of output.split("\n")) {
+    const [, pid, ppid, pgid, started] =
+      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line) ?? [];
+    if (
+      pid !== undefined &&
+      ppid !== undefined &&
+      pgid !== undefined &&
+      started !== undefined
+    ) {
+      table.set(
+        Number(pid),
+        Object.freeze({
+          pid: Number(pid),
+          ppid: Number(ppid),
+          pgid: Number(pgid),
+          started: `ps:${started.replace(/\s+/g, " ")}`,
+        }),
+      );
+    }
+  }
+  return table.size > 0 ? table : null;
+}
+
+function pidList(output: string | null): readonly number[] | null {
+  return output === null
+    ? null
+    : output
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /^[0-9]+$/.test(line))
+        .map(Number);
+}
+
+/**
+ * The processes in the process group of this process, from `pgrep`, for
+ * where `ps` cannot run. A macOS sandbox, such as any `sandbox-exec`
+ * profile, refuses to start the setuid `/bin/ps`; `pgrep` has no setuid bit
+ * and runs there. `pgrep` prints neither the group nor the
+ * start time, so each entry has the group 0 and no start time. A process
+ * that left the group, for example with `setsid`, is not in the table. The
+ * table needs one `pgrep` run for each process of the group.
+ */
+function ownGroupProcessTable(): ProcessTable | null {
+  const members = pidList(runSystemTool("pgrep", ["-g", "0"], [0, 1]));
+  if (members === null) {
+    return null;
+  }
+  const group = [...new Set([process.pid, ...members])];
+  const parents = new Map<number, number>([[process.pid, process.ppid]]);
+  for (const parent of group) {
+    for (const child of pidList(
+      runSystemTool("pgrep", ["-P", String(parent)], [0, 1]),
+    ) ?? []) {
+      parents.set(child, parent);
+    }
+  }
+  return new Map(
+    group.map((pid) => [
+      pid,
+      // A member whose parent is outside the group gets the parent 0.
+      Object.freeze({ pid, ppid: parents.get(pid) ?? 0, pgid: 0, started: null }),
+    ]),
+  );
+}
+
+/**
+ * The process table, or null where no process lister can run. Linux reads
+ * `/proc`, so it needs no `ps`, as in a slim container. Other Unix systems
+ * ask `ps`, and where `ps` cannot run, `pgrep` for the own process group
+ * (ownGroupProcessTable).
+ */
+export function readProcessTable(): ProcessTable | null {
+  if (process.platform === "win32") {
+    return null;
+  }
+  return (
+    (process.platform === "linux" ? linuxProcessTable() : null) ??
+    psProcessTable(runSystemTool("ps", PS_TABLE_ARGS)) ??
+    ownGroupProcessTable()
+  );
+}
+
+/**
+ * readProcessTable for a look that must not block this process. It does not
+ * ask `pgrep`, which needs one run for each process of the group.
+ */
+export async function readProcessTableAsync(): Promise<ProcessTable | null> {
+  if (process.platform === "win32") {
+    return null;
+  }
+  return (
+    (process.platform === "linux" ? linuxProcessTable() : null) ??
+    psProcessTable(await runSystemToolAsync("ps", PS_TABLE_ARGS))
+  );
+}
+
+/** Every process below `root` in `table`. */
+export function processDescendants(
+  root: number,
+  table: ProcessTable,
+): ProcessEntry[] {
+  const children = new Map<number, ProcessEntry[]>();
+  for (const entry of table.values()) {
+    const siblings = children.get(entry.ppid);
+    if (siblings === undefined) {
+      children.set(entry.ppid, [entry]);
+    } else {
+      siblings.push(entry);
+    }
+  }
+  const found: ProcessEntry[] = [];
+  const seen = new Set([root]);
+  const pending = [root];
+  for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+    for (const child of children.get(pid) ?? []) {
+      if (!seen.has(child.pid)) {
+        seen.add(child.pid);
+        found.push(child);
+        pending.push(child.pid);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The entries of an earlier snapshot that still run as the same processes.
+ * A process whose parent exited keeps its group and its start time, and a
+ * later process that reuses a PID has another start time. A table from
+ * `pgrep` has no start times, so there the group alone decides.
+ */
+export function stillRunning(
+  entries: readonly ProcessEntry[],
+  table: ProcessTable,
+): ProcessEntry[] {
+  return entries.filter((entry) => {
+    const now = table.get(entry.pid);
+    return now !== undefined && sameProcess(now, entry);
+  });
 }

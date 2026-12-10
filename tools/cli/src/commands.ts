@@ -123,9 +123,10 @@ const PLAN_DIRECTORY = ".nextjshx/plans";
 // Paths that a private TypeScript project in PLAN_DIRECTORY uses.
 const TSCONFIG_FROM_PLANS = "../../tsconfig.json";
 const NEXT_ENV_FROM_PLANS = "../../next-env.d.ts";
-// `next dev` writes its route types here. `next build` and `next typegen`
-// write theirs to `.next/types`.
-const NEXT_DEVELOPMENT_TYPES = ".next/dev/types";
+// Next's default `distDir`. `next dev` writes its route types to
+// `<distDir>/dev/types`; `next build` and `next typegen` write theirs to
+// `<distDir>/types`. See nextDevelopmentTypeFolders.
+const NEXT_DEFAULT_DIST_DIR = ".next";
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NEXT_BUILD_BOOLEAN_FLAGS = new Set([
@@ -1459,6 +1460,7 @@ function runRouteParityProbe(
   runtime: ReturnType<typeof runtimeValue>,
   typescript: ToolCommand,
   routes: readonly RouteReport[],
+  inspected: InspectedTsconfig,
   productionFiles: readonly string[],
 ): void {
   ensurePlanDirectory(context.discovery.packageRoot);
@@ -1485,6 +1487,20 @@ function runRouteParityProbe(
     context.discovery.packageRoot,
     ...relativeConfig.split("/"),
   );
+  // Check the private probe with every production file of the application,
+  // as the strict TypeScript check does. React 19 projects may provide their
+  // reviewed global JSX namespace in an application declaration file, and
+  // Next's generated types depend on that ambient environment.
+  const projectText = privateProjectText(
+    inspected,
+    absoluteConfig,
+    [
+      sourceName,
+      NEXT_ENV_FROM_PLANS,
+      ...productionFiles.filter((file) => file !== NEXT_ENV_FROM_PLANS),
+    ],
+    { composite: false, incremental: false, noEmit: true },
+  );
   let sourceCreated = false;
   let configCreated = false;
   try {
@@ -1495,39 +1511,11 @@ function runRouteParityProbe(
         mode: 0o600,
       });
       sourceCreated = true;
-      writeFileSync(
-        absoluteConfig,
-        `${JSON.stringify(
-          {
-            extends: TSCONFIG_FROM_PLANS,
-            compilerOptions: {
-              composite: false,
-              incremental: false,
-              noEmit: true,
-            },
-            // Check the private probe with every production file of the
-            // application, as the strict TypeScript check does. React 19
-            // projects may provide their reviewed global JSX namespace in an
-            // application declaration file, and Next's generated types depend
-            // on that ambient environment. The empty `include` replaces the
-            // inherited one, which also selects Next's development route
-            // types; see productionTypeScriptFiles.
-            files: [
-              sourceName,
-              NEXT_ENV_FROM_PLANS,
-              ...productionFiles.filter((file) => file !== NEXT_ENV_FROM_PLANS),
-            ],
-            include: [],
-          },
-          null,
-          2,
-        )}\n`,
-        {
-          encoding: "utf8",
-          flag: "wx",
-          mode: 0o600,
-        },
-      );
+      writeFileSync(absoluteConfig, projectText, {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+      });
       configCreated = true;
     } catch (error) {
       cliFailure(
@@ -1618,6 +1606,7 @@ function validationCommands(
       runtime,
       typescript,
       routePatterns,
+      inspected,
       productionFiles,
     );
   }
@@ -1635,8 +1624,9 @@ function validationCommands(
  * Both folders declare the same global route types, such as `LayoutProps`.
  * After any `next dev`, both folders exist, so with `skipLibCheck: false` a
  * plain `tsc --project tsconfig.json` fails with duplicate declarations. Next
- * removes `.next/dev/types` from the TypeScript program of `next build`
- * (`next/dist/lib/typescript/runTypeCheck.js`); NextJsHx checks the same files.
+ * removes `<distDir>/dev/types` from the TypeScript program of `next build`
+ * (`getDevTypesPath` in `next/dist/lib/typescript/type-paths.js`); NextJsHx
+ * checks the same files.
  */
 function productionTypeScriptFiles(
   context: ProjectContext,
@@ -1644,27 +1634,197 @@ function productionTypeScriptFiles(
 ): readonly string[] {
   const root = context.discovery.packageRoot;
   const plans = path.join(root, ...PLAN_DIRECTORY.split("/"));
-  const developmentTypes = path.join(
-    root,
-    ...NEXT_DEVELOPMENT_TYPES.split("/"),
-  );
+  const developmentTypes = nextDevelopmentTypeFolders(root, inspected.raw);
   return Object.freeze(
     inspected.fileNames
       .map((file) => path.resolve(file))
-      .filter((file) => !containedBy(developmentTypes, file))
+      .filter(
+        (file) => !developmentTypes.some((folder) => containedBy(folder, file)),
+      )
       .map((file) => path.relative(plans, file).split(path.sep).join("/")),
   );
 }
 
 /**
+ * Each `distDir` that the `include` of tsconfig.json names.
+ *
+ * NextJsHx does not run next.config to read `distDir`. Next adds the pair
+ * `<distDir>/types/**\/*.ts` and `<distDir>/dev/types/**\/*.ts` to the
+ * `include` of tsconfig.json (`getTypeDefinitionGlobPatterns`), and
+ * `next typegen` adds it again before each check. So each such pair names a
+ * `distDir`. Requiring both entries keeps a `distDir` that ends in `/dev`,
+ * such as `out/dev`, from naming its own production types.
+ */
+function nextTypeDistDirs(
+  raw: Readonly<Record<string, unknown>>,
+): readonly string[] {
+  const include = (Array.isArray(raw.include) ? raw.include : [])
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => path.posix.normalize(entry));
+  const developmentGlob = "/dev/types/**/*.ts";
+  return Object.freeze(
+    include
+      .filter((entry) => entry.endsWith(developmentGlob))
+      .map((entry) => entry.slice(0, -developmentGlob.length))
+      .filter((distDir) => include.includes(`${distDir}/types/**/*.ts`)),
+  );
+}
+
+/**
+ * The folders where `next dev` writes its route types, `<distDir>/dev/types`,
+ * as absolute paths; see nextTypeDistDirs. Without a pair in the `include`,
+ * for example with `experimental.strictRouteTypes`, the folder of the default
+ * `.next` is used.
+ */
+function nextDevelopmentTypeFolders(
+  root: string,
+  raw: Readonly<Record<string, unknown>>,
+): readonly string[] {
+  const distDirs = nextTypeDistDirs(raw);
+  return Object.freeze(
+    (distDirs.length > 0 ? distDirs : [NEXT_DEFAULT_DIST_DIR]).map((distDir) =>
+      path.resolve(root, distDir, "dev", "types"),
+    ),
+  );
+}
+
+/**
+ * Whether a compiler option holds a value, not the parsed source file of the
+ * configuration that TypeScript keeps under `configFile`.
+ */
+function compilerOptionValue(
+  value: ts.CompilerOptionsValue | ts.TsConfigSourceFile,
+): value is ts.CompilerOptionsValue {
+  return (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    !("kind" in value)
+  );
+}
+
+/**
+ * The compiler options that a private project in `.nextjshx/plans/` must
+ * restate to mean what they mean in tsconfig.json.
+ *
+ * TypeScript replaces `${configDir}` with the folder of the project that tsc
+ * reads, also in an option that the project inherits. In the private project
+ * it would name `.nextjshx/plans/`. So NextJsHx parses the private project as
+ * tsc will, and each option whose value differs from the value in
+ * tsconfig.json keeps the value from tsconfig.json. TypeScript has made those
+ * values absolute paths, except the relative entries of `paths`: tsc resolves
+ * them from the folder of the project that declares `paths`, which would then
+ * be `.nextjshx/plans/`. So when `paths` must be restated, every entry must
+ * start with `${configDir}`.
+ */
+function configDirOverrides(
+  inspected: InspectedTsconfig,
+  project: Readonly<Record<string, unknown>>,
+  absoluteConfig: string,
+): Readonly<Record<string, ts.CompilerOptionsValue>> {
+  const privateOptions = ts.parseJsonConfigFileContent(
+    project,
+    ts.sys,
+    path.dirname(absoluteConfig),
+    undefined,
+    absoluteConfig,
+  ).options;
+  const overrides: Record<string, ts.CompilerOptionsValue> = {};
+  for (const name of Object.keys(inspected.options)) {
+    const value = inspected.options[name];
+    const privateValue = privateOptions[name];
+    if (
+      name === "configFilePath" ||
+      value === undefined ||
+      !compilerOptionValue(value) ||
+      privateValue === undefined ||
+      !compilerOptionValue(privateValue) ||
+      JSON.stringify(value) === JSON.stringify(privateValue)
+    ) {
+      continue;
+    }
+    if (
+      name === "paths" &&
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value)
+    ) {
+      const relative = Object.entries(value)
+        .filter(([, entries]) =>
+          entries.some((entry) => !path.isAbsolute(entry)),
+        )
+        .map(([key]) => key);
+      if (relative.length > 0) {
+        cliFailure(
+          "NXHX-CLI-TYPECHECK-0006",
+          "NextJsHx cannot check `paths` that mix `${configDir}` entries with relative entries.",
+          "tsconfig.json#compilerOptions.paths",
+          "every entry of paths starting with ${configDir}, or no entry starting with it",
+          `compilerOptions.paths has relative entries for ${relative.map((key) => JSON.stringify(key)).join(", ")}`,
+          "Start each entry of paths with ${configDir}, or remove ${configDir} from paths, in tsconfig.json or the config that it extends.",
+        );
+      }
+    }
+    overrides[name] = value;
+  }
+  return Object.freeze(overrides);
+}
+
+/**
+ * The text of a private TypeScript project at `absoluteConfig`, in
+ * `.nextjshx/plans/`, that tsc reads instead of tsconfig.json.
+ *
+ * It extends tsconfig.json, so every compiler option stays the application's
+ * own, and adds `compilerOptions`. It lists `files`, and its empty `include`
+ * replaces the inherited one, which also selects Next's development route
+ * types; see productionTypeScriptFiles. tsc does not inherit `references`
+ * through `extends`, so the project copies those of tsconfig.json; tsc then
+ * reads a referenced project's declaration output, as it does for
+ * tsconfig.json. Options that use `${configDir}` keep their meaning; see
+ * configDirOverrides.
+ */
+function privateProjectText(
+  inspected: InspectedTsconfig,
+  absoluteConfig: string,
+  files: readonly string[],
+  compilerOptions: Readonly<Record<string, ts.CompilerOptionsValue>>,
+): string {
+  const folder = path.dirname(absoluteConfig);
+  const references = inspected.references.map((reference) => ({
+    path: path.relative(folder, reference.path).split(path.sep).join("/"),
+    ...(reference.circular === true ? { circular: true } : {}),
+  }));
+  const project = {
+    extends: TSCONFIG_FROM_PLANS,
+    files,
+    include: [],
+    ...(references.length > 0 ? { references } : {}),
+  };
+  const options = {
+    ...configDirOverrides(inspected, project, absoluteConfig),
+    ...compilerOptions,
+  };
+  return `${JSON.stringify(
+    {
+      extends: project.extends,
+      ...(Object.keys(options).length > 0 ? { compilerOptions: options } : {}),
+      files: project.files,
+      include: project.include,
+      ...(references.length > 0 ? { references } : {}),
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+/**
  * Runs strict no-emit TypeScript on the production files of the application.
  *
- * `tsc` reads a private project in `.nextjshx/plans/` that extends
- * tsconfig.json, so every compiler option stays the application's own. The
- * project lists the files from productionTypeScriptFiles, and its empty
- * `include` replaces the inherited one. An incremental project keeps its
- * cache file where `tsc --project tsconfig.json` keeps it, so no cache file
- * stays behind in `.nextjshx/plans/`.
+ * `tsc` reads a private project in `.nextjshx/plans/`; see
+ * privateProjectText. The project lists the files from
+ * productionTypeScriptFiles. An incremental project keeps its cache file
+ * where `tsc --project tsconfig.json` keeps it, so no cache file stays behind
+ * in `.nextjshx/plans/`.
  */
 function runProductionTypeScript(
   context: ProjectContext,
@@ -1689,30 +1849,25 @@ function runProductionTypeScript(
   const relativeConfig = `${PLAN_DIRECTORY}/${id}.typecheck.json`;
   const absoluteConfig = path.join(root, ...relativeConfig.split("/"));
   const buildInfo = ts.getTsBuildInfoEmitOutputFilePath(inspected.options);
-  try {
-    writeFileSync(
-      absoluteConfig,
-      `${JSON.stringify(
-        {
-          extends: TSCONFIG_FROM_PLANS,
-          ...(buildInfo === undefined
-            ? {}
-            : {
-                compilerOptions: {
-                  tsBuildInfoFile: path
-                    .relative(path.dirname(absoluteConfig), buildInfo)
-                    .split(path.sep)
-                    .join("/"),
-                },
-              }),
-          files: productionFiles,
-          include: [],
+  const projectText = privateProjectText(
+    inspected,
+    absoluteConfig,
+    productionFiles,
+    buildInfo === undefined
+      ? {}
+      : {
+          tsBuildInfoFile: path
+            .relative(path.dirname(absoluteConfig), buildInfo)
+            .split(path.sep)
+            .join("/"),
         },
-        null,
-        2,
-      )}\n`,
-      { encoding: "utf8", flag: "wx", mode: 0o600 },
-    );
+  );
+  try {
+    writeFileSync(absoluteConfig, projectText, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
   } catch (error) {
     cliFailure(
       "NXHX-CLI-TYPECHECK-0006",
@@ -1754,6 +1909,8 @@ interface InspectedTsconfig {
   readonly options: ts.CompilerOptions;
   /** The files that tsconfig.json selects, as absolute paths. */
   readonly fileNames: readonly string[];
+  /** The `references` of tsconfig.json, with absolute paths. */
+  readonly references: readonly ts.ProjectReference[];
 }
 
 function requireStrictTsconfig(
@@ -1831,6 +1988,7 @@ function requireStrictTsconfig(
     raw: source.config as Record<string, unknown>,
     options: parsed.options,
     fileNames: Object.freeze([...parsed.fileNames]),
+    references: Object.freeze([...(parsed.projectReferences ?? [])]),
   });
 }
 
@@ -3741,16 +3899,18 @@ export async function runDoctorCommand(
     const include = Array.isArray(tsconfig.raw.include)
       ? tsconfig.raw.include
       : [];
-    const hasNextTypes = include.some(
-      (entry) => typeof entry === "string" && entry.includes(".next/types"),
-    );
+    // A custom `distDir` moves the route types; see nextTypeDistDirs.
+    const hasNextTypes =
+      include.some(
+        (entry) => typeof entry === "string" && entry.includes(".next/types"),
+      ) || nextTypeDistDirs(tsconfig.raw).length > 0;
     checks.push(
       doctorCheck(
         "NXHX-DOCTOR-TSCONFIG-0008",
         hasNextTypes ? "pass" : "fail",
         "tsconfig.json Next route types",
         hasNextTypes
-          ? "strict and includes .next/types"
+          ? "strict and includes Next's route types"
           : "strict but missing .next/types include",
         "Run next typegen and retain Next's generated .next/types include with strict mode enabled.",
       ),

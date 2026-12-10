@@ -2074,6 +2074,37 @@ test("on macOS the real sandbox holds, and the probe catches a profile without t
   assert.deepEqual(fs.readdirSync(tool), [], "a probe write that the sandbox allowed is removed");
 });
 
+// `nextjshx dev` ends the process tree of `next dev` with a process table
+// (tools/cli/src/process-identity.ts). macOS refuses to start the setuid
+// /bin/ps in any sandbox-exec profile, so in the agent's sandbox the table
+// comes from pgrep, which has no setuid bit. This pins both facts for the
+// agent's own profile (nxhx-s8y.1.45).
+test("on macOS the agent sandbox refuses /bin/ps, and pgrep still lists the children and the group of a process", MACOS_SANDBOX, (t) => {
+  const base = temporary(t);
+  const app = path.join(base, "runs/r1/fixtures/app");
+  const temp = path.join(base, "temp/agent");
+  for (const folder of [app, temp]) fs.mkdirSync(folder, { recursive: true });
+  const profile = agentProfile({ appDir: app, tempDir: temp, denied: [path.join(base, "repo")] });
+  const script = `
+const { spawn, spawnSync } = require("node:child_process");
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+const run = (file, args) => {
+  const result = spawnSync(file, args, { encoding: "utf8", env: { PATH: "/bin:/usr/bin" } });
+  return { error: result.error?.code ?? null, status: result.status, pids: (result.stdout ?? "").split("\\n").filter((line) => /^\\d+$/.test(line.trim())).map(Number) };
+};
+const outcome = { child: child.pid, ps: run("/bin/ps", ["-A", "-o", "pid="]), children: run("/usr/bin/pgrep", ["-P", String(process.pid)]), group: run("/usr/bin/pgrep", ["-g", "0"]) };
+child.kill("SIGKILL");
+process.stdout.write(JSON.stringify(outcome));
+`;
+  const result = spawnSync("/usr/bin/sandbox-exec", ["-p", profile, process.execPath, "-e", script], { cwd: app, encoding: "utf8", env: { PATH: "/bin:/usr/bin", TMPDIR: temp } });
+  assert.equal(result.status, 0, result.stderr);
+  const outcome = JSON.parse(result.stdout);
+  assert.equal(outcome.ps.error, "EPERM", "the sandbox refuses the setuid ps");
+  assert.equal(outcome.children.status, 0);
+  assert.deepEqual(outcome.children.pids, [outcome.child]);
+  assert.ok(outcome.group.pids.includes(outcome.child), "pgrep -g 0 lists the group of the caller");
+});
+
 // Whether launchd has a job with this label in the user's domain.
 const launchdHas = (label) => spawnSync("/bin/launchctl", ["list", label], { env: { PATH: "/usr/bin:/bin" } }).status === 0;
 

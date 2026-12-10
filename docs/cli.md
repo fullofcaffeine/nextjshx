@@ -638,6 +638,34 @@ after the check. An incremental cache stays where
 NextJsHx does not change `tsconfig.json` or delete `.next/dev/types`, so your
 editor still sees the current route types while `dev` runs.
 
+The temporary project checks the same program as
+`tsc --project tsconfig.json` in these cases too:
+
+- **A custom `distDir`.** With `distDir: "build"` in `next.config`, Next
+  writes its route types to `build/types` and `build/dev/types`, and NextJsHx
+  skips `build/dev/types`. NextJsHx does not run `next.config`. It finds
+  `distDir` in the pair of entries that Next adds to the `include` of
+  `tsconfig.json`: `<distDir>/types/**/*.ts` and `<distDir>/dev/types/**/*.ts`.
+  Without that pair, for example with `experimental.strictRouteTypes`, it
+  skips `.next/dev/types`. `doctor` also accepts the pair as Next's route
+  types.
+- **Project references.** `extends` does not copy `references`, so the
+  temporary project copies the `references` of `tsconfig.json`. `tsc` then
+  reads the declaration output of a referenced project, not its source, and a
+  reference that is not built fails with `TS6305`, as with plain `tsc`.
+  NextJsHx runs `tsc --project`, not `tsc --build`, so it does not build the
+  referenced projects. Build them first, for example with
+  `tsc --build path/to/lib`.
+- **`${configDir}`.** In an option that a project inherits, TypeScript
+  replaces `${configDir}` with the folder of the project that `tsc` reads.
+  For the temporary project, that is `.nextjshx/plans/`. So the temporary
+  project states each option that `${configDir}` changes again, with the
+  value that it has for `tsconfig.json`, for example `typeRoots` or `outDir`.
+  `paths` is the only limit. If an entry of `paths` starts with
+  `${configDir}`, every entry of `paths` must start with it. A relative
+  entry would then resolve from `.nextjshx/plans/`, so the check stops with
+  `NXHX-CLI-TYPECHECK-0006` and names the keys that have relative entries.
+
 ## `routes`
 
 ```sh
@@ -943,7 +971,40 @@ whole group also stops `next dev` and its child processes. Examples are
 Ctrl-C in a terminal and a `SIGKILL` from a job runner. When only the
 `nextjshx dev` process gets a `SIGKILL`, no cleanup code can run. A small
 watchdog process then stops `next dev` and its child processes within a few
-seconds. This frees the port.
+seconds. This frees the port. When only `next dev` dies, for example by the
+out-of-memory killer or `kill -9` of its process ID, it cannot stop its
+server. Then `nextjshx dev` stops the processes that it last saw below
+`next dev`, and then it exits.
+
+To find the child processes of `next dev`, `nextjshx dev` reads the process
+table. Linux reads `/proc`, so it needs no `ps`. macOS and other Unix systems
+run `/bin/ps` or `/usr/bin/ps`, never a `ps` from `PATH`. A process counts as
+the same process only when its process group and its start time are the
+same. Thus a later process that gets the same process ID is not signalled.
+The cleanup has these limits:
+
+- **macOS sandboxes.** macOS does not start the setuid `/bin/ps` in a
+  `sandbox-exec` sandbox, for example one in which a tool runs the commands
+  of a coding agent. There, NextJsHx uses `pgrep`, which lists the
+  processes in the process group of `nextjshx dev`. `pgrep` gives no start
+  time, so the process group and the process ID alone identify a process. If
+  neither `ps` nor `pgrep` can run, the watchdog stops only `next dev`: it
+  sends `SIGTERM`, and after 3 seconds `SIGKILL`. It checks only that the
+  process ID still runs. Next passes `SIGTERM` to its own server.
+- **When `next dev` dies alone.** `nextjshx dev` looks at the child processes
+  of `next dev` half a second after each burst of Next's output, for example
+  after the line that Next's server prints when it is ready. It can miss a
+  process that Next started after its last output. In a sandbox without
+  `ps`, it does not look, because `pgrep` needs one run for each process.
+- **The Haxe compiler.** The watchdog stops only `next dev` and its child
+  processes. When only `nextjshx dev` gets a `SIGKILL`, the Haxe compiler
+  processes of the Genes session continue to run. A signal to the whole
+  process group, such as Ctrl-C or the `SIGKILL` of a job runner, stops
+  them too.
+- **`setsid`.** A process that leaves the process group, for example with
+  `setsid` or as a daemon, does not get a signal to the group. `pgrep` does
+  not list it either. With `ps` or `/proc`, `nextjshx dev` still finds it
+  while its parent runs.
 
 Positive example: edit a Haxe Server Component, make a syntax error, and fix
 it. The page Fast Refreshes after the first edit, remains on byte-identical
@@ -1120,6 +1181,11 @@ earlier version can leave, is stale when it is 5 seconds old. A file from
 another host, or a damaged file, still blocks, because nothing proves that
 its dev process has stopped. If no dev session runs, delete
 `.nextjshx/dev-session.json`.
+
+Linux reads the start time from `/proc`; macOS runs `/bin/ps`. In a macOS
+sandbox that refuses `ps`, the file records no start time. Then a live process with the recorded process ID keeps the file live,
+and dev stops with `NXHX-CLI-DEV-0010` until that process exits or you delete
+the file.
 
 Limit: the host name stands for one set of process IDs. Two containers or
 machines can have the same host name and share the project folder, for

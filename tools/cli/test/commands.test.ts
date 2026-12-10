@@ -2320,14 +2320,46 @@ test("typecheck compiles Haxe, verifies current adapters, then runs Next and tsc
   }
 });
 
+/** The real TypeScript compiler of the CLI's tests: an oracle for tsc. */
+const REAL_TSC = path.join(
+  path.dirname(createRequire(import.meta.url).resolve("typescript")),
+  "../bin/tsc6",
+);
+
+/** A fake toolchain whose TypeScript checks run the real compiler. */
+function realTypescript(state: FakeToolchain): CommandRuntime {
+  const fake = runtimeFor(state);
+  const fakeRunner = fake.processRunner;
+  assert(fakeRunner !== undefined);
+  return {
+    ...fake,
+    typescriptCommand: { command: process.execPath, argsPrefix: [REAL_TSC] },
+    processRunner: (request) =>
+      request.source === "tsc" ? runProcess(request) : fakeRunner(request),
+  };
+}
+
+/** Plain `tsc --project tsconfig.json --noEmit`, the result to match. */
+function plainTsc(root: string): ProcessResult {
+  return runProcess({
+    command: process.execPath,
+    args: [
+      REAL_TSC,
+      "--project",
+      "tsconfig.json",
+      "--noEmit",
+      "--incremental",
+      "false",
+    ],
+    cwd: root,
+    source: "tsc",
+  });
+}
+
 test("typecheck and build check Next's production route types after next dev", async (t) => {
   // The real TypeScript compiler is the oracle here: after `next dev`, both
   // `.next/types` and `.next/dev/types` hold Next's global route types, and
   // tsconfig.json includes both folders.
-  const tsc = path.join(
-    path.dirname(createRequire(import.meta.url).resolve("typescript")),
-    "../bin/tsc6",
-  );
   const routeTypes = [
     "// Shaped like the routes.d.ts that Next 16 writes to both folders.",
     'type LayoutRoutes = "/";',
@@ -2337,7 +2369,11 @@ test("typecheck and build check Next's production route types after next dev", a
     "export {};",
     "",
   ].join("\n");
-  const project = (): { root: string; state: FakeToolchain } => {
+  // Next writes its route types to `<distDir>/types` and
+  // `<distDir>/dev/types`, and adds both folders to `include`.
+  const project = (
+    distDir = ".next",
+  ): { root: string; state: FakeToolchain } => {
     const root = fixtureRoot();
     writeJson(path.join(root, "tsconfig.json"), {
       compilerOptions: {
@@ -2348,11 +2384,11 @@ test("typecheck and build check Next's production route types after next dev", a
       },
       include: [
         "src/index.ts",
-        ".next/types/**/*.ts",
-        ".next/dev/types/**/*.ts",
+        `${distDir}/types/**/*.ts`,
+        `${distDir}/dev/types/**/*.ts`,
       ],
     });
-    for (const folder of [".next/types", ".next/dev/types"]) {
+    for (const folder of [`${distDir}/types`, `${distDir}/dev/types`]) {
       mkdirSync(path.join(root, folder), { recursive: true });
       writeFileSync(
         path.join(root, folder, "routes.d.ts"),
@@ -2362,32 +2398,6 @@ test("typecheck and build check Next's production route types after next dev", a
     }
     return { root, state: stateFor(simplePlan("Fresh")) };
   };
-  const realTypescript = (state: FakeToolchain): CommandRuntime => {
-    const fake = runtimeFor(state);
-    const fakeRunner = fake.processRunner;
-    assert(fakeRunner !== undefined);
-    return {
-      ...fake,
-      typescriptCommand: { command: process.execPath, argsPrefix: [tsc] },
-      processRunner: (request) =>
-        request.source === "tsc" ? runProcess(request) : fakeRunner(request),
-    };
-  };
-  const plainTsc = (root: string): ProcessResult =>
-    runProcess({
-      command: process.execPath,
-      args: [
-        tsc,
-        "--project",
-        "tsconfig.json",
-        "--noEmit",
-        "--incremental",
-        "false",
-      ],
-      cwd: root,
-      source: "tsc",
-    });
-
   await t.test("plain tsc reports the duplicate declarations", () => {
     const { root } = project();
     try {
@@ -2442,6 +2452,222 @@ test("typecheck and build check Next's production route types after next dev", a
             /\.next\/types\/copy\.d\.ts\(\d+,\d+\): error TS2300: Duplicate identifier 'LayoutProps'/,
           );
           assert.doesNotMatch(error.diagnostic.actual, /\.next\/dev\//);
+          return true;
+        },
+      );
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // A custom `distDir` in next.config moves both folders. `out/dev` ends in
+  // `/dev`, so its production types are in `out/dev/types` and its
+  // development types in `out/dev/dev/types`.
+  for (const distDir of ["build", "out/dev"]) {
+    const escaped = distDir.replaceAll("/", "\\/");
+    await t.test(`distDir ${distDir}: plain tsc reports the duplicate declarations`, () => {
+      const { root } = project(distDir);
+      try {
+        const result = plainTsc(root);
+        assert.notEqual(result.exitCode, 0);
+        assert.match(
+          result.stdout,
+          new RegExp(`${escaped}\\/dev\\/types\\/routes\\.d\\.ts\\(\\d+,\\d+\\): error TS2300`),
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    await t.test(`distDir ${distDir}: typecheck and build skip only its development route types`, async () => {
+      const { root, state } = project(distDir);
+      try {
+        const runtime = realTypescript(state);
+        const typecheck = await runTypecheckCommand({ start: root, runtime });
+        assert.equal(typecheck.typescript, "passed");
+        const build = await runBuildCommand({ start: root, runtime });
+        assert.equal(build.nextBuild, "passed");
+        assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    await t.test(`distDir ${distDir}: a duplicate in its production route types still fails`, async () => {
+      const { root, state } = project(distDir);
+      try {
+        writeFileSync(
+          path.join(root, distDir, "types/copy.d.ts"),
+          routeTypes,
+          "utf8",
+        );
+        await assert.rejects(
+          runTypecheckCommand({ start: root, runtime: realTypescript(state) }),
+          (error) => {
+            assert(error instanceof CliDiagnosticError);
+            assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
+            assert.match(
+              error.diagnostic.actual,
+              new RegExp(`${escaped}\\/types\\/copy\\.d\\.ts\\(\\d+,\\d+\\): error TS2300`),
+            );
+            assert.doesNotMatch(
+              error.diagnostic.actual,
+              new RegExp(`${escaped}\\/dev\\/types\\/`),
+            );
+            return true;
+          },
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test("typecheck checks a project with references as plain tsc does", async (t) => {
+  // A referenced project keeps its own compiler options: tsc reads its
+  // declaration output, not its source. This library is not strict.
+  const project = (built: boolean): { root: string; state: FakeToolchain } => {
+    const root = fixtureRoot();
+    writeJson(path.join(root, "lib/tsconfig.json"), {
+      compilerOptions: {
+        composite: true,
+        strict: false,
+        declaration: true,
+        outDir: "dist",
+        rootDir: ".",
+      },
+      include: ["index.ts"],
+    });
+    writeFileSync(
+      path.join(root, "lib/index.ts"),
+      "export function twice(value) {\n  return value + value;\n}\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(root, "src/index.ts"),
+      'import { twice } from "../lib/index.js";\n\nexport const four: number = twice(2);\n',
+      "utf8",
+    );
+    writeJson(path.join(root, "tsconfig.json"), {
+      compilerOptions: { strict: true, noEmit: true },
+      include: [".next/types/**/*.ts", ".next/dev/types/**/*.ts", "src/**/*.ts"],
+      references: [{ path: "./lib" }],
+    });
+    if (built) {
+      const build = runProcess({
+        command: process.execPath,
+        args: [REAL_TSC, "--build", "lib"],
+        cwd: root,
+        source: "tsc",
+      });
+      assert.equal(build.exitCode, 0, build.stdout);
+    }
+    return { root, state: stateFor(simplePlan("Fresh")) };
+  };
+
+  await t.test("a built reference passes, as it does for plain tsc", async () => {
+    const { root, state } = project(true);
+    try {
+      assert.equal(plainTsc(root).exitCode, 0, "the oracle passes");
+      const result = await runTypecheckCommand({
+        start: root,
+        runtime: realTypescript(state),
+      });
+      assert.equal(result.typescript, "passed");
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a reference that is not built fails, as it does for plain tsc", async () => {
+    const { root, state } = project(false);
+    try {
+      const oracle = plainTsc(root);
+      assert.notEqual(oracle.exitCode, 0);
+      assert.match(oracle.stdout, /error TS6305/);
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime: realTypescript(state) }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
+          assert.match(error.diagnostic.actual, /error TS6305/);
+          return true;
+        },
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+test("typecheck resolves ${configDir} in an inherited option to the folder of tsconfig.json", async (t) => {
+  // TypeScript replaces `${configDir}` with the folder of the project that tsc
+  // reads, also in an option that the project inherits.
+  const project = (
+    paths: readonly string[],
+  ): { root: string; state: FakeToolchain } => {
+    const root = fixtureRoot();
+    writeJson(path.join(root, "config/base.json"), {
+      compilerOptions: {
+        strict: true,
+        noEmit: true,
+        typeRoots: ["${configDir}/types"],
+        types: ["globals"],
+        paths: { "@/*": paths },
+      },
+    });
+    mkdirSync(path.join(root, "types/globals"), { recursive: true });
+    writeFileSync(
+      path.join(root, "types/globals/index.d.ts"),
+      "declare const APP_NAME: string;\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(root, "src/name.ts"),
+      "export const name: string = APP_NAME;\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(root, "src/index.ts"),
+      'import { name } from "@/name";\n\nexport const greeting: string = `Hello, ${name}`;\n',
+      "utf8",
+    );
+    writeJson(path.join(root, "tsconfig.json"), {
+      extends: "./config/base.json",
+      include: [".next/types/**/*.ts", ".next/dev/types/**/*.ts", "src/**/*.ts"],
+    });
+    return { root, state: stateFor(simplePlan("Fresh")) };
+  };
+
+  await t.test("typeRoots and paths that start with ${configDir} work", async () => {
+    const { root, state } = project(["${configDir}/src/*"]);
+    try {
+      assert.equal(plainTsc(root).exitCode, 0, "the oracle passes");
+      const result = await runTypecheckCommand({
+        start: root,
+        runtime: realTypescript(state),
+      });
+      assert.equal(result.typescript, "passed");
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("paths that mix ${configDir} with a relative path stop with a clear message", async () => {
+    const { root, state } = project(["${configDir}/src/*", "../src/*"]);
+    try {
+      assert.equal(plainTsc(root).exitCode, 0, "plain tsc accepts the mix");
+      await assert.rejects(
+        runTypecheckCommand({ start: root, runtime: realTypescript(state) }),
+        (error) => {
+          assert(error instanceof CliDiagnosticError);
+          assert.equal(error.diagnostic.code, "NXHX-CLI-TYPECHECK-0006");
+          assert.match(error.diagnostic.message, /\$\{configDir\}/);
+          assert.match(error.diagnostic.actual, /compilerOptions\.paths/);
           return true;
         },
       );
