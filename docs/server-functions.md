@@ -353,7 +353,8 @@ convention such as `page`, `layout`, or `route`. Publication uses the same
 manifest, collision, checksum, transaction, and rollback policy as other
 NextJsHx adapters. Existing native files remain application-owned.
 
-Run the focused contract with the pinned Node 20.19.3 toolchain:
+Run the focused contract with a supported Node release (see
+[compatibility](compatibility.md)):
 
 ```sh
 npm run test:server-functions

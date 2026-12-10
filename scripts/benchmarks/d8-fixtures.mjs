@@ -110,6 +110,7 @@ export const LEFT_OUT_DOCS = Object.freeze({
   "genes-extraction-review.md": "the maintainers' review of which mechanisms move to genes",
   "genes-generator-orchestration-decision.md": "the maintainers' plan for shared genes tooling",
   "genes-tooling-distribution.md": "how the repository gets @genes-ts/tooling; the fixture has the CLI installed",
+  "prd.md": "the product requirements behind the roadmap, for maintainers; the app needs none of it",
   "showcases.md": "the repository's showcase sites and their test lanes; none of them ships",
   "testing.md": "the repository's test lanes, hooks, and CI; none of its commands exists in an app",
   "todoapp-flagship.md": "a guide to Field Ledger itself, the app under test; the twin has no such guide",

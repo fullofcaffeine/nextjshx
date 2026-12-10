@@ -165,7 +165,8 @@ again. `npm run test:compiler-server` checks both.
 
 ## Executable evidence
 
-Run the focused gate with the repository's pinned Node 20.19.3 toolchain:
+Run the focused gate with a supported Node release (see
+[compatibility](compatibility.md)):
 
 ```sh
 npm run test:environment-boundaries

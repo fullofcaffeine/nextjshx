@@ -15,6 +15,7 @@ import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 
 import { prepareStableCssModule } from "./next-stable-css-modules.mjs";
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { assertSupportedNode } from "../compat/node-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/fixtures/next-stable");
@@ -101,7 +102,6 @@ const EXPECTED_VERSIONS = new Map([
   ["@types/react-dom", "19.2.4"],
   ["playwright-core", PLAYWRIGHT_VERSION],
 ]);
-const SUPPORTED_NODE_VERSIONS = new Set(["20.9.0", "20.19.3", "24.18.0"]);
 const COMMAND_ENV = {
   ...process.env,
   CI: "1",
@@ -231,10 +231,7 @@ async function readJson(file) {
 }
 
 async function verifyToolchain() {
-  assert(
-    SUPPORTED_NODE_VERSIONS.has(process.versions.node),
-    `expected Node ${[...SUPPORTED_NODE_VERSIONS].join(" or ")}, found ${process.versions.node}`,
-  );
+  assertSupportedNode();
 
   const { stdout: haxeVersion } = await capture("haxe", ["--version"]);
   assert.equal(haxeVersion.trim(), "4.3.7", "fixture must use Haxe 4.3.7");

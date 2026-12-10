@@ -10,7 +10,22 @@ version: 2
 # pull request, comment `@dependabot rebase` on it (SECURITY.md). The security
 # tooling check fails when an entry loses this setting.
 updates:
-  # The root lockfile: weekly version updates, and security updates.
+  # The root lockfile and its npm workspaces (tools/cli and examples/*):
+  # weekly version updates, and security updates.
+  #
+  # Next.js and React get no version updates here. Their versions are also
+  # copied outside the package.json files that Dependabot edits:
+  # support_matrix.json, the CLI identity module, Haxe fixtures, snapshots,
+  # test apps, and the benchmark twins. A Dependabot bump changes only some
+  # of these copies. It also bumps one package at a time, so react-is can
+  # move away from react. Such a pull request fails CI and cannot be merged.
+  # Move Next and React together, by hand, with the steps in "Changing the
+  # Next.js version" in docs/compatibility.md; npm run next:sync-version
+  # rewrites the managed Next copies.
+  #
+  # Each ignore rule names update-types, which apply only to version updates,
+  # so security updates for these packages still come. Do not merge one:
+  # make the same change through those steps.
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -18,6 +33,17 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     rebase-strategy: disabled
+    ignore:
+      - dependency-name: next
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@next/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-dom
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-is
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
 
   # The TypeScript twins of the DX benchmark. Their lockfiles are frozen
   # (benchmarks/freeze.json), so a limit of 0 turns version updates off.

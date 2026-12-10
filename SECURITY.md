@@ -129,7 +129,14 @@ root `node_modules`, so the root lockfile holds what they run.
 `.github/dependabot.yml` has an npm entry for each lockfile folder.
 `npm run test:security-tooling` fails when a folder has no entry.
 
-- The root gets weekly version updates and security updates.
+- The root and its npm workspaces get weekly version updates and security
+  updates, except that `next`, `@next/*`, `react`, `react-dom`, and
+  `react-is` get no version updates. Their versions also live in files that
+  Dependabot does not edit, such as `support_matrix.json`, and one-package
+  bumps let `react-is` move away from `react`. Move them together by hand
+  ([Changing the Next.js version](docs/compatibility.md#changing-the-nextjs-version)).
+  A Dependabot security update for one of them fails CI. Do not merge it:
+  make the same change through those steps, then close it.
 - The twins get security updates only. Their lockfiles are frozen benchmark
   inputs ([Freeze](docs/dx-benchmark.md#freeze)), so a pull request
   limit of 0 turns their version updates off. Security updates have their

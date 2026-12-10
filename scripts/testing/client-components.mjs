@@ -17,6 +17,7 @@ import { chromium } from "playwright-core";
 
 import { launchBoundedBrowser } from "./bounded-browser.mjs";
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { assertSupportedNode } from "../compat/node-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/client-components");
@@ -431,7 +432,7 @@ function linkDependencies() {
 }
 
 function verifyToolchainAndSources() {
-  assert.equal(process.versions.node, "20.19.3");
+  assertSupportedNode();
   assert.equal(run("haxe", ["--version"]).trim(), "4.3.7");
   const packageValue = JSON.parse(fs.readFileSync(path.join(NEXT_APP, "package.json"), "utf8"));
   assert.deepEqual(packageValue.dependencies, {

@@ -9,6 +9,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { assertSupportedNode } from "../compat/node-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/environment-boundaries");
@@ -25,7 +26,6 @@ const NATIVE_NEGATIVE_TARGET = path.join(NEXT_APP, "app/negative/page.tsx");
 const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
 const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 const HAXE_VERSION = "4.3.7";
-const NODE_VERSION = "20.19.3";
 const GENES_VERSION = "1.50.0";
 const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
 const SECRET_KEY = "NXHX_TEST_SERVER_SECRET";
@@ -138,7 +138,7 @@ function clean() {
 }
 
 function verifyToolchain() {
-  assert.equal(process.versions.node, NODE_VERSION);
+  assertSupportedNode();
   assert.equal(run("haxe", ["--version"]).trim(), HAXE_VERSION);
   const lock = fs.readFileSync(
     path.join(ROOT, "haxe_libraries/genes-ts.hxml"),

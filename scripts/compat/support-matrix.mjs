@@ -17,12 +17,14 @@ import {
   writeNextVersionSync
 } from "./next-version.mjs";
 import { runNextVersionControls } from "./next-version-controls.mjs";
+import { describeNodeSupport, nodeSupportFrom, nodeSupportProblem, runNodeSupportControls } from "./node-version.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SCRIPT_DIR, "../..");
 const MATRIX_PATH = path.join(ROOT, "support_matrix.json");
 const SCHEMA_PATH = path.join(ROOT, "schemas/support-matrix.schema.json");
 const DOC_PATH = path.join(ROOT, "docs/compatibility.md");
+const NVMRC_PATH = path.join(ROOT, ".nvmrc");
 const RUNTIME_ROOTS = ["src", "runtime", "packages", "lib"];
 const SOURCE_EXTENSIONS = new Set([
   ".hx",
@@ -143,6 +145,15 @@ function assertSemanticContract(matrix) {
   }
   if (!node.ciVersions.includes(node.currentLts.version)) {
     throw new MatrixFailure("Node CI versions must include currentLts.version");
+  }
+  // Test lanes accept any patch of these majors (scripts/compat/node-version.mjs),
+  // so the development baseline must be one of the releases they accept.
+  const baselineProblem = nodeSupportProblem(node.baselineVersion, nodeSupportFrom(node));
+  if (baselineProblem !== null) {
+    throw new MatrixFailure(`Node baselineVersion is not a supported release: ${baselineProblem}`);
+  }
+  if (readText(NVMRC_PATH) !== `${node.baselineVersion}\n`) {
+    throw new MatrixFailure(`.nvmrc must hold only toolchain.node.baselineVersion (${node.baselineVersion}) and a newline`);
   }
   if (!stableRangeContains(next.stable.range, next.stable.version)) {
     throw new MatrixFailure(
@@ -331,7 +342,7 @@ function renderCompatibilityDoc(matrix) {
     `| Haxe | ${haxe.version} | Pinned by \`${haxe.config}\`. |`,
     `| genes-ts | ${genesTs.version} at \`${genesTs.commit}\` | ${markdownCell(genesTs.baselineReason)} |`,
     `| @genes-ts/tooling | ${genesTooling.version} from [GitHub Release](${genesTooling.releaseUrl}) | npm installs the exact archive. It is not published to the npm registry. SHA-256: \`${genesTooling.sha256}\`. |`,
-    `| Node.js | floor ${node.minimumVersion}; baseline ${node.baselineVersion}; current LTS ${node.currentLts.version} (${node.currentLts.codename}) | CI contract: ${node.ciVersions.join(", ")}. |`,
+    `| Node.js | floor ${node.minimumVersion}; baseline ${node.baselineVersion}; current LTS ${node.currentLts.version} (${node.currentLts.codename}) | CI contract: ${node.ciVersions.join(", ")}. Test lanes accept ${describeNodeSupport(nodeSupportFrom(node))}. \`.nvmrc\` names the baseline. |`,
     "",
     "## Evidence lanes",
     "",
@@ -712,8 +723,9 @@ function main() {
     }
     const matrix = loadValidatedMatrix({ checkNextCopies: true });
     const controls = runNextVersionControls(ROOT, matrix.framework.next.stable.version);
+    const nodeControls = runNodeSupportControls(matrix.toolchain.node);
     console.log(
-      `support-matrix: OK: schema v${matrix.schemaVersion}, Next.js ${matrix.framework.next.stable.version} in ${controls.managed} managed files with ${controls.controls} sync controls, Node ${matrix.toolchain.node.ciVersions.join("/")}, Haxe ${matrix.toolchain.haxe.version}, genes-ts ${matrix.framework.genesTs.version}`
+      `support-matrix: OK: schema v${matrix.schemaVersion}, Next.js ${matrix.framework.next.stable.version} in ${controls.managed} managed files with ${controls.controls} sync controls, Node ${matrix.toolchain.node.ciVersions.join("/")} with ${nodeControls} lane-rule controls, Haxe ${matrix.toolchain.haxe.version}, genes-ts ${matrix.framework.genesTs.version}`
     );
     return;
   }
