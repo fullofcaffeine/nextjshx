@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/proxy/src
 -main proxy_fixture.NoRuntime
 -js tests/proxy/.tmp/typescript/index.ts

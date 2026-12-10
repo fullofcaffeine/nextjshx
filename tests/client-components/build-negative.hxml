@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/client-components/negative
 -main client_components_negative.NoRuntime
 -js tests/client-components/.tmp/rejected.tsx

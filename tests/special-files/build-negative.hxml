@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/special-files/src
 -main special_files.NegativeRuntime
 -js tests/special-files/.tmp/rejected.js

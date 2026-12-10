@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/route-handlers/src
 -main route_handlers.NoRuntime
 -js tests/route-handlers/.tmp/typescript/index.ts

@@ -1,6 +1,7 @@
 -lib genes-ts
 -cp tests/cache-boundaries/negative
 -cp src
+-cp tests/support
 --main cache_boundaries_negative.Fixture
 -js tests/cache-boundaries/.tmp/rejected.tsx
 

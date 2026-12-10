@@ -1,6 +1,7 @@
 -lib genes-ts
 -cp tests/cache-boundaries/next-app/haxe
 -cp src
+-cp tests/support
 --main CacheBoundariesMain
 -js tests/cache-boundaries/.tmp/typescript/index.tsx
 

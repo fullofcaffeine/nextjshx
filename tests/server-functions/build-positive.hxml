@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/server-functions/next-app/haxe
 -main ServerFunctionsMain
 -js tests/server-functions/.tmp/typescript/index.tsx

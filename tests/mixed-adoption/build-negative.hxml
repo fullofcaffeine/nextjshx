@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/mixed-adoption/negative
 -main mixed_adoption_negative.NoRuntime
 -js tests/mixed-adoption/.tmp/rejected.tsx

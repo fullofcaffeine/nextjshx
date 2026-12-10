@@ -1,6 +1,7 @@
 -lib genes-ts
 -cp tests/mdx-components/positive
 -cp src
+-cp tests/support
 --main MdxComponentsMain
 -js tests/mdx-components/.tmp/typescript/index.tsx
 

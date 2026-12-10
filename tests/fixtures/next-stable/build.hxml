@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/fixtures/next-stable/haxe
 -cp tests/fixtures/next-stable/.nextjshx/css-modules/haxe
 --main FixtureMain

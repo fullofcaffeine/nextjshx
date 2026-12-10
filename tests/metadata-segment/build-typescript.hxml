@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/metadata-segment/src
 -main metadata_segment.NoRuntime
 -js tests/metadata-segment/.tmp/typescript/index.tsx

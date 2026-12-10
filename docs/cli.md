@@ -208,6 +208,10 @@ exists. It never executes or rewrites an existing Next config; when one exists,
 it reports a manual reviewed patch and keeps `nextjshx.config.json` disabled.
 When an existing NextJsHx config has typed routes disabled, the command likewise
 reports manual action and does not create a contradictory Next config.
+The starter `next.config.mjs` keeps Next's default upgrade reminder
+(`experimental.agentUpgrade`), so Next can still tell you about a vulnerable
+Next release; only this repository's fixtures and examples turn it off, to keep
+their test builds offline.
 
 Positive example: a new TypeScript App Router package receives the complete
 baseline and three missing scripts; the second invocation reports unchanged
