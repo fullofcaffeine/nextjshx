@@ -4,6 +4,7 @@ package nextjshx.route;
 import haxe.macro.Context;
 import haxe.macro.Expr;
 import haxe.macro.Expr.Position;
+import nextjshx.route.RouteHrefLiteralCheck.installRouteHrefLiteralCheck;
 
 private typedef BuiltRouteTemplate = {
 	final literal:String;
@@ -59,7 +60,7 @@ class RouteHrefMacro {
 		return '__nextRoute$index';
 	}
 
-	static function encodedSingle(binding:RouteParameterBinding, value:Expr, position:Position):Expr {
+	static function encodedSingle(binding:RouteParameterBinding, value:Expr, position:Position, orNull:Bool):Expr {
 		final source = switch binding.codecType {
 			case null:
 				value;
@@ -69,20 +70,26 @@ class RouteHrefMacro {
 					pos: position
 				};
 		};
+		if (orNull) {
+			return macro @:pos(position) nextjs.route.RouteHrefSegment.encodeSegmentOrNull($source);
+		}
 		final param = binding.name;
 		return macro @:pos(position) nextjs.route.RouteHrefSegment.encodeSegment($v{param}, $source);
 	}
 
-	static function encodedCatchAll(binding:RouteParameterBinding, value:Expr, position:Position):Expr {
+	static function encodedCatchAll(binding:RouteParameterBinding, value:Expr, position:Position, orNull:Bool):Expr {
 		final param = binding.name;
 		final required = binding.kind == RouteParameterKind.CatchAll;
+		if (orNull) {
+			return macro @:pos(position) nextjs.route.RouteHrefSegment.encodeCatchAllOrNull($value, $v{required});
+		}
 		return macro @:pos(position) nextjs.route.RouteHrefSegment.encodeCatchAll($v{param}, $value, $v{required});
 	}
 
-	static function encoded(binding:RouteParameterBinding, value:Expr, position:Position):Expr {
+	static function encoded(binding:RouteParameterBinding, value:Expr, position:Position, orNull:Bool):Expr {
 		return switch binding.kind {
-			case RouteParameterKind.Single: encodedSingle(binding, value, position);
-			case RouteParameterKind.CatchAll | RouteParameterKind.OptionalCatchAll: encodedCatchAll(binding, value, position);
+			case RouteParameterKind.Single: encodedSingle(binding, value, position, orNull);
+			case RouteParameterKind.CatchAll | RouteParameterKind.OptionalCatchAll: encodedCatchAll(binding, value, position, orNull);
 			case _:
 				fail("NXHX-ROUTE-HREF-0001", 'Unsupported route parameter kind ${binding.kind}.', position);
 				macro "";
@@ -143,7 +150,30 @@ class RouteHrefMacro {
 			handler ? macro @:pos(position) @:privateAccess nextjs.route.RouteHandlerHref.fromValidatedString($value) : macro @:pos(position) @:privateAccess nextjs.route.RouteHref.fromValidatedString($value);
 	}
 
-	static function expand(filesystemPath:String, params:Null<Expr>, handler:Bool):Expr {
+	/** `a == null || b == null` for the named encoded locals, or `null` when there are none. */
+	static function anyNull(names:Array<String>, position:Position):Null<Expr> {
+		var condition:Null<Expr> = null;
+		for (name in names) {
+			final local = identifier(name, position);
+			final test = macro @:pos(position) $local == null;
+			condition = condition == null ? test : macro @:pos(position) $condition || $test;
+		}
+		return condition;
+	}
+
+	/**
+	 * The href, or `null` when one of the named encoded locals is `null`.
+	 *
+	 * `hrefOrNull()` companions encode with the `OrNull` functions of
+	 * `RouteHrefSegment`, so each encoded local is `Null<String>`. The route
+	 * text uses those locals only in the branch where none is `null`.
+	 */
+	static function unlessAnyNull(names:Array<String>, href:Expr, position:Position):Expr {
+		final condition = anyNull(names, position);
+		return condition == null ? href : {expr: EIf(condition, macro @:pos(position) null, href), pos: position};
+	}
+
+	static function expand(filesystemPath:String, params:Null<Expr>, handler:Bool, orNull:Bool):Expr {
 		final position = Context.currentPos();
 		final pattern = RoutePatternMacro.parse(filesystemPath, position);
 		final providedParams = switch params {
@@ -161,6 +191,7 @@ class RouteHrefMacro {
 			fail("NXHX-ROUTE-HREF-PARAMS-0001", 'Dynamic route "$filesystemPath" requires one exact href params value.', position);
 			return macro "";
 		}
+		installRouteHrefLiteralCheck();
 
 		final validation = RouteParameterValidator.validate(pattern, Context.typeof(providedParams), providedParams.pos);
 		final prefix = freshPrefix();
@@ -172,6 +203,7 @@ class RouteHrefMacro {
 
 		final expressions:Array<Expr> = [declaration(paramsName, providedParams, providedParams.pos)];
 		final paramsExpression = identifier(paramsName, providedParams.pos);
+		final requiredNames:Array<String> = [];
 		var optionalBinding:Null<RouteParameterBinding> = null;
 		var optionalValue:Null<Expr> = null;
 		for (index in 0...validation.bindings.length) {
@@ -183,37 +215,59 @@ class RouteHrefMacro {
 				expressions.push(declaration(optionalName, value, providedParams.pos));
 				optionalValue = identifier(optionalName, providedParams.pos);
 			} else {
-				expressions.push(declaration(locals.get(binding.name), encoded(binding, value, providedParams.pos), providedParams.pos));
+				final local = locals.get(binding.name);
+				expressions.push(declaration(local, encoded(binding, value, providedParams.pos, orNull), providedParams.pos));
+				requiredNames.push(local);
 			}
 		}
 
 		if (optionalBinding == null || optionalValue == null) {
-			expressions.push(routeExpression(routeTemplate(pattern, locals, true), position));
+			final route = routeExpression(routeTemplate(pattern, locals, true), position);
+			if (orNull) {
+				expressions.push(unlessAnyNull(requiredNames, typedRouteHref(route, position, handler), position));
+				return {expr: EBlock(expressions), pos: position};
+			}
+			expressions.push(route);
 			return typedRouteHref({expr: EBlock(expressions), pos: position}, position, handler);
 		}
 
+		final optionalLocal = locals.get(optionalBinding.name);
 		final presentValue = macro @:pos(providedParams.pos) $optionalValue.assumePresent();
-		final presentEncoded = encoded(optionalBinding, presentValue, providedParams.pos);
-		final presentDeclaration = declaration(locals.get(optionalBinding.name), presentEncoded, providedParams.pos);
-		final presentRoute = routeExpression(routeTemplate(pattern, locals, true), position);
+		final presentEncoded = encoded(optionalBinding, presentValue, providedParams.pos, orNull);
+		final presentDeclaration = declaration(optionalLocal, presentEncoded, providedParams.pos);
+		final presentRoute = typedRouteHref(routeExpression(routeTemplate(pattern, locals, true), position), position, handler);
 		final presentBlock:Expr = {
-			expr: EBlock([presentDeclaration, typedRouteHref(presentRoute, position, handler)]),
+			expr: EBlock([
+				presentDeclaration,
+				orNull ? unlessAnyNull(requiredNames.concat([optionalLocal]), presentRoute, position) : presentRoute
+			]),
 			pos: position
 		};
-		final absentRoute = routeExpression(routeTemplate(pattern, locals, false), position);
+		final absentRoute = typedRouteHref(routeExpression(routeTemplate(pattern, locals, false), position), position, handler);
 		final isAbsent = macro @:pos(providedParams.pos) genes.ts.Undefinable.isAbsent($optionalValue);
-		expressions.push({expr: EIf(isAbsent, typedRouteHref(absentRoute, position, handler), presentBlock), pos: position});
+		final absentBranch = orNull ? unlessAnyNull(requiredNames, absentRoute, position) : absentRoute;
+		expressions.push({expr: EIf(isAbsent, absentBranch, presentBlock), pos: position});
 		return {expr: EBlock(expressions), pos: position};
 	}
 	#end
 
 	/** Expands one generated page companion after validating its caller params. */
 	public static macro function build(filesystemPath:String, ?params:Expr):Expr {
-		return expand(filesystemPath, params, false);
+		return expand(filesystemPath, params, false, false);
 	}
 
 	/** Expands one generated Route Handler companion without page-link identity. */
 	public static macro function buildHandler(filesystemPath:String, ?params:Expr):Expr {
-		return expand(filesystemPath, params, true);
+		return expand(filesystemPath, params, true, false);
+	}
+
+	/** Expands one generated page `hrefOrNull()` companion: `null` where `build` throws. */
+	public static macro function buildOrNull(filesystemPath:String, params:Expr):Expr {
+		return expand(filesystemPath, params, false, true);
+	}
+
+	/** Expands one generated Route Handler `hrefOrNull()` companion: `null` where `buildHandler` throws. */
+	public static macro function buildHandlerOrNull(filesystemPath:String, params:Expr):Expr {
+		return expand(filesystemPath, params, true, true);
 	}
 }

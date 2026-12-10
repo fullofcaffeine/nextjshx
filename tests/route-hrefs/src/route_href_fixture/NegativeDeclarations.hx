@@ -104,3 +104,37 @@ class ValidQuery {
 		this.value = value;
 	}
 }
+
+/**
+ * Compile-fail declarations for literal href values that Next.js cannot route.
+ *
+ * Haxe types every class of the main module, so these bodies are checked
+ * without a call from `main`. Full type paths keep the lines above unchanged.
+ */
+class LiteralHrefDeclarations {
+	static function declarations():Void {
+		#if href_literal_parent
+		route_href_fixture.routes.TodoRoute.href({id: ".."});
+		#elseif href_literal_empty
+		route_href_fixture.routes.MemberRoute.href({teamId: "core", memberId: ""});
+		#elseif href_literal_local
+		final id = ".";
+		route_href_fixture.routes.TodoRoute.href({id: id});
+		#elseif href_literal_catch_all_empty
+		route_href_fixture.routes.DocsRoute.href({slug: []});
+		#elseif href_literal_catch_all_part
+		route_href_fixture.routes.ArchiveRoute.href({slug: ["2026", "."]});
+		#elseif href_literal_query_path
+		final scope:genes.ts.Undefinable<route_href_fixture.routes.SearchRoute.SearchScope> = genes.ts.Undefinable.absent();
+		route_href_fixture.routes.SearchRoute.hrefWithQuery({section: ""}, {
+			term: "haxe",
+			page: new route_href_fixture.routes.SearchRoute.PageNumber(1),
+			exact: true,
+			scope: scope,
+			tags: []
+		});
+		#elseif href_literal_handler
+		route_href_fixture.routes.TodoApiRoute.href({id: ".."});
+		#end
+	}
+}

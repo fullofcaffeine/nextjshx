@@ -12,4 +12,8 @@ class ArchiveRoute {
 	public static inline function href(params:ArchiveParams):RouteHref<ArchivePattern> {
 		return RouteHrefMacro.build("archive/[[...slug]]", params);
 	}
+
+	public static extern inline function hrefOrNull(params:ArchiveParams):Null<RouteHref<ArchivePattern>> {
+		return RouteHrefMacro.buildOrNull("archive/[[...slug]]", params);
+	}
 }

@@ -11,6 +11,9 @@ export const docsRoute: Route<"/docs/nextjshx-probe/tail"> =
   "/docs/nextjshx-probe/tail";
 export const orderRoute: Route<"/orders/nextjshx-probe"> =
   "/orders/nextjshx-probe";
+export const noteRoute: Route<"/notes/nextjshx-probe"> = "/notes/nextjshx-probe";
+export const todoApiRoute: Route<"/api/todos/nextjshx-probe"> =
+  "/api/todos/nextjshx-probe";
 export const memberRoute: Route<
   "/teams/nextjshx-probe/members/nextjshx-probe"
 > = "/teams/nextjshx-probe/members/nextjshx-probe";

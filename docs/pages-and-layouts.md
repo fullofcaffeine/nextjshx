@@ -200,7 +200,11 @@ per-route helper module in a client bundle. Each dynamic value passes through
 the shared `nextjs.route.RouteHrefSegment` check, which URL-encodes it and
 rejects values that Next.js cannot route back to the page, such as `""` or
 `".."` (see [route-hrefs.md](route-hrefs.md#values-that-cannot-be-routed)).
-Static pages receive a zero-argument companion such as `RootPage.href()`.
+Such a literal fails at compile time; another value throws when the href is
+built. A dynamic page also receives `hrefOrNull()`, which returns `null`
+instead of throwing, for values such as stored ids:
+`TodoPage.hrefOrNull({id: storedId})`. Static pages receive a zero-argument
+companion such as `RootPage.href()`.
 
 Declaration paths preserve Next filesystem topology while companions expose
 only canonical request URLs. A grouped page such as

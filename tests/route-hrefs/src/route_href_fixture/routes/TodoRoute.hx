@@ -22,4 +22,8 @@ class TodoRoute {
 	public static inline function href(params:TodoParams):RouteHref<TodoPattern> {
 		return RouteHrefMacro.build("todos/[id]", params);
 	}
+
+	public static extern inline function hrefOrNull(params:TodoParams):Null<RouteHref<TodoPattern>> {
+		return RouteHrefMacro.buildOrNull("todos/[id]", params);
+	}
 }

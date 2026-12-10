@@ -22,4 +22,8 @@ class MemberRoute {
 	public static inline function href(params:MemberParams):RouteHref<MemberPattern> {
 		return RouteHrefMacro.build("teams/[teamId]/members/[memberId]", params);
 	}
+
+	public static extern inline function hrefOrNull(params:MemberParams):Null<RouteHref<MemberPattern>> {
+		return RouteHrefMacro.buildOrNull("teams/[teamId]/members/[memberId]", params);
+	}
 }
