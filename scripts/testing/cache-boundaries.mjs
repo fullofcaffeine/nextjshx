@@ -303,6 +303,10 @@ function clean() {
   fs.rmSync(path.join(NEXT_APP, "node_modules"), { recursive: true, force: true });
   fs.rmSync(path.join(NEXT_APP, "next-env.d.ts"), { force: true });
   fs.rmSync(path.join(NEXT_APP, "tsconfig.tsbuildinfo"), { force: true });
+  // With CI set, as run() sets it, Next's telemetry opens a preference store
+  // in `<working directory>/cache` (next/dist/telemetry/storage.js), even
+  // with telemetry disabled. So `next build` here creates next-app/cache.
+  fs.rmSync(path.join(NEXT_APP, "cache"), { recursive: true, force: true });
   for (const relative of GENERATED_ADAPTERS) {
     fs.rmSync(path.join(NEXT_APP, relative), { force: true });
   }

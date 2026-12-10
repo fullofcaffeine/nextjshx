@@ -813,13 +813,27 @@ function clearProvablyStaleLock(
     );
   }
   if (outcome.kind === "contended") {
+    const marker = path
+      .relative(root, outcome.marker)
+      .split(path.sep)
+      .join("/");
+    if (outcome.empty) {
+      publicationFailure(
+        "NXHX-TRANSACTION-LOCKED-0001",
+        "An interrupted recovery left an empty takeover marker for the stale publication lock.",
+        marker,
+        "one recovery removing the stale lock",
+        "an empty takeover marker that names no process; a recovery stopped between creating the marker and writing it",
+        `If no other nextjshx command runs, delete ${marker}, then run the command again.`,
+      );
+    }
     publicationFailure(
       "NXHX-TRANSACTION-LOCKED-0001",
       "Another recovery is removing the stale publication lock.",
-      path.relative(root, outcome.marker).split(path.sep).join("/"),
+      marker,
       "one recovery removing the stale lock",
       `the takeover marker of the lock of pid ${lock.pid}`,
-      "Retry recovery. If no other nextjshx command runs, delete the takeover marker, then retry.",
+      `Retry recovery. If no other nextjshx command runs, delete ${marker}, then retry.`,
     );
   }
   fsyncDirectory(absolutePath(root, CONTROL_DIRECTORY));

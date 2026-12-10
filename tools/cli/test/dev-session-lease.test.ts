@@ -481,6 +481,58 @@ test("a takeover marker that a crashed dev left is recovered, and a live dev's m
   }
 });
 
+test("an empty takeover marker, which a crash between its create and its write leaves, is named with its fix", () => {
+  // The marker names no process, so nothing proves that its dev stopped,
+  // and only deleting it clears it (nxhx-s8y.1.118).
+  const root = projectRoot();
+  const control = path.join(root, ".nextjshx");
+  try {
+    writeLease(root, leaseBytes({ pid: exitedPid(), startTime: null }));
+    // The stale lease stays unchanged, so its marker keeps its name.
+    let marker = "";
+    assert.throws(
+      () =>
+        acquireDevelopmentSessionLease(root, {
+          beforeTakeover() {
+            const names = readdirSync(control).filter((name) =>
+              name.endsWith(".takeover"),
+            );
+            assert.equal(names.length, 1);
+            marker = names[0] ?? "";
+            throw new Error("stop before the rename");
+          },
+        }),
+      /stop before the rename/,
+    );
+    writeFileSync(path.join(control, marker), "", { mode: 0o600 });
+    assert.throws(
+      () => acquireDevelopmentSessionLease(root),
+      (error) => {
+        assert(error instanceof CliDiagnosticError, String(error));
+        assert.equal(error.diagnostic.code, "NXHX-CLI-DEV-0010");
+        assert.equal(
+          error.diagnostic.message,
+          "An interrupted claim left an empty takeover marker, which blocks every dev.",
+        );
+        assert.equal(error.diagnostic.subject, `.nextjshx/${marker}`);
+        assert.match(error.diagnostic.actual, /^an empty takeover marker/);
+        assert.equal(
+          error.diagnostic.resolution,
+          `If no other nextjshx dev runs, delete .nextjshx/${marker}, then start dev again.`,
+        );
+        return true;
+      },
+    );
+    // Once it is deleted, the next dev replaces the stale lease.
+    rmSync(path.join(control, marker));
+    const lease = acquireDevelopmentSessionLease(root);
+    assert.equal(leaseRecord(root).pid, process.pid);
+    lease.release();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("only one of two devs that find the same stale lease claims the project", async () => {
   const root = projectRoot();
   const result = path.join(root, "second-dev-result");

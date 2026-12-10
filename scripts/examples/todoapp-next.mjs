@@ -21,6 +21,7 @@ import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
+import { loadHydratedRoutes } from "./showcases.mjs";
 
 // Playwright gives some calls no timeout, such as locator.count and
 // keyboard.press, so each one goes through the shared step deadline
@@ -1706,7 +1707,7 @@ async function smoke() {
 // (the proof fails; it does not pass by mistake). Do not list such a page here.
 // The cache-boundaries lane builds and serves a page with `instant: false`
 // (nxhx-s8y.1.51).
-const DEV_PAGES =Object.freeze(["/", "/todos/shape-first-release", "/todos/not-seeded"]);
+const DEV_PAGES = Object.freeze(["/", "/todos/shape-first-release", "/todos/not-seeded"]);
 const DEV_ROUTE_ERROR = /Error: Route "|blocking-prerender|encountered (?:uncached|runtime) data|outside of `<Suspense>`|❌ Failed/;
 const DEV_CHECK_PASSED = /✅ All depths passed/g;
 const DEV_CHECK_RESULT = /✅ All depths passed|❌ Failed/g;
@@ -1755,7 +1756,10 @@ async function readOptional(file) {
 // Chrome loads every page, then makes the clicks that render the lists that no
 // server render shows: the form issues after an invalid create, the two Board
 // lanes, and the command desk items. Returns the React key warnings of the
-// browser console.
+// browser console. Each page must be hydrated before the next one loads, as in
+// the showcase dev pass (loadHydratedRoutes): an idle network alone does not
+// show that React has hydrated it, and a key warning from a hydration that
+// has not finished would never reach the console (nxhx-s8y.1.117).
 async function devBrowserProof(port) {
   const executablePath = await browserExecutable();
   const browser = await launchBoundedBrowser({
@@ -1776,9 +1780,7 @@ async function devBrowserProof(port) {
         warnings.push(message.text());
       }
     });
-    for (const route of [...DEV_PAGES, "/"]) {
-      await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
-    }
+    await loadHydratedRoutes(page, port, [...DEV_PAGES, "/"], "todoapp-next dev");
     await page.locator("#todo-list-page:visible").waitFor({ state: "visible", timeout: 30_000 });
     // A blank title fails the typed form decoder, so the issue list appears.
     await page.locator("#todo-title").fill("   ");

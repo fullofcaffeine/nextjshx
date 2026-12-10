@@ -27,11 +27,18 @@ function element(tag, { id = "", hydrated = true, parent = null } = {}) {
   const node = {
     tagName: tag.toUpperCase(),
     id,
-    // Supports the selector shapes that pendingHydration uses: tag names and `#id`.
+    // Supports the selector shapes that pendingHydration uses: tag names,
+    // `#id`, and `[id^="prefix"]`.
     closest: (selector) => {
       const parts = selector.split(",").map((part) => part.trim());
-      const matches = (candidate) =>
-        parts.some((part) => (part.startsWith("#") ? candidate.id === part.slice(1) : candidate.tagName === part.toUpperCase()));
+      const matchesPart = (candidate, part) => {
+        const prefix = /^\[id\^="([^"]+)"\]$/.exec(part);
+        if (prefix !== null) {
+          return candidate.id.startsWith(prefix[1]);
+        }
+        return part.startsWith("#") ? candidate.id === part.slice(1) : candidate.tagName === part.toUpperCase();
+      };
+      const matches = (candidate) => parts.some((part) => matchesPart(candidate, part));
       for (let current = node; current !== null; current = current.parent) {
         if (matches(current)) {
           return current;
@@ -105,10 +112,15 @@ test("the dev key pass waits until React has hydrated each route before it moves
 });
 
 test("a route that React never hydrates fails at its deadline and names the elements", { timeout: 5_000 }, async () => {
-  // Next's scripts, the hosts of its dev overlay and route announcer, and the
-  // text measurement span of Recharts are not React's, so they never block
-  // the wait; every other element must be.
+  // Next's scripts and streamed not-found <meta> tags, the hosts of its dev
+  // overlay and route announcer, the text measurement span of Recharts, the
+  // screen-reader elements of dnd-kit, and the hidden streamed segment that
+  // React leaves when it renders a boundary in the browser instead are not
+  // React's, so they never block the wait; every other element must be.
+  // That includes the <template> placeholder of a streamed Suspense boundary
+  // that never arrived (nxhx-s8y.1.117).
   const portal = element("nextjs-portal", { hydrated: false });
+  const segment = element("div", { id: "S:1", hydrated: false });
   const documents = new Map([
     [
       "/",
@@ -119,8 +131,15 @@ test("a route that React never hydrates fails at its deadline and names the elem
         element("div", { hydrated: false, parent: portal }),
         element("next-route-announcer", { hydrated: false }),
         element("span", { id: "recharts_measurement_span", hydrated: false }),
+        element("div", { id: "dnd-kit-description-1", hydrated: false }),
+        element("div", { id: "dnd-kit-announcement-1", hydrated: false }),
+        segment,
+        element("template", { id: "P:2", hydrated: false, parent: segment }),
+        element("meta", { hydrated: false, parent: segment }),
+        element("meta", { hydrated: false }),
         element("section", { id: "bag", hydrated: false }),
         element("li", { hydrated: false }),
+        element("template", { id: "B:0", hydrated: false }),
       ],
     ],
   ]);
@@ -132,7 +151,7 @@ test("a route that React never hydrates fails at its deadline and names the elem
   assert(failure instanceof ShowcaseFailure, String(failure));
   assert.equal(
     failure.message,
-    "commerce dev /: React did not hydrate the page within 60 s; elements without React: section#bag, li",
+    "commerce dev /: React did not hydrate the page within 60 s; elements without React: section#bag, li, template#B:0",
   );
   assert.equal(failure.cause.name, "TimeoutError");
 });

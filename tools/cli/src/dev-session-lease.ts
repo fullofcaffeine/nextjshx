@@ -356,6 +356,19 @@ function refuseChangedLease(): never {
  * filesystem has no hard links, create the lease exclusively, which also
  * fails then, and write the record. That lease is empty until the write;
  * see EMPTY_LEASE_WATCH_MS.
+ *
+ * Limit, only without hard links: a dev A that stalls for more than
+ * EMPTY_LEASE_WATCH_MS between its create and its write looks crashed, and
+ * a dev B replaces its empty lease (takeOverStaleFile). A's read-back below
+ * then finds B's record, and A stops. One window stays open: when A writes
+ * and reads back after B has read the empty lease again under its takeover
+ * marker and before B's rename, both pass. The window is a few system calls
+ * long and opens only after such a stall. The Genes session lock then lets
+ * only one of the two start its session; the other stops and releases its
+ * lease. When that is B, its release removes the lease, which then holds
+ * B's record, so A runs on without a lease until it restarts. No small fix
+ * closes the window: apart from a hard link, Node has no call that puts a
+ * complete file in place only when no file exists.
  */
 function placeLease(
   file: string,
@@ -392,7 +405,8 @@ function claimLease(
   hooks: DevelopmentSessionLeaseHooks,
 ): void {
   const deadline = Date.now() + CLAIM_WAIT_MS;
-  let contended: string | null = null;
+  let contended: { readonly marker: string; readonly empty: boolean } | null =
+    null;
   for (;;) {
     try {
       placeLease(file, temporary, bytes, hooks.link ?? linkSync);
@@ -416,7 +430,7 @@ function claimLease(
         return;
       }
       if (outcome.kind === "contended") {
-        contended = outcome.marker;
+        contended = outcome;
       }
     }
     if (Date.now() >= deadline) {
@@ -426,23 +440,35 @@ function claimLease(
       sleepSync(CLAIM_RETRY_MS);
     }
   }
-  if (contended !== null) {
-    const marker = path
-      .relative(projectRoot, contended)
-      .split(path.sep)
-      .join("/");
+  if (contended === null) {
+    refuseChangedLease();
+  }
+  const marker = path
+    .relative(projectRoot, contended.marker)
+    .split(path.sep)
+    .join("/");
+  if (contended.empty) {
     cliFailure(
       "NXHX-CLI-DEV-0010",
-      "Another nextjshx dev is claiming this project, or an earlier claim was interrupted.",
+      "An interrupted claim left an empty takeover marker, which blocks every dev.",
       marker,
       "no other dev replacing the stale dev session lease",
-      "the takeover marker of the stale lease stayed for " +
-        `${CLAIM_WAIT_MS} ms`,
-      "Check for another nextjshx dev process, then start dev again. If " +
-        `none runs, delete ${marker}, then start dev again.`,
+      "an empty takeover marker that names no process; a dev stopped " +
+        "between creating the marker and writing it",
+      `If no other nextjshx dev runs, delete ${marker}, then start dev ` +
+        "again.",
     );
   }
-  refuseChangedLease();
+  cliFailure(
+    "NXHX-CLI-DEV-0010",
+    "Another nextjshx dev is claiming this project, or an earlier claim was interrupted.",
+    marker,
+    "no other dev replacing the stale dev session lease",
+    "the takeover marker of the stale lease stayed for " +
+      `${CLAIM_WAIT_MS} ms`,
+    "Check for another nextjshx dev process, then start dev again. If " +
+      `none runs, delete ${marker}, then start dev again.`,
+  );
 }
 
 /**

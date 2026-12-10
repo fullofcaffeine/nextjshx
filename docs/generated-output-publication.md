@@ -44,7 +44,11 @@ lock again. Of two recoveries that find the same stale lock, one removes it,
 and the other stops with `NXHX-TRANSACTION-LOCKED-0001`; retry it. Without
 the marker, the second could take a new lock that the first then removed.
 The marker names its process, so a later recovery removes the marker of a
-recovery that crashed.
+recovery that crashed. A crash between the creation of the marker and the
+write of its process leaves an empty marker, which names no process. It
+stays, because a live recovery that stalls at that point would otherwise
+lose its marker. The error says that the marker is empty and names it;
+delete it when no other nextjshx command runs.
 
 The hostname stands for one PID namespace. Two containers or machines with the
 same hostname that share the project folder each read the other's live lock as
