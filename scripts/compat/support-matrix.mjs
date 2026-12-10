@@ -17,7 +17,7 @@ import {
   writeNextVersionSync
 } from "./next-version.mjs";
 import { runNextVersionControls } from "./next-version-controls.mjs";
-import { describeNodeSupport, nodeSupportFrom, nodeSupportProblem, runNodeSupportControls } from "./node-version.mjs";
+import { describeNodeSupport, nodeSupportFrom, nodeSupportProblem, runNodeSupportControls, untestedLtsMajors } from "./node-version.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SCRIPT_DIR, "../..");
@@ -320,6 +320,23 @@ function markdownCell(value) {
   return String(value).replaceAll("|", "\\|");
 }
 
+/** Joins `items` as prose: "a", "a and b", or "a, b, and c". */
+function proseList(items) {
+  return items.length <= 2 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+}
+
+/**
+ * Says that `engines` admits Node majors that no CI job or lane tests. The
+ * engine is the Next.js floor (assertSemanticContract), so it has no upper
+ * bound, and the lanes accept only the majors of `ciVersions`.
+ */
+function describeUntestedNode(node) {
+  const support = nodeSupportFrom(node);
+  const examples = untestedLtsMajors(support).map((major) => `Node ${major}`);
+  const others = examples.length === 0 ? "majors that CI does not test" : `untested majors such as ${proseList(examples)}`;
+  return `\`engines\` in \`package.json\` is \`${node.engine}\`, the Node floor of the pinned Next.js release, so npm accepts every later Node release, including ${others}. CI runs only Node ${proseList(node.ciVersions)}, and the test lanes accept only ${describeNodeSupport(support)}. To support another major, add it to \`toolchain.node.ciVersions\`, the stable-package lane, and the Node matrix in \`.github/workflows/governance.yml\`.`;
+}
+
 function renderCompatibilityDoc(matrix) {
   const { node, haxe, typescript, genesTooling } = matrix.toolchain;
   const { next, react, genesTs } = matrix.framework;
@@ -343,6 +360,8 @@ function renderCompatibilityDoc(matrix) {
     `| genes-ts | ${genesTs.version} at \`${genesTs.commit}\` | ${markdownCell(genesTs.baselineReason)} |`,
     `| @genes-ts/tooling | ${genesTooling.version} from [GitHub Release](${genesTooling.releaseUrl}) | npm installs the exact archive. It is not published to the npm registry. SHA-256: \`${genesTooling.sha256}\`. |`,
     `| Node.js | floor ${node.minimumVersion}; baseline ${node.baselineVersion}; current LTS ${node.currentLts.version} (${node.currentLts.codename}) | CI contract: ${node.ciVersions.join(", ")}. Test lanes accept ${describeNodeSupport(nodeSupportFrom(node))}. \`.nvmrc\` names the baseline. |`,
+    "",
+    describeUntestedNode(node),
     "",
     "## Evidence lanes",
     "",
@@ -381,6 +400,8 @@ function renderCompatibilityDoc(matrix) {
     "6. On macOS, run `npm run test:dev`. CI runs only on Linux, so this local run is the only check that Turbopack serves Haxe edits under `nextjshx dev` on macOS. With an older Next pin, Turbopack once missed an edit there (see [`dev`](cli.md#dev)).",
     "",
     "`npm run test:support-matrix` fails when a copy disagrees with the matrix, and when a tracked file repeats the current version outside the managed copies and the declared generated or historical files.",
+    "",
+    "Dependabot opens no version updates for `next`, `@next/*`, `react`, `react-dom`, or `react-is`, because each bump must move all copies together. Instead, the nightly Governance run calls `npm run drift:releases`. It reads the `latest` tag of `next` and `react` from the public npm registry, and it fails, without blocking, when one is newer than this matrix. Its message names these steps. A prerelease tag, a registry error, or a timeout gives only a warning. It never edits a file.",
     "",
     "## Read-only source discovery",
     "",

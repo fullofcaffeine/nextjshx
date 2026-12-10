@@ -180,7 +180,10 @@ twin, the flagship Playwright suite with the mixed-adoption example and the
 Field Ledger TypeScript twin, and security tooling (the production
 dependency audit, lane validation, and pins). Canary declaration drift is
 reported but does not block. A daily scheduled run is a cold full backstop.
-The final job fails unless every declared job succeeded.
+It also reports a newer stable Next or React release on the npm registry
+(see [New stable release evidence](#new-stable-release-evidence)), and that
+job does not block either. The final job fails unless every declared job
+succeeded.
 
 **CI tries a Haxe download again when it fails.** Each job that needs Haxe
 runs `npx --no-install lix download`. It fetches the pinned Haxe compiler from
@@ -696,6 +699,33 @@ report's **Actionable Beads** section maps each breaking or behavioral finding
 to the Bead listed under `framework.next.upstream.followUps`; the lane fails
 when a finding has no Bead. The package-version row is lane identity, not a
 separate product-surface task.
+
+### New stable release evidence
+
+Dependabot opens no version updates for Next and React (see
+[`.github/dependabot.yml`](../.github/dependabot.yml)), so nothing else says
+when a newer stable release is out. `npm run drift:releases` reads the
+`latest` dist-tag of `next` and `react` from the public npm registry and
+compares it with `support_matrix.json`. It sends one anonymous GET per
+package, with a 20-second deadline, and writes no file.
+
+- A registry release newer than the pin: exit 1, and the message names the
+  upgrade steps of "Changing the Next.js version" in
+  [compatibility.md](compatibility.md).
+- A prerelease or malformed `latest` tag, an HTTP or network error, or a
+  missed deadline: a warning and exit 0, because the check runs again the
+  next night.
+- On GitHub Actions, each of these findings is also a warning annotation on
+  the run's summary page.
+
+The nightly `stable-release-watch` job runs it as a step that continues on
+error, like the canary drift step, and `governance-result` does not need the
+job. A push or pull request never runs it.
+
+`npm run test:release-drift` (lane `compat.release-drift`, in the CI harness
+job) proves these rules against stubbed registry answers with made-up
+versions. The test replaces the global `fetch` with one that throws, so it
+cannot use the network.
 
 ### Blocking Node and bundler matrix
 

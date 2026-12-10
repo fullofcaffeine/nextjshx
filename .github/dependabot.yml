@@ -21,7 +21,9 @@ updates:
   # move away from react. Such a pull request fails CI and cannot be merged.
   # Move Next and React together, by hand, with the steps in "Changing the
   # Next.js version" in docs/compatibility.md; npm run next:sync-version
-  # rewrites the managed Next copies.
+  # rewrites the managed Next copies. Instead of these pull requests, the
+  # nightly Governance job stable-release-watch (npm run drift:releases)
+  # reports when a newer stable next or react is on the npm registry.
   #
   # Each ignore rule names update-types, which apply only to version updates,
   # so security updates for these packages still come. Do not merge one:
