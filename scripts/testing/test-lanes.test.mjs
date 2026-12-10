@@ -169,11 +169,48 @@ const libraryCode = trackedFiles(
   ...exampleWorkspaces.filter((workspace) => !isApp(workspace)),
 );
 
+// A lane that runs no Haxe cannot build an app: todo.smoke and todo.e2e only
+// test the build that todo.build left on disk. So they do not count as a build
+// here, and a change that selects one of them must also select todo.build, or
+// the lane would test a build made before the change (nxhx-s8y.1.113).
+const READS_BUILD_OF = new Map([
+  ["todo.smoke", "todo.build"],
+  ["todo.e2e", "todo.build"],
+]);
+
+function buildsApp(lane) {
+  return BUILD_RINGS.has(lane.ring) && lane.preparation.includes("haxe-libraries");
+}
+
 function appBuilds(changedPath) {
   return selectLanes(manifest, [changedPath])
     .selectedLanes.map((selected) => selected.lane)
-    .filter((selected) => BUILD_RINGS.has(selected.ring));
+    .filter(buildsApp);
 }
+
+test("every lane that only reads an app build names the lane that makes it", () => {
+  const readers = manifest.lanes
+    .filter((lane) => BUILD_RINGS.has(lane.ring) && !buildsApp(lane) && lane.paths.some((pattern) => pattern.startsWith("examples/")))
+    .map((lane) => lane.id);
+  assert.deepEqual(readers.sort(), [...READS_BUILD_OF.keys()].sort());
+});
+
+test("a library change that selects a lane that reads a build also selects that build", () => {
+  const stale = new Map();
+  for (const file of libraryCode) {
+    const ids = idsFor(file);
+    for (const [reader, builder] of READS_BUILD_OF) {
+      if (ids.has(reader) && !ids.has(builder)) {
+        stale.set(`${reader} without ${builder}`, [...(stale.get(`${reader} without ${builder}`) ?? []), file]);
+      }
+    }
+  }
+  assert.deepEqual(
+    [...stale].map(([gap, files]) => `${gap}: ${files.length} file(s), e.g. ${files[0]}`),
+    [],
+    "these library changes would test a build made before the change",
+  );
+});
 
 test("a change to code that apps use selects a build of every app that uses it", () => {
   const missing = new Map();
@@ -210,14 +247,14 @@ test("a library file builds only the apps that use it", () => {
   assert.deepEqual(ids("src/nextjs/app/SegmentRuntime.hx"), []);
   assert.deepEqual(ids("tests/metadata-segment/build-positive.hxml"), []);
   // Only Field Ledger declares a segment config.
-  assert.deepEqual(ids("src/nextjs/app/SegmentConfig.hx"), ["todo.build", "todo.e2e", "todo.smoke"]);
+  assert.deepEqual(ids("src/nextjs/app/SegmentConfig.hx"), ["todo.build"]);
   // Field Atlas is the only showcase that draws a Recharts chart, and Field
   // Ledger draws one too. The Field Ledger browser spec (todo.e2e) only reads
   // an existing build, so a Recharts change must also select todo.build, or
   // the spec could pass against a build made before the change
   // (nxhx-s8y.1.111).
   for (const file of ["src/nextjs/integrations/recharts/StackedBars.hx", "tests/recharts/build-positive.hxml"]) {
-    assert.deepEqual(ids(file), ["showcase.field-atlas", "todo.build", "todo.e2e", "todo.smoke"], file);
+    assert.deepEqual(ids(file), ["showcase.field-atlas", "todo.build"], file);
   }
 });
 
@@ -543,19 +580,35 @@ test("Client Component and Hook changes select React and browser owners", () => 
     "fixture.stable.primary",
     "example.mixed.full",
     "showcases.all",
+    "todo.build",
     "todo.e2e",
   ]);
+});
+
+// todo.e2e tests the build that todo.build left, so each library change that
+// selects it also selects todo.build (nxhx-s8y.1.113).
+test("dnd-kit, nuqs, and server environment changes build Field Ledger before its browser spec", () => {
+  for (const file of [
+    "src/nextjs/integrations/dndkit/DndKit.hx",
+    "src/nextjshx/integrations/dndkit/DndKitHookBindings.hx",
+    "src/nextjs/integrations/nuqs/QueryState.hx",
+    "src/nextjs/env/ServerEnvironment.hx",
+  ]) {
+    requireIds(file, ["todo.build", "todo.e2e"]);
+  }
 });
 
 test("Server Function, cache, and codec changes select focused production evidence", () => {
   requireIds("src/nextjshx/server/ServerFunctionMacro.hx", [
     "server.functions",
     "fixture.stable.primary",
+    "todo.build",
     "todo.e2e",
   ]);
   requireIds("src/nextjshx/cache/CacheFunctionMacro.hx", [
     "cache.boundaries",
     "fixture.stable.primary",
+    "todo.build",
     "todo.e2e",
   ]);
   requireIds("src/nextjs/codec/FormDataDecoder.hx", [

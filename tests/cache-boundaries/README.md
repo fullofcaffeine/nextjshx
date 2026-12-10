@@ -33,6 +33,16 @@ page that sets `instant: false`, whose adapter keeps Next's `instant = false`
 export. The same page must fail with `NXHX-SEGMENT-CONFIG-0001` when Cache
 Components are off, because `instant` only works with them.
 
+The stale generated adapter is real output of the CLI renderer, made from the
+plan of the slot case. So if the renderer's header changes and the Haxe check
+does not follow, the stale adapter counts and the stale case fails.
+
+The positive app has `BlockingPage`, which sets `instant: false` and awaits
+`connection()` outside every Suspense boundary, with no loading file. Next's
+production build rejects such a page unless it exports `instant = false`, so
+the build proves end to end that the adapter keeps the export. The production
+server must then render the page.
+
 `DeadBranchPage` and `ClosureCallPage` are for `npm run test:compiler-server`,
 which builds through a Haxe compilation server. The compiler steps after
 typing change their typed render, so a check that read the typed code of a

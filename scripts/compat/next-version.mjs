@@ -273,8 +273,16 @@ function registryInstallUse(source) {
       names.add(match[1]);
     }
   } while (names.size !== known);
+  // `install` counts as a word after one of these names, also without `(`
+  // after it and with `)` between the name and the dot: a file can call it
+  // through a variable (`final f = AdapterPlanRegistry.install; f(...)`), a
+  // bound function (`AdapterPlanRegistry.install.bind(...)`), or parentheses
+  // (`(AdapterPlanRegistry).install(...)`) (nxhx-s8y.1.114).
   const shapes = [
-    { use: "calls AdapterPlanRegistry.install itself", pattern: new RegExp(String.raw`\b(?:${[...names].join("|")})\s*\.\s*install\s*\(`) },
+    {
+      use: "calls AdapterPlanRegistry.install itself",
+      pattern: new RegExp(String.raw`\b(?:${[...names].join("|")})(?:\s*\))*\s*\.\s*install\b(?:\s*\()?`),
+    },
     {
       use: "imports AdapterPlanRegistry.install",
       pattern: new RegExp(

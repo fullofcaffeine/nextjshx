@@ -1,6 +1,7 @@
 package nextjs.content;
 
 import genes.react.Element;
+import genes.ts.Undefinable;
 import nextjs.codec.Decode;
 
 /**
@@ -25,39 +26,45 @@ class ContentBlockRenderer {
 	/**
 	 * Renders one block. `render` passes `key`, the block's React key in its
 	 * list; a block rendered on its own needs none.
+	 *
+	 * For React, only JavaScript `undefined` means no key: it turns a `null`
+	 * key into the string `"null"`. So a missing `key` becomes `undefined`
+	 * here, and the element of a block rendered on its own has no key
+	 * (nxhx-s8y.1.52).
 	 */
 	public static function renderBlock(block:ContentBlock, ?key:String):Element {
+		final reactKey = Undefinable.fromNullable(key);
 		return switch block {
-			case Heading(value): renderHeading(value, key);
+			case Heading(value): renderHeading(value, reactKey);
 			case Prose(value):
 				final paragraphs = [
 					for (index in 0...value.paragraphs.length)
 						<p key={index}>{value.paragraphs[index]}</p>
 				];
-				<section key={key} className="content-prose">{paragraphs}</section>;
+				<section key={reactKey} className="content-prose">{paragraphs}</section>;
 			case Callout(value):
-				<aside key={key} className="content-callout" data-tone={value.tone}>
+				<aside key={reactKey} className="content-callout" data-tone={value.tone}>
 					<strong>{value.title}</strong>
 					<p>{value.body}</p>
 				</aside>;
 			case Quote(value):
-				<blockquote key={key} className="content-quote">
+				<blockquote key={reactKey} className="content-quote">
 					<p>{value.text}</p>
 					{value.attribution == null ? null : <cite>{value.attribution}</cite>}
 				</blockquote>;
 			case Code(value):
-				<figure key={key} className="content-code">
+				<figure key={reactKey} className="content-code">
 					{value.caption == null ? null : <figcaption>{value.caption}</figcaption>}
 					<pre><code data-language={value.language}>{value.source}</code></pre>
 				</figure>;
-			case DataSeries(value): renderDataSeries(value, key);
+			case DataSeries(value): renderDataSeries(value, reactKey);
 			case Media(value):
-				<figure key={key} className="content-media">
+				<figure key={reactKey} className="content-media">
 					<img src={value.src.value()} alt={value.alt} width={value.width} height={value.height}/>
 					{value.caption == null ? null : <figcaption>{value.caption}</figcaption>}
 				</figure>;
 			case Metric(value):
-				<figure key={key} className="content-metric">
+				<figure key={reactKey} className="content-metric">
 					<figcaption>{value.label}</figcaption>
 					<strong>{value.value}</strong>
 					{value.detail == null ? null : <p>{value.detail}</p>}
@@ -65,7 +72,7 @@ class ContentBlockRenderer {
 		};
 	}
 
-	static function renderHeading(value:HeadingBlock, key:Null<String>):Element {
+	static function renderHeading(value:HeadingBlock, key:Undefinable<String>):Element {
 		return switch value.level {
 			case HeadingLevel.Section: <h2 key={key}>{value.text}</h2>;
 			case HeadingLevel.Subsection: <h3 key={key}>{value.text}</h3>;
@@ -73,7 +80,7 @@ class ContentBlockRenderer {
 		};
 	}
 
-	static function renderDataSeries(value:DataSeriesBlock, key:Null<String>):Element {
+	static function renderDataSeries(value:DataSeriesBlock, key:Undefinable<String>):Element {
 		var maximum = 0.0;
 		for (point in value.points) {
 			final magnitude = Math.abs(point.value);

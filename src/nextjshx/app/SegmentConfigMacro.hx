@@ -11,14 +11,15 @@ using StringTools;
 
 /** Parses the compile-time-only `SegmentConfig.create({...})` declaration. */
 class SegmentConfigMacro {
-	static final SUPPORTED_FIELDS = [
-		"runtime",
-		"preferredRegion",
-		"dynamicParams",
-		"revalidate",
-		"maxDuration",
-		"instant"
-	];
+	static final STABLE_FIELDS = ["runtime", "preferredRegion", "dynamicParams", "revalidate", "maxDuration"];
+
+	/**
+	 * Next's docs mark `instant` as experimental. NextJsHx accepts it, only with
+	 * Cache Components, because `instant: false` is Next's own opt-out for a
+	 * page that should block, which the page Suspense check follows
+	 * (nxhx-s8y.1.51).
+	 */
+	static final EXPERIMENTAL_FIELDS = ["instant"];
 
 	/** The Next release whose stable segment-config contract these diagnostics describe. */
 	static final REVIEWED_NEXT = "16.5.1";
@@ -177,7 +178,8 @@ class SegmentConfigMacro {
 				}
 				IntegerValue(seconds);
 			case _:
-				fail('Unsupported segment config field "$name"; supported stable Next $REVIEWED_NEXT fields are ${SUPPORTED_FIELDS.join(", ")}.', value.pos);
+				fail('Unsupported segment config field "$name"; for Next $REVIEWED_NEXT, NextJsHx supports the stable fields ${STABLE_FIELDS.join(", ")} and the experimental field ${EXPERIMENTAL_FIELDS.join(", ")} (only with Cache Components).',
+					value.pos);
 		};
 	}
 

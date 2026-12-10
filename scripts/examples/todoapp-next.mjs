@@ -1701,7 +1701,12 @@ async function smoke() {
 // Next's own result. NEXT_PRIVATE_DEBUG_VALIDATION=1 makes Next print one
 // result line per page check, so the proof waits for each result instead of
 // guessing from a quiet log (nxhx-s8y.1.42).
-const DEV_PAGES = Object.freeze(["/", "/todos/shape-first-release", "/todos/not-seeded"]);
+// Limit: Next skips this check for a page that sets `instant: false`, so it
+// prints no result line for that page, and the wait below fails after 120 s
+// (the proof fails; it does not pass by mistake). Do not list such a page here.
+// The cache-boundaries lane builds and serves a page with `instant: false`
+// (nxhx-s8y.1.51).
+const DEV_PAGES =Object.freeze(["/", "/todos/shape-first-release", "/todos/not-seeded"]);
 const DEV_ROUTE_ERROR = /Error: Route "|blocking-prerender|encountered (?:uncached|runtime) data|outside of `<Suspense>`|❌ Failed/;
 const DEV_CHECK_PASSED = /✅ All depths passed/g;
 const DEV_CHECK_RESULT = /✅ All depths passed|❌ Failed/g;

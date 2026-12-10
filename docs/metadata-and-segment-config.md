@@ -196,11 +196,14 @@ contract pinned in `support_matrix.json`:
 | `dynamicParams` | Literal `true` or `false` |
 | `revalidate` | Literal `false` or a non-negative integer number of seconds |
 | `maxDuration` | A positive integer number of seconds |
-| `instant` | Literal `true` or `false`; only with Cache Components |
+| `instant` (experimental in Next) | Literal `true` or `false`; only with Cache Components |
 
 `instant: false` lets a page block navigations into it. Next then skips its
 instant-navigation check for that page, and NextJsHx skips
 `NXHX-CACHE-SUSPENSE-0008` (see [Cache Components](cache-components.md)).
+Next's docs mark `instant` as experimental, so it can change in a later Next
+release. NextJsHx accepts it because `instant: false` is Next's own opt-out
+for a page that should block.
 
 The semantic `SegmentRuntime` omits `experimental-edge`; the raw Next binding
 still reflects upstream separately. Accepting the stable `edge` spelling here
@@ -208,9 +211,9 @@ does not expand the support matrix into an Edge deployment claim: the required
 production lane currently exercises Node.js, and Edge compatibility still
 requires its own runtime audit.
 
-Unknown or experimental fields fail instead of passing through. A plan that
-contains config is also rejected if its recorded Next version is not exactly
-the pinned one. Supporting another Next version requires reviewing its public plugin
+Unknown fields, and experimental fields other than `instant`, fail instead of
+passing through. A plan that contains config is also rejected if its recorded
+Next version is not exactly the pinned one. Supporting another Next version requires reviewing its public plugin
 contract and adding corresponding evidence.
 
 Qualified lookalikes such as `foreign.api.SegmentConfig.create(...)` and
