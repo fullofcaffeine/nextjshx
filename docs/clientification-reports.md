@@ -89,19 +89,35 @@ Budgets are warnings, not type or security proofs:
 ```
 
 `maxDirectDependencies` counts project-local, Haxe-visible direct dependencies.
-`maxObservedClientBytes` sums distinct static chunks listed for that generated
-adapter by compatible Next client-reference manifests. Shared runtime chunks
-are included because this is an observed loading closure, not an attribution
-estimate. With `experimental.turbopackChunking.generateComponentChunks`, Next
-lists a merged chunk as `[url, paths, sizes]`. The file at `url` holds the code
-of all its component chunks and is what a first page load fetches, so the
-report counts that one file and not the components. No byte warning is
-produced when the build is absent, incomplete, version-incompatible, or does
-not expose the adapter. When a manifest lists the adapter but one of its
-chunks is in an unknown form, or is not a regular file inside `.next`, the
-adapter gets no byte count and its reason starts with
-`NXHX-BOUNDARY-CHUNKS-0007`. A partial count would be smaller than what the
-browser loads.
+`maxObservedClientBytes` applies to the largest single page load of that
+generated adapter. Next writes one client-reference manifest for each page,
+and it lists the static chunks that the browser loads for the adapter on that
+page. The report adds up the distinct chunks of each page on its own and keeps
+the largest total. `chunks` lists the chunks of that page load, and
+`manifests` names each page manifest that lists exactly those chunks. Shared
+runtime chunks are included because this is an observed loading closure, not
+an attribution estimate.
+
+The chunks of different pages are not added together. Two pages can put the
+same component code in different chunk files: one page can load the
+component's own chunk, and another page a larger chunk that also holds that
+code. A sum over all pages would count that code twice, and no page load
+would be that large.
+
+With `experimental.turbopackChunking.generateComponentChunks`, Next lists a
+merged chunk as `[url, paths, sizes]`. The file at `url` holds the code of all
+its component chunks and is what a first load of that page fetches, so the
+report counts that one file and not the components. With the pinned Next
+release, a build with component chunks and a build without them load the same
+files on each page, so they give the same number. A test checks this with
+real manifests of both builds.
+
+No byte warning is produced when the build is absent, incomplete,
+version-incompatible, or does not expose the adapter. When any page manifest
+lists the adapter but one of its chunks is in an unknown form, or is not a
+regular file inside `.next`, the adapter gets no byte count and its reason
+starts with `NXHX-BOUNDARY-CHUNKS-0007`. That page could be the largest, and a
+partial count would be smaller than what the browser loads.
 
 ## Determinism and CI safety
 

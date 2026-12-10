@@ -1060,12 +1060,17 @@ function gitIgnoredFolders(
       args: ["check-ignore", "--no-index", "--stdin", "-z", "-v", "-n"],
       cwd: root,
       // Git finds the repository from the app folder, so a GIT_DIR from a
-      // Git hook cannot point it at another repository.
-      env: Object.fromEntries(
-        Object.keys(process.env)
-          .filter((name) => name.startsWith("GIT_"))
-          .map((name) => [name, undefined]),
-      ),
+      // Git hook cannot point it at another repository. LC_ALL=C makes Git
+      // write its messages in English in every locale, because setup reads
+      // the "not a git repository" message below.
+      env: {
+        ...Object.fromEntries(
+          Object.keys(process.env)
+            .filter((name) => name.startsWith("GIT_"))
+            .map((name) => [name, undefined]),
+        ),
+        LC_ALL: "C",
+      },
       input: probes.map((probe) => `${probe}\0`).join(""),
       source: "git",
     });
