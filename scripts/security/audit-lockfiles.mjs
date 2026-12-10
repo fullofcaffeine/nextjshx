@@ -392,7 +392,8 @@ export function requestedPackages(log) {
  * whatever the reason: a file: dependency of a workspace root, a workspace
  * or peer setting, or one nobody has found yet. `fileLinks` holds the
  * root's file: dependencies from fileLinkedDependencies when the audit
- * passes workspace flags; the message then names them as the cause.
+ * passes workspace flags; the message then names them as the probable cause.
+ * It does not check that the missing packages are their dependencies.
  */
 export function requestProblems(log, expected, fileLinks = []) {
   const sent = requestedPackages(log);
@@ -410,11 +411,11 @@ export function requestProblems(log, expected, fileLinks = []) {
   const cause =
     fileLinks.length === 0
       ? "an npm setting may narrow the audit"
-      : `this workspace root has the file: dependenc${one ? "y" : "ies"} ${fileLinks.join(", ")}, and with the ` +
-        "workspace flags of this audit, npm leaves out the dependencies of a file: package. " +
+      : `the probable cause is the file: dependenc${one ? "y" : "ies"} ${fileLinks.join(", ")} of this workspace root: ` +
+        "with the workspace flags of this audit, npm leaves out the dependencies of a file: package. " +
         (one
-          ? `List the folder of ${fileLinks[0]} under workspaces in package.json, or install the package from the npm registry`
-          : "List their folders under workspaces in package.json, or install the packages from the npm registry");
+          ? `If so, list the folder of ${fileLinks[0]} under workspaces in package.json, or install the package from the npm registry`
+          : "If so, list their folders under workspaces in package.json, or install the packages from the npm registry");
   return [
     `npm audit left ${missing.length} locked package(s) in the policy's scope out of its advisory request: ${shown}; ${cause}`,
   ];

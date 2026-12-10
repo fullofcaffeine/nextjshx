@@ -506,7 +506,7 @@ async function verifyNativeSubmission() {
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const origin = `http://127.0.0.1:${port}`;
       const actionBodies = [];
-      await browserCall("context.route", context.route("**/*", async (route) => {
+      await browserCall("context.route (buffer same-origin POST responses)", context.route("**/*", async (route) => {
         const request = route.request();
         if (request.method() !== "POST" || new URL(request.url()).origin !== origin) {
           await route.continue();
@@ -527,7 +527,7 @@ async function verifyNativeSubmission() {
       const versionCookie = "nextjshx-workspace-version";
       const signIn = () =>
         browserCall(
-          "context.addCookies",
+          "context.addCookies (sign in)",
           context.addCookies([
             {
               name: sessionCookie,
@@ -571,7 +571,7 @@ async function verifyNativeSubmission() {
         return actionResponsePromise;
       };
       const cookieValue = async (name) => {
-        const cookies = await browserCall("context.cookies", context.cookies(origin));
+        const cookies = await browserCall(`context.cookies (read ${name})`, context.cookies(origin));
         const value = cookies.find((cookie) => cookie.name === name)?.value;
         return value === undefined ? undefined : decodeURIComponent(value);
       };
@@ -587,7 +587,7 @@ async function verifyNativeSubmission() {
       await page.reload({ waitUntil: "networkidle" });
       assert.equal(await status.textContent(), "Typed through native FormData");
       assert.equal(await page.locator("#todo-action-version").getAttribute("value"), "2");
-      const cookies = await browserCall("context.cookies", context.cookies(origin));
+      const cookies = await browserCall(`context.cookies (attributes of ${titleCookie})`, context.cookies(origin));
       const actionCookie = cookies.find((cookie) => cookie.name === titleCookie);
       assert(actionCookie !== undefined);
       assert.equal(actionCookie.httpOnly, true);
@@ -596,7 +596,7 @@ async function verifyNativeSubmission() {
       // Sets a hidden form field in the page, as a tampering caller can.
       const setFieldValue = (selector, value) =>
         browserCall(
-          "locator.evaluate",
+          `locator.evaluate (set ${selector} to ${value})`,
           page.locator(selector).evaluate((element, next) => {
             element.value = next;
           }, value),
@@ -633,13 +633,13 @@ async function verifyNativeSubmission() {
       await setFieldValue("#todo-action-workspace", "workspace-a");
       await setFieldValue("#todo-action-version", "2");
       await page.locator("#todo-action-title").fill("Unauthenticated overwrite");
-      await browserCall("context.clearCookies", context.clearCookies({ name: sessionCookie }));
+      await browserCall("context.clearCookies (sign out)", context.clearCookies({ name: sessionCookie }));
       const unauthenticated = await submit();
       assert(unauthenticated.ok());
       assert.equal(await cookieValue(titleCookie), "Typed through native FormData");
       await page.reload({ waitUntil: "networkidle" });
       await page.locator("#guarded-signed-out").waitFor({ state: "visible" });
-      assert.equal(await browserCall("locator.count", page.locator("#todo-action-form").count()), 0);
+      assert.equal(await browserCall("locator.count (#todo-action-form, signed out)", page.locator("#todo-action-form").count()), 0);
 
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(
@@ -655,7 +655,7 @@ async function verifyNativeSubmission() {
       await signIn();
       await page.reload({ waitUntil: "networkidle" });
       await browserCall(
-        "locator.evaluate",
+        "locator.evaluate (fill #todo-action-title past the body limit)",
         page.locator("#todo-action-title").evaluate((element) => {
           element.removeAttribute("maxlength");
           element.value = "x".repeat(6_000);

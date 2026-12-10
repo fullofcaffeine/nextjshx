@@ -270,7 +270,8 @@ export function runNextVersionControls(root, versions) {
     // 5. A Haxe fixture that calls AdapterPlanRegistry.install itself holds its
     // own toolchain copy, which no sync rewrites; only the shared helper may.
     // An alias in the same file does not hide the call. A fixture that only
-    // registers intents, as tests/adapter-plan does, may name the registry.
+    // registers intents, as tests/adapter-plan does, may name the registry,
+    // and so may a comment beside an unrelated install word (nxhx-s8y.1.109).
     fresh();
     const installArguments = `".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "1.0.0+control", "${version}"`;
     const fixture = "tests/control-app/haxe/control_app/AdapterPlan.hx";
@@ -286,20 +287,45 @@ export function runNextVersionControls(root, versions) {
     expectRefusal(fixture, "a fixture's own AdapterPlanRegistry.install call", [...tracked, FIXTURE_TOOLCHAIN_HELPER, fixture]);
     const [ownCopy] = planVersionSync(temp, versions, { tracked: [...tracked, fixture] }).errors;
     assert.match(ownCopy, new RegExp(`call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER.replaceAll(".", "\\.")}`));
+    assert.match(ownCopy, /^tests\/control-app\/haxe\/control_app\/AdapterPlan\.hx:1: calls AdapterPlanRegistry\.install itself \(`AdapterPlanRegistry\.install\(`\)/);
     const registry = "import nextjshx.adapter.AdapterPlanRegistry";
-    for (const [alias, text] of [
-      ["an alias of the registry", `${registry} as Plans;\nPlans.install(${installArguments});\n`],
-      ["an alias of install", `${registry}.install as startPlan;\nstartPlan(${installArguments});\n`],
+    // Each case: what hides the call, the fixture text, and the line and code that the error must quote.
+    for (const [alias, text, quoted] of [
+      ["an alias of the registry", `${registry} as Plans;\nPlans.install(${installArguments});\n`, "2: calls AdapterPlanRegistry.install itself (`Plans.install(`)"],
+      ["an older in alias of the registry", `${registry} in Plans;\nPlans.install(${installArguments});\n`, "2: calls AdapterPlanRegistry.install itself (`Plans.install(`)"],
+      ["a typedef of the registry", `${registry};\ntypedef Plans = AdapterPlanRegistry;\nPlans.install(${installArguments});\n`, "3: calls AdapterPlanRegistry.install itself (`Plans.install(`)"],
+      ["a typedef of an alias", `${registry} as Plans;\ntypedef Again = Plans;\nAgain.install(${installArguments});\n`, "3: calls AdapterPlanRegistry.install itself (`Again.install(`)"],
+      ["a variable that holds the registry", `${registry};\nfinal plans = AdapterPlanRegistry;\nplans . install (${installArguments});\n`, "3: calls AdapterPlanRegistry.install itself (`plans . install (`)"],
+      ["a fully qualified name", `nextjshx.adapter.AdapterPlanRegistry.install(${installArguments});\n`, "1: calls AdapterPlanRegistry.install itself (`AdapterPlanRegistry.install(`)"],
+      ["a string that looks like a comment", `final glob = "app/**/*.hx // generated"; AdapterPlanRegistry.install(${installArguments});\n`, "1: calls AdapterPlanRegistry.install itself"],
+      ["an alias of install", `${registry}.install as startPlan;\nstartPlan(${installArguments});\n`, `1: imports AdapterPlanRegistry.install (\`${registry}.install\`)`],
+      ["an import of install", `${registry}.install;\ninstall(${installArguments});\n`, `1: imports AdapterPlanRegistry.install (\`${registry}.install\`)`],
+      ["a wildcard import", `${registry}.*;\ninstall(${installArguments});\n`, `1: imports AdapterPlanRegistry.install (\`${registry}.*\`)`],
+      ["a static extension", `using nextjshx.adapter.AdapterPlanRegistry;\n".nextjshx/default-plan.json".install(${installArguments.split(", ").slice(1).join(", ")});\n`, "1: imports AdapterPlanRegistry.install (`using nextjshx.adapter.AdapterPlanRegistry`)"],
     ]) {
       writeFixture(fixture, text);
       expectRefusal(fixture, `a fixture's install call through ${alias}`, [...tracked, fixture]);
+      const errors = planVersionSync(temp, versions, { tracked: [...tracked, fixture] }).errors;
+      assert(errors.some((error) => error.startsWith(`${fixture}:${quoted}`)), `${alias}: the error must quote ${quoted}; errors: ${JSON.stringify(errors)}`);
     }
-    writeFixture(fixture, `${registry};\ninstallAdapterPlan(".nextjshx/default-plan.json");\nAdapterPlanRegistry.register(registration);\n`);
-    assert.deepEqual(
-      planVersionSync(temp, versions, { tracked: [...tracked, fixture] }).errors,
-      [],
-      "a fixture that calls installAdapterPlan and only registers intents may name AdapterPlanRegistry",
-    );
+    // The usual fixture shape: a macro named install that calls other install
+    // macros. Neither a comment that names the old call nor intent
+    // registration is an install call of the registry.
+    const fixtureMacro = (body) =>
+      `${registry};\nclass AdapterPlan {\n\tpublic static macro function install(outputPath:String):Expr {\n${body}\t\tPageLayoutMacro.install();\n\t\treturn macro null;\n\t}\n}\n`;
+    for (const [allowed, text] of [
+      ["only registers intents", fixtureMacro(`\t\tinstallAdapterPlan(outputPath);\n\t\tAdapterPlanRegistry.register(registration);\n`)],
+      ["names AdapterPlanRegistry.install only in a line comment", fixtureMacro(`\t\t// This fixture called AdapterPlanRegistry.install(outputPath, ...) before.\n\t\tinstallAdapterPlan(outputPath);\n`)],
+      ["names AdapterPlanRegistry.install only in a block comment", `/**\n * Calls installAdapterPlan, not AdapterPlanRegistry.install(...).\n * import nextjshx.adapter.AdapterPlanRegistry.install;\n */\n${fixtureMacro("\t\tinstallAdapterPlan(outputPath);\n")}`],
+      ["names a type of the registry module", `${registry}.AdapterIntentRegistration;\n${fixtureMacro("\t\tinstallAdapterPlan(outputPath);\n")}`],
+    ]) {
+      writeFixture(fixture, text);
+      assert.deepEqual(
+        planVersionSync(temp, versions, { tracked: [...tracked, fixture] }).errors,
+        [],
+        `a fixture that calls installAdapterPlan and ${allowed} may name AdapterPlanRegistry`,
+      );
+    }
 
     // 6. A benchmark twin whose React pin, locked Next, or lint pin leaves its Haxe app's pin is reported,
     // and so is a twin list that misses a pair of the benchmark's area map.

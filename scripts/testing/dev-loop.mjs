@@ -886,7 +886,7 @@ try {
   const styledHeader = page.locator("#nextjshx-fixture");
   const headerColor = () =>
     browserCall(
-      "locator.evaluate",
+      "locator.evaluate (#nextjshx-fixture color)",
       styledHeader.evaluate((element) => getComputedStyle(element).color),
     );
   assert.equal(await copy.textContent(), ORIGINAL_MARKER);

@@ -465,9 +465,13 @@ module, with a deadline of 60 s. That is longer than the 30 s action timeout of
 Playwright, so a slow element still fails with the Playwright error. A call
 that has its own timeout, such as `goto`, `click`, `waitFor`, or
 `textContent`, keeps it. When a call misses its deadline, the error names the
-step, and the browser close that follows keeps that error as its cause.
-`npm run test:showcases:unit` proves this with a fake page whose
-`page.evaluate` never answers. The frozen D4 runner,
+step, and the browser close that follows keeps that error as its cause. The
+error comes from a timer, so its stack does not show the call. For this
+reason, each call gives a step name that says what it reads and where, for
+example `image.decode() (image 2 of 3, commerce products mobile)`, not only
+`locator.evaluate`. `npm run test:showcases:unit` proves this with a fake page
+whose `page.evaluate` never answers and a fake image whose `decode()` never
+answers. The frozen D4 runner,
 `scripts/benchmarks/dx-mistakes.mjs`, does not wrap single calls. It gives
 each whole witness one deadline instead.
 

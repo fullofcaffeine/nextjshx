@@ -909,7 +909,7 @@ function observePage(page) {
 
 export async function assertNoOverflow(page, label) {
   const overflow = await browserCall(
-    "page.evaluate",
+    `page.evaluate (horizontal overflow, ${label})`,
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
   );
   assert(overflow <= 1, `${label} has ${overflow}px horizontal overflow`);
@@ -917,7 +917,7 @@ export async function assertNoOverflow(page, label) {
 
 async function assertReducedMotion(page, label) {
   const preference = await browserCall(
-    "page.evaluate",
+    `page.evaluate (reduced-motion media, ${label})`,
     page.evaluate(() => ({
       matches: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       scrollBehavior: getComputedStyle(document.documentElement).scrollBehavior,
@@ -981,12 +981,12 @@ async function smokeBlog(page, port, viewport) {
   const response = await open(page, port, "/");
   assert.equal(response?.status(), 200);
   await assertReducedMotion(page, `blog ${viewport.name}`);
-  assert.equal(await browserCall("locator.count", page.locator(".dispatch-card").count()), 2);
+  assert.equal(await browserCall(`locator.count (.dispatch-card, blog ${viewport.name})`, page.locator(".dispatch-card").count()), 2);
   await page.getByRole("link", { name: /Read the field note/ }).click();
   await page.locator(".article-shell article").waitFor({ state: "visible" });
   assert.equal(new URL(page.url()).pathname, "/journal/after-the-burn");
   assert.equal(await page.locator("article h1").textContent(), "What returns after the burn");
-  assert((await browserCall("page.title", page.title())).includes("What returns after the burn"));
+  assert((await browserCall(`page.title (blog article ${viewport.name})`, page.title())).includes("What returns after the burn"));
   await assertNoOverflow(page, `blog article ${viewport.name}`);
 
   const missingPath = "/journal/not-in-this-journal";
@@ -1015,7 +1015,7 @@ async function waitForFocusInside(page, selector, label) {
   );
   assert(
     await browserCall(
-      "locator.evaluate",
+      `locator.evaluate (focus inside ${selector}, ${label})`,
       page.locator(selector).evaluate((container) => container.contains(document.activeElement)),
     ),
     `${label} did not keep focus inside ${selector}`,
@@ -1029,11 +1029,33 @@ async function waitForFocusOn(page, selector, label) {
   );
   assert(
     await browserCall(
-      "locator.evaluate",
+      `locator.evaluate (focus on ${selector}, ${label})`,
       page.locator(selector).evaluate((element) => element === document.activeElement),
     ),
     `${label} did not restore focus to ${selector}`,
   );
+}
+
+/**
+ * Checks that `images` matches `expected` images, and that each one decodes
+ * and loads. An image's decode() can stall even when Chrome is healthy, so
+ * each step names its image and `label`.
+ */
+export async function assertImagesDecode(images, expected, label) {
+  assert.equal(await browserCall(`locator.count (images, ${label})`, images.count()), expected);
+  for (let index = 0; index < expected; index += 1) {
+    const image = images.nth(index);
+    const which = `image ${index + 1} of ${expected}, ${label}`;
+    await image.scrollIntoViewIfNeeded();
+    await browserCall(`image.decode() (${which})`, image.evaluate((element) => element.decode()));
+    assert(
+      await browserCall(
+        `locator.evaluate (image loaded, ${which})`,
+        image.evaluate((element) => element.complete && element.naturalWidth > 0),
+      ),
+      `${which} did not load`,
+    );
+  }
 }
 
 async function smokeCommerce(page, port, viewport) {
@@ -1042,19 +1064,7 @@ async function smokeCommerce(page, port, viewport) {
   assert.equal(response?.status(), 200);
   await assertReducedMotion(page, `commerce ${viewport.name}`);
   await waitForProductCount(page, 3);
-  const images = page.locator(".product-visual img");
-  assert.equal(await browserCall("locator.count", images.count()), 3);
-  for (let index = 0; index < 3; index += 1) {
-    const image = images.nth(index);
-    await image.scrollIntoViewIfNeeded();
-    await browserCall("locator.evaluate", image.evaluate((element) => element.decode()));
-    assert(
-      await browserCall(
-        "locator.evaluate",
-        image.evaluate((element) => element.complete && element.naturalWidth > 0),
-      ),
-    );
-  }
+  await assertImagesDecode(page.locator(".product-visual img"), 3, `commerce products ${viewport.name}`);
 
   await page.getByRole("button", { name: "Tools", exact: true }).click();
   await waitForProductCount(page, 1);
@@ -1065,15 +1075,15 @@ async function smokeCommerce(page, port, viewport) {
   const sheetTriggerSelector = "[data-slot=sheet-trigger]";
   const sheetContentSelector = "[data-slot=sheet-content]";
   const sheetTrigger = page.locator(sheetTriggerSelector);
-  assert.equal(await browserCall("locator.count", sheetTrigger.count()), 1);
+  assert.equal(await browserCall(`locator.count (${sheetTriggerSelector}, commerce ${viewport.name})`, sheetTrigger.count()), 1);
   await page.getByRole("button", { name: /Bag 1/ }).click();
   await page.locator(sheetContentSelector).waitFor({ state: "visible" });
   await waitForFocusInside(page, sheetContentSelector, `commerce Sheet open ${viewport.name}`);
-  await browserCall("keyboard.press", page.keyboard.press("Shift+Tab"));
+  await browserCall(`keyboard.press (Shift+Tab, commerce Sheet ${viewport.name})`, page.keyboard.press("Shift+Tab"));
   await waitForFocusInside(page, sheetContentSelector, `commerce Sheet reverse tab ${viewport.name}`);
-  await browserCall("keyboard.press", page.keyboard.press("Tab"));
+  await browserCall(`keyboard.press (Tab, commerce Sheet ${viewport.name})`, page.keyboard.press("Tab"));
   await waitForFocusInside(page, sheetContentSelector, `commerce Sheet forward tab ${viewport.name}`);
-  await browserCall("keyboard.press", page.keyboard.press("Escape"));
+  await browserCall(`keyboard.press (Escape, commerce Sheet ${viewport.name})`, page.keyboard.press("Escape"));
   await page.locator(sheetContentSelector).waitFor({ state: "hidden" });
   await waitForFocusOn(page, sheetTriggerSelector, `commerce Sheet Escape ${viewport.name}`);
 
@@ -1090,7 +1100,7 @@ async function smokeCommerce(page, port, viewport) {
   await page.locator(".product-detail").waitFor({ state: "visible" });
   assert.equal(new URL(page.url()).pathname, "/products/frame-window-farm");
   assert.equal(await page.locator(".product-detail h1").textContent(), "Frame 01");
-  assert((await browserCall("page.title", page.title())).includes("Frame 01"));
+  assert((await browserCall(`page.title (commerce detail ${viewport.name})`, page.title())).includes("Frame 01"));
   await assertNoOverflow(page, `commerce detail ${viewport.name}`);
 
   const missingPath = "/products/not-in-this-season";
@@ -1110,17 +1120,23 @@ async function smokeFieldAtlas(page, port, viewport) {
   assert.equal(await page.locator("h1").textContent(), "Read the ground.Keep the signal.");
   const primary = page.locator(".hero-actions a").first();
   assert.equal(
-    await browserCall("locator.evaluate", primary.evaluate((element) => getComputedStyle(element).color)),
+    await browserCall(
+      `locator.evaluate (hero link color, field atlas home ${viewport.name})`,
+      primary.evaluate((element) => getComputedStyle(element).color),
+    ),
     "rgb(243, 239, 228)",
   );
   await assertNoOverflow(page, `field atlas home ${viewport.name}`);
 
   const briefing = await open(page, port, "/briefing");
   assert.equal(briefing?.status(), 200);
-  assert.equal(await browserCall("locator.count", page.locator(".portable-content > *").count()), 8);
-  assert.equal(await browserCall("locator.count", page.locator(".content-data-series li").count()), 3);
+  assert.equal(await browserCall(`locator.count (.portable-content > *, field atlas briefing ${viewport.name})`, page.locator(".portable-content > *").count()), 8);
+  assert.equal(await browserCall(`locator.count (.content-data-series li, field atlas briefing ${viewport.name})`, page.locator(".content-data-series li").count()), 3);
   assert.equal(
-    await browserCall("page.evaluate", page.evaluate(() => Object.hasOwn(window, "compromised"))),
+    await browserCall(
+      `page.evaluate (window.compromised, field atlas briefing ${viewport.name})`,
+      page.evaluate(() => Object.hasOwn(window, "compromised")),
+    ),
     false,
   );
   await assertNoOverflow(page, `field atlas briefing ${viewport.name}`);
@@ -1128,13 +1144,13 @@ async function smokeFieldAtlas(page, port, viewport) {
   const dispatch = await open(page, port, "/dispatches/soil-signals");
   assert.equal(dispatch?.status(), 200);
   // The MDX page's metadata comes from the Haxe SoilSignalsLayout.
-  assert.equal(await browserCall("page.title", page.title()), "The soil keeps a second weather | Field Atlas");
+  assert.equal(await browserCall(`page.title (field atlas dispatch ${viewport.name})`, page.title()), "The soil keeps a second weather | Field Atlas");
   assert.equal(await page.locator("main h1").textContent(), "The soil keeps a second weather.");
-  assert.equal(await browserCall("locator.count", page.locator("h2[id]").count()), 2);
-  assert.equal(await browserCall("locator.count", page.locator("[data-rehype-pretty-code-figure]").count()), 1);
-  assert.equal(await browserCall("locator.count", page.locator(".dispatch-kicker ~ table tbody tr").count()), 3);
+  assert.equal(await browserCall(`locator.count (h2[id], field atlas dispatch ${viewport.name})`, page.locator("h2[id]").count()), 2);
+  assert.equal(await browserCall(`locator.count ([data-rehype-pretty-code-figure], field atlas dispatch ${viewport.name})`, page.locator("[data-rehype-pretty-code-figure]").count()), 1);
+  assert.equal(await browserCall(`locator.count (.dispatch-kicker ~ table tbody tr, field atlas dispatch ${viewport.name})`, page.locator(".dispatch-kicker ~ table tbody tr").count()), 3);
   await page.locator(".signal-chart svg").waitFor({ state: "visible" });
-  assert.equal(await browserCall("locator.count", page.locator(".signal-plot tbody tr").count()), 3);
+  assert.equal(await browserCall(`locator.count (.signal-plot tbody tr, field atlas dispatch ${viewport.name})`, page.locator(".signal-plot tbody tr").count()), 3);
   assert.equal(
     await page.locator(".signal-chart svg desc").textContent(),
     "Moisture signal by observation plot",
@@ -1292,7 +1308,7 @@ async function fillCommerceBag(page, port) {
   await page.locator(".cart-line").nth(1).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Add one Frame 01" }).click();
   await page.locator("#cart-count").filter({ hasText: "3" }).waitFor();
-  await browserCall("keyboard.press", page.keyboard.press("Escape"));
+  await browserCall("keyboard.press (Escape, commerce bag under next dev)", page.keyboard.press("Escape"));
   await page.locator("[data-slot=sheet-content]").waitFor({ state: "hidden" });
 }
 

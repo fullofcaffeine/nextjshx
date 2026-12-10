@@ -125,9 +125,11 @@ These workspace flags have one limit. In a workspace root, npm then leaves
 out the dependencies of a `file:` dependency of the root, for example
 `"local": "file:./vendor/local"`. If such a dependency has an advisory, npm
 still prints a clean report. The request check finds the missing packages,
-so the audit fails, and its message names the `file:` dependency. To audit
-the dependencies of that package, list its folder under `workspaces` in
-`package.json`, or install the package from the npm registry.
+so the audit fails, and its message names the `file:` dependency as the
+probable cause. The check does not prove that the missing packages are
+dependencies of that package. To audit the dependencies of that package,
+list its folder under `workspaces` in `package.json`, or install the package
+from the npm registry.
 
 The tracked lockfiles are `package-lock.json` and the lockfiles of the two
 benchmark twins, `benchmarks/field-ledger-ts/` and `benchmarks/commerce-ts/`.

@@ -1174,7 +1174,7 @@ def validate_dependency_audit() -> int:
         'test("a lockfile whose workspaces differ from package.json is refused"',
         'test("a workspace setting in an .npmrc cannot narrow the audit of a workspace root"',
         'test("legacy-peer-deps in an .npmrc cannot drop a peer dependency from the audit"',
-        'test("a file: dependency in a workspace root fails the request check, and the message names it"',
+        'test("a file: dependency in a workspace root fails the request check, and the message names it as the probable cause"',
         'test("an npm error or unparsable output fails, with npm\'s message"',
         'test("the archive download retries once after a pause, then gives up"',
     ):

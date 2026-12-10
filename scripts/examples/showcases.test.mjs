@@ -2,16 +2,19 @@
 // showcases.mjs (nxhx-s8y.1.15). Fakes stand in for Chrome and for the
 // production server, so no browser or Next process starts. Each test has its
 // own timeout, so a call that is not bounded fails here instead of hanging.
+// The deadline error is made in a timer, so it has no stack that points at
+// the call; the step name in its message must say which call stalled
+// (nxhx-s8y.1.110).
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import { BrowserStepTimeout, launchBoundedBrowser } from "../testing/bounded-browser.mjs";
-import { assertNoOverflow, ShowcaseFailure, withServerAndBrowser } from "./showcases.mjs";
+import { assertImagesDecode, assertNoOverflow, ShowcaseFailure, withServerAndBrowser } from "./showcases.mjs";
 
 const never = () => new Promise(() => {});
 
-test("a page.evaluate that never answers fails at its 60 s deadline and names the step", { timeout: 5_000 }, async (t) => {
+test("a page.evaluate that never answers fails at its 60 s deadline and names the step and the page", { timeout: 5_000 }, async (t) => {
   // Playwright gives page.evaluate no timeout of its own. The mocked clock
   // reaches the 60 s deadline that docs/testing.md documents at once.
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -25,7 +28,29 @@ test("a page.evaluate that never answers fails at its 60 s deadline and names th
   assert(failure instanceof BrowserStepTimeout, String(failure));
   assert.equal(
     failure.message,
-    "showcases: page.evaluate did not finish within 60 s; the browser stopped responding (no retry)",
+    "showcases: page.evaluate (horizontal overflow, landing mobile) did not finish within 60 s; the browser stopped responding (no retry)",
+  );
+});
+
+test("an image whose decode() never answers fails at its 60 s deadline and names the image", { timeout: 5_000 }, async (t) => {
+  // decode() can stall while Chrome stays healthy, so the error must say
+  // which image of which page, not only locator.evaluate.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const loaded = { scrollIntoViewIfNeeded: async () => {}, evaluate: async () => true };
+  const stalled = { scrollIntoViewIfNeeded: async () => {}, evaluate: never };
+  const images = { count: async () => 3, nth: (index) => (index === 1 ? stalled : loaded) };
+  const outcome = assertImagesDecode(images, 3, "commerce products mobile").then(
+    () => assert.fail("an image that never decodes cannot pass"),
+    (error) => error,
+  );
+  // The second image's deadline starts after the first image's calls settle.
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(60_000);
+  const failure = await outcome;
+  assert(failure instanceof BrowserStepTimeout, String(failure));
+  assert.equal(
+    failure.message,
+    "showcases: image.decode() (image 2 of 3, commerce products mobile) did not finish within 60 s; the browser stopped responding (no retry)",
   );
 });
 
