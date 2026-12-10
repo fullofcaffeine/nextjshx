@@ -45,6 +45,12 @@ function isElement(value) {
  * must differ. Static children, the several authored children of one element,
  * are exempt as in React: its development JSX runtime marks each of them with
  * `_store.validated`. So the tree must come from React's development build.
+ *
+ * `_store` is a private field of React elements, not an API. If a React
+ * release removes or renames it, every static child counts as a child without
+ * a key, so the audit fails rather than passes; then read how that release
+ * marks static children (nxhx-s8y.1.52). The server-render warning check in
+ * `main` does not depend on the field.
  */
 function keyProblems(element) {
   const problems = [];
@@ -99,6 +105,15 @@ function auditRenderedKeys() {
   });
   const problems = keyProblems(ContentBlockRenderer.render([prose(), prose(), series]));
   assert.deepEqual(problems, [], `the semantic renderer broke React's list-key rule:\n${problems.join("\n")}`);
+  // render keys each block by its decoder path; renderBlock(block), the form
+  // for one block on its own, gives it no key (nxhx-s8y.1.52).
+  assert.deepEqual(
+    ContentBlockRenderer.render([prose(), series]).props.children.map((child) => child.key),
+    ["$[0]", "$[1]"],
+  );
+  for (const block of [prose(), series]) {
+    assert.equal(ContentBlockRenderer.renderBlock(block).key, null, "renderBlock(block) gave a block on its own a key");
+  }
 }
 
 function treeDigest(root) {

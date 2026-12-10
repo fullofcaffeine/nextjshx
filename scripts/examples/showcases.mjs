@@ -1401,6 +1401,63 @@ async function requestDevRoutes(showcase, port, read, bundler) {
   return pages;
 }
 
+/**
+ * Runs in the page. Lists the elements under <body> that React has not
+ * rendered or hydrated yet, as `tag#id`. React DOM keeps its fiber on each
+ * node that it renders or hydrates, in an own property named `__reactFiber$`
+ * plus a random suffix. That name is private to React DOM, not an API. If a
+ * React release renames it, no element counts as hydrated, waitForHydration
+ * reaches its deadline, and the pass fails (it does not pass by mistake); then
+ * update the prefix here. Some elements are added outside React, so they and
+ * the elements in them are skipped: Next's <script> tags and the hosts of its
+ * dev overlay (`nextjs-portal`) and route announcer (`next-route-announcer`),
+ * and the span that Recharts appends to <body> to measure text
+ * (`#recharts_measurement_span`). Any other element without React fails the
+ * wait and is named, so a new one needs a reviewed entry here.
+ */
+function pendingHydration() {
+  const outsideReact = "script, template, nextjs-portal, next-route-announcer, #recharts_measurement_span";
+  return [...document.body.querySelectorAll("*")]
+    .filter((element) => element.closest(outsideReact) === null)
+    .filter((element) => !Object.keys(element).some((key) => key.startsWith("__reactFiber$")))
+    .map((element) => `${element.tagName.toLowerCase()}${element.id === "" ? "" : `#${element.id}`}`);
+}
+
+const HYDRATION_TIMEOUT_MS = 60_000;
+
+/**
+ * Waits until React has hydrated every element of the page (see
+ * pendingHydration). `networkidle` alone gives no positive signal: on a slow
+ * host Chrome can still be hydrating when the pass loads the next route or
+ * closes the browser, and a key warning that React reports during hydration
+ * would then never reach the console (nxhx-s8y.1.52).
+ */
+async function waitForHydration(page, label) {
+  try {
+    await page.waitForFunction(`(${pendingHydration})().length === 0`, undefined, {
+      timeout: HYDRATION_TIMEOUT_MS,
+      polling: 250,
+    });
+  } catch (error) {
+    if (error?.name !== "TimeoutError") {
+      throw error;
+    }
+    const pending = await browserCall(`page.evaluate (pending hydration, ${label})`, page.evaluate(pendingHydration));
+    throw new ShowcaseFailure(
+      `${label}: React did not hydrate the page within ${HYDRATION_TIMEOUT_MS / 1_000} s; elements without React: ${pending.join(", ")}`,
+      { cause: error },
+    );
+  }
+}
+
+// Loads each route in Chrome and waits until React has hydrated it.
+export async function loadHydratedRoutes(page, port, routes, label) {
+  for (const route of routes) {
+    await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
+    await waitForHydration(page, `${label} ${route}`);
+  }
+}
+
 async function devReactKeySmoke(showcase) {
   // Turbopack matches the bundler of the production build in these lanes.
   await withDevServer(showcase, "--turbopack", async ({ port, read, waitForQuiet }) => {
@@ -1427,9 +1484,7 @@ async function devReactKeySmoke(showcase) {
             consoleWarnings.push(message.text());
           }
         });
-        for (const route of showcase.prerendered) {
-          await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });
-        }
+        await loadHydratedRoutes(page, port, showcase.prerendered, `${showcase.name} dev`);
         if (showcase.name === "commerce") {
           await fillCommerceBag(page, port);
         }

@@ -298,6 +298,11 @@ export function runNextVersionControls(root, versions) {
       ["a variable that holds the registry", `${registry};\nfinal plans = AdapterPlanRegistry;\nplans . install (${installArguments});\n`, "3: calls AdapterPlanRegistry.install itself (`plans . install (`)"],
       ["a fully qualified name", `nextjshx.adapter.AdapterPlanRegistry.install(${installArguments});\n`, "1: calls AdapterPlanRegistry.install itself (`AdapterPlanRegistry.install(`)"],
       ["a string that looks like a comment", `final glob = "app/**/*.hx // generated"; AdapterPlanRegistry.install(${installArguments});\n`, "1: calls AdapterPlanRegistry.install itself"],
+      // install as a value, not followed by `(`, is a call too once the file
+      // calls that value (nxhx-s8y.1.114).
+      ["a variable that holds install", `${registry};\nfinal f = AdapterPlanRegistry.install;\nf(${installArguments});\n`, "2: calls AdapterPlanRegistry.install itself (`AdapterPlanRegistry.install`)"],
+      ["a bound install", `${registry};\nfinal start = AdapterPlanRegistry.install.bind(${installArguments.split(", ")[0]});\n`, "2: calls AdapterPlanRegistry.install itself (`AdapterPlanRegistry.install`)"],
+      ["a registry in parentheses", `${registry};\n(AdapterPlanRegistry).install(${installArguments});\n`, "2: calls AdapterPlanRegistry.install itself (`AdapterPlanRegistry).install(`)"],
       ["an alias of install", `${registry}.install as startPlan;\nstartPlan(${installArguments});\n`, `1: imports AdapterPlanRegistry.install (\`${registry}.install\`)`],
       ["an import of install", `${registry}.install;\ninstall(${installArguments});\n`, `1: imports AdapterPlanRegistry.install (\`${registry}.install\`)`],
       ["a wildcard import", `${registry}.*;\ninstall(${installArguments});\n`, `1: imports AdapterPlanRegistry.install (\`${registry}.*\`)`],

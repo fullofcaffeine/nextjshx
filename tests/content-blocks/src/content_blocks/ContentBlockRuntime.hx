@@ -56,6 +56,12 @@ class ContentBlockRuntime {
 			|| html.indexOf("<script>") != -1) {
 			throw new Error("semantic renderer output mismatch");
 		}
+		// renderBlock(block), without a key, renders one block on its own. It must
+		// give the markup of the keyed form that render uses (nxhx-s8y.1.52).
+		for (index in 0...blocks.length) {
+			equal(ReactDomServer.renderToStaticMarkup(ContentBlockRenderer.renderBlock(blocks[index])),
+				ReactDomServer.renderToStaticMarkup(ContentBlockRenderer.renderBlock(blocks[index], "block-" + index)), "single-block markup");
+		}
 
 		rejected('[{"kind":"mdx","source":"export default function Attack(){}"}]', DecodeIssueCode.InvalidValue, "$[0].kind");
 		rejected('[{"kind":"heading","level":"2","text":"Wrong"}]', DecodeIssueCode.ExpectedInteger, "$[0].level");

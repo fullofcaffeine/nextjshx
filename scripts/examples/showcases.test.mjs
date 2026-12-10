@@ -1,5 +1,6 @@
-// Unit tests for two failure paths of the showcase browser smoke in
-// showcases.mjs (nxhx-s8y.1.15). Fakes stand in for Chrome and for the
+// Unit tests for failure paths of the showcase browser smoke in
+// showcases.mjs (nxhx-s8y.1.15) and for the hydration wait of its next dev
+// key pass (nxhx-s8y.1.52). Fakes stand in for Chrome and for the
 // production server, so no browser or Next process starts. Each test has its
 // own timeout, so a call that is not bounded fails here instead of hanging.
 // The deadline error is made in a timer, so it has no stack that points at
@@ -10,9 +11,131 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { BrowserStepTimeout, launchBoundedBrowser } from "../testing/bounded-browser.mjs";
-import { assertImagesDecode, assertNoOverflow, ShowcaseFailure, withServerAndBrowser } from "./showcases.mjs";
+import {
+  assertImagesDecode,
+  assertNoOverflow,
+  loadHydratedRoutes,
+  ShowcaseFailure,
+  withServerAndBrowser,
+} from "./showcases.mjs";
 
 const never = () => new Promise(() => {});
+
+// A fake DOM element. React DOM keeps its fiber on each node that it renders
+// or hydrates, under `__reactFiber$` and a random suffix.
+function element(tag, { id = "", hydrated = true, parent = null } = {}) {
+  const node = {
+    tagName: tag.toUpperCase(),
+    id,
+    // Supports the selector shapes that pendingHydration uses: tag names and `#id`.
+    closest: (selector) => {
+      const parts = selector.split(",").map((part) => part.trim());
+      const matches = (candidate) =>
+        parts.some((part) => (part.startsWith("#") ? candidate.id === part.slice(1) : candidate.tagName === part.toUpperCase()));
+      for (let current = node; current !== null; current = current.parent) {
+        if (matches(current)) {
+          return current;
+        }
+      }
+      return null;
+    },
+  };
+  Object.defineProperty(node, "parent", { value: parent, enumerable: false });
+  if (hydrated) {
+    node["__reactFiber$k3x9"] = {};
+  }
+  return node;
+}
+
+// A fake Playwright page over fake documents: each route has a list of body
+// elements, and `hydrate(route)` gives the browser a number of polls before
+// React claims every element. waitForFunction and evaluate run the page
+// function against the document of the current route, as Chrome would.
+function fakeDevPage(documents, { pollsUntilHydrated = 2, polls = Infinity } = {}) {
+  const log = [];
+  let current = null;
+  let pollsLeft = 0;
+  const document = () => ({ body: { querySelectorAll: () => documents.get(current) } });
+  const run = (expression) => new Function("document", `return ${expression}`)(document());
+  return {
+    log,
+    goto: async (url) => {
+      current = new URL(url).pathname;
+      pollsLeft = pollsUntilHydrated;
+      log.push(`goto ${current}`);
+    },
+    waitForFunction: async (expression, _arg, options) => {
+      for (let poll = 0; poll < polls; poll += 1) {
+        if (pollsLeft === 0) {
+          for (const node of documents.get(current)) {
+            node["__reactFiber$k3x9"] ??= {};
+          }
+        } else {
+          pollsLeft -= 1;
+        }
+        if (run(expression)) {
+          log.push(`hydrated ${current}`);
+          return true;
+        }
+      }
+      const timeout = new Error(`page.waitForFunction: Timeout ${options.timeout}ms exceeded.`);
+      timeout.name = "TimeoutError";
+      throw timeout;
+    },
+    evaluate: async (pageFunction) => run(`(${pageFunction})()`),
+  };
+}
+
+test("the dev key pass waits until React has hydrated each route before it moves on", { timeout: 5_000 }, async () => {
+  // networkidle alone says nothing about hydration: on a slow host Chrome can
+  // still hydrate when the pass loads the next route or closes the browser,
+  // and the key warnings of that hydration would be lost (nxhx-s8y.1.52).
+  const documents = new Map([
+    ["/", [element("main", { hydrated: false }), element("ul", { hydrated: false })]],
+    ["/journal/after-the-burn", [element("article", { hydrated: false })]],
+  ]);
+  const page = fakeDevPage(documents);
+  await loadHydratedRoutes(page, 4100, [...documents.keys()], "blog dev");
+  assert.deepEqual(page.log, [
+    "goto /",
+    "hydrated /",
+    "goto /journal/after-the-burn",
+    "hydrated /journal/after-the-burn",
+  ]);
+});
+
+test("a route that React never hydrates fails at its deadline and names the elements", { timeout: 5_000 }, async () => {
+  // Next's scripts, the hosts of its dev overlay and route announcer, and the
+  // text measurement span of Recharts are not React's, so they never block
+  // the wait; every other element must be.
+  const portal = element("nextjs-portal", { hydrated: false });
+  const documents = new Map([
+    [
+      "/",
+      [
+        element("main"),
+        element("script", { hydrated: false }),
+        portal,
+        element("div", { hydrated: false, parent: portal }),
+        element("next-route-announcer", { hydrated: false }),
+        element("span", { id: "recharts_measurement_span", hydrated: false }),
+        element("section", { id: "bag", hydrated: false }),
+        element("li", { hydrated: false }),
+      ],
+    ],
+  ]);
+  const page = fakeDevPage(documents, { polls: 3, pollsUntilHydrated: Infinity });
+  const failure = await loadHydratedRoutes(page, 4100, ["/"], "commerce dev").then(
+    () => assert.fail("a page that React never hydrates cannot pass"),
+    (error) => error,
+  );
+  assert(failure instanceof ShowcaseFailure, String(failure));
+  assert.equal(
+    failure.message,
+    "commerce dev /: React did not hydrate the page within 60 s; elements without React: section#bag, li",
+  );
+  assert.equal(failure.cause.name, "TimeoutError");
+});
 
 test("a page.evaluate that never answers fails at its 60 s deadline and names the step and the page", { timeout: 5_000 }, async (t) => {
   // Playwright gives page.evaluate no timeout of its own. The mocked clock

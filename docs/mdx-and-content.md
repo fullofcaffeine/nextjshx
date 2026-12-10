@@ -159,7 +159,9 @@ React needs a stable `key` on each element of a rendered list. Portable blocks
 have no ids, and remote content can repeat the same text. The default renderer
 therefore keys each block by its decoder path (`$[0]`, `$[1]`, ...) and each
 paragraph or data point by its index in the block. A custom renderer needs the
-same keys.
+same keys. `ContentBlockRenderer.renderBlock(block)` renders one block on its
+own, without a key. If you put several of these in a list, give each one a key
+with `renderBlock(block, key)`.
 
 This separation keeps local authorship expressive while making remote content
 portable to WordPressHx and other backends without granting those systems code

@@ -13,5 +13,9 @@ unsupported callout tone.
 The code example deliberately contains a `<script>` string. React renders it as
 escaped text; the content layer never evaluates it.
 
+Each block is also rendered on its own with `renderBlock(block)`. Its markup
+must match the keyed form, and its element must have no key. React turns a
+`null` key into the string `"null"`, so the renderer passes no key at all.
+
 An incomplete renderer is a compile-time negative control: omitting `Metric`
 produces Haxe's exact `Unmatched patterns: Metric` diagnostic.

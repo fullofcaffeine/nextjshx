@@ -111,6 +111,12 @@ not hold every library file. The test also checks the other direction, that a
 change builds no other app, but only for a few files, such as
 `src/nextjs/app/SegmentRuntime.hx` and the Recharts code.
 
+`todo.smoke` and `todo.e2e` run no Haxe: they test the Field Ledger build that
+`todo.build` left on disk. So they do not count as a build, and a lane that
+selects either of them must also select `todo.build`. Otherwise the lane could
+test a build made before the change. The same test file fails when a change
+to library code selects `todo.smoke` or `todo.e2e` without `todo.build`.
+
 ### What CI runs
 
 CI runs every lane on each push and pull request to `main`.
@@ -953,7 +959,16 @@ tests this with a fake server and a fake Chrome.
 React reports a missing or repeated list `key` only in its development build,
 so the production browser cannot see these mistakes. After the browser pass,
 each site runs once under `nextjshx dev` with Turbopack. The lane requests
-every prerendered route and then loads it in Chrome. The commerce bag lines
+every prerendered route and then loads it in Chrome. Before it loads the next
+route, it waits until React has hydrated every element of the page, because
+React reports a repeated key while it hydrates and an idle network does not
+show that hydration is done. React marks each element that it hydrates with a
+private property (`__reactFiber$…`); if a React release renames it, the wait
+fails after 60 s and names the elements, so the lane fails instead of passing
+by mistake. The wait skips the elements that are added outside React: Next's
+scripts, the hosts of its dev overlay and route announcer, and the span that
+Recharts adds to measure text. Any other element without React fails the
+wait. The commerce bag lines
 appear only after a click, so for commerce Chrome then adds two products to
 the bag and opens it. The lane fails if React's missing-key or repeated-key
 warning appears in the server log or the browser console. The server render
@@ -982,7 +997,11 @@ The `content.blocks` lane renders portable content in React's development build
 and fails on the missing-key warning. React's server renderer never reports a
 repeated key, so the lane also walks the rendered element tree. Every element
 of a children array needs a key, and keys in one array must differ. The input
-repeats paragraph text and data labels.
+repeats paragraph text and data labels. The walk reads `_store.validated`, a
+private field of React elements; if a React release drops it, the walk fails
+instead of passing. The lane also renders each block on its own with
+`renderBlock(block)`: the element must have no key (not the string `"null"`)
+and the same markup as the keyed form.
 
 These checks have limits:
 
