@@ -6,7 +6,7 @@ import { promises as fs } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
 import ts from "typescript";
@@ -257,61 +257,6 @@ async function verifyToolchain() {
   );
   assert(genesLock.includes(GENES_COMMIT), "genes-ts lock lost its exact commit");
   assert(!genesLock.includes(ROOT), "genes-ts lock contains a machine-local path");
-}
-
-// Next 16.4 turns on `experimental.agentUpgrade: "security"` by default. Then
-// `next dev` asks the npm registry about Next advisories each time it starts
-// outside CI, and `next build` asks when an AI agent, or a person at an
-// interactive terminal, runs it. For an agent, an affected release stops the
-// command with an upgrade notice (see docs/testing.md). Every app that a lane
-// builds must give the same result offline, for a person, an agent, and CI;
-// `npm run security:audit` owns the advisory signal. The examples also run
-// `next dev`, which writes agent rules into AGENTS.md unless `agentRules` is
-// false. The frozen benchmark twins are TypeScript configs that Node cannot
-// import, and `npm run test:d8-fixtures` checks their lines.
-const UNCHECKED_NEXT_CONFIG_PREFIX = "benchmarks/";
-
-/** The settings that the evaluated Next `config` of the tracked `file` lacks. */
-function offlineNextConfigProblems(file, config) {
-  const problems = [];
-  if (config?.experimental?.agentUpgrade !== false) {
-    problems.push(`${file} must set experimental.agentUpgrade to false`);
-  }
-  if (file.startsWith("examples/") && config?.agentRules !== false) {
-    problems.push(`${file} must set agentRules to false`);
-  }
-  return problems;
-}
-
-async function verifyOfflineNextConfigs() {
-  assert.deepEqual(
-    offlineNextConfigProblems("examples/control/next.config.mjs", { typedRoutes: true }),
-    [
-      "examples/control/next.config.mjs must set experimental.agentUpgrade to false",
-      "examples/control/next.config.mjs must set agentRules to false",
-    ],
-    "the offline check must report a config that leaves out both settings",
-  );
-  const { stdout } = await capture("git", ["ls-files", "-z", "--", "*next.config.*"]);
-  const files = stdout
-    .split("\0")
-    .filter((file) => file !== "" && !file.startsWith(UNCHECKED_NEXT_CONFIG_PREFIX))
-    .sort();
-  assert(
-    files.includes("tests/fixtures/next-stable/next.config.mjs"),
-    `git ls-files did not list the stable fixture's next.config.mjs: ${files.join(", ")}`,
-  );
-  const problems = [];
-  for (const file of files) {
-    try {
-      const { default: config } = await import(pathToFileURL(path.join(ROOT, file)).href);
-      problems.push(...offlineNextConfigProblems(file, config));
-    } catch (error) {
-      problems.push(`${file} cannot be loaded by Node: ${error.message}`);
-    }
-  }
-  assert.deepEqual(problems, [], `every lane-built Next config must stay offline:\n  ${problems.join("\n  ")}`);
-  console.log(`[next-stable] offline Next configs: OK: ${files.length} tracked configs outside ${UNCHECKED_NEXT_CONFIG_PREFIX}`);
 }
 
 async function removeGeneratedState() {
@@ -991,7 +936,6 @@ async function verifyOwnedAdapters() {
 async function verifyBuild(bundlerFlag) {
   await removeGeneratedState();
   await verifyToolchain();
-  await verifyOfflineNextConfigs();
   await verifyAuthoredTypes();
   await verifyMacroOwnedRetention();
   const firstCssPreparation = await prepareStableCssModule();

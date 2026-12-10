@@ -47,6 +47,7 @@
     "test:release-drift": "node --test scripts/compat/release-drift.test.mjs",
     "test:security-tooling": "python3 scripts/ci/check_security_tooling.py && node --test scripts/security/run-beads-gitleaks.test.mjs scripts/security/audit-lockfiles.test.mjs scripts/ci/retry.test.mjs scripts/ci/check_security_tooling.test.mjs",
     "test:tsconfig-strictness": "node scripts/testing/tsconfig-strictness.mjs",
+    "test:next-config-offline": "node scripts/testing/next-config-offline.mjs",
     "test:diagnostic-inventory": "node scripts/testing/diagnostic-inventory.mjs && node --test scripts/testing/diagnostic-inventory.test.mjs",
     "test:loop:validate": "node scripts/testing/test-lanes.mjs validate",
     "test:loop:self": "node scripts/testing/test-lanes.mjs self-test && node --test scripts/testing/test-lanes.test.mjs",

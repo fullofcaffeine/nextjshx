@@ -170,6 +170,16 @@ test("no change builds a showcase twice", () => {
   assert.deepEqual([...twice].map(([pair, file]) => `${pair} (e.g. ${file})`), []);
 });
 
+// The offline check loads every tracked next.config with Node. A change to one
+// must select that cheap check, not wait for CI or a Next build lane.
+test("every tracked next.config selects the offline config check", () => {
+  const configs = trackedFiles(":(glob)**/next.config.*");
+  assert(configs.includes("examples/showcase-blog/next.config.mjs"), `found ${configs.join(", ")}`);
+  for (const config of configs) {
+    requireIds(config, ["next-config.offline"]);
+  }
+});
+
 // Lanes that own all of `src/` only prove that the package compiles. Each route
 // source file also needs the lane that tests what it does.
 test("every route source file has a focused lane", () => {

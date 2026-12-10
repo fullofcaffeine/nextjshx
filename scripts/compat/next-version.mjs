@@ -232,15 +232,23 @@ export const FIXTURE_TOOLCHAIN_HELPER = "tests/support/nextjshx_fixture/FixtureT
  * Returns one error for each tracked Haxe file under tests/ or examples/,
  * other than FIXTURE_TOOLCHAIN_HELPER, that calls AdapterPlanRegistry.install
  * itself. Such a call holds its own copy of the toolchain identity, which no
- * sync rewrites, so it would keep an old Next version after a bump.
+ * sync rewrites, so it would keep an old Next version after a bump. A file
+ * that names both AdapterPlanRegistry and the word install counts, so an alias
+ * in the same file (`import ...AdapterPlanRegistry as Plans`, an import of
+ * `install` under another name, a typedef, or `using`) cannot hide the call.
+ * A fixture that only registers intents, as tests/adapter-plan does, may still
+ * name the registry.
  */
 function fixtureInstallErrors(root, tracked, texts) {
   return tracked
     .filter((file) => /^(tests|examples)\/.*\.hx$/.test(file) && file !== FIXTURE_TOOLCHAIN_HELPER)
-    .filter((file) => (texts.get(file) ?? fs.readFileSync(path.join(root, file), "utf8")).includes("AdapterPlanRegistry.install("))
+    .filter((file) => {
+      const text = texts.get(file) ?? fs.readFileSync(path.join(root, file), "utf8");
+      return /\bAdapterPlanRegistry\b/.test(text) && /\binstall\b/.test(text);
+    })
     .map(
       (file) =>
-        `${file}: calls AdapterPlanRegistry.install with its own toolchain identity; call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER}, which reads it from support_matrix.json`,
+        `${file}: calls AdapterPlanRegistry.install with its own toolchain identity (it names AdapterPlanRegistry and install); call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER}, which reads it from support_matrix.json`,
     );
 }
 
