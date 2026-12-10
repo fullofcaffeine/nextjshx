@@ -13,6 +13,8 @@ import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
 import nextjshx.app.SuspenseBoundaryCheck.markLoadingSegment;
+import nextjshx.compiler.MarkPosition.markPosition;
+import nextjshx.compiler.MarkPosition.markText;
 import nextjshx.route.RouteParameterValidator;
 import nextjshx.route.RoutePattern;
 import nextjshx.route.RoutePatternMacro;
@@ -199,11 +201,8 @@ class SpecialFileMacro {
 				'${field.name} must not declare @:genes.moduleFunction directly; NextJsHx derives the native export from the special-file annotation.',
 				field.pos);
 		}
-		metadata.push({
-			name: MODULE_FUNCTION_METADATA,
-			params: [{expr: EConst(CString(field.name, DoubleQuotes)), pos: field.pos}],
-			pos: field.pos
-		});
+		// No position, so that the request answers no editor question inside the function (see MarkPosition.hx).
+		metadata.push({name: MODULE_FUNCTION_METADATA, params: [markText(field.name)], pos: markPosition()});
 		field.meta = metadata;
 	}
 
@@ -460,12 +459,12 @@ class SpecialFileMacro {
 		}
 		if (value.ownerField == null) {
 			if (!type.meta.has(":keep")) {
-				type.meta.add(":keep", [], value.metadata.pos);
+				type.meta.add(":keep", [], markPosition());
 			}
 		} else {
 			final metadata = render.field.meta == null ? [] : render.field.meta;
 			if (!metadata.exists(entry -> entry.name == ":keep")) {
-				metadata.push({name: ":keep", params: [], pos: value.metadata.pos});
+				metadata.push({name: ":keep", params: [], pos: markPosition()});
 				render.field.meta = metadata;
 			}
 			markModuleFunction(render.field);

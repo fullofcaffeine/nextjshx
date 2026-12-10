@@ -44,6 +44,19 @@
  *   has no metadata and no literal, and the only other metadata entry of the
  *   class, the `@:build` entry of genes-ts, has other offsets
  *   (scripts/benchmarks/d7-editor.test.mjs records them).
+ *   Then the same rule for the module-level `@:next.loading` function of
+ *   haxe/todoapp/app/TodoLoading.hx, to which NextJsHx adds a genes-ts
+ *   request (`@:genes.moduleFunction`) and `:keep`: a hover and a completion
+ *   on a tag name in its markup, on the module that the server kept (warm),
+ *   then each of them and a hover on the annotation name, each one after a
+ *   `server/invalidate` notice for the file (cold: the server types the file
+ *   again, as a new server or an edit does). Once, the request had the
+ *   position of the whole function and `:keep` the position of the
+ *   annotation: the hovers got `Literal "render"`, the warm completion got the
+ *   metadata names, and the annotation hover got `Metadata @:keep`. A list of
+ *   metadata names from an entry that starts in the markup is allowed: it is
+ *   the `@:privateAccess` entry that genes-ts gives each element (cause 2 in
+ *   docs/dx-benchmark.md), and it answers the cold completion.
  * - The page-layouts and metadata-segment fixtures, whose adapter plans hold
  *   what the Field Ledger plan lacks: CSS imports and every kind of segment
  *   config value. A first and an unchanged build through the server must
@@ -103,7 +116,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { EXAMPLE, QUERIES, parseAnswer, prepareQuery } from "../benchmarks/d7-editor.mjs";
+import { EXAMPLE, QUERIES, codePointOffset, parseAnswer, prepareQuery, resolveSpan, uniqueIndex } from "../benchmarks/d7-editor.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const HAXE = path.join(ROOT, "node_modules/.bin/haxe");
@@ -115,6 +128,22 @@ const COMPLETION = "control.completion.toplevel";
 const MARKUP_QUESTIONS = Object.freeze(["hxx.hover.tag", "hxx.completion.tag"]);
 /** The `mode.kind` of a completion list of metadata names in the Haxe display protocol (`CompletionModeKind.Metadata`). */
 const METADATA_COMPLETION = 3;
+/** A module-level special-file function, which NextJsHx gives a genes-ts request and `:keep`; see `loadingQuestion`. */
+const LOADING = "haxe/todoapp/app/TodoLoading.hx";
+/** The start of the markup in LOADING: the tag of its root element. */
+const LOADING_MARKUP = '<main id="todo-loading"';
+/**
+ * Editor questions in LOADING, which no metadata may answer. `at` occurs once
+ * in the file, and the cursor goes `delta` code points after its start: on the
+ * tag name `main` in the markup, or on the annotation name `next.loading`.
+ * Each one is asked after a `server/invalidate` notice for LOADING (cold), and
+ * the markup questions also on the module that the server kept (warm).
+ */
+const LOADING_QUESTIONS = Object.freeze([
+  { name: "a hover in the markup", method: "display/hover", at: LOADING_MARKUP, delta: 2, warm: true },
+  { name: "a completion in the markup", method: "display/completion", at: LOADING_MARKUP, delta: 3, warm: true },
+  { name: "a hover on the annotation", method: "display/hover", at: "\n@:next.loading(", delta: 5, warm: false },
+]);
 /** The cache-boundaries build of one fixture case; the case define selects the pages. */
 const fixtureBuild = (name) =>
   Object.freeze([
@@ -494,16 +523,39 @@ async function fieldLedger() {
     await markupQuestion(ask, hover, readFile);
     await serverBuild(`The Field Ledger build after ${hover}`);
     await markupQuestion(ask, completion, readFile);
+    // The special-file function in LOADING: first on the module that the server kept, then after an edit.
+    const markup = resolveSpan({ file: LOADING, at: LOADING_MARKUP }, readFile, `${LOADING} markup`).start;
+    const reload = { jsonrpc: "2.0", id: 2, method: "server/invalidate", params: { file: LOADING } };
+    for (const question of LOADING_QUESTIONS.filter((entry) => entry.warm)) {
+      await loadingQuestion(ask, question, "warm", markup, readFile);
+    }
+    for (const question of LOADING_QUESTIONS) {
+      await display(reload, `The server/invalidate notice for ${LOADING}`);
+      await loadingQuestion(ask, question, "cold", markup, readFile);
+    }
   } finally {
     await server.stop();
     removePlans();
   }
 }
 
-/** Describes an answer that metadata gives, or returns `null` for another answer. */
-function metadataAnswer(result) {
+/**
+ * Describes an answer that metadata gives, or returns `null` for another
+ * answer. `markup`, when given, is the line and character where the markup at
+ * the cursor starts. The range of a list of metadata names starts where the
+ * metadata entry that answers starts. genes-ts gives each element of the
+ * markup a `@:privateAccess` entry with the position of the element (cause 2
+ * in docs/dx-benchmark.md), so a list from an entry that starts in the markup
+ * is that defect of genes-ts, which D7 judges. An entry that starts before
+ * the markup belongs to the function or its declaration.
+ */
+function metadataAnswer(result, markup = null) {
   if (Array.isArray(result?.items) && result.mode?.kind === METADATA_COMPLETION) {
-    return `a list of ${result.items.length} metadata names`;
+    const start = result.replaceRange?.start;
+    const inMarkup = (point) => point.line > markup.line || (point.line === markup.line && point.character >= markup.character);
+    if (markup !== null && start !== undefined && inMarkup(start)) return null;
+    const entry = start === undefined ? "" : `, from an entry that starts at line ${start.line + 1}, column ${start.character + 1}`;
+    return `a list of ${result.items.length} metadata names${entry}`;
   }
   const item = result?.item;
   if (item?.kind === "Metadata" || item?.kind === "Literal") {
@@ -529,6 +581,33 @@ async function markupQuestion(ask, id, readFile) {
   if (from !== null) {
     throw new CompilerServerFailure(
       `${label} got ${from}. The cursor is on the tag name, so this answer comes from metadata that a NextJsHx macro wrote on the page class. Give each such mark the empty position of src/nextjshx/compiler/MarkPosition.hx.`,
+    );
+  }
+}
+
+/**
+ * Asks one of LOADING_QUESTIONS with `ask`, and fails when metadata answers
+ * it. In `mode` "cold", a `server/invalidate` notice for LOADING came just
+ * before, so the server types the file again with every build macro, as a new
+ * server or an edit does; in "warm", the server answers from the module that
+ * the last build typed. NextJsHx gives the function a genes-ts request
+ * (`@:genes.moduleFunction`) and `:keep`. Once, the request had the position
+ * of the whole function, so a hover in the markup got `Literal "render"` and
+ * a warm completion got the list of compiler metadata names, and `:keep` had
+ * the position of the annotation, so a hover on it got `Metadata @:keep`.
+ * Other answers, such as a genes-ts error for the markup, are D7's to judge.
+ */
+async function loadingQuestion(ask, { name, method, at, delta }, mode, markup, readFile) {
+  const text = readFile(LOADING);
+  const cursor = uniqueIndex(text, at, `${LOADING} question`) + delta;
+  const before = text.slice(0, cursor).split("\n");
+  const request = { jsonrpc: "2.0", id: 1, method, params: { file: LOADING, offset: codePointOffset(text, cursor), wasAutoTriggered: false } };
+  const label = `The ${mode} question ${name} at ${LOADING}:${before.length}:${[...before[before.length - 1]].length + 1}`;
+  const answer = parseAnswer((await ask(request, label)).output);
+  const from = answer.error === undefined ? metadataAnswer(answer.result, markup) : null;
+  if (from !== null) {
+    throw new CompilerServerFailure(
+      `${label} got ${from}. This answer comes from metadata that a NextJsHx macro wrote on the function. Give that metadata the empty position of src/nextjshx/compiler/MarkPosition.hx.`,
     );
   }
 }

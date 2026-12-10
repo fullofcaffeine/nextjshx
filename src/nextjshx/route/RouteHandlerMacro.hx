@@ -14,6 +14,7 @@ import nextjshx.adapter.AdapterImplementation;
 import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
+import nextjshx.compiler.MarkPosition.markPosition;
 
 using StringTools;
 using haxe.macro.TypeTools;
@@ -423,7 +424,7 @@ class RouteHandlerMacro {
 		final marker = hrefPattern(type, pattern, declaration.pos);
 		fields.push(hrefField(type, pattern, methods[0].paramsType, marker, declaration.pos));
 		if (!type.meta.has(":keep")) {
-			type.meta.add(":keep", [], declaration.pos);
+			type.meta.add(":keep", [], markPosition());
 		}
 		final modulePath = implementationModule(type, pattern, declaration.pos);
 		final requestAlias = requestImportAlias(type.name);

@@ -24,6 +24,18 @@ import haxe.macro.Expr;
  * position, for example the call that a diagnostic points at, keeps it as a
  * value: `positionValue` writes its file and offsets as constants, and
  * `markedPosition` reads back the same position.
+ *
+ * The metadata that NextJsHx adds for a later compiler step uses
+ * `markPosition` too: `:keep` for dead-code elimination, and
+ * `:genes.moduleFunction` and `:genes.moduleValue` with their binding name for
+ * genes-ts. At the position of the annotation, `:keep` answered a hover on the
+ * annotation itself. At the position of the field, a genes-ts request answered
+ * every request inside the function, also inside its markup: a hover with the
+ * literal binding name (`Literal "render"`), or a completion with the list of
+ * metadata names. Dead-code elimination reads only the name of `:keep`.
+ * genes-ts reads the position of a request only for a diagnostic about the
+ * request, and NextJsHx makes each request well-formed; the diagnostic still
+ * names the class and the field.
  */
 function markPosition():Position {
 	return Context.makePosition({min: -1, max: -1, file: "?"});

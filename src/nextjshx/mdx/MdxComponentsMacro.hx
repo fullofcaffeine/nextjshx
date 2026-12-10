@@ -14,6 +14,7 @@ import nextjshx.adapter.AdapterImplementation;
 import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
+import nextjshx.compiler.MarkPosition.markPosition;
 
 using haxe.macro.TypeTools;
 using Lambda;
@@ -299,7 +300,7 @@ class MdxComponentsMacro {
 		final field = componentsField(type, fields);
 		validateSourceRegistry(type, field);
 		if (!type.meta.has(":keep")) {
-			type.meta.add(":keep", [], marker.pos);
+			type.meta.add(":keep", [], markPosition());
 		}
 		final modulePath = implementationModule(type, marker.pos);
 		AdapterPlanRegistry.register({

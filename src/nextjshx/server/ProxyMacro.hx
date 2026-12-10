@@ -15,6 +15,7 @@ import nextjshx.adapter.AdapterImplementation;
 import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
+import nextjshx.compiler.MarkPosition.markPosition;
 
 using StringTools;
 using haxe.macro.TypeTools;
@@ -329,7 +330,7 @@ class ProxyMacro {
 		final method = proxyMethod(type, fields);
 		validatePublicFields(type, fields);
 		if (!type.meta.has(":keep")) {
-			type.meta.add(":keep", [], value.metadata.pos);
+			type.meta.add(":keep", [], markPosition());
 		}
 		final modulePath = implementationModule(type, value.metadata.pos);
 		final imports = [

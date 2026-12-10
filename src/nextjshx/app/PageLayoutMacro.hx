@@ -20,6 +20,8 @@ import nextjshx.app.SuspenseBoundaryCheck.installSuspenseBoundaryCheck;
 import nextjshx.app.SuspenseBoundaryCheck.markSuspensePage;
 import nextjshx.cache.CacheDirectiveMacro;
 import nextjshx.cache.CacheDirectiveMacro.CacheDirectiveDeclaration;
+import nextjshx.compiler.MarkPosition.markPosition;
+import nextjshx.compiler.MarkPosition.markText;
 import nextjshx.route.RouteParameterValidator;
 import nextjshx.route.RoutePattern;
 import nextjshx.route.RoutePatternMacro;
@@ -361,11 +363,8 @@ class PageLayoutMacro {
 				'${field.name} must not declare $annotation directly; NextJsHx derives the exact native binding from the reviewed App Router export.',
 				field.pos);
 		}
-		metadata.push({
-			name: metadataName,
-			params: [{expr: EConst(CString(field.name, DoubleQuotes)), pos: field.pos}],
-			pos: field.pos
-		});
+		// No position, so that the request answers no editor question inside the field (see MarkPosition.hx).
+		metadata.push({name: metadataName, params: [markText(field.name)], pos: markPosition()});
 		field.meta = metadata;
 	}
 
@@ -1027,7 +1026,7 @@ class PageLayoutMacro {
 		}
 		if (value.ownerField == null) {
 			if (!type.meta.has(":keep")) {
-				type.meta.add(":keep", [], value.metadata.pos);
+				type.meta.add(":keep", [], markPosition());
 			}
 		} else {
 			for (field in [
@@ -1038,7 +1037,7 @@ class PageLayoutMacro {
 			]) {
 				if (field != null && (field.meta == null || !field.meta.exists(entry -> entry.name == ":keep"))) {
 					final metadata = field.meta == null ? [] : field.meta;
-					metadata.push({name: ":keep", params: [], pos: value.metadata.pos});
+					metadata.push({name: ":keep", params: [], pos: markPosition()});
 					field.meta = metadata;
 				}
 			}

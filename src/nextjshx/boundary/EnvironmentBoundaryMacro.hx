@@ -405,7 +405,7 @@ class EnvironmentBoundaryMacro {
 				signal.metadata.pos);
 		}
 		if (!type.meta.has(":keep")) {
-			type.meta.add(":keep", [], signal.metadata.pos);
+			type.meta.add(":keep", [], markPosition());
 		}
 		final specifier = signal.kind == ServerOnly ? "server-only" : "client-only";
 		final initializers = fields.filter(field -> field.name == "__init__");
