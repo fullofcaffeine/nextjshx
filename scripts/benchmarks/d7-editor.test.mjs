@@ -31,6 +31,10 @@ import {
   typeText,
   uniqueIndex,
 } from "./d7-editor.mjs";
+import { loadManifest } from "../testing/test-lanes.mjs";
+
+/** The lane that runs this file; config/test-lanes.json gives its time limit. */
+const LANE = "benchmark.d7-editor";
 
 const readFile = (file) => fs.readFileSync(path.resolve(EXAMPLE, file), "utf8");
 const byId = (id) => QUERIES.find((query) => query.id === id);
@@ -498,11 +502,19 @@ test("a stop sends SIGKILL to a process that ignores SIGTERM, after the grace pe
 });
 
 test("each Haxe step fails after its timeout and leaves no process", async () => {
+  // Every try below comes from one budget: half the time limit of this file's lane. So on a slow host this
+  // test fails with its own message before the lane runner stops the file, and the other tests keep the
+  // other half. A try may start only while twice its timeout is left: the rest is for the start and stop.
+  const lane = loadManifest().lanes.find(({ id }) => id === LANE);
+  assert.ok(lane !== undefined, `config/test-lanes.json has no ${LANE} lane`);
+  const budget = (lane.timeoutSeconds * 1000) / 2;
+  const deadline = Date.now() + budget;
+  const remaining = () => deadline - Date.now();
   // The server start has its own limit. In the build and question steps it is longer, so a slow start under
-  // a heavy load cannot use up the time of the step under test.
-  const startTimeout = 30_000;
+  // a heavy load cannot use up the time of the step under test. It still ends before the budget does.
+  const startTimeout = (timeout) => Math.min(30_000, remaining() - timeout);
   const start = (command, timeout) => askWarm("build.hxml", REQUEST, { command, startTimeout: timeout, timeout });
-  const warm = (command, timeout) => askWarm("build.hxml", REQUEST, { command, startTimeout, timeout });
+  const warm = (command, timeout) => askWarm("build.hxml", REQUEST, { command, startTimeout: startTimeout(timeout), timeout });
   const cold = (command, timeout) => askCold("build.hxml", REQUEST, { command, timeout });
   const steps = [
     { hang: "hang-start", ask: start, message: "haxe --wait \\d+ did not accept connections", files: ["pids"] },
@@ -516,15 +528,25 @@ test("each Haxe step fails after its timeout and leaves no process", async () =>
       fs.writeFileSync(file(step.hang), "");
       // The step must time out after the stand-in has started its processes, or the check below has no
       // process to look at. Under a heavy load, starting Node twice can take longer than 2 s. So when a
-      // try ends before the stand-in wrote its process ids, it runs again with twice the time, up to 16 s.
+      // try ends before the stand-in wrote its process ids, it runs again with twice the time, while the
+      // budget lasts.
+      let slow = "";
       for (let timeout = 2_000; ; timeout *= 2) {
+        if (2 * timeout > remaining()) {
+          const secondsLeft = (Math.max(0, remaining()) / 1000).toFixed(1);
+          assert.fail(
+            `${label}: ${slow}A try of ${timeout / 1000} s needs ${(2 * timeout) / 1000} s, but only ${secondsLeft} s are left of the ` +
+              `${budget / 1000} s that the tries of this test share (half the limit of the ${LANE} lane).`,
+          );
+        }
         await assert.rejects(step.ask(command, timeout), (error) => {
           assert.ok(error instanceof D7EditorFailure, label);
           assert.match(error.message, new RegExp(`^${step.message} within ${timeout / 1000} s$`), label);
           return true;
         });
-        if (step.files.every((name) => fs.existsSync(file(name)))) break;
-        assert.ok(timeout < 16_000, `${label}: the stand-in did not write its process ids within ${timeout / 1000} s`);
+        const missing = step.files.filter((name) => !fs.existsSync(file(name)));
+        if (missing.length === 0) break;
+        slow = `The stand-in did not write ${missing.join(" and ")} within ${timeout / 1000} s, so no process of the step could be checked. `;
         for (const name of step.files) fs.rmSync(file(name), { force: true });
       }
       // askWarm and askCold settle only when no process of a step is left, also an exited one that its

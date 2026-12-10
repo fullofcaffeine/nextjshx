@@ -100,13 +100,17 @@
  * The builds use `--no-output`: the checks run after typing, and no
  * generated code is written. A passing build still writes the plans that its
  * defines or its compiler file name, in ignored folders.
+ * The sequences that use different fixture folders run at the same time (see
+ * SEQUENCE_GROUPS). Each sequence keeps its own server and its own order, so
+ * this changes no check; it only makes the lane shorter.
  * How: `npm run test:compiler-server`. Each server, and each Haxe step, runs
  * in its own process group, which the script stops when it ends, also after a
- * failure. A step that takes longer than two minutes fails with its name. On
- * exit, also after SIGTERM or SIGINT, the script removes every fixture file
- * that it wrote (see `cleanUp`), and each run first removes what a run that
- * got SIGKILL left (see `removeLeftovers`). compiler-server.test.mjs checks
- * both.
+ * failure. A step that takes longer than two minutes fails with its name. Each
+ * build, request, and server start prints its time, and each group of
+ * sequences prints its total. On exit, also after SIGTERM or SIGINT, the
+ * script removes every fixture file that it wrote (see `cleanUp`), and each
+ * run first removes what a run that got SIGKILL left (see `removeLeftovers`).
+ * compiler-server.test.mjs checks both.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -336,12 +340,28 @@ function canConnect(port) {
 }
 
 /**
- * Starts `haxe --wait` in its own process group. The lix `haxe` command is a
- * Node shim that starts the compiler as its child, so stopping the group stops
- * both processes.
+ * Server starts run one at a time, also when the groups of sequences run at
+ * the same time: a free port stays free only until a process listens on it, so
+ * two starts at once could get the same port.
  */
-async function startServer(cwd) {
+let serverStarts = Promise.resolve();
+
+/**
+ * Starts `haxe --wait` in its own process group, for `purpose`. The lix `haxe`
+ * command is a Node shim that starts the compiler as its child, so stopping
+ * the group stops both processes.
+ */
+function startServer(cwd, purpose) {
+  const started = serverStarts.then(() => launchServer(cwd, purpose));
+  serverStarts = started.catch(() => {});
+  return started;
+}
+
+async function launchServer(cwd, purpose) {
   const port = await freePort();
+  const where = `haxe --wait ${port} (in ${path.relative(ROOT, cwd) || "."}) for ${purpose}`;
+  // Printed before the wait, so that compiler-server.test.mjs knows every port, also of a server that a stop interrupts.
+  console.log(`[compiler-server] ${where}: starting`);
   const child = spawn(HAXE, ["--wait", String(port)], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   runningGroups.add(child.pid);
   let log = "";
@@ -368,7 +388,7 @@ async function startServer(cwd) {
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  console.log(`[compiler-server] haxe --wait ${port} (in ${path.relative(ROOT, cwd) || "."})`);
+  console.log(`[compiler-server] ${where}: ready in ${Date.now() - started} ms`);
   return { port, stop };
 }
 
@@ -414,17 +434,22 @@ function runHaxe(cwd, args, label) {
   });
 }
 
-/** Sends one request (a build or a `--display` request) to the server. */
-async function compile(server, cwd, args, label) {
+/** Runs one Haxe step with `runHaxe` and prints its exit status and time. */
+async function timedHaxe(cwd, args, label) {
   const started = Date.now();
-  const result = await runHaxe(cwd, ["--connect", String(server.port), ...args], label);
+  const result = await runHaxe(cwd, args, label);
   console.log(`[compiler-server] ${label}: exit ${result.status} in ${Date.now() - started} ms`);
   return result;
 }
 
+/** Sends one request (a build or a `--display` request) to the server. */
+function compile(server, cwd, args, label) {
+  return timedHaxe(cwd, ["--connect", String(server.port), ...args], label);
+}
+
 /** Builds with a new compiler process, without a server: the oracle of a server build. */
 function freshBuild(cwd, args, label) {
-  return runHaxe(cwd, args, label);
+  return timedHaxe(cwd, args, label);
 }
 
 function assertBuildPasses(result, label) {
@@ -502,7 +527,7 @@ async function fieldLedger() {
   for (const { plan, entries } of freshPlans) {
     assert(entries > 0, `The ${plan.name} of a fresh Field Ledger build must not be empty`);
   }
-  const server = await startServer(EXAMPLE);
+  const server = await startServer(EXAMPLE, "Field Ledger");
   const serverBuild = async (label) => {
     removePlans();
     assertBuildPasses(await compile(server, EXAMPLE, build, label), label);
@@ -625,7 +650,7 @@ async function fixturePlans() {
   // The oracle: a fresh build of each fixture without a server.
   const fresh = [];
   for (const fixture of FIXTURE_PLANS) fresh.push(await buildFixturePlan(null, fixture, `A fresh build of ${fixture.build}`));
-  const server = await startServer(ROOT);
+  const server = await startServer(ROOT, "the fixture plans");
   try {
     for (const round of ["first", "unchanged"]) {
       for (const [index, fixture] of FIXTURE_PLANS.entries()) {
@@ -691,7 +716,7 @@ async function fileControl({ name, build, root, file, content, code, names }) {
   const expected = codeLine(fresh.output, code);
   assert.equal(fresh.status, 1, `A fresh ${name} build without ${relative} must fail`);
   assert(expected?.includes(names), `unexpected fresh failure:\n${shown(fresh.output)}`);
-  const server = await startServer(ROOT);
+  const server = await startServer(ROOT, `the ${name} control`);
   try {
     writeFixtureFile(root, file, content);
     assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file`), `The ${name} build with ${relative}`);
@@ -713,7 +738,7 @@ async function fileControl({ name, build, root, file, content, code, names }) {
 /** A page that a fresh build accepts must also pass in a first and an unchanged build through a server. */
 async function closureCall() {
   assertBuildPasses(await freshBuild(ROOT, CLOSURE_CALL_BUILD, "A fresh ClosureCallPage build"), "A fresh ClosureCallPage build");
-  const server = await startServer(ROOT);
+  const server = await startServer(ROOT, "ClosureCallPage");
   try {
     for (const round of ["first", "unchanged"]) {
       const label = `The ${round} ClosureCallPage build`;
@@ -727,7 +752,7 @@ async function closureCall() {
 /** Two modules share one route query marker type; the server types either one again alone. */
 async function routeQuery() {
   assertBuildPasses(await freshBuild(ROOT, ROUTE_QUERY_BUILD, "A fresh route-hrefs build"), "A fresh route-hrefs build");
-  const server = await startServer(ROOT);
+  const server = await startServer(ROOT, "route-hrefs");
   try {
     assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, "The first route-hrefs build"), "The first route-hrefs build");
     for (const [index, file] of ROUTE_QUERY_FILES.entries()) {
@@ -750,7 +775,7 @@ async function boundaryControl() {
   const expected = codeLine(fresh.output, BOUNDARY_CODE);
   assert.equal(fresh.status, 1, "A fresh build of the client-server-only boundary case must fail");
   assert(expected?.includes("environment_boundaries.positive.ServerSecrets"), `unexpected fresh failure:\n${shown(fresh.output)}`);
-  const server = await startServer(ROOT);
+  const server = await startServer(ROOT, "the boundary control");
   try {
     assertBuildPasses(await compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build"), "The boundary build of the positive modules");
     const negative = await compile(server, ROOT, BOUNDARY_NEGATIVE, "boundary build with ClientServerOnly");
@@ -804,7 +829,7 @@ async function keptSourceControl() {
     const freshPositive = await keptBuild(null, "A fresh kept-source build with a shared KeptTarget");
     assertBuildPasses(freshPositive, "A fresh kept-source build with a shared KeptTarget");
     assert(freshPositive.report !== null, `A fresh kept-source build wrote no boundary report (${KEPT_FOLDER}/boundary-plan.json)`);
-    const server = await startServer(ROOT);
+    const server = await startServer(ROOT, "the kept-source control");
     try {
       const passes = async (label) => {
         const result = await keptBuild(server, label);
@@ -833,23 +858,63 @@ async function keptSourceControl() {
   }
 }
 
+const [NATIVE_LOADING_CONTROL, DEAD_BRANCH_CONTROL, MISSING_CSS_CONTROL] = FILE_CONTROLS;
+
+/**
+ * The sequences, in groups that share no fixture folder, output file, or
+ * server. The groups run at the same time; the sequences of a group run one
+ * after another, because they use the same fixture folders and write the same
+ * plan files. A failure stops only its group, and the script reports the
+ * failures of every group at the end. The MissingCss control comes first in
+ * its group, so compiler-server.test.mjs, which stops the script once
+ * missing.css exists, does not wait for the other sequences first.
+ */
+const SEQUENCE_GROUPS = Object.freeze([
+  { name: "Field Ledger", sequences: [fieldLedger] },
+  {
+    name: "cache-boundaries",
+    sequences: [() => fileControl(NATIVE_LOADING_CONTROL), () => fileControl(DEAD_BRANCH_CONTROL), closureCall],
+  },
+  { name: "page-layouts and metadata-segment", sequences: [() => fileControl(MISSING_CSS_CONTROL), fixturePlans] },
+  { name: "environment-boundaries", sequences: [boundaryControl, keptSourceControl] },
+  { name: "route-hrefs", sequences: [routeQuery] },
+]);
+
+const elapsed = (started) => `${((Date.now() - started) / 1000).toFixed(1)} s`;
+
+async function runGroup({ name, sequences }) {
+  const started = Date.now();
+  try {
+    for (const sequence of sequences) await sequence();
+  } catch (error) {
+    console.error(`[compiler-server] ${name}: failed after ${elapsed(started)}`);
+    throw error;
+  }
+  console.log(`[compiler-server] ${name}: passed in ${elapsed(started)}`);
+}
+
+const isFailure = (error) => error instanceof CompilerServerFailure || error instanceof assert.AssertionError;
+
 async function main() {
+  const started = Date.now();
   removeLeftovers();
   prepareToolchain();
-  await fieldLedger();
-  await fixturePlans();
-  for (const control of FILE_CONTROLS) await fileControl(control);
-  await closureCall();
-  await routeQuery();
-  await boundaryControl();
-  await keptSourceControl();
-  console.log("[compiler-server] every build through a shared server gave the verdict and the plans of a fresh build");
+  const results = await Promise.allSettled(SEQUENCE_GROUPS.map(runGroup));
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  const unexpected = errors.find((error) => !isFailure(error));
+  if (unexpected !== undefined) throw unexpected;
+  for (const error of errors) console.error(`[compiler-server] ERROR: ${error.message}`);
+  if (errors.length > 0) {
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`[compiler-server] every build through a shared server gave the verdict and the plans of a fresh build (${elapsed(started)})`);
 }
 
 try {
   await main();
 } catch (error) {
-  if (!(error instanceof CompilerServerFailure) && !(error instanceof assert.AssertionError)) throw error;
+  if (!isFailure(error)) throw error;
   console.error(`[compiler-server] ERROR: ${error.message}`);
   process.exitCode = 1;
 }

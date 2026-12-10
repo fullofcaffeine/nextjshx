@@ -1589,6 +1589,28 @@ Each server, and each Haxe step, runs in its own process group, which the test
 stops at the end, also after a failure. A step that takes longer than two
 minutes fails with its name, before the lane's own limit of 600 seconds.
 
+The sequences that use different fixture folders run at the same time, in five
+groups: Field Ledger; the cache-boundaries controls; MissingCss and the fixture
+plans; the two boundary controls; and route-hrefs. Each sequence keeps its own
+server and its own order, so no check changes. The sequences of one group run
+one after another, because they use the same fixture folders and plan files.
+Server starts run one at a time, so two servers cannot get the same free port.
+A failure stops only its group, and the script reports the failures of all
+groups at the end. Each build, request, and server start prints its time, and
+each group prints its total. MissingCss is the first sequence of its group, so
+`compiler-server.test.mjs` (see below) no longer runs most of the lane a
+second time before it can stop it.
+
+Before this change (nxhx-s8y.1.98), the lane took 156 s in CI on commit
+61aeb51: 90 s for the script and 66 s for the test, which ran the sequences
+again until MissingCss. On a loaded developer host it took 573 s once, at a
+load average of 45, and 416 to 447 s in other runs. On a 12-core macOS host,
+in alternate runs at a load average of 48 to 96, the lane took 190, 193, and
+204 s before the change (108 to 117 s for the script, 73 to 96 s for the
+test) and 45, 52, and 61 s after it (43 to 55 s for the script, 2 to 6 s for
+the test). The Field Ledger group is now the longest, at 42 to 54 s. A server
+start took 0.1 to 0.3 s, so one shared server would save little.
+
 The lane writes fixture files beside real fixtures, so it also removes them
 when it stops early. A SIGTERM or SIGINT, which a lane runner sends at its time
 limit, ends the script before its `finally` blocks run, so the exit handler
@@ -1598,9 +1620,12 @@ that has the content the test writes; a file with other content stops the run
 with a message that names it. Before this fix, a SIGTERM during the MissingCss
 control left `missing.css`, which broke `page.layouts` and the next run.
 `scripts/testing/compiler-server.test.mjs`, which the npm script runs after
-the lane, sends SIGTERM while `missing.css` exists and requires that no file
-in the fixture folders differs from before and that no process still uses the
-port of the last server. It also checks both leftover cases.
+the lane, sends SIGTERM while `missing.css` exists, when the other groups
+also run, and requires that no file in the fixture folders differs from
+before and that no process still uses the port of any server that the lane
+started. The lane prints each port before the server starts, so this also
+covers a server that the stop interrupted. It also checks both leftover
+cases.
 
 ### Generated snapshots
 
@@ -1712,7 +1737,15 @@ a process that ignores SIGTERM, after the grace period. It makes each step
 hang in turn (the start of a server, a build, a warm question, and a cold
 question), and checks that the step fails after its time limit and leaves no
 process. The start of a server has its own limit, so a slow start cannot use
-up the limit of a later step. It checks that when a command exits, its guard
+up the limit of a later step. The check needs the process ids that the
+stand-in writes. When a step times out before the stand-in has written them,
+which a slow start under load can cause, the step runs again with twice the
+limit, from 2 s. All tries share half of the lane's limit, which the test
+reads from `config/test-lanes.json` (60 s, so 30 s), and a try starts only
+while twice its limit is left. So a slow host fails with the test's own
+message, which names the missing process-id files, before the lane times out.
+Before nxhx-s8y.2.17, each step could try up to 16 s, about 120 s for the
+four steps. It checks that when a command exits, its guard
 stops the processes that the command left. It also starts a warm question in
 a separate script and sends SIGKILL to that script while the build hangs.
 The server, the build, and their compilers must stop too. Last, it replays

@@ -12,10 +12,10 @@
  * the lane.
  * What:
  * - The test starts the lane, waits until missing.css exists (the control has
- *   written it and builds with it), and sends SIGTERM. The lane must exit, no
- *   file in the fixture folders that the lane writes to may differ from
- *   before, and no process may still use the port of the lane's last Haxe
- *   server.
+ *   written it and builds with it), and sends SIGTERM. The other groups of
+ *   sequences of the lane run at that time too. The lane must exit, no file in
+ *   the fixture folders that the lane writes to may differ from before, and no
+ *   process may still use the port of any Haxe server that the lane started.
  * - With a missing.css that has the lane's content, as a run stopped by
  *   SIGKILL leaves it, the lane must remove the file before its first build.
  * - With a missing.css that has other content, the lane must stop with a
@@ -44,7 +44,10 @@ const WATCHED = [
   path.join(ROOT, "tests/cache-boundaries/next-app/app"),
   path.join(ROOT, "tests/environment-boundaries/.tmp/kept-source"),
 ];
-/** The lane reaches the MissingCss control after about 40 s on a laptop; this leaves room for a loaded machine. */
+/**
+ * The MissingCss control comes first in its group, so the lane reaches it after one build without a server:
+ * 2 to 6 s on a loaded 12-core laptop. This leaves room for a much slower machine.
+ */
 const REACH_TIMEOUT_MS = 300_000;
 const EXIT_TIMEOUT_MS = 15_000;
 
@@ -144,11 +147,13 @@ test("SIGTERM during the MissingCss control leaves no fixture file and no Haxe p
     if (lane.child.exitCode === null && lane.child.signalCode === null) lane.child.kill("SIGKILL");
   }
   assert.deepEqual(snapshot(), before, "the lane left a fixture file changed");
-  const ports = [...lane.output.matchAll(/haxe --wait (\d+) /g)].map((match) => Number(match[1]));
+  // The lane prints each port before the server starts, so this also covers a server that the stop interrupted.
+  const ports = [...new Set([...lane.output.matchAll(/haxe --wait (\d+) /g)].map((match) => Number(match[1])))];
   assert(ports.length > 0, `the lane printed no server port:\n${lane.output}`);
-  const port = ports.at(-1);
-  assert.equal(await canConnect(port), false, `the Haxe server on port ${port} still accepts connections`);
-  assert.deepEqual(processesOfPort(port), [], `processes of port ${port} are still running`);
+  for (const port of ports) {
+    assert.equal(await canConnect(port), false, `the Haxe server on port ${port} still accepts connections`);
+    assert.deepEqual(processesOfPort(port), [], `processes of port ${port} are still running`);
+  }
 });
 
 test("a missing.css that a run stopped by SIGKILL left is removed before the first build", async () => {
