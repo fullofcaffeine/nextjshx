@@ -1409,14 +1409,41 @@ async function requestDevRoutes(showcase, port, read, bundler) {
  * React release renames it, no element counts as hydrated, waitForHydration
  * reaches its deadline, and the pass fails (it does not pass by mistake); then
  * update the prefix here. Some elements are added outside React, so they and
- * the elements in them are skipped: Next's <script> tags and the hosts of its
- * dev overlay (`nextjs-portal`) and route announcer (`next-route-announcer`),
- * and the span that Recharts appends to <body> to measure text
- * (`#recharts_measurement_span`). Any other element without React fails the
- * wait and is named, so a new one needs a reviewed entry here.
+ * the elements in them are skipped: Next's <script> tags, the `<meta>` tags
+ * that Next writes into the stream for a `notFound()` or a redirect
+ * (getServerInsertedHTML; React itself puts the `<meta>` tags that it
+ * renders into <head>, except one with `itemProp`), the hosts of Next's dev
+ * overlay (`nextjs-portal`)
+ * and route announcer (`next-route-announcer`), the span that Recharts
+ * appends to <body> to measure text
+ * (`#recharts_measurement_span`), and the screen-reader instructions and
+ * live region that the Accessibility plugin of dnd-kit appends to <body>
+ * (`dnd-kit-description-<n>`, `dnd-kit-announcement-<n>`, in
+ * @dnd-kit/dom). Any other element without React fails the wait and is
+ * named, so a new one needs a reviewed entry here.
+ *
+ * Streaming leaves two kinds of elements without React. The server markup
+ * of a Suspense boundary that has not arrived yet, its `<template id="B:n">`
+ * placeholder and its fallback, is not skipped: React removes it when the
+ * content of the boundary arrives, or when React renders the boundary in
+ * the browser instead, so the wait lasts until then. React streams a
+ * finished part of such a boundary in a hidden `<div id="S:n">`, which is
+ * skipped: React moves its content into the boundary when the boundary
+ * arrives, but leaves the div, hidden, when it renders the boundary in the
+ * browser instead, as for a `notFound()` inside a streamed page
+ * (nxhx-s8y.1.117).
  */
 function pendingHydration() {
-  const outsideReact = "script, template, nextjs-portal, next-route-announcer, #recharts_measurement_span";
+  const outsideReact = [
+    "script",
+    "meta",
+    "nextjs-portal",
+    "next-route-announcer",
+    "#recharts_measurement_span",
+    '[id^="dnd-kit-description-"]',
+    '[id^="dnd-kit-announcement-"]',
+    '[id^="S:"]',
+  ].join(", ");
   return [...document.body.querySelectorAll("*")]
     .filter((element) => element.closest(outsideReact) === null)
     .filter((element) => !Object.keys(element).some((key) => key.startsWith("__reactFiber$")))
@@ -1450,7 +1477,8 @@ async function waitForHydration(page, label) {
   }
 }
 
-// Loads each route in Chrome and waits until React has hydrated it.
+// Loads each route in Chrome and waits until React has hydrated it. The Todo
+// dev pass (scripts/examples/todoapp-next.mjs) uses it too.
 export async function loadHydratedRoutes(page, port, routes, label) {
   for (const route of routes) {
     await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "networkidle", timeout: 120_000 });

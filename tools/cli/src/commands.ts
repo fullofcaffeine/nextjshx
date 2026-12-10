@@ -1696,6 +1696,8 @@ function nextTypeDistDirs(
 
 // The first line of each route type file that Next generates, also with
 // `experimental.strictRouteTypes` (`next/dist/server/lib/router-utils/typegen.js`).
+// The CLI tests read it from what the installed `next typegen` writes, so a
+// Next release that rewords it fails them.
 const NEXT_ROUTE_TYPES_HEADER =
   "// This file is generated automatically by Next.js";
 

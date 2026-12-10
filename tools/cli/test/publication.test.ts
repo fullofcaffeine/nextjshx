@@ -1223,3 +1223,75 @@ test("only one of two recoveries that find the same stale lock removes it", asyn
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("an empty takeover marker of a stale lock is named with its fix", async () => {
+  // A recovery that crashed between the create and the write of its marker
+  // leaves it empty. It names no process, so it stays until it is deleted,
+  // and the error says which file to delete (nxhx-s8y.1.118).
+  const root = fixtureRoot();
+  const control = path.join(root, ".nextjshx");
+  try {
+    mkdirSync(control, { recursive: true });
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    assert(exited !== undefined);
+    writeFileSync(
+      path.join(root, LOCK_PATH),
+      `${JSON.stringify(
+        {
+          protocol: "nextjshx.generated-output-lock",
+          version: 2,
+          nonce: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          transactionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          pid: exited,
+          hostname: hostname(),
+          startTime: null,
+        },
+        null,
+        2,
+      )}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    );
+    // The stale lock stays unchanged, so its marker keeps its name.
+    let marker = "";
+    await assert.rejects(
+      recoverGeneratedOutputPublication({
+        projectRoot: root,
+        beforeStaleLockRemoval: () => {
+          const names = readdirSync(control).filter((name) =>
+            name.endsWith(".takeover"),
+          );
+          assert.equal(names.length, 1);
+          marker = names[0] ?? "";
+          throw new Error("stop before the removal");
+        },
+      }),
+      /stop before the removal/,
+    );
+    writeFileSync(path.join(control, marker), "", { mode: 0o600 });
+    await assert.rejects(
+      recoverGeneratedOutputPublication({ projectRoot: root }),
+      (error) => {
+        assert(error instanceof PublicationDiagnosticError, String(error));
+        assert.equal(error.diagnostic.code, "NXHX-TRANSACTION-LOCKED-0001");
+        assert.equal(
+          error.diagnostic.message,
+          "An interrupted recovery left an empty takeover marker for the stale publication lock.",
+        );
+        assert.equal(error.diagnostic.target, `.nextjshx/${marker}`);
+        assert.match(error.diagnostic.actual, /^an empty takeover marker/);
+        assert.equal(
+          error.diagnostic.resolution,
+          `If no other nextjshx command runs, delete .nextjshx/${marker}, then run the command again.`,
+        );
+        return true;
+      },
+    );
+    // Once it is deleted, recovery removes the stale lock.
+    rmSync(path.join(control, marker));
+    const recovery = await recoverGeneratedOutputPublication({ projectRoot: root });
+    assert.equal(recovery.action, "none");
+    assert.equal(existsSync(path.join(root, LOCK_PATH)), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

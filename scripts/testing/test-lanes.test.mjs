@@ -673,6 +673,12 @@ test("shared styled-example development tooling selects every consumer", () => {
   ]);
 });
 
+// The Todo dev pass waits for hydration with loadHydratedRoutes from
+// showcases.mjs (nxhx-s8y.1.117).
+test("the shared hydration wait selects every pass that uses it", () => {
+  requireIds("scripts/examples/showcases.mjs", ["showcases.unit", "showcases.all", "todo.dev"]);
+});
+
 test("the shared dev-server environment allowlist selects every consumer", () => {
   requireIds("scripts/testing/dev-server-env.mjs", [
     "benchmark.d8-fixtures",

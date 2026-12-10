@@ -1189,6 +1189,17 @@ stops with `NXHX-CLI-DEV-0010`, and the build cannot rewrite genes-ts files
 that a dev session serves. Before nxhx-s8y.1.41, the lock was free during the
 build. Start dev again when the other command has finished.
 
+Two writers do not wait for each other either. A second writer that starts
+while the first one holds the lock, for example `typecheck` during a long
+`generate`, stops at once with `NXHX-TRANSACTION-LOCKED-0001`. Run it again
+when the first one has finished. Before nxhx-s8y.1.41, the second writer
+first ran its own Haxe build into the same generated folder. NextJsHx sets no
+time limit on the Haxe build, because a correct build of a large project can
+be slow. A Haxe build that does not stop, for example because a macro loops,
+holds the lock until you stop the command, for example with Ctrl+C. Its
+process has then exited, so the next writer removes the stale lock and
+continues.
+
 A second `dev` for the same project stops with the same code. Two `dev`
 processes that start at the same time cannot both claim the project. The
 file appears complete, in one step, and only when no file exists: dev writes
@@ -1197,7 +1208,13 @@ replaces a stale file, and only one claimant gets to do it: the one that
 creates the takeover marker of that exact file,
 `.nextjshx/dev-session.<identity>.takeover`. The marker names its process.
 If that process crashed before it removed the marker, the next `dev`
-removes the marker and continues.
+removes the marker and continues. A crash between the creation of the
+marker and the write of its process leaves an empty marker. An empty marker
+names no process, so nothing proves that its dev has stopped, and dev does
+not remove it after a time: a live dev that stalls at that point would lose
+its marker, and two devs could replace the file at once. So the next `dev`
+stops with `NXHX-CLI-DEV-0010`, says that the marker is empty, and names it.
+If no other `dev` runs, delete that marker, then start dev again.
 
 Some filesystems have no hard links, for example exFAT and some shared
 folders. There, dev creates the file only when no file exists and then
@@ -1205,6 +1222,18 @@ writes its record. A crash between the two steps leaves an empty file. Such
 a file is stale when it stays empty while the next `dev` or writer watches
 it for 2 seconds. NextJsHx does not use the time of the file, because a
 network share sets it with the clock of the server.
+
+Limit, only on such filesystems: a live dev that stalls for more than 2
+seconds between the two steps looks crashed, and the next `dev` replaces its
+file. The stalled dev then reads its file back, finds the other record, and
+stops with `NXHX-CLI-DEV-0010`. One small window stays open: if the stalled
+dev writes and reads back its record after the other dev has checked the
+file for the last time but before it replaces it, both devs continue. The
+genes-ts session lock then lets only one of them start its session, and the
+other stops. If the one that stops is the second dev, it removes its record
+when it stops, so the dev that runs has no file until it restarts. Without
+hard links, no file call puts a complete file in place only when no file
+exists, so this window cannot be closed there.
 
 If a `dev` process is killed, its file stays. A later command on the same
 host ignores the file when its process has exited, and the next `dev`

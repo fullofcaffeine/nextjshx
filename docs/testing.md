@@ -966,13 +966,23 @@ show that hydration is done. React marks each element that it hydrates with a
 private property (`__reactFiber$…`); if a React release renames it, the wait
 fails after 60 s and names the elements, so the lane fails instead of passing
 by mistake. The wait skips the elements that are added outside React: Next's
-scripts, the hosts of its dev overlay and route announcer, and the span that
-Recharts adds to measure text. Any other element without React fails the
-wait. The commerce bag lines
-appear only after a click, so for commerce Chrome then adds two products to
-the bag and opens it. The lane fails if React's missing-key or repeated-key
-warning appears in the server log or the browser console. The server render
-reports a missing key. Only the browser reconciler reports a repeated key.
+scripts, the `<meta>` tags that Next writes into the stream for a
+`notFound()` or a redirect, the hosts of its dev overlay and route
+announcer, the span that Recharts adds to measure text, and the
+screen-reader instructions and live region that dnd-kit adds. Any other element without React fails the wait.
+That includes the server markup of a streamed Suspense boundary that has not
+arrived, its `<template>` placeholder and its fallback: React removes it when
+the content of the boundary arrives, or when React renders the boundary in
+the browser instead, so the wait lasts until then. The wait skips the hidden
+`<div id="S:n">` in which React streams a finished part of such a boundary:
+React moves its content into the boundary when the boundary arrives, but
+leaves the div, hidden, when it renders the boundary in the browser instead,
+as for a `notFound()` inside a streamed page.
+The commerce bag lines appear only after a click, so for commerce Chrome
+then adds two products to the bag and opens it. The lane fails if React's
+missing-key or repeated-key warning appears in the server log or the browser
+console. The server render reports a missing key. Only the browser
+reconciler reports a repeated key.
 
 Each dev server, the webpack pass of Field Atlas included, gets only the
 variables of the shared allowlist, and the lane fails if `AGENTS.md` changes
@@ -1318,11 +1328,13 @@ function. A Haxe error in the first generation fails the lane at once.
 The same lane is the Field Ledger check for React list keys. React reports a
 missing or repeated `key` only in its development build, so the production
 lanes cannot see these mistakes. After the route checks, system Chrome loads
-each page. Then it makes the clicks that show lists that no server render
-shows: it submits a blank title to get the form issues, it opens the Board
-view with its two lanes, and it opens the command desk. The lane fails if
-React's missing-key or repeated-key warning appears in the server log or the
-browser console.
+each page and waits until React has hydrated it, with the wait of the
+showcase lane (see
+[Maintained showcase matrix](#maintained-showcase-matrix)). Then it makes
+the clicks that show lists that no server render shows: it submits a blank
+title to get the form issues, it opens the Board view with its two lanes,
+and it opens the command desk. The lane fails if React's missing-key or
+repeated-key warning appears in the server log or the browser console.
 
 The example sets `agentRules: false`, and the dev server gets only the
 variables of the shared allowlist (see [Next.js `agentRules`](#nextjs-agentrules)).

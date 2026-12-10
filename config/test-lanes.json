@@ -1469,10 +1469,10 @@
     },
     {
       "id": "todo.dev",
-      "description": "Load each Todo page once under next dev with Turbopack and require Next's Cache Components navigation check to pass at every depth, which a production build does not check; then load the pages in system Chrome, show the form issues, Board lanes, and command desk, and fail on a React missing-key or repeated-key warning.",
+      "description": "Load each Todo page once under next dev with Turbopack and require Next's Cache Components navigation check to pass at every depth, which a production build does not check; then load the pages in system Chrome, waiting until React has hydrated each one (the hydration wait of showcases.mjs), show the form issues, Board lanes, and command desk, and fail on a React missing-key or repeated-key warning.",
       "npmScript": "test:example:todoapp:dev",
       "owners": ["Todo dev route check", "Todo React list keys"],
-      "paths": ["examples/todoapp-next/**", "scripts/examples/todoapp-next.mjs", "scripts/testing/dev-server-env.mjs"],
+      "paths": ["examples/todoapp-next/**", "scripts/examples/todoapp-next.mjs", "scripts/examples/showcases.mjs", "scripts/testing/dev-server-env.mjs"],
       "reverseDependencies": [],
       "ring": "R3",
       "costClass": "medium",
@@ -1514,7 +1514,7 @@
     },
     {
       "id": "showcases.unit",
-      "description": "Prove failure paths of the showcase browser smoke with a fake Chrome and a fake server: a page.evaluate or an image decode() that never answers fails at its 60 s deadline with a step name that says what it reads and where, and when the server exited and closing the browser also fails, the reported error keeps the server exit, with its output, as its cause. With a fake page, the next dev key pass must wait until React has hydrated each route before it loads the next one, and a page that React never hydrates fails at the 60 s deadline and names its elements without React, leaving out Next's scripts, the hosts of its dev overlay and route announcer, and the text measurement span of Recharts.",
+      "description": "Prove failure paths of the showcase browser smoke with a fake Chrome and a fake server: a page.evaluate or an image decode() that never answers fails at its 60 s deadline with a step name that says what it reads and where, and when the server exited and closing the browser also fails, the reported error keeps the server exit, with its output, as its cause. With a fake page, the next dev key pass must wait until React has hydrated each route before it loads the next one, and a page that React never hydrates fails at the 60 s deadline and names its elements without React, leaving out Next's scripts and streamed not-found meta tags, the hosts of its dev overlay and route announcer, the text measurement span of Recharts, the screen-reader elements of dnd-kit, and the hidden streamed segment that React leaves when it renders a boundary in the browser, but not the template placeholder of a streamed Suspense boundary.",
       "npmScript": "test:showcases:unit",
       "owners": ["showcase browser smoke failure paths"],
       "paths": ["scripts/examples/showcases.mjs", "scripts/examples/showcases.test.mjs"],

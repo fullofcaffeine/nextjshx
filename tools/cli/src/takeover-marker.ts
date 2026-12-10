@@ -28,7 +28,17 @@ export interface FileSnapshot {
 export type TakeoverOutcome =
   | { readonly kind: "done" }
   | { readonly kind: "changed" }
-  | { readonly kind: "contended"; readonly marker: string };
+  | {
+      readonly kind: "contended";
+      readonly marker: string;
+      /**
+       * The marker was empty, so it names no process. A takeover that stops
+       * between the create and the write of its marker (createExclusive)
+       * leaves it so, and only deleting it clears it. A live takeover's
+       * marker is empty only between those two calls.
+       */
+      readonly empty: boolean;
+    };
 
 export function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error
@@ -163,7 +173,7 @@ function underMarker(
     createExclusive(marker, `${JSON.stringify(currentProcess())}\n`);
   } catch (error) {
     if (errorCode(error) === "EEXIST") {
-      return Object.freeze({ kind: "contended", marker });
+      return Object.freeze({ kind: "contended", marker, empty: false });
     }
     throw error;
   }
@@ -188,29 +198,37 @@ function underMarker(
 /**
  * Remove the marker of a takeover whose process provably exited, as a crash
  * during the takeover leaves it, the same way: under the marker of this
- * marker. True when the marker is gone or has changed. A marker that names
- * no owner stays, for example an empty one, which a crash between its
- * create and its write leaves. So does a marker whose own marker stays
- * after a crash during this removal.
+ * marker. "removed" when the marker is gone or has changed. A marker that
+ * names no owner stays: "empty" for an empty one, which a crash between its
+ * create and its write leaves, and "held" for any other. A marker whose own
+ * marker stays after a crash during this removal is "held" too.
+ *
+ * An empty marker is not removed after a time, as an empty dev session
+ * lease is: a takeover that stalls between the create and the write of its
+ * marker would then lose it while it acts, and two takeovers could act at
+ * once. The caller's error names the marker to delete instead.
  */
-function removeAbandonedMarker(marker: string): boolean {
+function removeAbandonedMarker(marker: string): "removed" | "empty" | "held" {
   let snapshot: FileSnapshot | null;
   try {
     snapshot = readSnapshot(marker);
   } catch {
-    return false;
+    return "held";
   }
   if (snapshot === null) {
-    return true;
+    return "removed";
+  }
+  if (snapshot.bytes === "") {
+    return "empty";
   }
   const owner = markerOwner(snapshot.bytes);
   if (owner === null || !recordedProcessHasExited(owner)) {
-    return false;
+    return "held";
   }
-  return (
-    underMarker(marker, snapshot, () => unlinkSync(marker)).kind !==
+  return underMarker(marker, snapshot, () => unlinkSync(marker)).kind !==
     "contended"
-  );
+    ? "removed"
+    : "held";
 }
 
 /**
@@ -228,7 +246,8 @@ function removeAbandonedMarker(marker: string): boolean {
  *
  * The marker records this process. When a takeover finds the marker of a
  * process that has exited, for example one that crashed during `act`, it
- * removes that marker and tries once more.
+ * removes that marker and tries once more. An empty marker stays, and the
+ * outcome says so (`empty`).
  */
 export function takeOverStaleFile(
   file: string,
@@ -236,7 +255,14 @@ export function takeOverStaleFile(
   act: () => void,
 ): TakeoverOutcome {
   const outcome = underMarker(file, stale, act);
-  return outcome.kind === "contended" && removeAbandonedMarker(outcome.marker)
-    ? underMarker(file, stale, act)
+  if (outcome.kind !== "contended") {
+    return outcome;
+  }
+  const marker = removeAbandonedMarker(outcome.marker);
+  if (marker === "removed") {
+    return underMarker(file, stale, act);
+  }
+  return marker === "empty"
+    ? Object.freeze({ ...outcome, empty: true })
     : outcome;
 }
