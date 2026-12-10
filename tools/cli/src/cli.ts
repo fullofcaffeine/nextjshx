@@ -38,6 +38,10 @@ import {
   runInitCommand,
 } from "./init.js";
 import {
+  OwnershipDiagnosticError,
+  type OwnershipMismatch,
+} from "./ownership-diagnostic.js";
+import {
   type ProfileCommandOperation,
   type ProfileCommandResult,
   type ProfileSelection,
@@ -693,16 +697,37 @@ function humanError(error: unknown): string {
     "expected",
     "actual",
     "resolution",
-    "docs",
   ] as const) {
     if (typeof diagnostic[key] === "string") {
       lines.push(`${key}: ${diagnostic[key]}`);
     }
   }
+  const mismatches = ownershipMismatches(error);
+  if (mismatches.length > 1) {
+    lines.push(
+      `mismatches (${mismatches.length})`,
+      ...mismatches.flatMap((mismatch) => [
+        `  ${mismatch.target} (${mismatch.code})`,
+        `    expected: ${mismatch.expected}`,
+        `    actual: ${mismatch.actual}`,
+      ]),
+    );
+  }
+  if (typeof diagnostic.docs === "string") {
+    lines.push(`docs: ${diagnostic.docs}`);
+  }
   return lines.join("\n");
 }
 
+/** The files that `adopt --all` could not accept, or none. */
+function ownershipMismatches(error: unknown): readonly OwnershipMismatch[] {
+  return error instanceof OwnershipDiagnosticError
+    ? (error.diagnostic.mismatches ?? [])
+    : [];
+}
+
 function blockedOutputs(
+  error: unknown,
   decoded: unknown,
   command: string | undefined,
 ): readonly string[] {
@@ -718,6 +743,10 @@ function blockedOutputs(
     Array.isArray(decoded)
   ) {
     return Object.freeze([]);
+  }
+  const mismatches = ownershipMismatches(error);
+  if (mismatches.length > 0) {
+    return Object.freeze(mismatches.map((mismatch) => mismatch.target));
   }
   const diagnostic = decoded as Record<string, unknown>;
   return typeof diagnostic.code === "string" &&
@@ -879,7 +908,7 @@ export async function runCli(
       : 0;
   } catch (error) {
     const diagnostic = commandErrorJson(error);
-    const blocked = blockedOutputs(diagnostic, selectedCommand);
+    const blocked = blockedOutputs(error, diagnostic, selectedCommand);
     const rendered = jsonRequested
       ? JSON.stringify(
           {

@@ -114,9 +114,13 @@ export function lockProblems(file, lock, manifest) {
 /**
  * The workspace names of a workspace root, read from its lockfile. npm links
  * each workspace into the top node_modules folder, so each top-level link to
- * a folder inside the root names one. (A file: dependency inside the root is
- * linked the same way; npm ignores a --workspace flag that names no
- * workspace.) The lockfile must list the same workspaces patterns as
+ * a folder inside the root names one. A file: dependency of the root that
+ * names a folder inside the root is linked the same way, so its name is
+ * passed too, and npm ignores a --workspace flag that names no workspace.
+ * But with the workspace flags, npm leaves the dependencies of that file:
+ * package out of its advisory request. requestProblems then fails, and its
+ * message names the file: dependency; see fileLinkedDependencies.
+ * The lockfile must list the same workspaces patterns as
  * package.json, so that it describes the current workspaces. A workspace
  * that the lockfile does not hold has no locked packages to audit, and
  * requestProblems catches a locked package that npm leaves out.
@@ -140,6 +144,25 @@ export function workspaceNames(lock, manifest) {
     .filter(([, entry]) => !entry.resolved.startsWith("..") && !path.isAbsolute(entry.resolved))
     .map(([key]) => key.slice(marker.length));
   return { names: manifest?.workspaces === undefined ? [] : names.sort(), problems: [] };
+}
+
+/**
+ * The root's file: dependencies that npm links to a folder, by name. In a
+ * workspace root, the workspace flags of npmAuditArgs make npm leave the
+ * dependencies of such a package out of its advisory request. With npm
+ * 10.8.2, json5 behind file:./vendor/local was left out, and the report was
+ * clean (fixtures/npm-audit-runs.json, file-root-file-link). requestProblems
+ * then fails, so the audit does not pass, and its message names these
+ * packages. A file: tarball is no link: unauditedPackages reports it.
+ */
+export function fileLinkedDependencies(lock) {
+  const root = lock.packages[""] ?? {};
+  const names = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]
+    .flatMap((field) => Object.entries(root[field] ?? {}))
+    .filter(([, spec]) => typeof spec === "string" && spec.startsWith("file:"))
+    .filter(([name]) => lock.packages[`node_modules/${name}`]?.link === true)
+    .map(([name]) => name);
+  return [...new Set(names)].sort();
 }
 
 /**
@@ -366,10 +389,12 @@ export function requestedPackages(log) {
 /**
  * Problems when npm's advisory request left out a package that `expected`,
  * from packagesInScope, holds. npm then says nothing about that package,
- * whatever the reason: a workspace or peer setting, or one nobody has found
- * yet.
+ * whatever the reason: a file: dependency of a workspace root, a workspace
+ * or peer setting, or one nobody has found yet. `fileLinks` holds the
+ * root's file: dependencies from fileLinkedDependencies when the audit
+ * passes workspace flags; the message then names them as the cause.
  */
-export function requestProblems(log, expected) {
+export function requestProblems(log, expected, fileLinks = []) {
   const sent = requestedPackages(log);
   if (sent === null) {
     return expected.size === 0
@@ -381,9 +406,17 @@ export function requestProblems(log, expected) {
     return [];
   }
   const shown = missing.length > 10 ? `${missing.slice(0, 10).join(", ")}, ...` : missing.join(", ");
+  const one = fileLinks.length === 1;
+  const cause =
+    fileLinks.length === 0
+      ? "an npm setting may narrow the audit"
+      : `this workspace root has the file: dependenc${one ? "y" : "ies"} ${fileLinks.join(", ")}, and with the ` +
+        "workspace flags of this audit, npm leaves out the dependencies of a file: package. " +
+        (one
+          ? `List the folder of ${fileLinks[0]} under workspaces in package.json, or install the package from the npm registry`
+          : "List their folders under workspaces in package.json, or install the packages from the npm registry");
   return [
-    `npm audit left ${missing.length} locked package(s) in the policy's scope out of its advisory request: ${shown}; ` +
-      "an npm setting may narrow the audit",
+    `npm audit left ${missing.length} locked package(s) in the policy's scope out of its advisory request: ${shown}; ${cause}`,
   ];
 }
 
@@ -407,9 +440,11 @@ export function auditSummary(report, policy, packages, workspaces) {
 /**
  * Runs npm audit on the lockfile in `folder`, relative to the repository or
  * absolute. `packages` comes from packagesInScope, and `workspaces` from
- * workspaceNames.
+ * workspaceNames. `fileLinks` comes from fileLinkedDependencies in a
+ * workspace root, and is empty elsewhere: the workspace flags make npm leave
+ * out the dependencies of a file: package.
  */
-export function runAudit(folder, policy, packages, workspaces) {
+export function runAudit(folder, policy, packages, workspaces, fileLinks = []) {
   const directory = path.resolve(ROOT, folder);
   const run = spawnSync("npm", npmAuditArgs(directory, policy, workspaces), {
     cwd: directory,
@@ -419,7 +454,7 @@ export function runAudit(folder, policy, packages, workspaces) {
   });
   const problems = auditProblems(run, policy, packages.size > 0);
   if (problems.length === 0) {
-    problems.push(...requestProblems(run.stderr ?? "", packages));
+    problems.push(...requestProblems(run.stderr ?? "", packages, fileLinks));
   }
   if (problems.length > 0) {
     return { problems };
@@ -480,7 +515,8 @@ async function main() {
       const workspaces = workspaceNames(lock, manifest);
       local.push(...workspaces.problems.map((problem) => `${file}: ${problem}`));
       if (workspaces.problems.length === 0) {
-        const audit = runAudit(folder, policy, packagesInScope(lock, policy), workspaces.names);
+        const fileLinks = workspaces.names.length === 0 ? [] : fileLinkedDependencies(lock);
+        const audit = runAudit(folder, policy, packagesInScope(lock, policy), workspaces.names, fileLinks);
         local.push(...audit.problems.map((problem) => `${file}: ${problem}`));
         if (local.length === 0) {
           console.log(`security-audit: ${file}: OK: ${audit.summary}`);

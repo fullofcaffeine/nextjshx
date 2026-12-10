@@ -123,10 +123,13 @@ workspace, then still runs a supplied validation oracle, for two reasons:
 
 A later `generate` that finds no change must check the tree. It must not
 report a check that never ran. After the oracle, the publisher verifies that
-the live outputs and manifest did not change during the check. If the oracle
-fails, there is nothing to restore: the failing adapters stay live, and the
-publisher reports `NXHX-TRANSACTION-VALIDATION-0008` with a message that says
-so.
+the live outputs and manifest did not change during the check. If one did,
+it reports `NXHX-TRANSACTION-STATE-0003`. No journal exists on this path,
+so the diagnostic names none, and the changed file stays as it is. If the
+oracle fails, there is nothing to restore: every file stays as it was, and
+the publisher reports `NXHX-TRANSACTION-VALIDATION-0008`. Its message says
+that nothing was published or restored, and that the error can come from a
+generated adapter or from an input that the manifest does not hash.
 
 The higher-level `nextjshx build` command continues only after that transaction
 commits. It runs native `next build` with framework type errors enabled, then
@@ -160,7 +163,11 @@ An output or manifest matching neither journaled state stops recovery with
 `NXHX-TRANSACTION-STATE-0003`. The unexpected entry and journal remain in
 place. Recovery does not overwrite, delete, merge, or adopt that file even if
 other paths could be restored safely. Inspect the digest evidence and use the
-separate explicit repair or ownership-transfer workflow.
+separate explicit repair or ownership-transfer workflow. When one accepted
+state of an output is missing, for example an adapter that a pull deleted and
+that came back during an interrupted `adopt --all`, the resolution says to
+move the file out of the project and run the command again. Recovery can then
+go on, and the file keeps its bytes.
 
 Transfer transactions record manifest ownership independently from live-file
 rollback state. Adoption is ownership `missing → digest` while the file remains
@@ -176,7 +183,11 @@ stays `planned → planned`. A deleted adapter that the plan drops is ownership
 `recorded → missing` while the file stays `missing → missing`; the journal
 records it as `unchanged`, and the command reports it under `remove`. The
 journal accepts a `missing → missing` file only when its ownership ends
-missing, so an absent file never becomes owned.
+missing, so an absent file never becomes owned. A NextJsHx build from before
+this record (commit 2a70074) reports such a journal as malformed with
+`NXHX-TRANSACTION-JOURNAL-0002`. This matters only if an older NextJsHx is
+installed while an interrupted `adopt --all` journal is on disk: let the
+newer version finish the recovery first.
 
 ## Stable diagnostic families
 
@@ -189,7 +200,8 @@ missing, so an absent file never becomes owned.
 - `NXHX-TRANSACTION-RECOVERY-0007`: unsafe or changed recovery control state.
 - `NXHX-TRANSACTION-VALIDATION-0008`: validation failed. After a publication,
   the exact previous tree was restored. On an unchanged tree, nothing was
-  written or restored, and the failing adapters stay live.
+  written or restored. The error can then come from an adapter, or from
+  native TypeScript, `tsconfig.json`, or installed dependencies.
 - `NXHX-TRANSACTION-FILESYSTEM-0009`: atomic I/O or durability failure.
 
 Focused evidence is available through:

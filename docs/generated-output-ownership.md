@@ -156,6 +156,11 @@ claim a file only when its bytes are identical to the planned adapter, and
 only when the user runs them. `generate`, `typecheck`, and `build` never
 adopt a file. See [committed adapters](cli.md#committed-adapters).
 
+`adopt --all` publishes the complete plan, as `generate` does. With a
+manifest, it therefore also rewrites each owned adapter whose planned bytes
+changed and deletes each owned adapter that the plan drops. It changes only
+owned files, and validation and rollback cover these changes.
+
 `adopt --all` also recovers after a `git pull` that changes or deletes an
 owned adapter. It accepts only a result that the fresh plan would publish
 anyway:
@@ -177,6 +182,12 @@ consistent with
 digest is still checked, ownership comes only from exact byte equality with
 the fresh plan, and only an explicit command accepts a change.
 
+`adopt --all` checks every file before it stops, so one run names each file
+that it cannot accept, also an unowned file that differs from its planned
+adapter (`NXHX-OWNERSHIP-UNOWNED-0008`). The diagnostic describes the first
+file in path order. Its `mismatches` list gives the code, target, expected
+state, and actual digest of each file.
+
 A missing or hand-modified owned output also blocks ordinary generation. The
 diagnostic includes the expected and current digest when bytes exist. Repair,
 adopt, release, cleanup, journaling, and atomic publication remain explicit
@@ -190,9 +201,11 @@ journal, validation, rollback, and recovery machinery. Their journal entries
 keep ownership digests (manifest claims) separate from live-file digests
 (rollback and publication bytes). That permits metadata-only adoption and
 release without rewriting the file, and lets repair restore locally modified
-bytes on validation failure. Every non-target path must retain the same source,
-kind, digest, and verified live bytes. Repair cannot change source identity or
-adapter kind; use release followed by adopt for that reviewed migration.
+bytes on validation failure. For the commands that name one path, every
+non-target path must retain the same source, kind, digest, and verified live
+bytes. `adopt --all` names no path and publishes the complete plan. Repair
+cannot change source identity or adapter kind; use release followed by adopt
+for that reviewed migration.
 
 Focused evidence is available through:
 

@@ -1134,10 +1134,11 @@ def validate_dependency_audit() -> int:
         "const missing = [...expected].filter((name) => !sent.has(name)).sort();",
         "const problems = auditProblems(run, policy, packages.size > 0);\n"
         "  if (problems.length === 0) {\n"
-        '    problems.push(...requestProblems(run.stderr ?? "", packages));\n',
+        '    problems.push(...requestProblems(run.stderr ?? "", packages, fileLinks));\n',
         "  if (declared !== locked) {\n",
         "const workspaces = workspaceNames(lock, manifest);",
-        "runAudit(folder, policy, packagesInScope(lock, policy), workspaces.names)",
+        "runAudit(folder, policy, packagesInScope(lock, policy), workspaces.names, fileLinks)",
+        "workspaces.names.length === 0 ? [] : fileLinkedDependencies(lock)",
         'const policy = args[0] === "--full" ? POLICIES.full : POLICIES.ci;',
         'readJson("support_matrix.json").toolchain.genesTooling',
         "archiveDigestProblems(await downloadArchive(record), record)",
@@ -1173,6 +1174,7 @@ def validate_dependency_audit() -> int:
         'test("a lockfile whose workspaces differ from package.json is refused"',
         'test("a workspace setting in an .npmrc cannot narrow the audit of a workspace root"',
         'test("legacy-peer-deps in an .npmrc cannot drop a peer dependency from the audit"',
+        'test("a file: dependency in a workspace root fails the request check, and the message names it"',
         'test("an npm error or unparsable output fails, with npm\'s message"',
         'test("the archive download retries once after a pause, then gives up"',
     ):

@@ -121,6 +121,14 @@ workspaces, such as a twin, a `workspace` or `workspaces=true` setting makes
 npm fail, and the other settings change nothing. Each OK line gives the
 number of locked package versions that npm asked the registry about.
 
+These workspace flags have one limit. In a workspace root, npm then leaves
+out the dependencies of a `file:` dependency of the root, for example
+`"local": "file:./vendor/local"`. If such a dependency has an advisory, npm
+still prints a clean report. The request check finds the missing packages,
+so the audit fails, and its message names the `file:` dependency. To audit
+the dependencies of that package, list its folder under `workspaces` in
+`package.json`, or install the package from the npm registry.
+
 The tracked lockfiles are `package-lock.json` and the lockfiles of the two
 benchmark twins, `benchmarks/field-ledger-ts/` and `benchmarks/commerce-ts/`.
 The test apps in `tests/*/next-app/` have no lockfile: their tests link the

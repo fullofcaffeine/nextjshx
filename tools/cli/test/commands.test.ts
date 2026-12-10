@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1017,6 +1018,17 @@ test("a tree published with --no-check is checked, not reported as passed, when 
             error.diagnostic.message,
             /Nothing was published or restored/,
           );
+          // A native TypeScript, tsconfig, or dependency change can fail
+          // the check too, so the adapters are not blamed alone.
+          assert.doesNotMatch(error.diagnostic.message, /failing adapters/);
+          assert.match(
+            error.diagnostic.message,
+            /a generated adapter, or from an input that NextJsHx does not track: native TypeScript files, tsconfig\.json, or installed dependencies/,
+          );
+          assert.match(
+            error.diagnostic.resolution,
+            /^Read the error in the actual field\. Fix what it names: for a generated adapter, change its Haxe source; otherwise fix the native TypeScript file, tsconfig\.json, or the installed dependencies\. Then run the command again\.$/,
+          );
           return true;
         },
       );
@@ -1062,6 +1074,48 @@ test("a tree published with --no-check is checked, not reported as passed, when 
       assert.deepEqual(
         state.requests.map((request) => request.source),
         ["haxe", "haxe", "haxe", "next", "tsc", "next-build", "haxe"],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("an adapter edited during the check", async () => {
+    const root = fixtureRoot();
+    try {
+      const state = stateFor(simplePlan("Unchecked"));
+      const base = runtimeFor(state);
+      await runGenerateCommand({ start: root, runtime: base, validate: false });
+      const adapter = path.join(root, "src/app/unchecked/page.tsx");
+      const edited = `${read(root, "src/app/unchecked/page.tsx")}// edit\n`;
+      // An editor saves the adapter while strict TypeScript runs.
+      const delegate = base.processRunner;
+      assert(delegate !== undefined);
+      const runtime: CommandRuntime = {
+        ...base,
+        processRunner: (request) => {
+          if (request.source === "tsc") {
+            writeFileSync(adapter, edited, "utf8");
+          }
+          return delegate(request);
+        },
+      };
+      const blocked = await cliRun(root, ["generate"], runtime);
+      assert.equal(blocked.exit, 1);
+      assert.match(
+        blocked.stderr,
+        /^NXHX-TRANSACTION-STATE-0003: A generated adapter or the ownership manifest changed while the check ran\.$/m,
+      );
+      assert.match(blocked.stderr, /^target: src\/app\/unchecked\/page\.tsx$/m);
+      // This path writes no journal, so the resolution names none to keep.
+      assert.match(
+        blocked.stderr,
+        /^resolution: This run wrote nothing and kept no journal, so the file stays as it is now\. Run the command again when nothing else edits generated files: it checks the file again and says what to do if it still differs\.$/m,
+      );
+      assert.equal(read(root, "src/app/unchecked/page.tsx"), edited);
+      assert.equal(
+        existsSync(path.join(root, ".nextjshx/transaction.json")),
+        false,
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1324,7 +1378,7 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
     }
   });
 
-  await t.test("a failed check restores the clone exactly as it was", async () => {
+  await t.test("a failed check restores every file of the clone", async () => {
     const root = fixtureRoot();
     const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
     const runtime = runtimeFor(state);
@@ -1333,6 +1387,10 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
       simulateFreshClone(root);
       rmSync(path.join(root, "src/app/beta"), { recursive: true });
       const alpha = read(root, "src/app/alpha/page.tsx");
+      // A mode that the publisher never writes, so a rewrite would show.
+      const alphaPath = path.join(root, "src/app/alpha/page.tsx");
+      chmodSync(alphaPath, 0o640);
+      const alphaBefore = statSync(alphaPath);
       state.typescriptExit = 1;
       await assert.rejects(
         runOwnershipTransferCommand({
@@ -1350,7 +1408,12 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
           return true;
         },
       );
+      // Every file is restored: the adopted adapter keeps its bytes, inode,
+      // and mode, the created adapter is gone, and no manifest exists.
       assert.equal(read(root, "src/app/alpha/page.tsx"), alpha);
+      const alphaAfter = statSync(alphaPath);
+      assert.equal(alphaAfter.ino, alphaBefore.ino);
+      assert.equal(alphaAfter.mode & 0o777, 0o640);
       assert.equal(existsSync(path.join(root, "src/app/beta/page.tsx")), false);
       assert.equal(
         existsSync(path.join(root, ".nextjshx/manifest.json")),
@@ -1360,6 +1423,19 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
         existsSync(path.join(root, ".nextjshx/transaction.json")),
         false,
       );
+      // Folders stay, as after a failed generate: the empty folder of the
+      // created adapter, the control folders, and the genes-ts output.
+      assert.deepEqual(readdirSync(path.join(root, "src/app/beta")), []);
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx")).sort(), [
+        "plans",
+        "transactions",
+      ]);
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+      assert.deepEqual(
+        readdirSync(path.join(root, ".nextjshx/transactions")),
+        [],
+      );
+      assert.equal(statSync(path.join(root, "src-gen")).isDirectory(), true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1528,10 +1604,17 @@ interface AdoptAllJson {
 interface FailureJson {
   readonly error: {
     readonly code: string;
+    readonly message: string;
     readonly target: string;
     readonly expected: string;
     readonly actual: string;
     readonly resolution: string;
+    readonly mismatches?: ReadonlyArray<{
+      readonly code: string;
+      readonly target: string;
+      readonly expected: string;
+      readonly actual: string;
+    }>;
   };
   readonly blocked: readonly string[];
 }
@@ -1718,6 +1801,10 @@ test("adopt --all accepts a pull that changed or deleted committed adapters", as
       assert.match(failure.error.expected, new RegExp(sha256Text(planned)));
       assert.match(failure.error.resolution, /delete the file/);
       assert.match(failure.error.resolution, /nextjshx adopt --all/);
+      assert.match(
+        failure.error.resolution,
+        /this loses any change that Git has not committed/,
+      );
       assert.deepEqual(
         state.requests.map((request) => request.source),
         ["haxe"],
@@ -1760,12 +1847,131 @@ test("adopt --all accepts a pull that changed or deleted committed adapters", as
       assert.equal(failure.error.code, "NXHX-OWNERSHIP-MODIFIED-0009");
       assert.deepEqual(failure.blocked, [BETA]);
       assert.match(failure.error.expected, /missing/);
+      // The plan drops the path, so the bytes cannot stay owned. The
+      // resolution says how to keep them as a handwritten file, and that a
+      // deletion loses an uncommitted edit.
+      assert.match(
+        failure.error.resolution,
+        /The Haxe plan no longer has this path, so NextJsHx cannot keep owning these bytes\. To drop them, delete the file and run nextjshx adopt --all again; this loses any change that Git has not committed\. To keep them as a handwritten file, move the file out of the project, run nextjshx adopt --all, then move the file back\./,
+      );
       assert.equal(read(root, BETA), edited);
 
       rmSync(path.join(root, BETA));
       const result = await adoptAll(root, runtime);
       assert.deepEqual(result.publication.removed, [BETA]);
       assert.deepEqual([...ownedDigests(root).keys()], [ALPHA]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("every file that adopt --all cannot accept is reported in one run", async () => {
+    const root = fixtureRoot();
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    const gammaPath = "src/app/gamma/page.tsx";
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      const recorded = ownedDigests(root);
+      // The pull brings hand edits to two owned adapters and a stale copy
+      // of a new adapter that this checkout does not own.
+      const extraSpace = (value: string): string =>
+        value.replace("export default", "export  default");
+      const alpha = extraSpace(read(root, ALPHA));
+      const beta = extraSpace(read(root, BETA));
+      writeFileSync(path.join(root, ALPHA), alpha, "utf8");
+      writeFileSync(path.join(root, BETA), beta, "utf8");
+      state.plan = plan(
+        pageIntent("Alpha"),
+        pageIntent("Beta"),
+        pageIntent("Gamma"),
+      );
+      const plannedGamma = await pulledAdapter(state.plan, gammaPath);
+      const gamma = extraSpace(plannedGamma);
+      mkdirSync(path.join(root, "src/app/gamma"));
+      writeFileSync(path.join(root, gammaPath), gamma, "utf8");
+      const manifest = read(root, MANIFEST);
+
+      state.requests.length = 0;
+      const failure = await adoptAllFailure(root, runtime);
+      assert.deepEqual(failure.blocked, [ALPHA, BETA, gammaPath]);
+      // The first file in path order gives the code and the other fields.
+      assert.equal(failure.error.code, "NXHX-OWNERSHIP-MODIFIED-0009");
+      assert.equal(failure.error.target, ALPHA);
+      assert.match(
+        failure.error.message,
+        / adopt --all found 3 files that it cannot accept, and wrote nothing\. mismatches lists each one\.$/,
+      );
+      assert.deepEqual(
+        failure.error.mismatches?.map((mismatch) => [
+          mismatch.code,
+          mismatch.target,
+          mismatch.expected,
+          mismatch.actual,
+        ]),
+        [
+          [
+            "NXHX-OWNERSHIP-MODIFIED-0009",
+            ALPHA,
+            `recorded ${recorded.get(ALPHA)} or planned ${recorded.get(ALPHA)}`,
+            sha256Text(alpha),
+          ],
+          [
+            "NXHX-OWNERSHIP-MODIFIED-0009",
+            BETA,
+            `recorded ${recorded.get(BETA)} or planned ${recorded.get(BETA)}`,
+            sha256Text(beta),
+          ],
+          [
+            "NXHX-OWNERSHIP-UNOWNED-0008",
+            gammaPath,
+            sha256Text(plannedGamma),
+            sha256Text(gamma),
+          ],
+        ],
+      );
+      assert.deepEqual(
+        state.requests.map((request) => request.source),
+        ["haxe"],
+      );
+
+      // The human output lists each file with its digests too.
+      const human = await cliRun(root, ["adopt", "--all"], runtime);
+      assert.equal(human.exit, 1);
+      assert.match(
+        human.stderr,
+        /^blocked \(3\)\n {2}src\/app\/alpha\/page\.tsx\n {2}src\/app\/beta\/page\.tsx\n {2}src\/app\/gamma\/page\.tsx\n/,
+      );
+      assert.match(
+        human.stderr,
+        new RegExp(
+          "^mismatches \\(3\\)\\n" +
+            "  src/app/alpha/page\\.tsx \\(NXHX-OWNERSHIP-MODIFIED-0009\\)\\n" +
+            `    expected: recorded ${recorded.get(ALPHA)} or planned ${recorded.get(ALPHA)}\\n` +
+            `    actual: ${sha256Text(alpha)}\\n` +
+            "  src/app/beta/page\\.tsx \\(NXHX-OWNERSHIP-MODIFIED-0009\\)\\n" +
+            `    expected: recorded ${recorded.get(BETA)} or planned ${recorded.get(BETA)}\\n` +
+            `    actual: ${sha256Text(beta)}\\n` +
+            "  src/app/gamma/page\\.tsx \\(NXHX-OWNERSHIP-UNOWNED-0008\\)\\n" +
+            `    expected: ${sha256Text(plannedGamma)}\\n` +
+            `    actual: ${sha256Text(gamma)}\\n` +
+            "docs: docs/generated-output-ownership\\.md$",
+          "m",
+        ),
+      );
+      // Nothing was written.
+      assert.equal(read(root, ALPHA), alpha);
+      assert.equal(read(root, BETA), beta);
+      assert.equal(read(root, gammaPath), gamma);
+      assert.equal(read(root, MANIFEST), manifest);
+
+      // After the user deletes all three, one run creates them from the plan.
+      for (const file of [ALPHA, BETA, gammaPath]) {
+        rmSync(path.join(root, file));
+      }
+      const result = await adoptAll(root, runtime);
+      assert.deepEqual(result.publication.created, [ALPHA, BETA, gammaPath]);
+      assert.equal(read(root, gammaPath), plannedGamma);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1842,6 +2048,67 @@ test("adopt --all accepts a pull that changed or deleted committed adapters", as
       await assertCurrentTree(root, runtime, [ALPHA]);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a file that comes back during an interrupted run can be moved away", async () => {
+    const root = fixtureRoot();
+    const outside = mkdtempSync(path.join(os.tmpdir(), "nextjshx-outside-"));
+    const state = stateFor(plan(pageIntent("Alpha"), pageIntent("Beta")));
+    const runtime = runtimeFor(state);
+    try {
+      await runGenerateCommand({ start: root, runtime, validate: false });
+      // A pull deletes Beta and its Haxe page; adopt --all is interrupted
+      // after it replaced the manifest.
+      const beta = read(root, BETA);
+      rmSync(path.join(root, BETA));
+      state.plan = plan(pageIntent("Alpha"));
+      await assert.rejects(
+        runOwnershipTransferCommand({
+          start: root,
+          runtime,
+          operation: "adopt",
+          path: null,
+          faultInjector(point): void {
+            if (point.kind === "manifest-published") {
+              throw new PublicationCrashSimulationError(point);
+            }
+          },
+        }),
+        PublicationCrashSimulationError,
+      );
+      // The file comes back before the recovery, for example from Git.
+      writeFileSync(path.join(root, BETA), beta, "utf8");
+
+      const failure = await adoptAllFailure(root, runtime);
+      assert.equal(failure.error.code, "NXHX-TRANSACTION-STATE-0003");
+      assert.equal(failure.error.target, BETA);
+      // Both journaled states are "missing", so the state is named once.
+      assert.equal(failure.error.expected, "missing");
+      assert.equal(
+        failure.error.resolution,
+        "Recovery can go on when this file is missing. Move the file out of the project and run the command again, so that recovery can finish. Then move the file back if you want to keep it, and follow the next diagnostic if one names it.",
+      );
+      assert.equal(read(root, BETA), beta);
+
+      // Following the resolution finishes the recovery and the command.
+      renameSync(path.join(root, BETA), path.join(outside, "page.tsx"));
+      const result = await adoptAll(root, runtime);
+      assert.equal(result.recovery.action, "rolled-back");
+      assert.deepEqual(result.publication.removed, [BETA]);
+      assert.deepEqual([...ownedDigests(root).keys()], [ALPHA]);
+      // Moved back, the file is a handwritten file that nothing owns.
+      renameSync(path.join(outside, "page.tsx"), path.join(root, BETA));
+      const generated = await runGenerateCommand({
+        start: root,
+        runtime,
+        validate: false,
+      });
+      assert.equal(generated.publication.action, "unchanged");
+      assert.equal(read(root, BETA), beta);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 });
