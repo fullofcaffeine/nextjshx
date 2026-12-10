@@ -1545,7 +1545,7 @@ Keep comments concise:
 Documentation and examples must require authentication and authorization inside every sensitive Server Function. Generated wrappers do not confer trust.
 
 The selected semantic design is the guarded pipeline in
-[ADR 0005](docs/adr/0005-server-function-security-ergonomics.md). It invokes a
+[ADR 0005](adr/0005-server-function-security-ergonomics.md). It invokes a
 closed decoder, request-local application authenticator, authenticated target
 resolver, and exact-operation authorizer before constructing a private witness
 for the mutation callback. Missing targets and denied policy share a coarse
@@ -1868,17 +1868,7 @@ These decisions should become explicit ADR Beads during Milestone 0.
 
 ### 25.1 One-time Beads bootstrap
 
-The planning pack includes `nextjshx-beads-seed.json` and the validated `nextjshx-seed-beads.py` bootstrap helper. From the new repository, inspect and import the graph once:
-
-```bash
-bd init --prefix nxhx
-bd setup codex --check
-bd prime
-python path/to/nextjshx-seed-beads.py --dry-run
-python path/to/nextjshx-seed-beads.py
-```
-
-The helper creates issues, parent relationships, labels, acceptance criteria, and blocking edges, while keeping a resumable alias-to-ID import log under `.beads/`. It does not commit, push, or initialize remotes. After import, Beads—not the seed files—is the execution source of truth.
+The planning pack held a seed graph and a bootstrap helper that imported it into Beads once: issues, parent relationships, labels, acceptance criteria, and blocking edges. That import is done, and the repository no longer keeps the seed files. Beads is the execution source of truth.
 
 ### 25.2 Per-session workflow
 

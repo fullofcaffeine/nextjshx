@@ -521,7 +521,8 @@ modified file is never overwritten or deleted implicitly.
 
 ## Evidence
 
-Run the focused contract with the repository's pinned Node 20.19.3 toolchain:
+Run the focused contract with a supported Node release (see
+[compatibility](compatibility.md)):
 
 ```sh
 npm run test:client-components

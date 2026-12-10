@@ -329,9 +329,8 @@ jobs:
       - name: Validate pins, hooks, ignores, workflow policy, and the Beads scan cache
         run: npm run test:security-tooling
 
-      - name: Validate the implementation plan and tracked whitespace
+      - name: Validate the compatibility contract, architecture docs, and tracked whitespace
         run: |
-          npm run test:plan
           npm run test:support-matrix
           npm run test:architecture
           npm run lint:whitespace

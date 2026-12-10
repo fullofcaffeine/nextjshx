@@ -7,6 +7,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { assertSupportedNode } from "../compat/node-version.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/clientification-boundaries/next-app");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
@@ -172,7 +174,7 @@ function verifyDocumentedBytes(leafBytes, highBytes) {
 }
 
 function verifySources() {
-  assert.equal(process.versions.node, "20.19.3");
+  assertSupportedNode();
   assert.equal(run("haxe", ["--version"]).trim(), "4.3.7");
   const files = [];
   const visit = (directory) => {

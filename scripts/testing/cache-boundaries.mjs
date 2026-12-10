@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { assertSupportedNode } from "../compat/node-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/cache-boundaries");
@@ -314,7 +315,7 @@ function linkDependencies() {
 }
 
 function verifyToolchainAndSources() {
-  assert.equal(process.versions.node, "20.19.3");
+  assertSupportedNode();
   assert.equal(run("haxe", ["--version"]).trim(), "4.3.7");
   const packageValue = JSON.parse(
     fs.readFileSync(path.join(NEXT_APP, "package.json"), "utf8"),

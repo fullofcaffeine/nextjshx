@@ -167,7 +167,8 @@ showcase UI is the interop reference used by several of them.
 
 ## Repository quick start
 
-Prerequisites are Node.js 20.9+ or 24, Haxe 4.3.7, and the pinned tools listed
+Prerequisites are Node.js 20.9+ or 24 (`.nvmrc` names the development
+baseline), Haxe 4.3.7, and the pinned tools listed
 in the [machine-readable support matrix](support_matrix.json) and its generated
 [compatibility guide](docs/compatibility.md).
 

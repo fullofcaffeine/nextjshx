@@ -26,7 +26,7 @@ files. It does not introduce a parallel router or application runtime.
 
 The sources have distinct responsibilities:
 
-1. [The PRD](../nextjshx-prd.md) defines the product and default architecture.
+1. [The PRD](prd.md) defines the product and default architecture.
 2. Accepted [architecture decision records](adr/README.md) refine or supersede
    the PRD for their stated scope.
 3. [The support matrix](../support_matrix.json) records exact compatibility and

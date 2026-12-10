@@ -19,6 +19,7 @@ import ts from "typescript";
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -93,7 +94,6 @@ const EXPECTED_VERSIONS = new Map([
   ["typescript", "6.0.2"],
   ["tailwindcss", "4.3.3"],
 ]);
-const SUPPORTED_NODE_VERSIONS = new Set(["20.19.3", "24.18.0"]);
 const COMMAND_ENV = {
   ...process.env,
   CI: "1",
@@ -193,25 +193,6 @@ function parseState(source) {
   return records;
 }
 
-function assertNodeVersion(exactNode) {
-  if (exactNode) {
-    assert(
-      SUPPORTED_NODE_VERSIONS.has(process.versions.node),
-      `expected an exact evidence Node lane, received ${process.versions.node}`,
-    );
-    return;
-  }
-
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(process.versions.node);
-  assert(match !== null, `could not parse Node ${process.versions.node}`);
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  assert(
-    major > 20 || (major === 20 && minor >= 9),
-    `todo app source validation requires Node >=20.9.0, received ${process.versions.node}`,
-  );
-}
-
 async function exists(file) {
   try {
     await fs.access(file);
@@ -222,8 +203,8 @@ async function exists(file) {
   }
 }
 
-async function sourceProof({ exactNode = false } = {}) {
-  assertNodeVersion(exactNode);
+async function sourceProof() {
+  assertSupportedNode();
   const haxe = run("haxe", ["--version"]).trim();
   assert.equal(haxe, "4.3.7", "todo app requires the pinned Haxe compiler");
 
@@ -1077,7 +1058,7 @@ async function verifyReactLint() {
 }
 
 async function verifyBuild() {
-  await sourceProof({ exactNode: true });
+  await sourceProof();
   const authoredConfig = new Map(
     await Promise.all(
       [NEXT_CONFIG, NEXTJSHX_CONFIG, TSCONFIG].map(async (file) => [file, await fs.readFile(file, "utf8")]),
@@ -1620,7 +1601,7 @@ async function browserProof(port, statePath) {
 }
 
 async function smoke() {
-  await sourceProof({ exactNode: true });
+  await sourceProof();
   await fs.access(path.join(EXAMPLE, ".next/BUILD_ID"));
   parseState(SMOKE_STATE);
   const runId = `smoke-${process.pid}-${randomUUID()}`;
@@ -1823,7 +1804,7 @@ async function devBrowserProof(port) {
 }
 
 async function devProof() {
-  await sourceProof({ exactNode: true });
+  await sourceProof();
   // Remove only the leftovers that this run created.
   const existedBefore = new Map(
     await Promise.all(DEV_LEFTOVERS.map(async (name) => [name, await exists(path.join(EXAMPLE, name))])),

@@ -15,6 +15,7 @@ import ts from "typescript";
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -27,7 +28,6 @@ const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 // value fails, so a blank variable cannot test whatever build is in the current folder.
 const COMMERCE_APP_DIR = process.env.COMMERCE_APP_DIR;
 const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
-const SUPPORTED_NODE_VERSIONS = new Set(["20.19.3", "24.18.0"]);
 const VIEWPORTS = Object.freeze([
   Object.freeze({ name: "desktop", width: 1440, height: 1000 }),
   Object.freeze({ name: "mobile", width: 390, height: 844 }),
@@ -417,10 +417,7 @@ function assertNoLocalPath(file, source) {
 
 async function verifySourceContracts() {
   verifyTypeScriptAssertionGuard();
-  assert(
-    SUPPORTED_NODE_VERSIONS.has(process.versions.node),
-    `expected Node ${[...SUPPORTED_NODE_VERSIONS].join(" or ")}, found ${process.versions.node}`,
-  );
+  assertSupportedNode();
   assert.equal(run("haxe", ["--version"]).trim(), "4.3.7", "showcases require Haxe 4.3.7");
   const genesLock = await fs.readFile(path.join(ROOT, "haxe_libraries/genes-ts.hxml"), "utf8");
   assert(genesLock.includes(GENES_COMMIT), "showcases lost the reviewed genes-ts commit");

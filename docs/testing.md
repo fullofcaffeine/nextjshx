@@ -30,6 +30,15 @@ Each lane also names its groups:
 
 A lane with `"hook": true` is fast enough for the pre-commit hook.
 
+A lane's declared Node cell is the exact release that CI runs it on. Locally,
+a lane that checks Node accepts any patch of the majors in
+`toolchain.node.ciVersions` of
+[`support_matrix.json`](../support_matrix.json), from `minimumVersion` on;
+[`scripts/compat/node-version.mjs`](../scripts/compat/node-version.mjs) holds
+that rule. [`.nvmrc`](../.nvmrc) names the development baseline, so `nvm use`
+selects it. The D8 benchmark fixtures still need that exact baseline, because
+each measurement records one toolchain.
+
 ### Pick and run lanes
 
 Do not start every change with the complete suite. Ask which lanes own your
@@ -66,7 +75,8 @@ browser. CI supplies that evidence.
 The selector only chooses local work. Changes to the selector, the manifest,
 its schema, package or lock files, toolchain files, the support matrix,
 workflows, hooks, security policy, core publication code, or any unknown path
-expand to every lane. Ordinary prose under `docs/` stays on a fast path.
+expand to every lane. Ordinary prose under `docs/` and the passive Beads
+export `.beads/issues.jsonl` stay on a fast path.
 Agent and contributor instructions, security policy, compatibility claims,
 architecture decisions, schemas, and generated docs keep their own owners.
 

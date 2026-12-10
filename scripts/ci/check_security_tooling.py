@@ -79,8 +79,8 @@ EXPECTED_OVERRIDES = (
     "sharp",
 )
 ROOT_TEST_COMMAND = (
-    "npm run test:plan && npm run test:support-matrix && "
-    "npm run test:architecture && npm run test:security-tooling && "
+    "npm run test:support-matrix && npm run test:architecture && "
+    "npm run test:security-tooling && "
     "npm run test:harness && npm run test:example:mixed-adoption && "
     "npm run test:fixture && npm run test:example:todoapp && "
     "npm run test:showcases"
@@ -140,7 +140,6 @@ PINNED_SCRIPTS = (
     ("test:support-matrix", "node scripts/compat/support-matrix.mjs check"),
     ("test:smoke", "node scripts/testing/test-lanes.mjs smoke"),
     ("test:architecture", "python3 scripts/ci/check_architecture_docs.py"),
-    ("test:plan", "python3 nextjshx-seed-beads.py --dry-run"),
     ("test:showcases", "node scripts/examples/showcases.mjs verify"),
     (
         "test:example:todoapp",
