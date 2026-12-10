@@ -18,6 +18,8 @@ Repository status: **foundation-only**. A declared version is a reproducible tar
 | @genes-ts/tooling | 0.5.0 from [GitHub Release](https://github.com/fullofcaffeine/genes-ts/releases/tag/tooling-v0.5.0) | npm installs the exact archive. It is not published to the npm registry. SHA-256: `1b64885214371f7d987f60f9b9974303e22fdf150b64cb0e3a0ba680ba3221c6`. |
 | Node.js | floor 20.9.0; baseline 20.19.3; current LTS 24.18.0 (Krypton) | CI contract: 20.9.0, 24.18.0. Test lanes accept Node 20 from 20.9.0, or Node 24. `.nvmrc` names the baseline. |
 
+`engines` in `package.json` is `>=20.9.0`, the Node floor of the pinned Next.js release, so npm accepts every later Node release, including untested majors such as Node 22. CI runs only Node 20.9.0 and 24.18.0, and the test lanes accept only Node 20 from 20.9.0, or Node 24. To support another major, add it to `toolchain.node.ciVersions`, the stable-package lane, and the Node matrix in `.github/workflows/governance.yml`.
+
 ## Evidence lanes
 
 | Lane | Required | Status | Next.js | Node.js | Bundlers | Implemented evidence | Owning bead |
@@ -43,6 +45,8 @@ Planned fixture commands:
 6. On macOS, run `npm run test:dev`. CI runs only on Linux, so this local run is the only check that Turbopack serves Haxe edits under `nextjshx dev` on macOS. With an older Next pin, Turbopack once missed an edit there (see [`dev`](cli.md#dev)).
 
 `npm run test:support-matrix` fails when a copy disagrees with the matrix, and when a tracked file repeats the current version outside the managed copies and the declared generated or historical files.
+
+Dependabot opens no version updates for `next`, `@next/*`, `react`, `react-dom`, or `react-is`, because each bump must move all copies together. Instead, the nightly Governance run calls `npm run drift:releases`. It reads the `latest` tag of `next` and `react` from the public npm registry, and it fails, without blocking, when one is newer than this matrix. Its message names these steps. A prerelease tag, a registry error, or a timeout gives only a warning. It never edits a file.
 
 ## Read-only source discovery
 

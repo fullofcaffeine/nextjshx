@@ -54,6 +54,22 @@ export function describeNodeSupport(support) {
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")}, or ${parts.at(-1)}`;
 }
 
+/**
+ * The long-term-support (even) Node majors between the oldest and the newest
+ * supported major that CI does not test, for example [22] for Node 20 and 24.
+ * `engines` in package.json is the Next.js floor, so npm installs on them, but
+ * the lanes refuse them. docs/compatibility.md names them as untested.
+ */
+export function untestedLtsMajors(support) {
+  const untested = [];
+  for (let major = support.majors[0] + 1; major < support.majors.at(-1); major++) {
+    if (major % 2 === 0 && !support.majors.includes(major)) {
+      untested.push(major);
+    }
+  }
+  return untested;
+}
+
 /** Returns why `version` is not accepted, or null when it is. */
 export function nodeSupportProblem(version, support) {
   const parsed = parse(version);
@@ -94,6 +110,8 @@ export function runNodeSupportControls(node) {
     ...(below === null ? [] : [below]),
     `${minMajor - 1}.99.99`,
     `${unlisted}.0.0`,
+    // docs/compatibility.md calls these majors untested, so no lane may accept them.
+    ...untestedLtsMajors(support).map((major) => `${major}.0.0`),
     `${minMajor}`,
     `v${node.minimumVersion}`,
     "",

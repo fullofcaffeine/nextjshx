@@ -196,6 +196,32 @@ jobs:
             cat "$report" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+  stable-release-watch:
+    # Dependabot opens no version updates for Next and React
+    # (.github/dependabot.yml). This job reports when the npm registry's latest
+    # stable next or react is newer than support_matrix.json, and names the
+    # upgrade steps in a warning annotation. The registry changes without a
+    # commit, so the job runs on the nightly schedule and on manual runs only.
+    # It never blocks: its step continues on error, like the canary drift
+    # step, and governance-result does not need this job. It writes no file
+    # and needs no npm install, because the script uses only Node built-ins.
+    name: New stable Next or React release (nightly, non-blocking)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 20.19.3
+
+      - name: Compare the registry's latest stable Next and React with the matrix
+        continue-on-error: true
+        run: npm run drift:releases
+
   baseline-test-harness:
     name: Typed boundaries, production actions, snapshots, and package harness
     runs-on: ubuntu-latest

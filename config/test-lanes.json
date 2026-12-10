@@ -289,6 +289,28 @@
       "expansion": "full"
     },
     {
+      "id": "compat.release-drift",
+      "description": "Prove the nightly check that reports a new stable Next or React release (npm run drift:releases) against stubbed registry answers, with no network: a newer stable release fails and names the upgrade steps, versions compare by number, a pin ahead of the latest tag passes, a prerelease or malformed latest tag, an HTTP error, a network error, and a missed deadline only warn, each request is one anonymous GET with a deadline, GitHub Actions gets one-line warning annotations, and the check writes no file.",
+      "npmScript": "test:release-drift",
+      "owners": ["public compatibility"],
+      "paths": ["scripts/compat/release-drift.mjs", "scripts/compat/release-drift.test.mjs"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["none"],
+      "artifacts": [],
+      "reproduction": "npm run test:release-drift",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "architecture",
       "description": "Validate accepted architecture decisions and their indexes.",
       "npmScript": "test:architecture",
