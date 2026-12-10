@@ -28,6 +28,7 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const EXACT = /^(\d+)\.(\d+)\.(\d+)$/;
 const PRERELEASE = /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/;
 const NEXT_STEPS = '"Changing the Next.js version" in docs/compatibility.md';
+const REACT_STEPS = '"Changing the React version" in docs/compatibility.md';
 
 /** The packages the check watches, where the matrix pins each, and how to move the pin. */
 const WATCHED = Object.freeze([
@@ -45,13 +46,13 @@ const WATCHED = Object.freeze([
     name: "react",
     field: "framework.react.version",
     pinned: (matrix) => matrix?.framework?.react?.version,
-    // No sync command rewrites the React copies yet, so the steps name the search that finds them.
-    upgrade: (pinned) =>
-      "Dependabot opens no React version updates. To upgrade, set framework.react.version, framework.react.domVersion, " +
-      "and each lane's react and reactDom in support_matrix.json. Then replace each other copy of " +
-      `${pinned} that git grep -F ${pinned} finds: the react, react-dom, and react-is pins in the package.json files, ` +
-      "the CLI identity module, test scripts, and docs. Run npm install, then npm run test:support-matrix. " +
-      `The benchmark twins also need the freeze steps of ${NEXT_STEPS}. When Next also has a newer release, move both in one change.`,
+    upgrade: () =>
+      `Dependabot opens no React version updates. To upgrade, follow ${REACT_STEPS}: ` +
+      "check that framework.next.stable.reactPeer accepts the release, edit framework.react.version in support_matrix.json, " +
+      "and run npm run next:sync-version, which moves framework.react.domVersion and the react, react-dom, and react-is copies together. " +
+      "Move @types/react and @types/react-dom when they have a matching release, run npm install, " +
+      `bump the benchmark twins with the freeze steps of ${NEXT_STEPS}, then run npm run test:support-matrix. ` +
+      "When Next also has a newer release, move both in one change.",
   }),
 ]);
 

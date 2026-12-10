@@ -1,8 +1,9 @@
 /**
- * Regression controls for the Next version sync and the unmanaged-copy check.
+ * Regression controls for the Next and React version sync and the
+ * unmanaged-copy check.
  *
  * Why: a sync that silently skips a copy, or rewrites a history note, would
- * make a Next bump look complete when it is not. A pre-commit check that
+ * make a Next or React bump look complete when it is not. A pre-commit check that
  * misses a staged copy lets it reach main and turn CI red.
  * What: controls 1 to 5 copy the managed files into a temporary directory,
  * change one thing, and run the planner and writer there. Control 6 stages
@@ -21,13 +22,16 @@ import {
   BENCHMARK_TWINS,
   findStagedUnmanagedVersionCopies,
   findTwinPinDrift,
-  planNextVersionSync,
+  managedFiles,
+  planVersionSync,
   unmanagedCopiesProblem,
-  writeNextVersionSync,
+  writeVersionSync,
 } from "./next-version.mjs";
 
 const HISTORY_FILES = ["config/next-binding-overrides.json", "docs/next-history-control.md"];
 const FAKE_VERSION = "99.88.77";
+const FAKE_REACT_VERSION = "88.77.66";
+const FAKE_VERSIONS = Object.freeze({ next: FAKE_VERSION, react: FAKE_REACT_VERSION });
 
 function replaceOnce(text, from, to, label) {
   assert.equal(text.split(from).length - 1, 1, `${label}: expected one ${JSON.stringify(from)}`);
@@ -40,7 +44,8 @@ function replaceOnce(text, from, to, label) {
  * that repository from its directory: a hook's GIT_DIR or GIT_INDEX_FILE must
  * not point the control at the repository being committed.
  */
-function runStagedCopyControl(root, version) {
+function runStagedCopyControl(root, versions) {
+  const version = versions.next;
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   const repo = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "nextjshx-next-version-staged-"));
   const git = (args, extraEnv = {}) => {
@@ -57,34 +62,51 @@ function runStagedCopyControl(root, version) {
     for (const [file, text] of Object.entries(files)) write(file, text);
     git(["add", "--", ...Object.keys(files)]);
   };
-  const check = (options = { env }) => findStagedUnmanagedVersionCopies(repo, options);
+  // One result per pin; `check` returns the findings of each pin by name.
+  const results = (options = { env }) => findStagedUnmanagedVersionCopies(repo, options);
+  const check = (options = { env }) => Object.fromEntries(results(options).map(({ pin, findings }) => [pin, findings]));
+  const none = { next: [], react: [] };
   const baseline = {
     "docs/guide.md": "# Guide\n\nRun the pinned Next release.\n",
     "scripts/tool.mjs": "export const answer = 42;\n",
-    "package.json": `${JSON.stringify({ name: "control", dependencies: { next: FAKE_VERSION } }, null, 2)}\n`,
+    "package.json": `${JSON.stringify({ name: "control", dependencies: { next: FAKE_VERSION, react: FAKE_REACT_VERSION } }, null, 2)}\n`,
   };
+  const pinnedManifest = baseline["package.json"].replace(FAKE_VERSION, version).replace(FAKE_REACT_VERSION, versions.react);
   try {
     git(["init", "-q"]);
     stage({ ...baseline, "support_matrix.json": fs.readFileSync(path.join(root, "support_matrix.json"), "utf8") });
     git(["commit", "-q", "-m", "baseline"]);
-    assert.deepEqual(check(), { version, findings: [] }, "nothing staged, nothing found");
+    assert.deepEqual(
+      results(),
+      Object.entries(versions).map(([pin, pinned]) => ({ pin, version: pinned, findings: [] })),
+      "nothing staged, nothing found",
+    );
 
     // A docs-only change that writes the version into prose fails and names the line.
     stage({ "docs/guide.md": `${baseline["docs/guide.md"]}Measured with Next.js ${version}.\n` });
-    const prose = check();
-    assert.deepEqual(prose.findings, ["docs/guide.md:4"], "a staged prose copy must be reported");
-    const message = unmanagedCopiesProblem(prose.version, prose.findings);
+    assert.deepEqual(check(), { ...none, next: ["docs/guide.md:4"] }, "a staged prose copy must be reported");
+    const message = unmanagedCopiesProblem("next", version, ["docs/guide.md:4"]);
     assert.match(message, new RegExp(`^unmanaged copies of Next ${version.replaceAll(".", "\\.")} would go stale`));
     assert.match(message, /import NEXT_VERSION from scripts\/compat\/next-version\.mjs/);
     assert.match(message, /say "the pinned Next release" \(prose\): docs\/guide\.md:4$/);
 
+    // The same holds for the React version, with the React fix in the message.
+    stage({ "docs/guide.md": `${baseline["docs/guide.md"]}Measured with React ${versions.react}.\n` });
+    assert.deepEqual(check(), { ...none, react: ["docs/guide.md:4"] }, "a staged React prose copy must be reported");
+    const reactMessage = unmanagedCopiesProblem("react", versions.react, ["docs/guide.md:4"]);
+    assert.match(reactMessage, new RegExp(`^unmanaged copies of React ${versions.react.replaceAll(".", "\\.")} would go stale`));
+    assert.match(reactMessage, /import REACT_VERSION from scripts\/compat\/next-version\.mjs/);
+    assert.match(reactMessage, /say "the pinned React release" \(prose\): docs\/guide\.md:4$/);
+
     // Removing the line again passes.
     stage({ "docs/guide.md": baseline["docs/guide.md"] });
-    assert.deepEqual(check().findings, [], "a removed prose copy must pass");
+    assert.deepEqual(check(), none, "a removed prose copy must pass");
 
     // A code comment in a script fails.
     stage({ "scripts/tool.mjs": `// Next ${version} renamed this option.\n${baseline["scripts/tool.mjs"]}` });
-    assert.deepEqual(check().findings, ["scripts/tool.mjs:1"], "a staged comment copy must be reported");
+    assert.deepEqual(check(), { ...none, next: ["scripts/tool.mjs:1"] }, "a staged comment copy must be reported");
+    stage({ "scripts/tool.mjs": `// React ${versions.react} renamed this hook.\n${baseline["scripts/tool.mjs"]}` });
+    assert.deepEqual(check(), { ...none, react: ["scripts/tool.mjs:1"] }, "a staged React comment copy must be reported");
     stage({ "scripts/tool.mjs": baseline["scripts/tool.mjs"] });
 
     // The declared unmanaged paths and a managed npm pin pass; a second copy
@@ -93,22 +115,25 @@ function runStagedCopyControl(root, version) {
       "package-lock.json": `{ "packages": { "node_modules/next": { "version": "${version}" } } }\n`,
       ".beads/issues.jsonl": `{"title":"Patch Next ${version}"}\n`,
       "surface/next.json": `{ "next": "${version}" }\n`,
-      "docs/compatibility.md": `Next.js stable: ${version}\n`,
-      "package.json": baseline["package.json"].replace(FAKE_VERSION, version),
+      "docs/compatibility.md": `Next.js stable: ${version}\nReact: ${versions.react}\n`,
+      "package.json": pinnedManifest,
     });
-    assert.deepEqual(check().findings, [], "unmanaged paths and managed copies must pass");
-    const described = JSON.parse(baseline["package.json"].replace(FAKE_VERSION, version));
+    assert.deepEqual(check(), none, "unmanaged paths and managed copies must pass");
+    const described = JSON.parse(pinnedManifest);
     stage({ "package.json": `${JSON.stringify({ ...described, description: `Built on Next ${version}` }, null, 2)}\n` });
-    assert.deepEqual(check().findings, ["package.json:4,6"], "a copy beside the managed pin must be reported");
+    assert.deepEqual(check(), { ...none, next: ["package.json:4,7"] }, "a copy beside the managed pin must be reported");
+    // The managed Next pin does not excuse a React copy, and the other way round.
+    stage({ "package.json": `${JSON.stringify({ ...described, description: `Built on React ${versions.react}` }, null, 2)}\n` });
+    assert.deepEqual(check(), { ...none, react: ["package.json:5,7"] }, "a React copy beside the managed pin must be reported");
     stage({ "package.json": baseline["package.json"] });
 
     // The check reads the bytes being committed: an unstaged copy passes, and a
     // staged copy that the working tree no longer holds still fails.
     write("docs/guide.md", `${baseline["docs/guide.md"]}Next ${version}\n`);
-    assert.deepEqual(check().findings, [], "an unstaged copy is not committed");
+    assert.deepEqual(check(), none, "an unstaged copy is not committed");
     git(["add", "docs/guide.md"]);
     write("docs/guide.md", baseline["docs/guide.md"]);
-    assert.deepEqual(check().findings, ["docs/guide.md:4"], "a staged copy must fail even when the working tree changed");
+    assert.deepEqual(check(), { ...none, next: ["docs/guide.md:4"] }, "a staged copy must fail even when the working tree changed");
     git(["add", "docs/guide.md"]);
 
     // `git commit -a` and `git commit <path>` give the hook another index in
@@ -118,18 +143,19 @@ function runStagedCopyControl(root, version) {
     write("scripts/tool.mjs", `// Next ${version}\n`);
     git(["add", "scripts/tool.mjs"], { GIT_INDEX_FILE: otherIndex });
     const committed = check({ env: { ...env, GIT_INDEX_FILE: otherIndex } });
-    assert.deepEqual(committed.findings, ["scripts/tool.mjs:1"], "the check must read the index in GIT_INDEX_FILE");
-    assert.deepEqual(check().findings, [], "the default index does not hold the copy");
+    assert.deepEqual(committed, { ...none, next: ["scripts/tool.mjs:1"] }, "the check must read the index in GIT_INDEX_FILE");
+    assert.deepEqual(check(), none, "the default index does not hold the copy");
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 }
 
-/** Runs every control against copies of the managed files under `root`. */
-export function runNextVersionControls(root, version) {
-  const baseline = planNextVersionSync(root, version);
+/** Runs every control against copies of the managed files under `root`, for `versions` (`{ next, react }`). */
+export function runNextVersionControls(root, versions) {
+  const version = versions.next;
+  const baseline = planVersionSync(root, versions);
   assert.deepEqual(baseline.errors, [], "the checked-in tree must have no managed-copy errors");
-  const managed = [...baseline.managedCounts.keys()].sort();
+  const managed = managedFiles(baseline);
   const tracked = [...managed, ...HISTORY_FILES];
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-next-version-"));
   const fresh = () => {
@@ -145,29 +171,44 @@ export function runNextVersionControls(root, version) {
   const edit = (file, from, to) => fs.writeFileSync(path.join(temp, file), replaceOnce(read(file), from, to, file), "utf8");
   const expectRefusal = (file, why) => {
     const before = managed.map(read);
-    const plan = planNextVersionSync(temp, version, { tracked });
+    const plan = planVersionSync(temp, versions, { tracked });
     assert(
       plan.errors.some((error) => error.startsWith(`${file}:`)),
       `${why} must fail and name ${file}; errors: ${JSON.stringify(plan.errors)}`,
     );
-    assert.throws(() => writeNextVersionSync(temp, plan), /refusing to sync/);
+    assert.throws(() => writeVersionSync(temp, plan), /refusing to sync/);
     assert.deepEqual(managed.map(read), before, `${why}: a refused sync must write nothing`);
   };
 
   try {
-    // 1. A bump rewrites every managed copy and no history note.
+    // 1. A bump of both pins rewrites every managed copy and no history note.
     fresh();
     const history = HISTORY_FILES.map(read);
-    const bump = planNextVersionSync(temp, FAKE_VERSION, { tracked });
+    const bump = planVersionSync(temp, FAKE_VERSIONS, { tracked });
     assert.deepEqual(bump.errors, []);
     assert.deepEqual(bump.changes.map((change) => change.file).sort(), managed, "every managed copy must change");
-    writeNextVersionSync(temp, bump);
+    writeVersionSync(temp, bump);
     assert.deepEqual(HISTORY_FILES.map(read), history, "history notes must stay unchanged");
-    const again = planNextVersionSync(temp, FAKE_VERSION, { tracked });
+    const again = planVersionSync(temp, FAKE_VERSIONS, { tracked });
     assert.deepEqual([again.errors, again.changes], [[], []], "a second sync must change nothing");
-    for (const file of managed) {
-      assert.equal(read(file).split(FAKE_VERSION).length - 1, baseline.managedCounts.get(file), `${file} copy count`);
+    for (const [pin, fake] of Object.entries(FAKE_VERSIONS)) {
+      for (const file of managed) {
+        assert.equal(read(file).split(fake).length - 1, baseline.managedCounts[pin].get(file) ?? 0, `${file} ${pin} copy count`);
+      }
     }
+    // A React-only bump changes exactly the React copies and leaves every Next copy alone.
+    fresh();
+    const reactOnly = planVersionSync(temp, { ...versions, react: FAKE_REACT_VERSION }, { tracked });
+    assert.deepEqual(reactOnly.errors, []);
+    assert.deepEqual(
+      reactOnly.changes.map((change) => change.file).sort(),
+      [...baseline.managedCounts.react.keys()].sort(),
+      "a React bump must change exactly the files with React copies",
+    );
+    assert(
+      reactOnly.changes.every((change) => change.pins.every((pin) => pin === "react")),
+      `a React bump must change only React copies: ${JSON.stringify(reactOnly.changes.map(({ file, labels }) => ({ file, labels })))}`,
+    );
 
     // 2. A renamed single-file copy matches zero times.
     fresh();
@@ -178,12 +219,19 @@ export function runNextVersionControls(root, version) {
     fresh();
     edit("examples/showcase-blog/package.json", `"next": "${version}"`, `"next": "^${version}"`);
     expectRefusal("examples/showcase-blog/package.json", "a reshaped pin");
+    fresh();
+    edit("examples/showcase-blog/package.json", `"react-dom": "${versions.react}"`, `"react-dom": "~${versions.react}"`);
+    expectRefusal("examples/showcase-blog/package.json", "a reshaped React DOM pin");
 
     // 4. A duplicated single-file copy matches too many times.
     fresh();
     const identity = `export const NEXT_VERSION = "${version}";`;
     edit("tools/cli/src/toolchain-identities.ts", identity, `${identity}\n${identity}`);
     expectRefusal("tools/cli/src/toolchain-identities.ts", "an over-matched copy");
+    fresh();
+    const reactIdentity = `export const REACT_VERSION = "${versions.react}";`;
+    edit("tools/cli/src/toolchain-identities.ts", reactIdentity, `${reactIdentity}\n${reactIdentity}`);
+    expectRefusal("tools/cli/src/toolchain-identities.ts", "an over-matched React copy");
 
     // 5. A benchmark twin whose React pin, locked Next, or lint pin leaves its Haxe app's pin is reported,
     // and so is a twin list that misses a pair of the benchmark's area map.
@@ -229,6 +277,6 @@ export function runNextVersionControls(root, version) {
   }
 
   // 6. The pre-commit check rejects a staged unmanaged copy in any path.
-  runStagedCopyControl(root, version);
+  runStagedCopyControl(root, versions);
   return { controls: 6, managed: managed.length };
 }

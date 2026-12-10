@@ -1,16 +1,19 @@
 /**
- * One source for the pinned Next.js version.
+ * One source for the pinned Next.js and React versions.
  *
- * Why: a Next bump used to edit the same literal in about a hundred files.
- * What: `support_matrix.json` `framework.next.stable.version` is the only
- * place a person edits. Scripts import `NEXT_VERSION` from this module. Files
- * that must hold a literal (npm package.json pins, the CLI identity module,
- * Haxe fixture plan installers, plan snapshots) are "managed copies" that
- * `npm run next:sync-version` rewrites and `npm run test:support-matrix`
- * checks.
- * How: each managed copy is one narrow regular expression on a known shape.
- * History notes and prose that happen to mention an old version are never
- * rewritten, because no pattern below matches them.
+ * Why: a Next bump used to edit the same literal in about a hundred files,
+ * and a React bump in about sixty.
+ * What: in `support_matrix.json`, `framework.next.stable.version` and
+ * `framework.react.version` are the only places a person edits. Scripts
+ * import `NEXT_VERSION` and `REACT_VERSION` from this module. Files that must
+ * hold a literal (npm package.json pins, the CLI identity module, Haxe
+ * fixture plan installers, plan snapshots, the lane copies in the matrix)
+ * are "managed copies" that `npm run next:sync-version` rewrites and
+ * `npm run test:support-matrix` checks.
+ * How: each managed copy is one narrow regular expression on a known shape,
+ * and it names the pin that it copies. History notes and prose that happen
+ * to mention an old version are never rewritten, because no pattern below
+ * matches them.
  */
 
 import { spawnSync } from "node:child_process";
@@ -20,22 +23,52 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** Reads the pinned Next.js version from `support_matrix.json` under `root`. */
-export function readNextVersion(root = ROOT) {
-  return parseNextVersion(fs.readFileSync(path.join(root, "support_matrix.json"), "utf8"));
+/**
+ * The pinned versions that the sync manages: where `support_matrix.json`
+ * holds each one, the constant that scripts import, and the words for prose.
+ */
+export const PINS = Object.freeze({
+  next: Object.freeze({
+    name: "Next",
+    field: "framework.next.stable.version",
+    read: (matrix) => matrix?.framework?.next?.stable?.version,
+    constant: "NEXT_VERSION",
+    prose: "the pinned Next release",
+  }),
+  react: Object.freeze({
+    name: "React",
+    field: "framework.react.version",
+    read: (matrix) => matrix?.framework?.react?.version,
+    constant: "REACT_VERSION",
+    prose: "the pinned React release",
+  }),
+});
+
+/** Reads every pinned version from `support_matrix.json` under `root`, as `{ next, react }`. */
+export function readPinnedVersions(root = ROOT) {
+  return parsePinnedVersions(fs.readFileSync(path.join(root, "support_matrix.json"), "utf8"));
 }
 
-function parseNextVersion(matrixText) {
+function parsePinnedVersions(matrixText) {
   const matrix = JSON.parse(matrixText);
-  const version = matrix?.framework?.next?.stable?.version;
-  if (typeof version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) {
-    throw new Error("support_matrix.json framework.next.stable.version must be an exact x.y.z version");
-  }
-  return version;
+  return Object.fromEntries(
+    Object.entries(PINS).map(([pin, { field, read }]) => {
+      const version = read(matrix);
+      if (typeof version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) {
+        throw new Error(`support_matrix.json ${field} must be an exact x.y.z version`);
+      }
+      return [pin, version];
+    }),
+  );
 }
+
+const PINNED = readPinnedVersions();
 
 /** The pinned Next.js version for scripts in this repository. */
-export const NEXT_VERSION = readNextVersion();
+export const NEXT_VERSION = PINNED.next;
+
+/** The pinned version of react, react-dom, and react-is for scripts in this repository. */
+export const REACT_VERSION = PINNED.react;
 
 /**
  * Paths that may contain the version literal without being a managed copy.
@@ -75,72 +108,123 @@ const SEMVER = String.raw`[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`;
 
 const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "overrides"];
 
-/** Counts the `next` and `@next/*` keys an npm manifest declares. */
-function nextDependencyKeys(text) {
-  const manifest = JSON.parse(text);
-  return DEPENDENCY_SECTIONS.flatMap((section) => Object.keys(manifest[section] ?? {})).filter(
-    (key) => key === "next" || key.startsWith("@next/"),
-  ).length;
+/** Returns a counter of the npm manifest keys, in any dependency section, that `matches` accepts. */
+function dependencyKeys(matches) {
+  return (text) => {
+    const manifest = JSON.parse(text);
+    return DEPENDENCY_SECTIONS.flatMap((section) => Object.keys(manifest[section] ?? {})).filter(matches).length;
+  };
 }
 
+/** The tracked npm manifests outside the declared unmanaged folders. */
+function managedManifests(tracked) {
+  return tracked.filter(
+    (file) =>
+      (file === "package.json" || file.endsWith("/package.json")) &&
+      !UNMANAGED_VERSION_PATHS.some((entry) => entry.prefix !== undefined && file.startsWith(entry.prefix)),
+  );
+}
+
+/** The React packages that share the pinned React version. */
+export const REACT_PACKAGES = Object.freeze(["react", "react-dom", "react-is"]);
+
 /**
- * Managed copy shapes. A single-file entry names `file` and must match exactly
- * once. A discovered entry lists candidate files with `discover` and says how
- * many copies each file must hold with `expected`. `pattern` has three groups:
- * the text before the version, the version, and the text after. A copy that
- * matches fewer or more times than expected fails instead of being skipped,
- * so a renamed constant or a reshaped pin such as `^x.y.z` cannot pass.
+ * Managed copy shapes. `pin` names the version in PINS that the copy holds. A
+ * single-file entry names `file` and must match exactly once, or as many
+ * times as its `expected` returns. A discovered entry lists candidate files
+ * with `discover` and says how many copies each file must hold with
+ * `expected`. `pattern` has three groups: the text before the version, the
+ * version, and the text after. A copy that matches fewer or more times than
+ * expected fails instead of being skipped, so a renamed constant or a
+ * reshaped pin such as `^x.y.z` cannot pass.
  */
 const MANAGED_COPIES = Object.freeze([
   {
     // The source itself. Listed so the copy scan counts it; rewriting is a no-op.
-    label: "source",
+    label: "Next source",
+    pin: "next",
     file: "support_matrix.json",
     pattern: new RegExp(String.raw`("stable"\s*:\s*\{[^}]*?"version"\s*:\s*")(${SEMVER})(")`, "g"),
   },
   {
     label: "Next stable-package lane",
+    pin: "next",
     file: "support_matrix.json",
     pattern: new RegExp(String.raw`("id"\s*:\s*"stable-package"[\s\S]*?"versions"\s*:\s*\{\s*"next"\s*:\s*")(${SEMVER})(")`, "g"),
   },
   {
     label: "npm next and @next/* pins",
-    discover: (tracked) =>
-      tracked.filter(
-        (file) =>
-          (file === "package.json" || file.endsWith("/package.json")) &&
-          !UNMANAGED_VERSION_PATHS.some((entry) => entry.prefix !== undefined && file.startsWith(entry.prefix)),
-      ),
-    expected: nextDependencyKeys,
+    pin: "next",
+    discover: managedManifests,
+    expected: dependencyKeys((key) => key === "next" || key.startsWith("@next/")),
     pattern: new RegExp(String.raw`("(?:next|@next/[a-z0-9-]+)"\s*:\s*")(${SEMVER})(")`, "g"),
   },
   {
     label: "CLI NEXT_VERSION identity",
+    pin: "next",
     file: "tools/cli/src/toolchain-identities.ts",
     pattern: new RegExp(String.raw`(export const NEXT_VERSION = ")(${SEMVER})(";)`, "g"),
   },
   {
     label: "Haxe segment-config reviewed release",
+    pin: "next",
     file: "src/nextjshx/app/SegmentConfigMacro.hx",
     pattern: new RegExp(String.raw`(static final REVIEWED_NEXT = ")(${SEMVER})(";)`, "g"),
   },
   {
     label: "Next public-entrypoint allowlist identity",
+    pin: "next",
     file: "config/next-public-entrypoints.json",
     pattern: new RegExp(String.raw`("next"\s*:\s*\{\s*"name"\s*:\s*"next"\s*,\s*"version"\s*:\s*")(${SEMVER})(")`, "g"),
   },
   {
     // The last string argument of each fixture AdapterPlanRegistry.install call.
     label: "Haxe fixture plan installers",
+    pin: "next",
     discover: (tracked) => tracked.filter((file) => /^(tests|examples)\/.*\.hx$/.test(file)),
     expected: (text) => text.split("AdapterPlanRegistry.install(").length - 1,
     pattern: new RegExp(String.raw`(AdapterPlanRegistry\.install\([^;]*?")(${SEMVER})("\s*\);)`, "g"),
   },
   {
     label: "adapter-plan snapshot toolchain",
+    pin: "next",
     discover: (tracked) => tracked.filter((file) => /^tests\/snapshots\/.*\.json$/.test(file)),
     expected: (text) => (JSON.parse(text).toolchain?.next === undefined ? 0 : 1),
     pattern: new RegExp(String.raw`("toolchain"\s*:\s*\{[^}]*?"next"\s*:\s*")(${SEMVER})(")`, "g"),
+  },
+  {
+    // The source itself, framework.react.version. Rewriting is a no-op.
+    label: "React source",
+    pin: "react",
+    file: "support_matrix.json",
+    pattern: new RegExp(String.raw`("react"\s*:\s*\{\s*"version"\s*:\s*")(${SEMVER})(")`, "g"),
+  },
+  {
+    label: "React DOM version",
+    pin: "react",
+    file: "support_matrix.json",
+    pattern: new RegExp(String.raw`("domVersion"\s*:\s*")(${SEMVER})(")`, "g"),
+  },
+  {
+    // Each lane's versions.react and versions.reactDom.
+    label: "lane React pins",
+    pin: "react",
+    file: "support_matrix.json",
+    expected: (text) => 2 * JSON.parse(text).lanes.length,
+    pattern: new RegExp(String.raw`("(?:react|reactDom)"\s*:\s*")(${SEMVER})(")`, "g"),
+  },
+  {
+    label: "npm react, react-dom, and react-is pins",
+    pin: "react",
+    discover: managedManifests,
+    expected: dependencyKeys((key) => REACT_PACKAGES.includes(key)),
+    pattern: new RegExp(String.raw`("(?:${REACT_PACKAGES.join("|")})"\s*:\s*")(${SEMVER})(")`, "g"),
+  },
+  {
+    label: "CLI REACT_VERSION identity",
+    pin: "react",
+    file: "tools/cli/src/toolchain-identities.ts",
+    pattern: new RegExp(String.raw`(export const REACT_VERSION = ")(${SEMVER})(";)`, "g"),
   },
 ]);
 
@@ -153,30 +237,34 @@ function git(root, args) {
 }
 
 /**
- * Computes the managed-copy rewrite for `version` without writing anything.
- * Returns the files whose text would change, how many managed occurrences
- * each file holds, and one error for every copy whose match count is not the
- * expected one. `tracked` defaults to the files Git tracks under `root`.
+ * Computes the managed-copy rewrite for `versions` (`{ next, react }`, as
+ * readPinnedVersions returns them) without writing anything. Returns the
+ * files whose text would change; `managedCounts`, which maps each pin to how
+ * many of its managed copies each file holds; and one error for every copy
+ * whose match count is not the expected one. `tracked` defaults to the files
+ * Git tracks under `root`.
  */
-export function planNextVersionSync(root, version, { tracked = git(root, ["ls-files"]) } = {}) {
+export function planVersionSync(root, versions, { tracked = git(root, ["ls-files"]) } = {}) {
   const texts = new Map();
   const changed = new Map();
-  const managedCounts = new Map();
+  const managedCounts = Object.fromEntries(Object.keys(PINS).map((pin) => [pin, new Map()]));
   const errors = [];
   const trackedSet = new Set(tracked);
   for (const copy of MANAGED_COPIES) {
+    const version = versions[copy.pin];
+    const { label } = copy;
     const files = copy.file === undefined ? copy.discover(tracked) : [copy.file];
     for (const file of files) {
       if (!trackedSet.has(file)) {
-        errors.push(`${file}: the managed ${copy.label} file is missing`);
+        errors.push(`${file}: the managed ${label} file is missing`);
         continue;
       }
       const before = texts.get(file) ?? fs.readFileSync(path.join(root, file), "utf8");
       let expected;
       try {
-        expected = copy.file === undefined ? copy.expected(before) : 1;
+        expected = copy.expected === undefined ? 1 : copy.expected(before);
       } catch (error) {
-        errors.push(`${file}: cannot read the ${copy.label}: ${error.message}`);
+        errors.push(`${file}: cannot read the ${label}: ${error.message}`);
         continue;
       }
       const stale = [];
@@ -190,7 +278,7 @@ export function planNextVersionSync(root, version, { tracked = git(root, ["ls-fi
       });
       if (count !== expected) {
         errors.push(
-          `${file}: expected ${expected} exact ${copy.label} match(es), found ${count}; restore the managed shape`,
+          `${file}: expected ${expected} exact ${label} match(es), found ${count}; restore the managed shape`,
         );
         continue;
       }
@@ -198,10 +286,12 @@ export function planNextVersionSync(root, version, { tracked = git(root, ["ls-fi
         continue;
       }
       texts.set(file, after);
-      managedCounts.set(file, (managedCounts.get(file) ?? 0) + count);
+      const counts = managedCounts[copy.pin];
+      counts.set(file, (counts.get(file) ?? 0) + count);
       if (after !== before) {
-        const change = changed.get(file) ?? { file, labels: [], stale: [], after };
-        change.labels.push(copy.label);
+        const change = changed.get(file) ?? { file, labels: [], pins: [], stale: [], after };
+        change.labels.push(label);
+        change.pins.push(copy.pin);
         change.stale.push(...stale);
         change.after = after;
         changed.set(file, change);
@@ -211,10 +301,15 @@ export function planNextVersionSync(root, version, { tracked = git(root, ["ls-fi
   return { changes: [...changed.values()], managedCounts, errors };
 }
 
-/** Writes the managed-copy rewrite planned for `version`. Refuses a plan with errors. */
-export function writeNextVersionSync(root, plan) {
+/** The sorted files that hold at least one managed copy in `plan`. */
+export function managedFiles(plan) {
+  return [...new Set(Object.values(plan.managedCounts).flatMap((counts) => [...counts.keys()]))].sort();
+}
+
+/** Writes the managed-copy rewrite that planVersionSync planned. Refuses a plan with errors. */
+export function writeVersionSync(root, plan) {
   if (plan.errors.length > 0) {
-    throw new Error(`refusing to sync Next version copies:\n  - ${plan.errors.join("\n  - ")}`);
+    throw new Error(`refusing to sync version copies:\n  - ${plan.errors.join("\n  - ")}`);
   }
   for (const change of plan.changes) {
     fs.writeFileSync(path.join(root, change.file), change.after, "utf8");
@@ -241,21 +336,26 @@ function unmanagedCopyFinding(file, text, version, managed) {
   return [`${file}:${where.join(",")}`];
 }
 
-/** Counts the managed copies, current or stale, that `text` holds for `file`. */
-function managedCopyCount(file, text) {
-  const owners = MANAGED_COPIES.filter((copy) => (copy.file === undefined ? copy.discover([file]).includes(file) : copy.file === file));
+/** Counts the managed copies of `pin`, current or stale, that `text` holds for `file`. */
+function managedCopyCount(pin, file, text) {
+  const owners = MANAGED_COPIES.filter(
+    (copy) => copy.pin === pin && (copy.file === undefined ? copy.discover([file]).includes(file) : copy.file === file),
+  );
   return owners.reduce((sum, copy) => sum + (text.match(copy.pattern)?.length ?? 0), 0);
 }
 
-/** The problem text for unmanaged copies, with the fix for each kind of file. */
-export function unmanagedCopiesProblem(version, findings) {
-  return `unmanaged copies of Next ${version} would go stale on the next bump; import NEXT_VERSION from scripts/compat/next-version.mjs (scripts), tools/cli/src/toolchain-identities.ts (CLI), or say "the pinned Next release" (prose): ${findings.join(" ")}`;
+/** The problem text for unmanaged copies of `pin`, with the fix for each kind of file. */
+export function unmanagedCopiesProblem(pin, version, findings) {
+  const { name, constant, prose } = PINS[pin];
+  return `unmanaged copies of ${name} ${version} would go stale on the next bump; import ${constant} from scripts/compat/next-version.mjs (scripts), tools/cli/src/toolchain-identities.ts (CLI), or say "${prose}" (prose): ${findings.join(" ")}`;
 }
 
 /**
  * Finds tracked files that repeat `version` outside the managed copies and the
- * declared unmanaged paths. Such a copy would silently go stale on the next
- * bump, so it should import NEXT_VERSION or use wording without a number.
+ * declared unmanaged paths. `managedCounts` maps each file to the managed
+ * copies of that version's pin. Such a copy would silently go stale on the
+ * next bump, so it should import the pin's constant or use wording without a
+ * number.
  */
 export function findUnmanagedVersionCopies(root, version, managedCounts) {
   const result = spawnSync("git", ["grep", "-l", "-I", "-F", "-e", version], {
@@ -279,7 +379,8 @@ export function findUnmanagedVersionCopies(root, version, managedCounts) {
 /**
  * Applies the findUnmanagedVersionCopies rule to the staged files only, and
  * reads their bytes from the index, which is what the next commit holds. The
- * pinned version comes from the staged `support_matrix.json`.
+ * pinned versions come from the staged `support_matrix.json`. Returns one
+ * `{ pin, version, findings }` for each pin in PINS.
  *
  * Why: the pre-commit hook picks its lanes by path, and the lane that runs the
  * full check does not own docs/ or most scripts, so a version number in prose
@@ -298,23 +399,25 @@ export function findStagedUnmanagedVersionCopies(root = ROOT, { env = process.en
     }
     return result.stdout;
   };
-  const version = parseNextVersion(output(["cat-file", "blob", ":support_matrix.json"]));
+  const versions = parsePinnedVersions(output(["cat-file", "blob", ":support_matrix.json"]));
   const staged = new Set(output(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT"]).split("\0"));
-  const grep = run(["grep", "--cached", "-l", "-z", "-I", "-F", "-e", version]);
-  if (grep.status === 1) {
-    return { version, findings: [] };
-  }
-  if (grep.error !== undefined || grep.status !== 0) {
-    throw new Error(`git grep --cached failed: ${grep.error?.message ?? grep.stderr.trim()}`);
-  }
-  const findings = grep.stdout
-    .split("\0")
-    .filter((file) => file !== "" && staged.has(file) && !isUnmanagedVersionPath(file))
-    .flatMap((file) => {
-      const text = output(["cat-file", "blob", `:${file}`]);
-      return unmanagedCopyFinding(file, text, version, managedCopyCount(file, text));
-    });
-  return { version, findings };
+  return Object.entries(versions).map(([pin, version]) => {
+    const grep = run(["grep", "--cached", "-l", "-z", "-I", "-F", "-e", version]);
+    if (grep.status === 1) {
+      return { pin, version, findings: [] };
+    }
+    if (grep.error !== undefined || grep.status !== 0) {
+      throw new Error(`git grep --cached failed: ${grep.error?.message ?? grep.stderr.trim()}`);
+    }
+    const findings = grep.stdout
+      .split("\0")
+      .filter((file) => file !== "" && staged.has(file) && !isUnmanagedVersionPath(file))
+      .flatMap((file) => {
+        const text = output(["cat-file", "blob", `:${file}`]);
+        return unmanagedCopyFinding(file, text, version, managedCopyCount(pin, file, text));
+      });
+    return { pin, version, findings };
+  });
 }
 
 /**
@@ -343,7 +446,7 @@ const AREA_MAP = "benchmarks/dx-areas.json";
  * twin's package.json pins, and its own lockfile installs, the next, react,
  * and react-dom versions that its Haxe app's package.json pins, and an
  * eslint-config-next equal to the app's next. A twin is bumped by hand, so a
- * Next bump lists it here as a step.
+ * Next or React bump lists it here as a step.
  */
 export function findTwinPinDrift(root, twins = BENCHMARK_TWINS) {
   const read = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
@@ -381,14 +484,18 @@ export function findTwinPinDrift(root, twins = BENCHMARK_TWINS) {
 }
 
 /**
- * Checks copies that npm or a reviewer owns: the root lockfile's installed
- * Next packages, the reviewed `@next/mdx` integration pin, and the benchmark
- * twins' Next and React pins.
+ * Checks copies that npm or a reviewer owns for `versions` (`{ next, react }`):
+ * the root lockfile's installed Next and React packages, the reviewed
+ * `@next/mdx` integration pin, and the benchmark twins' Next and React pins.
  */
-export function findReviewedPinDrift(root, version) {
+export function findReviewedPinDrift(root, versions) {
   const problems = [];
   const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
-  for (const name of ["next", "@next/mdx"]) {
+  const lockedPackages = [
+    ...["next", "@next/mdx"].map((name) => [name, versions.next]),
+    ...REACT_PACKAGES.map((name) => [name, versions.react]),
+  ];
+  for (const [name, version] of lockedPackages) {
     const locked = lock.packages?.[`node_modules/${name}`]?.version;
     if (locked !== version) {
       problems.push(`package-lock.json installs ${name}@${locked ?? "<missing>"}; run npm install to lock ${version}`);
@@ -396,9 +503,9 @@ export function findReviewedPinDrift(root, version) {
   }
   const inventory = JSON.parse(fs.readFileSync(path.join(root, "config/package-integrations.json"), "utf8"));
   for (const entry of inventory.integrations ?? []) {
-    if (entry.package === "@next/mdx" && entry.version !== version) {
+    if (entry.package === "@next/mdx" && entry.version !== versions.next) {
       problems.push(
-        `config/package-integrations.json pins @next/mdx ${entry.version}; after npm install, set version ${version} and copy its integrity from package-lock.json`,
+        `config/package-integrations.json pins @next/mdx ${entry.version}; after npm install, set version ${versions.next} and copy its integrity from package-lock.json`,
       );
     }
   }

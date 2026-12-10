@@ -14,7 +14,7 @@ import ts from "typescript";
 
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
-import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
 
@@ -41,8 +41,8 @@ const COMMAND_ENV = Object.freeze({
 const BASE_SHOWCASE_DEPENDENCIES = Object.freeze({
   "@nextjshx/showcase-ui": "0.0.0",
   next: NEXT_VERSION,
-  react: "19.2.8",
-  "react-dom": "19.2.8",
+  react: REACT_VERSION,
+  "react-dom": REACT_VERSION,
 });
 
 // Each ownership manifest must list exactly the `adapters` of its showcase,
@@ -114,7 +114,7 @@ const SHOWCASES = Object.freeze([
       "@mdx-js/react": "3.1.1",
       "@next/mdx": NEXT_VERSION,
       ...BASE_SHOWCASE_DEPENDENCIES,
-      "react-is": "19.2.8",
+      "react-is": REACT_VERSION,
       recharts: "3.10.1",
       "rehype-pretty-code": "0.14.5",
       "rehype-slug": "6.0.0",
@@ -437,7 +437,7 @@ async function verifySourceContracts() {
     "./textarea",
     "./theme.css",
   ]);
-  assert.deepEqual(uiPackage.peerDependencies, { react: "19.2.8", "react-dom": "19.2.8" });
+  assert.deepEqual(uiPackage.peerDependencies, { react: REACT_VERSION, "react-dom": REACT_VERSION });
 
   for (const showcase of SHOWCASES) {
     const packageValue = await readJson(path.join(showcase.directory, "package.json"));

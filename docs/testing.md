@@ -125,12 +125,13 @@ only the `hook` lanes that own the staged paths. An unknown or cross-cutting
 path runs every `hook` lane. It does not start Next servers or browsers.
 
 Pre-commit also checks every staged file, whatever lane owns it, for a copy of
-the pinned Next version
+the pinned Next or React version
 (`node scripts/compat/support-matrix.mjs check-staged`). The
 `support.matrix` lane runs the same rule on every tracked file, but it does not
 own `docs/` or most scripts, so a version number in prose or a code comment
-would otherwise reach a commit. A script imports `NEXT_VERSION`, and prose says
-"the pinned Next release". The paths in `UNMANAGED_VERSION_PATHS` in
+would otherwise reach a commit. A script imports `NEXT_VERSION` or
+`REACT_VERSION`, and prose says "the pinned Next release" or "the pinned React
+release". The paths in `UNMANAGED_VERSION_PATHS` in
 `scripts/compat/next-version.mjs` may hold the number, and so may the managed
 copies that `npm run next:sync-version` rewrites. Control 6 of
 `npm run test:support-matrix` proves the check.
@@ -710,8 +711,8 @@ compares it with `support_matrix.json`. It sends one anonymous GET per
 package, with a 20-second deadline, and writes no file.
 
 - A registry release newer than the pin: exit 1, and the message names the
-  upgrade steps of "Changing the Next.js version" in
-  [compatibility.md](compatibility.md).
+  upgrade steps of "Changing the Next.js version" or "Changing the React
+  version" in [compatibility.md](compatibility.md).
 - A prerelease or malformed `latest` tag, an HTTP or network error, or a
   missed deadline: a warning and exit 0, because the check runs again the
   next night.

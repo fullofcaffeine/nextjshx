@@ -82,8 +82,8 @@
       }
     },
     "react": {
-      "version": "19.2.8",
-      "domVersion": "19.2.8",
+      "version": "19.3.1",
+      "domVersion": "19.3.1",
       "majorLane": 19
     },
     "genesTs": {
@@ -104,8 +104,8 @@
       "purpose": "Release-blocking compatibility lane using the exact published stable Next.js package and both supported Node CI versions.",
       "versions": {
         "next": "16.5.1",
-        "react": "19.2.8",
-        "reactDom": "19.2.8",
+        "react": "19.3.1",
+        "reactDom": "19.3.1",
         "typescript": "6.0.2",
         "haxe": "4.3.7",
         "genesTs": "1.50.0",
@@ -132,8 +132,8 @@
       "purpose": "Non-blocking declaration early warning against an exact read-only Next.js source checkout or exact published canary package.",
       "versions": {
         "next": "16.6.0-canary.10",
-        "react": "19.2.8",
-        "reactDom": "19.2.8",
+        "react": "19.3.1",
+        "reactDom": "19.3.1",
         "typescript": "6.0.2",
         "haxe": "4.3.7",
         "genesTs": "1.50.0",

@@ -100,11 +100,13 @@ test("fails and names the upgrade steps when a newer stable React is out", async
     "7.8.9",
     "framework.react.version",
     "framework.react.domVersion",
+    "framework.next.stable.reactPeer",
     "react-dom",
     "react-is",
-    "git grep -F 7.8.9",
+    "@types/react",
+    "npm run next:sync-version",
     "npm run test:support-matrix",
-    "docs/compatibility.md",
+    '"Changing the React version" in docs/compatibility.md',
   ]) {
     assert.ok(react.message.includes(part), `the message must name ${part}: ${react.message}`);
   }

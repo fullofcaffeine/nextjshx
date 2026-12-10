@@ -14,7 +14,7 @@ import ts from "typescript";
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 
 import { prepareStableCssModule } from "./next-stable-css-modules.mjs";
-import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -92,14 +92,14 @@ const TYPESCRIPT_VERSION = "6.0.2";
 const PLAYWRIGHT_VERSION = "1.62.1";
 const EXPECTED_VERSIONS = new Map([
   ["next", NEXT_VERSION],
-  ["react", "19.2.8"],
-  ["react-dom", "19.2.8"],
+  ["react", REACT_VERSION],
+  ["react-dom", REACT_VERSION],
   ["typescript", TYPESCRIPT_VERSION],
   ["lightningcss", "1.32.0"],
   ["postcss", "8.5.23"],
   ["@types/node", "20.19.24"],
-  ["@types/react", "19.2.18"],
-  ["@types/react-dom", "19.2.4"],
+  ["@types/react", "19.3.3"],
+  ["@types/react-dom", "19.3.0"],
   ["playwright-core", PLAYWRIGHT_VERSION],
 ]);
 const COMMAND_ENV = {

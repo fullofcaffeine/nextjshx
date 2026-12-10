@@ -12,9 +12,10 @@ import {
   findReviewedPinDrift,
   findStagedUnmanagedVersionCopies,
   findUnmanagedVersionCopies,
-  planNextVersionSync,
+  PINS,
+  planVersionSync,
   unmanagedCopiesProblem,
-  writeNextVersionSync
+  writeVersionSync
 } from "./next-version.mjs";
 import { runNextVersionControls } from "./next-version-controls.mjs";
 import { describeNodeSupport, nodeSupportFrom, nodeSupportProblem, runNodeSupportControls, untestedLtsMajors } from "./node-version.mjs";
@@ -292,26 +293,38 @@ function assertSemanticContract(matrix) {
   assertNoRuntimeSiblingPaths(matrix);
 }
 
+/** The `{ next, react }` versions that `matrix` pins, read through PINS. */
+function pinnedVersions(matrix) {
+  return Object.fromEntries(Object.entries(PINS).map(([pin, { read }]) => [pin, read(matrix)]));
+}
+
+/** Names each pin and its version, such as "Next 1.2.3 and React 4.5.6", for `versions`. */
+function describePins(versions) {
+  return proseList(Object.entries(versions).map(([pin, version]) => `${PINS[pin].name} ${version}`));
+}
+
 /**
- * Fails when any copy of the pinned Next version disagrees with
- * framework.next.stable.version, naming each file and the command that fixes it.
+ * Fails when any copy of the pinned Next or React version disagrees with
+ * support_matrix.json, naming each file and the command that fixes it.
  */
-function assertNextVersionCopies(matrix) {
-  const version = matrix.framework.next.stable.version;
-  const plan = planNextVersionSync(ROOT, version);
+function assertVersionCopies(matrix) {
+  const versions = pinnedVersions(matrix);
+  const plan = planVersionSync(ROOT, versions);
   const problems = [...plan.errors];
   problems.push(...plan.changes.map(
     (change) =>
-      `${change.file} holds Next ${[...new Set(change.stale)].join(", ")} (${change.labels.join("; ")}); run npm run next:sync-version`
+      `${change.file} holds ${[...new Set(change.stale)].join(", ")} (${change.labels.join("; ")}); run npm run next:sync-version`
   ));
-  problems.push(...findReviewedPinDrift(ROOT, version));
-  const unmanaged = findUnmanagedVersionCopies(ROOT, version, plan.managedCounts);
-  if (unmanaged.length > 0) {
-    problems.push(unmanagedCopiesProblem(version, unmanaged));
+  problems.push(...findReviewedPinDrift(ROOT, versions));
+  for (const [pin, version] of Object.entries(versions)) {
+    const unmanaged = findUnmanagedVersionCopies(ROOT, version, plan.managedCounts[pin]);
+    if (unmanaged.length > 0) {
+      problems.push(unmanagedCopiesProblem(pin, version, unmanaged));
+    }
   }
   if (problems.length > 0) {
     throw new MatrixFailure(
-      `Next version copies disagree with support_matrix.json (${version}):\n  - ${problems.join("\n  - ")}`
+      `version copies disagree with support_matrix.json (${describePins(versions)}):\n  - ${problems.join("\n  - ")}`
     );
   }
 }
@@ -393,13 +406,23 @@ function renderCompatibilityDoc(matrix) {
     "`framework.next.stable.version` in `support_matrix.json` is the only Next.js version a person edits. Scripts import it as `NEXT_VERSION` from `scripts/compat/next-version.mjs`, and CLI tests import the CLI's `NEXT_VERSION`. A patch or minor bump has these steps:",
     "",
     "1. Edit `framework.next.stable.version`. For a minor bump, also edit `framework.next.stable.range`.",
-    "2. Run `npm run next:sync-version`. It rewrites the managed copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them. It writes nothing when a copy has lost its managed shape or the matrix fails its checks.",
+    "2. Run `npm run next:sync-version`. It rewrites the managed Next copies: the stable-package lane, every `next` and `@next/*` pin in the npm `package.json` files, the CLI identity module, the Haxe segment-config reviewed release, the public-entrypoint allowlist, the Haxe fixture plan installers, the plan snapshots, and this document. Add `--dry-run` to list the files without writing them. It writes nothing when a copy has lost its managed shape or the matrix fails its checks.",
     "3. Run `npm install` to regenerate `package-lock.json`. Then set the version and integrity of the reviewed `@next/mdx` entry in `config/package-integrations.json` from the lockfile.",
     "4. Run `npm run surface:next:update`, then `npm run bindings:next:update`. The first bindings run refuses and prints the drift report, the from and to IR hashes, and the change classifications. Review that report, including each changed referenced type and the exports that reach it, and append an `acceptedTransitions` entry with those hashes, classifications, the owning bead, and a reason to `config/next-binding-overrides.json`. Then run `npm run bindings:next:update` again to regenerate the IR, the generated externs, and the drift report.",
     "5. Bump each benchmark twin by hand, because `next:sync-version` does not rewrite it and lists it as a TODO. In `benchmarks/field-ledger-ts` and `benchmarks/commerce-ts`, set `next`, `react`, and `react-dom` to the pins of the twin's Haxe app, and `eslint-config-next` (the twin's lint) to the same version as `next`. Then run `npm install` there. The twins are frozen benchmark inputs, so this step needs design-reviewer sign-off. Run `npm run benchmark:freeze:update`, add a row for the new manifest SHA-256 with `pending review` to the Freeze table in `docs/dx-benchmark.md`, and commit it with the bump. After the design reviewer approves that commit, put the verdict in the row in a second commit, and push both together: CI and pre-push accept only a verdict. Until the manifest is updated, `npm run benchmark:freeze:check` fails and names each changed twin file.",
     "6. On macOS, run `npm run test:dev`. CI runs only on Linux, so this local run is the only check that Turbopack serves Haxe edits under `nextjshx dev` on macOS. With an older Next pin, Turbopack once missed an edit there (see [`dev`](cli.md#dev)).",
     "",
-    "`npm run test:support-matrix` fails when a copy disagrees with the matrix, and when a tracked file repeats the current version outside the managed copies and the declared generated or historical files.",
+    "## Changing the React version",
+    "",
+    "`framework.react.version` in `support_matrix.json` is the only React version a person edits. `react`, `react-dom`, and `react-is` always use this version. Scripts import it as `REACT_VERSION` from `scripts/compat/next-version.mjs`, and CLI tests import the CLI's `REACT_VERSION`. A bump has these steps:",
+    "",
+    "1. Make sure that the pinned Next.js release accepts the new React release: `framework.next.stable.reactPeer` and `reactDomPeer` hold its peer ranges. Then edit `framework.react.version`.",
+    "2. Run `npm run next:sync-version`. It rewrites the managed React copies: `framework.react.domVersion`, the `react` and `reactDom` of each lane, every `react`, `react-dom`, and `react-is` pin in the npm `package.json` files, the CLI identity module, and this document. It changes a Next copy only when `framework.next.stable.version` changed too.",
+    "3. When `@types/react` and `@types/react-dom` have a release for the new React minor, set it in the root `package.json`, in `examples/showcase-ui/package.json`, and in the expected versions of `scripts/fixtures/next-stable.mjs`. The sync does not rewrite these pins, because their patch numbers differ from React's.",
+    "4. Run `npm install` to regenerate `package-lock.json`.",
+    "5. Bump each benchmark twin as step 5 of [Changing the Next.js version](#changing-the-nextjs-version) says. The sync lists each twin as a TODO.",
+    "",
+    "`npm run test:support-matrix` fails when a copy disagrees with the matrix, and when a tracked file repeats the current Next or React version outside the managed copies and the declared generated or historical files.",
     "",
     "Dependabot opens no version updates for `next`, `@next/*`, `react`, `react-dom`, or `react-is`, because each bump must move all copies together. Instead, the nightly Governance run calls `npm run drift:releases`. It reads the `latest` tag of `next` and `react` from the public npm registry, and it fails, without blocking, when one is newer than this matrix. Its message names these steps. A prerelease tag, a registry error, or a timeout gives only a warning. It never edits a file.",
     "",
@@ -479,11 +502,11 @@ function loadSchemaValidMatrix(matrix = readJson(MATRIX_PATH)) {
   return matrix;
 }
 
-function loadValidatedMatrix({ checkDocs = true, checkNextCopies = false } = {}) {
+function loadValidatedMatrix({ checkDocs = true, checkVersionCopies = false } = {}) {
   const matrix = loadSchemaValidMatrix();
   assertSemanticContract(matrix);
-  if (checkNextCopies) {
-    assertNextVersionCopies(matrix);
+  if (checkVersionCopies) {
+    assertVersionCopies(matrix);
   }
   if (checkDocs) {
     const expected = renderCompatibilityDoc(matrix);
@@ -742,11 +765,11 @@ function main() {
     if (args.length > 0) {
       throw new MatrixFailure("check does not accept options");
     }
-    const matrix = loadValidatedMatrix({ checkNextCopies: true });
-    const controls = runNextVersionControls(ROOT, matrix.framework.next.stable.version);
+    const matrix = loadValidatedMatrix({ checkVersionCopies: true });
+    const controls = runNextVersionControls(ROOT, pinnedVersions(matrix));
     const nodeControls = runNodeSupportControls(matrix.toolchain.node);
     console.log(
-      `support-matrix: OK: schema v${matrix.schemaVersion}, Next.js ${matrix.framework.next.stable.version} in ${controls.managed} managed files with ${controls.controls} sync controls, Node ${matrix.toolchain.node.ciVersions.join("/")} with ${nodeControls} lane-rule controls, Haxe ${matrix.toolchain.haxe.version}, genes-ts ${matrix.framework.genesTs.version}`
+      `support-matrix: OK: schema v${matrix.schemaVersion}, Next.js ${matrix.framework.next.stable.version} and React ${matrix.framework.react.version} in ${controls.managed} managed files with ${controls.controls} sync controls, Node ${matrix.toolchain.node.ciVersions.join("/")} with ${nodeControls} lane-rule controls, Haxe ${matrix.toolchain.haxe.version}, genes-ts ${matrix.framework.genesTs.version}`
     );
     return;
   }
@@ -757,11 +780,15 @@ function main() {
     if (args.length > 0) {
       throw new MatrixFailure("check-staged does not accept options");
     }
-    const { version, findings } = findStagedUnmanagedVersionCopies(ROOT);
-    if (findings.length > 0) {
-      throw new MatrixFailure(unmanagedCopiesProblem(version, findings));
+    const results = findStagedUnmanagedVersionCopies(ROOT);
+    const problems = results
+      .filter(({ findings }) => findings.length > 0)
+      .map(({ pin, version, findings }) => unmanagedCopiesProblem(pin, version, findings));
+    if (problems.length > 0) {
+      throw new MatrixFailure(problems.join("\n"));
     }
-    console.log(`support-matrix: OK: no staged file holds an unmanaged copy of Next ${version}`);
+    const pinned = describePins(Object.fromEntries(results.map(({ pin, version }) => [pin, version])));
+    console.log(`support-matrix: OK: no staged file holds an unmanaged copy of ${pinned}`);
     return;
   }
   if (command === "docs") {
@@ -777,9 +804,9 @@ function main() {
     if (args.length > 0) {
       throw new MatrixFailure("controls does not accept options");
     }
-    const controls = runNextVersionControls(ROOT, loadSchemaValidMatrix().framework.next.stable.version);
+    const controls = runNextVersionControls(ROOT, pinnedVersions(loadSchemaValidMatrix()));
     console.log(
-      `support-matrix: OK: ${controls.controls} Next version sync controls over ${controls.managed} managed files`
+      `support-matrix: OK: ${controls.controls} version sync controls over ${controls.managed} managed files`
     );
     return;
   }
@@ -788,22 +815,23 @@ function main() {
     if (args.length > 1 || (args.length === 1 && !dryRun)) {
       throw new MatrixFailure("sync-next accepts only --dry-run");
     }
-    const version = loadSchemaValidMatrix().framework.next.stable.version;
-    const plan = planNextVersionSync(ROOT, version);
+    const versions = pinnedVersions(loadSchemaValidMatrix());
+    const plan = planVersionSync(ROOT, versions);
     if (plan.errors.length > 0) {
       throw new MatrixFailure(
-        `refusing to sync Next version copies:\n  - ${plan.errors.join("\n  - ")}`
+        `refusing to sync version copies:\n  - ${plan.errors.join("\n  - ")}`
       );
     }
-    // The stable-package lane is itself a managed copy. Check the matrix as it
-    // will be after the sync, including the range, before writing anything.
+    // The lanes and the React DOM version are managed copies too. Check the
+    // matrix as it will be after the sync, including the range, before
+    // writing anything.
     const matrixChange = plan.changes.find((change) => change.file === "support_matrix.json");
     const matrix = loadSchemaValidMatrix(JSON.parse(matrixChange?.after ?? readText(MATRIX_PATH)));
     assertSemanticContract(matrix);
     const doc = renderCompatibilityDoc(matrix);
     const docChanged = readText(DOC_PATH) !== doc;
     if (!dryRun) {
-      writeNextVersionSync(ROOT, plan);
+      writeVersionSync(ROOT, plan);
       if (docChanged) {
         fs.writeFileSync(DOC_PATH, doc, "utf8");
       }
@@ -815,12 +843,12 @@ function main() {
     if (docChanged) {
       console.log(`support-matrix: ${verb} docs/compatibility.md`);
     }
-    const reviewed = findReviewedPinDrift(ROOT, version);
+    const reviewed = findReviewedPinDrift(ROOT, versions);
     for (const problem of reviewed) {
       console.log(`support-matrix: TODO: ${problem}`);
     }
     console.log(
-      `support-matrix: Next ${version}: ${plan.changes.length} managed file(s) ${dryRun ? "out of date" : "rewritten"}${reviewed.length > 0 ? "; finish the TODO steps, then run npm run test:support-matrix" : ""}`
+      `support-matrix: ${describePins(versions)}: ${plan.changes.length} managed file(s) ${dryRun ? "out of date" : "rewritten"}${reviewed.length > 0 ? "; finish the TODO steps, then run npm run test:support-matrix" : ""}`
     );
     return;
   }

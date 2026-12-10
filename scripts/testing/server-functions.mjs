@@ -13,7 +13,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { chromium } from "playwright-core";
 
 import { launchBoundedBrowser } from "./bounded-browser.mjs";
-import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -189,8 +189,8 @@ function verifyToolchainAndSources() {
   );
   assert.deepEqual(packageValue.dependencies, {
     next: NEXT_VERSION,
-    react: "19.2.8",
-    "react-dom": "19.2.8",
+    react: REACT_VERSION,
+    "react-dom": REACT_VERSION,
   });
   assert.deepEqual(packageValue.devDependencies, { typescript: "6.0.2" });
   const positiveHaxe = walk(path.join(NEXT_APP, "haxe"));

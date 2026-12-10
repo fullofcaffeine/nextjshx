@@ -30,7 +30,7 @@ import {
   runInitCommand,
   runProcess,
 } from "../src/index.js";
-import { NEXT_VERSION } from "../src/toolchain-identities.js";
+import { NEXT_VERSION, REACT_VERSION } from "../src/toolchain-identities.js";
 
 const REPOSITORY_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -52,8 +52,8 @@ function fixtureRoot(options: { readonly nativePage?: boolean } = {}): string {
     scripts: {},
     dependencies: {
       next: NEXT_VERSION,
-      react: "19.2.8",
-      "react-dom": "19.2.8",
+      react: REACT_VERSION,
+      "react-dom": REACT_VERSION,
     },
     devDependencies: { typescript: "6.0.2" },
   });
@@ -763,8 +763,8 @@ test("setup supports a workspace-contained sibling Haxe source root without clai
       scripts: {},
       dependencies: {
         next: NEXT_VERSION,
-        react: "19.2.8",
-        "react-dom": "19.2.8",
+        react: REACT_VERSION,
+        "react-dom": REACT_VERSION,
       },
       devDependencies: { typescript: "6.0.2" },
     });
@@ -897,8 +897,8 @@ test("init fails before mutation when required capabilities or package scripts a
       scripts: ["next dev"],
       dependencies: {
         next: NEXT_VERSION,
-        react: "19.2.8",
-        "react-dom": "19.2.8",
+        react: REACT_VERSION,
+        "react-dom": REACT_VERSION,
       },
       devDependencies: { typescript: "6.0.2" },
     };
@@ -1166,8 +1166,8 @@ test("init preserves native routes, scripts, executable config, and conflicting 
       },
       dependencies: {
         next: NEXT_VERSION,
-        react: "19.2.8",
-        "react-dom": "19.2.8",
+        react: REACT_VERSION,
+        "react-dom": REACT_VERSION,
       },
       devDependencies: { typescript: "6.0.2" },
     });
