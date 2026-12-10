@@ -588,7 +588,7 @@ test("the local-path check finds a path anywhere in a string", () => {
 });
 
 test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4 of 6 controls in each", async () => {
-  const again = "Field Ledger, genes-ts, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
+  const again = "Field Ledger, genes-ts, the NextJsHx macros, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
   const text = fs.readFileSync(RECORDING, "utf8");
   const recording = JSON.parse(text);
   const ids = QUERIES.map((query) => query.id);
@@ -639,9 +639,11 @@ test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4
   assert.equal(parameter.warm.actual, parameter.expected, again);
   assert.equal(hover.warm.actual, hover.expected, again);
   // Cause 6 decides all 14 warm HXX answers. The server types the markup without the inline-markup macro, so
-  // jsx() never runs, and 11 questions get the error of a markup literal that no macro processed. When the
-  // class marks of NextJsHx had the position of the class, these 11 got answers from the marks instead: 4 lists
-  // of metadata names, 2 hovers `Literal null`, and 5 definitions without a location (nxhx-s8y.1.92).
+  // jsx() never runs, and 11 questions get the error of a markup literal that no macro processed. From commit
+  // 5240661 until nxhx-s8y.1.92, the marks that NextJsHx keeps on the page class for a warm server had the
+  // position of the class, and Haxe answers from a metadata entry or value whose position holds the cursor (it
+  // compares only offsets). So these 11 got answers from the marks: 4 lists of metadata names, 2 hovers
+  // `Literal null`, and 5 definitions without a location. Now the marks have no position of their own.
   const markup = "error: Markup literals must be processed by a macro";
   const atBuildEntry = ["hxx.completion.expr-field", "hxx.completion.expr-field-typing", "hxx.hover.expr"];
   for (const id of hxx.filter((id) => !atBuildEntry.includes(id))) assert.equal(entry(id).warm.actual, markup, `${id}. ${again}`);

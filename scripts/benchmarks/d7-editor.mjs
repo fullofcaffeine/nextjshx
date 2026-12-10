@@ -609,7 +609,7 @@ export function answerOutput(recorded) {
 }
 
 const RECORDING_DESCRIPTION =
-  "Compiler answers to the D7 editor questions (docs/dx-benchmark.md#d7-editor-support), written by npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json. answers.cold holds the answers of a new compiler process per question; answers.warm holds the answers of a new compilation server per question, after one build through it. Each answer keeps only the parts that the verdicts read, with files relative to examples/todoapp-next. npm run test:d7-editor judges these answers again without Haxe. Record again when genes-ts, the HXX macros, or the questions change, or when a Field Ledger file that an answer points at changes, such as Todo.hx, TodoStore.hx, or TodoDetailPage.hx.";
+  "Compiler answers to the D7 editor questions (docs/dx-benchmark.md#d7-editor-support), written by npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json. answers.cold holds the answers of a new compiler process per question; answers.warm holds the answers of a new compilation server per question, after one build through it. Each answer keeps only the parts that the verdicts read, with files relative to examples/todoapp-next. npm run test:d7-editor judges these answers again without Haxe. Two recordings of the same sources differ only in recorded, the date. Record again when genes-ts, the HXX macros, the NextJsHx macros in src/nextjshx (once, their marks on a class decided warm answers; nxhx-s8y.1.92 removed that), or the questions change, or when a Field Ledger file that an answer points at changes, such as Todo.hx, TodoStore.hx, or TodoDetailPage.hx.";
 
 /**
  * The text of a recording file: the answers of each mode, one answer per

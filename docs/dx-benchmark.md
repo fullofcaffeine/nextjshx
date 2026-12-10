@@ -1161,8 +1161,8 @@ the same offsets and failure messages. It counts 0 of 14 HXX questions and 4
 of 6 controls. The new failure is `control.definition.function`: genes-ts
 answers the whole function `find` (`TodoStore.hx:47:1-49:1`), and plain Haxe
 answers its name (`47:10-47:13`). That is cause 5, which also explains the
-parameter control. `benchmarks/d7-editor-answers.json` holds the answers of
-that run. The table below is from the first run, so its Expected and Answer
+parameter control. `benchmarks/d7-editor-answers.json` holds the same cold
+answers. The table below is from the first run, so its Expected and Answer
 columns use the earlier, shorter wording, and it shows
 `control.definition.function` as working.
 
@@ -1276,22 +1276,34 @@ Measured on 2026-12-09 on top of commit `0387432`, with Haxe 4.3.7, genes-ts
 `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json`.
 NextJsHx does not pin the genes-ts fix branch of nxhx-s8y.2.9, so this run
 did not use it. The cold answers are the same as in the run with the exact
-verdicts above. `benchmarks/d7-editor-answers.json` holds the answers of
-both modes. A run on top of commit `f73b72d`, with the time limits and the
-guard of nxhx-s8y.2.12, recorded the same answers.
+verdicts above. A run on top of commit `f73b72d`, with the time limits and
+the guard of nxhx-s8y.2.12, recorded the same answers.
 
-From commit `5240661` until the fix of nxhx-s8y.1.92, 11 warm HXX answers
-were different. To give a warm server the answers of a fresh build, NextJsHx
-keeps some facts as metadata on the page class (marks), and the marks had
-the position of the class, a field, or a call. For a display request, Haxe
-also looks at the metadata of the classes in the file: an entry or a value
-whose position holds the cursor answers the request, and Haxe compares only
-offsets, not files. So 4 completions got the 195 compiler metadata names, the
-hovers on `Link` and `href` got `Literal null`, and the 5 definitions got no
-location. Now each mark has an empty position
-(`src/nextjshx/compiler/MarkPosition.hx`), and `npm run test:compiler-server`
-fails when metadata answers a question in this markup. A recording on top of
-commit `a424de8` with that fix gave the answers below again.
+**Recorded again on 2026-12-09 (nxhx-s8y.2.15).** A run on top of commit
+`a424de8` changed 11 warm HXX answers. The verdicts and the counts did not
+change. The sources changed, not the run: nxhx-s8y.1.72, merged after
+`f73b72d`, keeps marks on each page class for a warm server, and these marks
+gave those answers. With the `src` folder of `f73b72d` and all else from
+`a424de8`, the warm questions got the old answers again. Four recordings on
+top of `a424de8` gave the same answers: in a new worktree, again in the same
+worktree, in a new copy at another path, and again in the first worktree
+after its generated files and its CLI build output were deleted. Only the
+date in `recorded` can differ.
+
+**Recorded again on 2026-12-10 (nxhx-s8y.1.92).** That fix removed the
+answers of the marks. To give a warm server the answers of a fresh build,
+NextJsHx keeps some facts as metadata on the page class (marks), and from
+commit `5240661` the marks had the position of the class, a field, or a call.
+For a display request, Haxe also looks at the metadata of the classes in the
+file: an entry or a value whose position holds the cursor answers the
+request, and Haxe compares only offsets, not files. So 4 completions got the
+195 compiler metadata names, the hovers on `Link` and `href` got
+`Literal null`, and the 5 definitions got no location. Now each mark has an
+empty position (`src/nextjshx/compiler/MarkPosition.hx`), and
+`npm run test:compiler-server` fails when metadata answers a question in this
+markup. A recording with the fix gave the answers of the first run again. The
+table shows them, with the expected spans of the current files.
+`benchmarks/d7-editor-answers.json` holds the answers of both modes.
 
 | Question | Position (offset) | Expected | Cold | Cold answer | Warm | Warm answer |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1308,7 +1320,7 @@ commit `a424de8` with that fix gave the answers below again.
 | hxx.completion.expr-field-typing: field after a just-typed `{todo.}` | `haxe/todoapp/app/TodoDetailPage.hx:78:15` (2367, edited buffer) | a list with ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` | fails | 195 items (Metadata); lacks ClassField `note` |
 | hxx.completion.expr-toplevel: identifier `state` in `{state}` | `haxe/todoapp/app/TodoDetailPage.hx:86:49` (2824) | a list with Local `todo` | fails | 195 items (Metadata); lacks Local `todo` | fails | error: Markup literals must be processed by a macro |
 | hxx.hover.tag: tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | Type `Link`: Class<nextjs.raw.components.Link>, declared at ../../src/nextjs/raw/components/Link.hx:15:8-19:1 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
-| hxx.hover.prop: prop `href` | `haxe/todoapp/app/TodoDetailPage.hx:81:34` (2527) | ClassField `href`: EitherType<String, LinkUrlObject>, declared at ../../src/nextjs/raw/components/LinkProps.hx:35:2-35:50 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
+| hxx.hover.prop: prop `href` | `haxe/todoapp/app/TodoDetailPage.hx:81:34` (2527) | ClassField `href`: EitherType<String, LinkUrlObject>, declared at ../../src/nextjs/raw/components/LinkProps.hx:49:2-49:50 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
 | hxx.hover.expr: field `title` in `{todo.title}` | `haxe/todoapp/app/TodoDetailPage.hx:78:16` (2368) | ClassField `title`: String, declared at haxe/todoapp/domain/Todo.hx:8:2-8:20 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | Metadata `@:build`: no type |
 | hxx.definition.tag: extern tag `Link` | `haxe/todoapp/app/TodoDetailPage.hx:81:7` (2500) | ../../src/nextjs/raw/components/Link.hx:15:14-15:17 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |
 | hxx.definition.local-tag: local tag `FailureProbe` | `haxe/todoapp/app/TodoDetailPage.hx:80:8` (2455) | haxe/todoapp/app/TodoDetailPage.hx:74:9-74:20 | fails | error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal | fails | error: Markup literals must be processed by a macro |

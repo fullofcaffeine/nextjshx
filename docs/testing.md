@@ -1505,11 +1505,12 @@ So, after those builds, the test asks on the same server two D7 questions
 inside the markup of the detail page: `hxx.hover.tag`, then one more build,
 which must also write the plans of a fresh build, then `hxx.completion.tag`.
 Each question is the first request after a build, as in the warm mode of
-`npm run benchmark:d7-editor`. Neither answer may come from metadata: no list of metadata names, and no hover on a
-metadata entry or a literal. The cursor is on the tag name `Link`, where the
-file has no metadata and no literal. Before the third fix, the marks had the
-position of the class, so the completion got the 195 compiler metadata names
-and the hover got `Literal null`. Now every mark has the empty position of
+`npm run benchmark:d7-editor`. Neither answer may come from metadata: no
+list of metadata names, and no hover on a metadata entry or a literal. The
+cursor is on the tag name `Link`, where the file has no metadata and no
+literal. Before the third fix (nxhx-s8y.1.92), the marks had the position of
+the class, so the completion got the 195 compiler metadata names and the
+hover got `Literal null`. Now every mark has the empty position of
 `src/nextjshx/compiler/MarkPosition.hx`, which holds no offset, and a source
 position that a mark keeps is a value in it.
 
@@ -1707,7 +1708,11 @@ and cause 6 (a warm server types the field again without the genes-ts build
 macros) as the known blocker of both failing warm controls. Warm, 11 HXX
 questions must fail as markup that no macro processed, and the 3 at the
 offsets 2367 to 2369 must answer from the `@:build` entry of genes-ts
-`Async.hx`. The recording must hold no machine-local path anywhere in a
+`Async.hx`. From commit `5240661` until nxhx-s8y.1.92, the 11 answered from
+the marks that NextJsHx keeps on the page class instead (the 195 compiler
+metadata names, `Literal null`, or no location); now the marks have no
+position of their own, and `npm run test:compiler-server` fails when
+metadata answers a markup question. The recording must hold no machine-local path anywhere in a
 string. CI runs it in the harness job.
 
 The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
@@ -1720,7 +1725,12 @@ in the test when they change. Record again also after an edit to a Field Ledger 
 that a recorded answer points at, such as `haxe/todoapp/domain/Todo.hx`
 (the hover on `completed`) or `haxe/todoapp/persistence/TodoStore.hx` (the
 definition of `find`). The replay then fails with that command in its
-message.
+message. Record again also after a change to the NextJsHx macros in
+`src/nextjshx` that changes the metadata they keep on a class, such as the
+marks of the adapter plan or the environment boundary check. Until
+nxhx-s8y.1.92, the warm answers in markup came from these marks, and the
+replay cannot see such a change. Two recordings of the same sources give the
+same file, apart from the date in `recorded`.
 
 ### DX benchmark freeze evidence
 

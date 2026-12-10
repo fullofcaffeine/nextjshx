@@ -41,6 +41,17 @@ function fixtureManifest(): string {
   return readFileSync(MANIFEST_FIXTURE, "utf8");
 }
 
+// The real manifest of a page (app/b/page.jsx) with two Client Components,
+// app/toggle.jsx and app/counter.jsx, that other pages of the app also use.
+// Turbopack wrote it in `next build` with the pinned Next release and
+// `experimental.turbopackChunking.generateComponentChunks`, so the chunk that
+// merges the two components is a merged chunk [url, paths, sizes]. It names
+// project-relative paths only.
+const COMPONENT_CHUNKS_FIXTURE = path.join(
+  REPOSITORY_ROOT,
+  "tools/cli/test/fixtures/client-reference-manifests/turbopack-component-chunks/page_client-reference-manifest.js",
+);
+
 // The fixed helper lines of the compact form, byte for byte as Next writes them.
 const RUNS =
   "const r = (...a) => { const parts = []; for (let i = 0; i < a.length; i += 2) parts.push(s.slice(a[i], a[i] + a[i + 1])); return parts.length === 1 ? parts[0] : [].concat(...parts); };";
@@ -83,6 +94,27 @@ function fixtureRoot(): string {
 function write(file: string, value: string): void {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, value, "utf8");
+}
+
+/** The files that mark a completed build of the configured Next release. */
+function completedBuild(root: string): void {
+  write(path.join(root, ".next/BUILD_ID"), "fixture-build\n");
+  write(
+    path.join(root, ".next/diagnostics/framework.json"),
+    `{"name":"Next.js","version":"${NEXT_VERSION}"}\n`,
+  );
+}
+
+/** The chunk list of one client module in what Next got from the file. */
+function oracleChunks(evaluated: unknown, moduleKey: string): readonly unknown[] {
+  assert(typeof evaluated === "object" && evaluated !== null);
+  const modules: unknown = Object.getOwnPropertyDescriptor(evaluated, "clientModules")?.value;
+  assert(typeof modules === "object" && modules !== null);
+  const entry: unknown = Object.getOwnPropertyDescriptor(modules, moduleKey)?.value;
+  assert(typeof entry === "object" && entry !== null, `no ${moduleKey}`);
+  const chunks: unknown = Object.getOwnPropertyDescriptor(entry, "chunks")?.value;
+  assert(Array.isArray(chunks), JSON.stringify(entry));
+  return chunks;
 }
 
 test("reads only completed compatible Next client-reference evidence", () => {
@@ -148,10 +180,15 @@ test("reads only completed compatible Next client-reference evidence", () => {
       write(outside, "outside");
       rmSync(chunkFile);
       symlinkSync(outside, chunkFile);
+      const symlinked = inspectNextClientArtifacts(root, NEXT_VERSION);
       assert.equal(
-        inspectNextClientArtifacts(root, NEXT_VERSION).artifacts.has(target),
+        symlinked.artifacts.has(target),
         false,
         "a symlinked chunk is not trusted as build evidence",
+      );
+      assert.match(
+        symlinked.unmeasured.get(target) ?? "",
+        /^NXHX-BOUNDARY-CHUNKS-0007: .*: its chunk \.next\/static\/chunks\/leaf\.js is not a regular file inside \.next\./,
       );
     }
   } finally {
@@ -238,6 +275,110 @@ test("decodes the real manifest to what Next gets when it loads the file", () =>
   assert.equal(result.status, "decoded");
   assert.equal(result.entry, "/page");
   assert.deepEqual(decoded(source), nextEvaluation(source, "/page"));
+
+  const merged = readFileSync(COMPONENT_CHUNKS_FIXTURE, "utf8");
+  assert.deepEqual(decoded(merged), nextEvaluation(merged, "/b/page"));
+});
+
+test("measures a merged chunk of a real manifest by its URL, the whole chunk", () => {
+  // Review of 4e35d4e: a module with a merged chunk was left out of the
+  // evidence without a reason, and the report said the build did not expose it.
+  const root = fixtureRoot();
+  try {
+    completedBuild(root);
+    const source = readFileSync(COMPONENT_CHUNKS_FIXTURE, "utf8");
+    write(path.join(root, ".next/server/app/b/page_client-reference-manifest.js"), source);
+    const chunks = oracleChunks(nextEvaluation(source, "/b/page"), "[project]/app/counter.jsx");
+    const merged = chunks.filter((chunk) => Array.isArray(chunk));
+    assert.equal(merged.length, 1, `the fixture lost its merged chunk: ${JSON.stringify(chunks)}`);
+    const mergedChunk: unknown = merged[0];
+    assert(Array.isArray(mergedChunk) && mergedChunk.length === 3);
+    const [, components, sizes]: readonly unknown[] = mergedChunk;
+    assert(Array.isArray(components) && Array.isArray(sizes) && components.length === 2 && sizes.length === 2);
+
+    // The browser loads the file at the URL, which holds every component's
+    // code, so the expected chunks are the URLs that Next lists.
+    let expectedBytes = 0;
+    const expectedChunks: string[] = [];
+    for (const [index, chunk] of chunks.entries()) {
+      const url: unknown = Array.isArray(chunk) ? chunk[0] : chunk;
+      assert(typeof url === "string" && url.startsWith("/_next/static/chunks/"));
+      const relative = `.next/${url.slice("/_next/".length)}`;
+      const body = `chunk-${index}-${"x".repeat(index * 7)}`;
+      write(path.join(root, relative), body);
+      expectedBytes += Buffer.byteLength(body);
+      expectedChunks.push(relative);
+    }
+    // The component files hold the same code again, so they are not counted.
+    for (const component of components) {
+      assert(typeof component === "string" && component.startsWith("static/chunks/"));
+      write(path.join(root, ".next", component), "component".repeat(100));
+    }
+
+    const evidence = inspectNextClientArtifacts(root, NEXT_VERSION);
+    assert.equal(evidence.status, "available", evidence.reason);
+    for (const target of ["app/counter.jsx", "app/toggle.jsx"]) {
+      const artifact = evidence.artifacts.get(target);
+      assert(artifact !== undefined, `${target} has no evidence`);
+      assert.deepEqual(artifact.chunks, [...expectedChunks].sort());
+      assert.equal(artifact.bytes, expectedBytes);
+      assert.deepEqual(artifact.manifests, [".next/server/app/b/page_client-reference-manifest.js"]);
+    }
+    assert.deepEqual([...evidence.unmeasured], []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("reports a listed module whose chunks cannot be measured with a code, never silently", () => {
+  const root = fixtureRoot();
+  try {
+    completedBuild(root);
+    write(path.join(root, ".next/static/chunks/a.js"), "aaaa");
+    write(path.join(root, ".next/static/chunks/b.js"), "bb");
+    const manifest = (chunk: string): string =>
+      [
+        "(() => {",
+        'const s = ["/_next/static/chunks/a.js","/_next/static/chunks/b.js","static/chunks/b.js","/_next/static/../b.js","/_next/static/chunks/gone.js"];',
+        FACTORIES,
+        `const m = {"clientModules":{"[project]/app/kept.tsx":e(1,[s[0],[s[1],[s[2]],[2]]]),"[project]/app/bad.tsx":e(2,[s[0],${chunk}])}};`,
+        '(globalThis.__RSC_MANIFEST ??= {})["/page"] = m;',
+        "})();",
+        "",
+      ].join("\n");
+    const unreadable = /^NXHX-BOUNDARY-CHUNKS-0007: the compatible build lists this generated adapter as a client reference, but its chunks cannot be measured: \.next\/server\/app\/page_client-reference-manifest\.js lists it, but chunk 2 is neither a static JavaScript URL inside \/_next\/static\/ nor a merged chunk \[url, paths, sizes\] with one\. /;
+    const cases: readonly [string, string, RegExp][] = [
+      ["a merged chunk without its sizes", "[s[1],[s[2]]]", unreadable],
+      ["a merged chunk with more sizes than paths", "[s[1],[s[2]],[2,2]]", unreadable],
+      ["a merged chunk with a negative size", "[s[1],[s[2]],[-2]]", unreadable],
+      ["a merged chunk with a path that is not a string", "[s[1],[2],[2]]", unreadable],
+      ["a merged chunk with a URL outside /_next/static/", "[s[2],[s[2]],[2]]", unreadable],
+      ["a merged chunk with a parent segment in its URL", "[s[3],[s[2]],[2]]", unreadable],
+      ["a number", "7", unreadable],
+      ["a path relative to .next", "s[2]", unreadable],
+      ["a parent segment", "s[3]", unreadable],
+      ["a missing chunk file", "s[4]", /^NXHX-BOUNDARY-CHUNKS-0007: .*: its chunk \.next\/static\/chunks\/gone\.js is not a regular file inside \.next\. It gets no byte count rather than a partial one\./],
+    ];
+    for (const [label, chunk, reason] of cases) {
+      write(path.join(root, ".next/server/app/page_client-reference-manifest.js"), manifest(chunk));
+      const evidence = inspectNextClientArtifacts(root, NEXT_VERSION);
+      assert.equal(evidence.status, "available", `${label}: ${evidence.reason}`);
+      assert.equal(evidence.artifacts.get("app/kept.tsx")?.bytes, Buffer.byteLength("aaaabb"), label);
+      assert.equal(evidence.artifacts.has("app/bad.tsx"), false, label);
+      assert.match(evidence.unmeasured.get("app/bad.tsx") ?? "", reason, label);
+      assert.equal(evidence.unmeasured.has("app/kept.tsx"), false, label);
+    }
+
+    // Fail closed across manifests too: a module that one manifest lists
+    // with readable chunks and another with unreadable ones gets no bytes.
+    write(path.join(root, ".next/server/app/page_client-reference-manifest.js"), manifest("7"));
+    write(path.join(root, ".next/server/app/other/page_client-reference-manifest.js"), manifest("s[1]").replace('"/page"', '"/other/page"'));
+    const both = inspectNextClientArtifacts(root, NEXT_VERSION);
+    assert.equal(both.artifacts.has("app/bad.tsx"), false);
+    assert.match(both.unmeasured.get("app/bad.tsx") ?? "", unreadable);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // Every construct of the compact form, from the cases of Next's own encoder
@@ -398,6 +539,37 @@ test("decodes a long run without overflowing the call stack", () => {
   assert(Array.isArray(chunks) && chunks.length === count && chunks[count - 1] === `${count - 1}.js`);
 });
 
+test("decodes a page with 4,000 Client Component references at the default chunk cap", () => {
+  // The shape that a real build of a generated page with 4,000 Client
+  // Components had with the pinned Next release: every client module shares
+  // one list of 41 client chunks, and every SSR entry one of 42 server
+  // chunks. That build used 21% of the value bound and 44% of the character
+  // bound (docs/clientification-reports.md).
+  const references = 4_000;
+  const hash = (index: number): string => index.toString(36).padStart(13, "0");
+  const client = Array.from({ length: 41 }, (_, index) => `p0+"${hash(index)}.js"`);
+  const server = Array.from({ length: 42 }, (_, index) => `p1+"app_components_C${index}_jsx_${hash(index)}._.js"`);
+  const entries = (entry: (index: number) => string): string =>
+    Array.from({ length: references }, (_, index) => entry(index)).join(",");
+  const source = [
+    "(() => {",
+    'const p0 = "/_next/static/chunks/", p1 = "server/chunks/ssr/";',
+    `const s = [${[...client, ...server].join(",")}];`,
+    RUNS,
+    "const l = [r(0,41),r(41,42),[]];",
+    FACTORIES,
+    `const m = {"moduleLoading":{"prefix":""},"clientModules":{${entries((index) => `"[project]/app/components/C${index}.jsx":e(${index},l[0])`)}},"ssrModuleMapping":{${entries((index) => `"${index}":n(${index + 100_000},l[1])`)}},"edgeSSRModuleMapping":{},"rscModuleMapping":{${entries((index) => `"${index}":n(${index + 200_000},l[2])`)}},"edgeRscModuleMapping":{},"entryCSSFiles":{},"entryJSFiles":{}};`,
+    '(globalThis.__RSC_MANIFEST ??= {})["/page"] = m;',
+    "})();",
+    "",
+  ].join("\n");
+  const result = decodeClientReferenceManifest(source);
+  assert.equal(result.status, "decoded", JSON.stringify(result).slice(0, 300));
+  const modules = result.manifest.clientModules;
+  assert(typeof modules === "object" && modules !== null);
+  assert.equal(Object.keys(modules).length, references);
+});
+
 test("fails closed when the decoded manifest would exceed its bounds", () => {
   // Repeated runs: 60,000 runs of 100,000 strings would be 6e9 values.
   const amplified = tableSource(100_000, `{"clientModules":{"a":e(1,r(${Array.from({ length: 60_000 }, () => "0,100000").join(",")}))}}`);
@@ -528,7 +700,8 @@ test("reports the prefix amplification through the CLI reader, and checks chunk 
     assert.equal(amplified.status, "unavailable");
     assert.match(amplified.reason, /^NXHX-BOUNDARY-MANIFEST-0006: .* decoded string characters/);
 
-    // A `..` segment drops the module; `..` inside a file name is not a segment.
+    // A `..` segment leaves the module unmeasured, with the coded reason;
+    // `..` inside a file name is not a segment.
     write(path.join(root, ".next/static/chunks/a..b.js"), "ab");
     write(
       manifest,
@@ -545,6 +718,8 @@ test("reports the prefix amplification through the CLI reader, and checks chunk 
     const evidence = inspectNextClientArtifacts(root, NEXT_VERSION);
     assert.equal(evidence.status, "available", evidence.reason);
     assert.deepEqual([...evidence.artifacts.keys()], ["app/kept.tsx"]);
+    assert.deepEqual([...evidence.unmeasured.keys()], ["app/dropped.tsx"]);
+    assert.match(evidence.unmeasured.get("app/dropped.tsx") ?? "", /^NXHX-BOUNDARY-CHUNKS-0007: .* chunk 1 is neither a static JavaScript URL/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
