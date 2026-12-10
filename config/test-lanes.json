@@ -1024,7 +1024,7 @@
       "npmScript": "test:recharts",
       "owners": ["Recharts integration"],
       "paths": ["src/nextjs/integrations/recharts/**", "src/nextjs/raw/integrations/recharts/**", "tests/recharts/**", "scripts/testing/recharts.mjs"],
-      "reverseDependencies": ["showcase.field-atlas", "todo.e2e"],
+      "reverseDependencies": ["showcase.field-atlas", "todo.build", "todo.e2e"],
       "ring": "R2",
       "costClass": "medium",
       "alwaysRun": false,
@@ -1514,7 +1514,7 @@
     },
     {
       "id": "showcases.unit",
-      "description": "Prove two failure paths of the showcase browser smoke with a fake Chrome and a fake server: a page.evaluate that never answers fails at its 60 s deadline and names the step, and when the server exited and closing the browser also fails, the reported error keeps the server exit, with its output, as its cause.",
+      "description": "Prove two failure paths of the showcase browser smoke with a fake Chrome and a fake server: a page.evaluate or an image decode() that never answers fails at its 60 s deadline with a step name that says what it reads and where, and when the server exited and closing the browser also fails, the reported error keeps the server exit, with its output, as its cause.",
       "npmScript": "test:showcases:unit",
       "owners": ["showcase browser smoke failure paths"],
       "paths": ["scripts/examples/showcases.mjs", "scripts/examples/showcases.test.mjs"],

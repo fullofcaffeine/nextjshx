@@ -1126,7 +1126,7 @@ async function browserNavigationProofs(port) {
     });
     assert.equal(
       await browserCall(
-        "locator.evaluate",
+        "locator.evaluate (#haxe-page CSS Module color)",
         cssModulePage.locator("#haxe-page").evaluate((element) => getComputedStyle(element).color),
       ),
       "rgb(18, 52, 86)",
@@ -1137,7 +1137,7 @@ async function browserNavigationProofs(port) {
       /\S/u,
       "the dashed CSS Module key did not produce a runtime class name",
     );
-    await browserCall("page.close", cssModulePage.close());
+    await browserCall("page.close (CSS Module page)", cssModulePage.close());
     console.log(
       "[next-stable] smoke: OK: the typed CSS Module reached Next's real loader and browser",
     );
@@ -1149,7 +1149,7 @@ async function browserNavigationProofs(port) {
     });
     assert.equal(
       await browserCall(
-        "locator.evaluate",
+        "locator.evaluate (#nextjshx-fixture root layout color)",
         topologyPage.locator("#nextjshx-fixture").evaluate((element) => getComputedStyle(element).color),
       ),
       "rgb(12, 34, 56)",
@@ -1158,7 +1158,7 @@ async function browserNavigationProofs(port) {
     await topologyPage.locator("#feed-page").waitFor({ state: "visible", timeout: 10_000 });
     await topologyPage.locator("#modal-default").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(
-      await browserCall("locator.count", topologyPage.locator("#photo-modal, #canonical-photo").count()),
+      await browserCall("locator.count (#photo-modal, #canonical-photo on the first feed)", topologyPage.locator("#photo-modal, #canonical-photo").count()),
       0,
       "the initial feed rendered a photo view before navigation",
     );
@@ -1173,7 +1173,7 @@ async function browserNavigationProofs(port) {
     await topologyPage.locator("#photo-modal").waitFor({ state: "visible", timeout: 10_000 });
     await topologyPage.locator("#feed-page").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(
-      await browserCall("locator.count", topologyPage.locator("#canonical-photo, #modal-default").count()),
+      await browserCall("locator.count (#canonical-photo, #modal-default after soft navigation)", topologyPage.locator("#canonical-photo, #modal-default").count()),
       0,
       "soft navigation did not preserve the feed behind only the intercepted modal",
     );
@@ -1182,11 +1182,11 @@ async function browserNavigationProofs(port) {
     await topologyPage.locator("#canonical-photo").waitFor({ state: "visible", timeout: 10_000 });
     await topologyPage.locator("#modal-default").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(
-      await browserCall("locator.count", topologyPage.locator("#feed-page, #photo-modal").count()),
+      await browserCall("locator.count (#feed-page, #photo-modal after reload)", topologyPage.locator("#feed-page, #photo-modal").count()),
       0,
       "hard navigation did not select the canonical photo page and default modal slot",
     );
-    await browserCall("page.close", topologyPage.close());
+    await browserCall("page.close (route topology page)", topologyPage.close());
     console.log(
       "[next-stable] smoke: OK: native layout CSS reached the browser; intercepted photo used a modal on soft navigation and the canonical page after reload",
     );
@@ -1205,7 +1205,7 @@ async function browserNavigationProofs(port) {
       "HAXE-NOT-FOUND",
       "the hydrated browser view lost the Haxe not-found content",
     );
-    await browserCall("page.close", notFoundPage.close());
+    await browserCall("page.close (not-found page)", notFoundPage.close());
     console.log("[next-stable] smoke: OK: browser rendered the Haxe not-found view");
 
     const page = await browser.newPage();
@@ -1228,7 +1228,7 @@ async function browserNavigationProofs(port) {
     await page.locator("#haxe-error-reset").click();
     await page.locator("#error-proof-ready").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(
-      await browserCall("locator.count", boundary.count()),
+      await browserCall("locator.count (#haxe-error-boundary after reset)", boundary.count()),
       0,
       "the typed reset callback did not clear the boundary",
     );

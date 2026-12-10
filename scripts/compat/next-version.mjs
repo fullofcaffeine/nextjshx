@@ -229,27 +229,89 @@ const MANAGED_COPIES = Object.freeze([
 export const FIXTURE_TOOLCHAIN_HELPER = "tests/support/nextjshx_fixture/FixtureToolchain.hx";
 
 /**
+ * `source` with each Haxe comment replaced by spaces. Newlines stay, so line
+ * numbers do not move. String literals are matched first, so a `//` or `/*`
+ * inside a string does not start a comment.
+ */
+function blankHaxeComments(source) {
+  return source.replace(
+    /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+    (token) => (token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token),
+  );
+}
+
+const HAXE_IDENTIFIER = String.raw`[A-Za-z_]\w*`;
+// An optional package or module path in front of a name, such as `nextjshx.adapter.`.
+const HAXE_PATH_PREFIX = String.raw`(?:${HAXE_IDENTIFIER}\s*\.\s*)*`;
+
+/**
+ * Finds the first place in Haxe `source`, outside comments, that calls
+ * AdapterPlanRegistry.install or imports it. A call goes through a name that
+ * the file binds to the registry: its own name, an import alias (`as`, or the
+ * older `in`), or a typedef or variable that holds the registry or one of
+ * these names. An import of `install` itself (under any name), of every static
+ * field (`.*`), or of the registry as a static extension (`using`) lets the
+ * file call it under another name, so the import counts. Returns
+ * `{ line, use, code }`, or null when the file has neither.
+ */
+function registryInstallUse(source) {
+  const code = blankHaxeComments(source);
+  const names = new Set(["AdapterPlanRegistry"]);
+  const importAlias = new RegExp(String.raw`\bimport\s+${HAXE_PATH_PREFIX}AdapterPlanRegistry\s+(?:as|in)\s+(${HAXE_IDENTIFIER})`, "g");
+  for (const match of code.matchAll(importAlias)) {
+    names.add(match[1]);
+  }
+  // Repeat until no new name appears, so an alias of an alias counts too.
+  let known;
+  do {
+    known = names.size;
+    const alias = new RegExp(
+      String.raw`\b(?:typedef|var|final)\s+(${HAXE_IDENTIFIER})\s*(?::[^=;]*)?=\s*${HAXE_PATH_PREFIX}(?:${[...names].join("|")})\b(?!\s*\.)`,
+      "g",
+    );
+    for (const match of code.matchAll(alias)) {
+      names.add(match[1]);
+    }
+  } while (names.size !== known);
+  const shapes = [
+    { use: "calls AdapterPlanRegistry.install itself", pattern: new RegExp(String.raw`\b(?:${[...names].join("|")})\s*\.\s*install\s*\(`) },
+    {
+      use: "imports AdapterPlanRegistry.install",
+      pattern: new RegExp(
+        String.raw`\bimport\s+${HAXE_PATH_PREFIX}AdapterPlanRegistry\s*\.\s*(?:install\b|\*)|\busing\s+${HAXE_PATH_PREFIX}AdapterPlanRegistry\b`,
+      ),
+    },
+  ];
+  let first = null;
+  for (const { use, pattern } of shapes) {
+    const match = pattern.exec(code);
+    if (match !== null && (first === null || match.index < first.index)) {
+      first = { index: match.index, use, code: match[0].replace(/\s+/g, " ") };
+    }
+  }
+  return first === null ? null : { line: code.slice(0, first.index).split("\n").length, use: first.use, code: first.code };
+}
+
+/**
  * Returns one error for each tracked Haxe file under tests/ or examples/,
- * other than FIXTURE_TOOLCHAIN_HELPER, that calls AdapterPlanRegistry.install
- * itself. Such a call holds its own copy of the toolchain identity, which no
- * sync rewrites, so it would keep an old Next version after a bump. A file
- * that names both AdapterPlanRegistry and the word install counts, so an alias
- * in the same file (`import ...AdapterPlanRegistry as Plans`, an import of
- * `install` under another name, a typedef, or `using`) cannot hide the call.
- * A fixture that only registers intents, as tests/adapter-plan does, may still
- * name the registry.
+ * other than FIXTURE_TOOLCHAIN_HELPER, that calls or imports
+ * AdapterPlanRegistry.install (see registryInstallUse). Such a call holds its
+ * own copy of the toolchain identity, which no sync rewrites, so it would keep
+ * an old Next version after a bump. A fixture that only registers intents, as
+ * tests/adapter-plan does, may still name the registry, and so may a comment
+ * or an unrelated `install`, such as a fixture's own install macro.
  */
 function fixtureInstallErrors(root, tracked, texts) {
   return tracked
     .filter((file) => /^(tests|examples)\/.*\.hx$/.test(file) && file !== FIXTURE_TOOLCHAIN_HELPER)
-    .filter((file) => {
-      const text = texts.get(file) ?? fs.readFileSync(path.join(root, file), "utf8");
-      return /\bAdapterPlanRegistry\b/.test(text) && /\binstall\b/.test(text);
-    })
-    .map(
-      (file) =>
-        `${file}: calls AdapterPlanRegistry.install with its own toolchain identity (it names AdapterPlanRegistry and install); call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER}, which reads it from support_matrix.json`,
-    );
+    .flatMap((file) => {
+      const found = registryInstallUse(texts.get(file) ?? fs.readFileSync(path.join(root, file), "utf8"));
+      return found === null
+        ? []
+        : [
+            `${file}:${found.line}: ${found.use} (\`${found.code}\`); a fixture's own call holds a copy of the toolchain identity that no sync rewrites, so call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER}, which reads it from support_matrix.json`,
+          ];
+    });
 }
 
 function git(root, args) {

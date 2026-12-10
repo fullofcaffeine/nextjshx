@@ -425,10 +425,10 @@ async function verifyBrowser() {
     await page.getByRole("button", { name: "+ 04" }).click();
     await page.getByText("56 DB", { exact: true }).first().waitFor();
 
-    await browserCall("page.setViewportSize", page.setViewportSize({ width: 390, height: 844 }));
+    await browserCall("page.setViewportSize (mobile, 390 x 844)", page.setViewportSize({ width: 390, height: 844 }));
     await page.goto(`http://127.0.0.1:${PORT}`, { waitUntil: "networkidle" });
     const overflow = await browserCall(
-      "page.evaluate",
+      "page.evaluate (horizontal overflow, mobile home)",
       page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
     );
     assert(overflow <= 1, `mobile layout has ${overflow}px horizontal overflow`);

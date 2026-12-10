@@ -211,9 +211,13 @@ test("a library file builds only the apps that use it", () => {
   assert.deepEqual(ids("tests/metadata-segment/build-positive.hxml"), []);
   // Only Field Ledger declares a segment config.
   assert.deepEqual(ids("src/nextjs/app/SegmentConfig.hx"), ["todo.build", "todo.e2e", "todo.smoke"]);
-  // Field Atlas is the only showcase that draws a Recharts chart.
+  // Field Atlas is the only showcase that draws a Recharts chart, and Field
+  // Ledger draws one too. The Field Ledger browser spec (todo.e2e) only reads
+  // an existing build, so a Recharts change must also select todo.build, or
+  // the spec could pass against a build made before the change
+  // (nxhx-s8y.1.111).
   for (const file of ["src/nextjs/integrations/recharts/StackedBars.hx", "tests/recharts/build-positive.hxml"]) {
-    assert.deepEqual(ids(file), ["showcase.field-atlas", "todo.e2e"], file);
+    assert.deepEqual(ids(file), ["showcase.field-atlas", "todo.build", "todo.e2e", "todo.smoke"], file);
   }
 });
 
