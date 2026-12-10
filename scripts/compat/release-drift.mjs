@@ -9,12 +9,18 @@
  * check, nothing says that a newer stable release is out.
  * What: it asks the public npm registry for the `latest` dist-tag of `next`
  * and `react` and compares it with support_matrix.json. It exits 1 when a
- * registry release is newer, and prints the upgrade steps. A prerelease or
- * malformed `latest` tag, a registry error, or a timeout gives a warning and
- * exit 0, because the check runs again the next night.
- * How: one anonymous HTTPS GET per package, with a deadline. It reads no npm
- * configuration, sends no credentials, and writes no file. The nightly
- * Governance run calls it as a non-blocking step (`npm run drift:releases`).
+ * registry release is newer, and prints the upgrade steps. A newer React
+ * counts only when the pinned Next accepts it: its version must satisfy
+ * `peerDependencies.react` of the installed next package. Otherwise the React
+ * upgrade waits for a Next release, and the check says so with exit 0. A
+ * prerelease or malformed `latest` tag, a registry error, a timeout, or a
+ * peer range that it cannot read gives a warning and exit 0, because the
+ * check runs again the next night.
+ * How: one anonymous HTTPS GET per package, with a deadline. npm installs the
+ * pinned Next from the lockfile, so the peer range needs no request. It reads
+ * no npm configuration, sends no credentials, and writes no file. The nightly
+ * Governance run installs the locked packages and calls it as a non-blocking
+ * step (`npm run drift:releases`).
  */
 
 import fs from "node:fs";
@@ -27,7 +33,10 @@ const REGISTRY_URL = "https://registry.npmjs.org";
 const DEFAULT_TIMEOUT_MS = 20_000;
 const EXACT = /^(\d+)\.(\d+)\.(\d+)$/;
 const PRERELEASE = /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/;
+/** One comparator of an npm range with a full x.y.z version, such as `^19.0.0` or `19.0.0-rc-1`. */
+const COMPARATOR = /^(\^|~|>=|<=|>|<|=)?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
 const NEXT_STEPS = '"Changing the Next.js version" in docs/compatibility.md';
+const NEXT_MANIFEST = "node_modules/next/package.json";
 
 /** The packages the check watches, where the matrix pins each, and how to move the pin. */
 const WATCHED = Object.freeze([
@@ -45,6 +54,8 @@ const WATCHED = Object.freeze([
     name: "react",
     field: "framework.react.version",
     pinned: (matrix) => matrix?.framework?.react?.version,
+    // Next declares the React releases that it accepts, so a newer React may have to wait for Next.
+    peerOfNext: true,
     // No sync command rewrites the React copies yet, so the steps name the search that finds them.
     upgrade: (pinned) =>
       "Dependabot opens no React version updates. To upgrade, set framework.react.version, framework.react.domVersion, " +
@@ -66,7 +77,116 @@ export function compareReleases(left, right) {
   if (a === null || b === null) {
     throw new Error(`cannot compare ${JSON.stringify(left)} with ${JSON.stringify(right)}: both must be exact x.y.z versions`);
   }
+  return compareNumbers(a, b);
+}
+
+/** Compares parsed x.y.z numbers: negative, zero, or positive. */
+function compareNumbers(a, b) {
   return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+/** Whether the parsed stable `target` matches one comparator of an npm range. */
+function matchesComparator(target, [, operator = "", ...parts]) {
+  const bound = parts.slice(0, 3).map(Number);
+  // A prerelease such as 19.0.0-rc-1 lies just below 19.0.0, so a stable release never equals it.
+  const order = compareNumbers(target, bound) || (parts[3] === undefined ? 0 : 1);
+  const [major, minor, patch] = bound;
+  switch (operator) {
+    case "":
+    case "=":
+      return order === 0;
+    case ">":
+      return order > 0;
+    case ">=":
+      return order >= 0;
+    case "<":
+      return order < 0;
+    case "<=":
+      return order <= 0;
+    case "~":
+      return order >= 0 && compareNumbers(target, [major, minor + 1, 0]) < 0;
+    default: {
+      // "^": changes left of the first nonzero number are breaking.
+      const limit = major > 0 ? [major + 1, 0, 0] : minor > 0 ? [0, minor + 1, 0] : [0, 0, patch + 1];
+      return order >= 0 && compareNumbers(target, limit) < 0;
+    }
+  }
+}
+
+/**
+ * Whether the exact stable `version` satisfies the npm range `range`, such as
+ * a package's `peerDependencies.react`, or `null` for a range that this check
+ * does not read. It reads `||` alternatives of space-separated comparators,
+ * each `x.y.z` (with an optional prerelease tag) after nothing, `=`, `>`,
+ * `>=`, `<`, `<=`, `^`, or `~`, as npm does for a stable version. Wildcards,
+ * partial versions, and hyphen ranges give `null`, so the check never guesses.
+ */
+export function satisfiesRange(version, range) {
+  const target = parse(version);
+  if (target === null) {
+    throw new Error(`cannot match ${JSON.stringify(version)}: it must be an exact x.y.z version`);
+  }
+  const alternatives = range.split("||").map((alternative) => {
+    const words = alternative.trim().split(/\s+/);
+    const comparators = words.map((word) => COMPARATOR.exec(word));
+    return words[0] === "" || comparators.includes(null) ? null : comparators;
+  });
+  if (alternatives.includes(null)) {
+    return null;
+  }
+  return alternatives.some((comparators) => comparators.every((comparator) => matchesComparator(target, comparator)));
+}
+
+/**
+ * Reads the installed next package under `root`. Returns `{ version,
+ * reactPeer }`, its version and its `peerDependencies.react`, or `{ problem }`
+ * when the file is missing or lacks them.
+ */
+export function readInstalledNext(root = ROOT) {
+  let manifest;
+  try {
+    // An installed package.json is untyped JSON; the checks below accept only string fields.
+    manifest = JSON.parse(fs.readFileSync(path.join(root, NEXT_MANIFEST), "utf8"));
+  } catch (error) {
+    return { problem: `cannot read ${NEXT_MANIFEST} (${error?.code ?? error?.message ?? String(error)}); run npm ci first` };
+  }
+  const version = manifest?.version;
+  const reactPeer = manifest?.peerDependencies?.react;
+  if (typeof version !== "string" || typeof reactPeer !== "string") {
+    return { problem: `${NEXT_MANIFEST} has no version or no peerDependencies.react` };
+  }
+  return { version, reactPeer };
+}
+
+/**
+ * Why the pinned Next keeps a newer React `latest` out, or `null` when it
+ * accepts it. Returns `{ status, reason }`: "waiting" when the peer range
+ * excludes `latest`, and "unknown" when the check cannot read the range.
+ */
+function reactPeerBlock(latest, pinnedNext, installedNext) {
+  const next = installedNext();
+  if (next.problem !== undefined) {
+    return { status: "unknown", reason: `It was not compared with the react peer range of the pinned Next: ${next.problem}.` };
+  }
+  if (next.version !== pinnedNext) {
+    return {
+      status: "unknown",
+      reason: `It was not compared with the react peer range of the pinned Next: ${NEXT_MANIFEST} is next ${next.version}, not the pinned ${pinnedNext}; run npm ci first.`,
+    };
+  }
+  const accepted = satisfiesRange(latest, next.reactPeer);
+  if (accepted === null) {
+    return { status: "unknown", reason: `This check does not read the react peer range "${next.reactPeer}" of next ${pinnedNext}; compare it by hand.` };
+  }
+  if (accepted) {
+    return null;
+  }
+  return {
+    status: "waiting",
+    reason:
+      `The pinned next ${pinnedNext} accepts only react ${next.reactPeer} (its peerDependencies.react), so the React upgrade ` +
+      "waits for a Next release that accepts it. Nothing needs to change now.",
+  };
 }
 
 /**
@@ -121,9 +241,12 @@ export async function readLatestStable(name, { fetchImpl = globalThis.fetch, tim
 /**
  * Compares each watched package's pin in `matrix` with the registry.
  * Returns the findings and the exit code: 1 when any registry release is
- * newer than its pin, otherwise 0. A pin that is not an exact version throws.
+ * newer than its pin, otherwise 0. A newer React that the pinned Next does not
+ * accept is "waiting", not "newer". `installedNext` reads the installed next
+ * package, as `readInstalledNext` does; the check calls it only for a newer
+ * React. A pin that is not an exact version throws.
  */
-export async function checkReleases(matrix, options = {}) {
+export async function checkReleases(matrix, { installedNext = () => readInstalledNext(), ...options } = {}) {
   const pins = WATCHED.map((watched) => {
     const pinned = watched.pinned(matrix);
     if (typeof pinned !== "string" || parse(pinned) === null) {
@@ -131,6 +254,7 @@ export async function checkReleases(matrix, options = {}) {
     }
     return { watched, pinned };
   });
+  const pinnedNext = pins.find(({ watched }) => watched.name === "next").pinned;
   const findings = await Promise.all(
     pins.map(async ({ watched, pinned }) => {
       const { name, field } = watched;
@@ -140,13 +264,12 @@ export async function checkReleases(matrix, options = {}) {
       }
       const order = compareReleases(answer.latest, pinned);
       if (order > 0) {
-        return {
-          name,
-          pinned,
-          latest: answer.latest,
-          status: "newer",
-          message: `${name} ${answer.latest} is the latest stable release on the npm registry, newer than ${field} ${pinned} in support_matrix.json. ${watched.upgrade(pinned)}`,
-        };
+        const newer = `${name} ${answer.latest} is the latest stable release on the npm registry, newer than ${field} ${pinned} in support_matrix.json.`;
+        const block = watched.peerOfNext ? reactPeerBlock(answer.latest, pinnedNext, installedNext) : null;
+        if (block !== null) {
+          return { name, pinned, latest: answer.latest, status: block.status, message: `${newer} ${block.reason}` };
+        }
+        return { name, pinned, latest: answer.latest, status: "newer", message: `${newer} ${watched.upgrade(pinned)}` };
       }
       return {
         name,
@@ -185,10 +308,15 @@ export function reportLines(result, { githubActions }) {
   }
   const newer = result.findings.filter((finding) => finding.status === "newer");
   const unknown = result.findings.filter((finding) => finding.status === "unknown");
+  const waiting = result.findings.filter((finding) => finding.status === "waiting");
   if (newer.length > 0) {
     lines.push(`release-drift: FAIL: a newer stable release is out: ${newer.map(({ name, latest }) => `${name} ${latest}`).join(", ")}`);
   } else if (unknown.length > 0) {
-    lines.push(`release-drift: WARN: not checked: ${unknown.map(({ name }) => name).join(", ")}; no newer stable release found for the rest`);
+    lines.push(`release-drift: WARN: not checked: ${unknown.map(({ name }) => name).join(", ")}; no upgrade to do now for the rest`);
+  } else if (waiting.length > 0) {
+    lines.push(
+      `release-drift: OK: no upgrade to do now; ${waiting.map(({ name, latest }) => `${name} ${latest}`).join(", ")} waits for a Next release that accepts it`,
+    );
   } else {
     lines.push(
       `release-drift: OK: the npm registry has no stable release newer than ${result.findings.map(({ name, pinned }) => `${name} ${pinned}`).join(" and ")}`,
@@ -197,10 +325,13 @@ export function reportLines(result, { githubActions }) {
   return lines;
 }
 
-/** Reads support_matrix.json under `root`, checks the registry, prints the report, and returns the exit code. */
+/**
+ * Reads support_matrix.json and the installed next package under `root`,
+ * checks the registry, prints the report, and returns the exit code.
+ */
 export async function runReleaseDrift({ root = ROOT, env = process.env, fetchImpl = globalThis.fetch, print = console.log } = {}) {
   const matrix = JSON.parse(fs.readFileSync(path.join(root, "support_matrix.json"), "utf8"));
-  const result = await checkReleases(matrix, { fetchImpl });
+  const result = await checkReleases(matrix, { fetchImpl, installedNext: () => readInstalledNext(root) });
   for (const line of reportLines(result, { githubActions: env.GITHUB_ACTIONS === "true" })) {
     print(line);
   }

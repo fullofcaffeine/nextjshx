@@ -712,20 +712,29 @@ package, with a 20-second deadline, and writes no file.
 - A registry release newer than the pin: exit 1, and the message names the
   upgrade steps of "Changing the Next.js version" in
   [compatibility.md](compatibility.md).
-- A prerelease or malformed `latest` tag, an HTTP or network error, or a
-  missed deadline: a warning and exit 0, because the check runs again the
-  next night.
-- On GitHub Actions, each of these findings is also a warning annotation on
-  the run's summary page.
+- A newer React that the pinned Next does not accept: exit 0, and the message
+  says that the React upgrade waits for a Next release. The check reads
+  `peerDependencies.react` from the installed `next` package
+  (`node_modules/next/package.json`), which npm installs from the lockfile, so
+  this needs no request.
+- A prerelease or malformed `latest` tag, an HTTP or network error, a missed
+  deadline, a missing or different installed `next`, or a peer range form
+  that the check does not read: a warning and exit 0, because the check runs
+  again the next night.
+- On GitHub Actions, each newer release and each warning is also a warning
+  annotation on the run's summary page.
 
-The nightly `stable-release-watch` job runs it as a step that continues on
-error, like the canary drift step, and `governance-result` does not need the
-job. A push or pull request never runs it.
+The nightly `stable-release-watch` job installs the locked packages, then runs
+the check as a step that continues on error, like the canary drift step.
+`governance-result` does not need the job. A push or pull request never runs
+it.
 
 `npm run test:release-drift` (lane `compat.release-drift`, in the CI harness
-job) proves these rules against stubbed registry answers with made-up
-versions. The test replaces the global `fetch` with one that throws, so it
-cannot use the network.
+job) proves these rules against stubbed registry answers and stubbed `next`
+packages with made-up versions. The test replaces the global `fetch` with one
+that throws, so it cannot use the network. One more test reads the installed
+`next`: it must be the pinned version, and the pinned React must satisfy its
+react peer range, so the check can read the real range.
 
 ### Blocking Node and bundler matrix
 
@@ -1611,6 +1620,23 @@ that fixed, the build after the notice for the module that did not define the
 marker failed with "Type name ... is redefined": the macro remembered markers
 only for one request.
 
+The route href literal control runs on the same server as the route-hrefs
+sequence above, so it reuses the fixture modules that the server keeps. The
+test writes two modules in the ignored folder
+`tests/route-hrefs/.tmp/literal-check`: `LiteralCaller` passes the
+module-level `final ID` of `LiteralValue` to `TodoRoute.href`. The literal
+check (`nextjshx.route.RouteHrefLiteralCheck`) reads a class only in the
+request that types it, and skips a class that the server kept, so a kept
+caller could escape it. A first build with `ID = "item"` passes. Then only
+`LiteralValue` changes to `ID = ".."`. That build and two more of the
+unchanged source must each report the exact `NXHX-ROUTE-HREF-VALUE-0001` line
+of a fresh build, at the unchanged call in `LiteralCaller`. With
+`ID = "item"` again, a build passes. The route-hrefs fixture installs the
+check only when a companion expands, and a kept companion does not expand
+again. So these builds install the check in each request with an init macro,
+as `PageLayoutMacro.install` and `RouteHandlerMacro.install` do in a NextJsHx
+compiler file. Without that macro, the build after the change passed.
+
 The boundary negative control uses the environment-boundaries fixture. A
 build of the positive modules passes and leaves the server-only module
 `ServerSecrets` in the server. The next build adds the client-only module
@@ -1638,7 +1664,8 @@ minutes fails with its name, before the lane's own limit of 600 seconds.
 The sequences that use different fixture folders run at the same time, in five
 groups: Field Ledger; the cache-boundaries controls; MissingCss and the fixture
 plans; the two boundary controls; and route-hrefs. Each sequence keeps its own
-server and its own order, so no check changes. The sequences of one group run
+server and its own order, so no check changes; only the two route-hrefs
+sequences share one server, on purpose. The sequences of one group run
 one after another, because they use the same fixture folders and plan files.
 Server starts run one at a time, so two servers cannot get the same free port.
 A failure stops only its group, and the script reports the failures of all

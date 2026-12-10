@@ -43,6 +43,7 @@ const WATCHED = [
   PAGE_LAYOUTS_APP,
   path.join(ROOT, "tests/cache-boundaries/next-app/app"),
   path.join(ROOT, "tests/environment-boundaries/.tmp/kept-source"),
+  path.join(ROOT, "tests/route-hrefs/.tmp/literal-check"),
 ];
 /**
  * The MissingCss control comes first in its group, so the lane reaches it after one build without a server:

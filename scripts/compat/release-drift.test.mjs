@@ -12,7 +12,15 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { checkReleases, compareReleases, readLatestStable, reportLines, runReleaseDrift } from "./release-drift.mjs";
+import {
+  checkReleases,
+  compareReleases,
+  readInstalledNext,
+  readLatestStable,
+  reportLines,
+  runReleaseDrift,
+  satisfiesRange,
+} from "./release-drift.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -45,6 +53,9 @@ function stubRegistry(answers) {
 }
 
 const latest = (version) => ({ body: { latest: version, canary: `${version}-canary.1` } });
+
+/** A stub for the installed next package: the pinned version of matrix() and its react peer range. */
+const installedNext = (reactPeer, version = "3.4.5") => () => ({ version, reactPeer });
 
 test("passes when the pinned versions are the registry's latest stable releases", async () => {
   const { fetchImpl, requests } = stubRegistry({ next: latest("3.4.5"), react: latest("7.8.9") });
@@ -89,9 +100,9 @@ test("fails and names the upgrade steps when a newer stable Next is out", async 
   }
 });
 
-test("fails and names the upgrade steps when a newer stable React is out", async () => {
+test("fails and names the upgrade steps when a newer stable React is out and the pinned Next accepts it", async () => {
   const { fetchImpl } = stubRegistry({ next: latest("3.4.5"), react: latest("7.9.0") });
-  const result = await checkReleases(matrix(), { fetchImpl });
+  const result = await checkReleases(matrix(), { fetchImpl, installedNext: installedNext("^6.0.0 || ^7.0.0") });
   assert.equal(result.exitCode, 1);
   const react = result.findings.find((finding) => finding.name === "react");
   assert.equal(react.status, "newer");
@@ -110,6 +121,104 @@ test("fails and names the upgrade steps when a newer stable React is out", async
   }
 });
 
+test("a newer React that the pinned Next does not accept waits for Next and does not fail", async () => {
+  const { fetchImpl } = stubRegistry({ next: latest("3.4.5"), react: latest("8.0.0") });
+  const result = await checkReleases(matrix(), { fetchImpl, installedNext: installedNext("^6.0.0 || 7.0.0-rc-1 || ^7.0.0") });
+  assert.equal(result.exitCode, 0);
+  const react = result.findings.find((finding) => finding.name === "react");
+  assert.equal(react.status, "waiting");
+  assert.equal(react.latest, "8.0.0");
+  for (const part of ["react 8.0.0", "7.8.9", "next 3.4.5", "^6.0.0 || 7.0.0-rc-1 || ^7.0.0", "peerDependencies.react", "waits for"]) {
+    assert.ok(react.message.includes(part), `the message must name ${part}: ${react.message}`);
+  }
+  // It does not ask for the React bump.
+  assert.equal(react.message.includes("To upgrade"), false, react.message);
+
+  const actions = reportLines(result, { githubActions: true });
+  assert.equal(actions.some((line) => line.startsWith("::warning ")), false, actions.join("\n"));
+  assert.match(actions.at(-1), /^release-drift: OK: no upgrade to do now; react 8\.0\.0 waits for a Next release that accepts it$/);
+});
+
+test("a newer React that cannot be compared with the pinned Next's peer range is a warning", async () => {
+  const cases = [
+    [() => ({ problem: "cannot read node_modules/next/package.json (ENOENT); run npm ci first" }), /cannot read node_modules\/next\/package\.json \(ENOENT\); run npm ci first/],
+    [installedNext("^7.0.0", "3.4.4"), /node_modules\/next\/package\.json is next 3\.4\.4, not the pinned 3\.4\.5; run npm ci first/],
+    [installedNext("7.x"), /does not read the react peer range "7\.x" of next 3\.4\.5/],
+  ];
+  for (const [stub, pattern] of cases) {
+    const { fetchImpl } = stubRegistry({ next: latest("3.4.5"), react: latest("7.9.0") });
+    const result = await checkReleases(matrix(), { fetchImpl, installedNext: stub });
+    assert.equal(result.exitCode, 0);
+    const react = result.findings.find((finding) => finding.name === "react");
+    assert.equal(react.status, "unknown");
+    assert.match(react.message, /react 7\.9\.0 is the latest stable release on the npm registry/);
+    assert.match(react.message, pattern);
+  }
+});
+
+test("reads the installed next package only when React is newer", async () => {
+  let reads = 0;
+  const stub = () => {
+    reads += 1;
+    return { version: "3.4.5", reactPeer: "^7.0.0" };
+  };
+  await checkReleases(matrix(), { fetchImpl: stubRegistry({ next: latest("3.5.0"), react: latest("7.8.9") }).fetchImpl, installedNext: stub });
+  assert.equal(reads, 0);
+  await checkReleases(matrix(), { fetchImpl: stubRegistry({ next: latest("3.4.5"), react: latest("7.9.0") }).fetchImpl, installedNext: stub });
+  assert.equal(reads, 1);
+});
+
+test("satisfiesRange reads the npm range forms of a peer range and refuses others", () => {
+  const cases = [
+    ["^7.8.0", "7.9.0", true],
+    ["^7.8.0", "7.8.0", true],
+    ["^7.8.0", "8.0.0", false],
+    ["^7.8.0", "7.7.9", false],
+    ["^0.2.3", "0.2.9", true],
+    ["^0.2.3", "0.3.0", false],
+    ["^0.0.3", "0.0.4", false],
+    ["~7.8.0", "7.8.5", true],
+    ["~7.8.0", "7.9.0", false],
+    [">=7.0.0 <8.0.0", "7.5.0", true],
+    [">=7.0.0 <8.0.0", "8.0.0", false],
+    [">7.0.0", "7.0.0", false],
+    ["<=7.0.0", "7.0.0", true],
+    ["7.8.9", "7.8.9", true],
+    ["=7.8.9", "7.8.10", false],
+    ["^6.0.0 || ^7.0.0", "7.1.0", true],
+    ["^6.0.0 || ^7.0.0", "8.0.0", false],
+    // A stable release never equals a prerelease, and lies above it.
+    ["7.0.0-rc-de68d2f4-20241204", "7.0.0", false],
+    ["^7.0.0-rc.1", "7.0.0", true],
+    ["<7.0.0-0", "7.0.0", false],
+    ["<7.0.0-0", "6.9.9", true],
+  ];
+  for (const [range, version, expected] of cases) {
+    assert.equal(satisfiesRange(version, range), expected, `${version} in ${range}`);
+  }
+  // A form that this check does not read gives null, so the check never guesses.
+  for (const range of ["7.x", "*", "", ">=7", "^7", "7.0.0 - 8.0.0", "^7.0.0 ||", "latest", "^7.0.0 || 8.x"]) {
+    assert.equal(satisfiesRange("7.1.0", range), null, JSON.stringify(range));
+  }
+});
+
+test("readInstalledNext reads the version and the react peer range of the installed next", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-release-drift-next-"));
+  try {
+    assert.match(readInstalledNext(root).problem, /^cannot read node_modules\/next\/package\.json \(ENOENT\); run npm ci first$/);
+    const manifest = path.join(root, "node_modules/next/package.json");
+    fs.mkdirSync(path.dirname(manifest), { recursive: true });
+    fs.writeFileSync(manifest, "{not json");
+    assert.match(readInstalledNext(root).problem, /^cannot read node_modules\/next\/package\.json/);
+    fs.writeFileSync(manifest, JSON.stringify({ version: "3.4.5", peerDependencies: { "react-dom": "^7.0.0" } }));
+    assert.equal(readInstalledNext(root).problem, "node_modules/next/package.json has no version or no peerDependencies.react");
+    fs.writeFileSync(manifest, JSON.stringify({ version: "3.4.5", peerDependencies: { react: "^7.0.0", "react-dom": "^7.0.0" } }));
+    assert.deepEqual(readInstalledNext(root), { version: "3.4.5", reactPeer: "^7.0.0" });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("compares versions by number, not as text", async () => {
   assert.ok(compareReleases("1.9.0", "1.10.0") < 0);
   assert.ok(compareReleases("1.10.0", "1.9.0") > 0);
@@ -117,7 +226,7 @@ test("compares versions by number, not as text", async () => {
   assert.equal(compareReleases("4.5.6", "4.5.6"), 0);
 
   const { fetchImpl } = stubRegistry({ next: latest("3.10.0"), react: latest("7.8.10") });
-  const newer = await checkReleases(matrix({ next: "3.9.0", react: "7.8.9" }), { fetchImpl });
+  const newer = await checkReleases(matrix({ next: "3.9.0", react: "7.8.9" }), { fetchImpl, installedNext: installedNext("^7.0.0", "3.9.0") });
   assert.deepEqual(
     newer.findings.map(({ status }) => status),
     ["newer", "newer"],
@@ -249,6 +358,36 @@ test("runReleaseDrift reads support_matrix.json, prints the report, and writes n
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("runReleaseDrift reads the react peer range from the installed next under its root", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-release-drift-"));
+  try {
+    fs.writeFileSync(path.join(root, "support_matrix.json"), JSON.stringify(matrix()));
+    const manifest = path.join(root, "node_modules/next/package.json");
+    fs.mkdirSync(path.dirname(manifest), { recursive: true });
+    fs.writeFileSync(manifest, JSON.stringify({ version: "3.4.5", peerDependencies: { react: "^7.0.0" } }));
+    const out = [];
+    const exitCode = await runReleaseDrift({
+      root,
+      env: {},
+      fetchImpl: stubRegistry({ next: latest("3.4.5"), react: latest("8.0.0") }).fetchImpl,
+      print: (line) => out.push(line),
+    });
+    assert.equal(exitCode, 0);
+    assert.match(out.join("\n"), /The pinned next 3\.4\.5 accepts only react \^7\.0\.0/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the installed next is the pinned one, and the parser reads its react peer range", () => {
+  const real = JSON.parse(fs.readFileSync(path.join(ROOT, "support_matrix.json"), "utf8"));
+  const next = readInstalledNext(ROOT);
+  assert.equal(next.problem, undefined, next.problem);
+  assert.equal(next.version, real.framework.next.stable.version);
+  // The pinned React satisfies the pinned Next; null would mean that the parser cannot read the real range.
+  assert.equal(satisfiesRange(real.framework.react.version, next.reactPeer), true, next.reactPeer);
 });
 
 test("reads the pins from the real support_matrix.json shape", async () => {
