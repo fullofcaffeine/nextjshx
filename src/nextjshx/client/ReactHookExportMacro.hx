@@ -12,6 +12,7 @@ import nextjshx.adapter.AdapterImplementation;
 import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
+import nextjshx.compiler.MarkPosition.markPosition;
 
 using Lambda;
 #end
@@ -84,7 +85,7 @@ class ReactHookExportMacro {
 					type.pos);
 			}
 			if (!type.meta.has(":keep")) {
-				type.meta.add(":keep", [], entry.pos);
+				type.meta.add(":keep", [], markPosition());
 			}
 			final path = adapterPath(type, field);
 			final implementationModule = ClientComponentMacro.implementationModule(type, path, entry.pos);

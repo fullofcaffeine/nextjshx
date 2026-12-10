@@ -1514,6 +1514,23 @@ hover got `Literal null`. Now every mark has the empty position of
 `src/nextjshx/compiler/MarkPosition.hx`, which holds no offset, and a source
 position that a mark keeps is a value in it.
 
+The same rule holds for the metadata that NextJsHx adds for a later compiler
+step: `:keep` for dead-code elimination, and the genes-ts requests
+`@:genes.moduleFunction` and `@:genes.moduleValue`. The test asks about the
+module-level `@:next.loading` function in `haxe/todoapp/app/TodoLoading.hx`:
+a hover and a completion on the tag name `main` in its markup, on the module
+that the server kept, and then each of them and a hover on the annotation
+name `next.loading`, each one after a `server/invalidate` notice for the file,
+so that the server types the file again, as a new server does. Before the
+fix (nxhx-s8y.1.95 and nxhx-s8y.1.96), the genes-ts request had the position
+of the whole function and `:keep` the position of the annotation. So both
+hovers in the markup got `Literal "render"`, the completion on the kept
+module got the 195 metadata names, and the hover on the annotation got
+`Metadata @:keep`. A list of metadata names is allowed only from an entry
+that starts in the markup: that is the `@:privateAccess` entry that genes-ts
+gives each element (cause 2 in [the DX benchmark](dx-benchmark.md)), and it
+also answers the completion after the notice.
+
 Three negative controls each depend on one file. With the file, a build
 passes. Without it, the next build must fail with the exact line of a fresh
 build without a server. With the file again, a build passes.

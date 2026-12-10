@@ -16,6 +16,7 @@ import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
 import nextjshx.cache.CacheDirectiveMacro.CacheDirectiveDeclaration;
+import nextjshx.compiler.MarkPosition.markPosition;
 
 using StringTools;
 using haxe.macro.TypeTools;
@@ -340,7 +341,7 @@ class CacheFunctionMacro {
 		}
 		functions.sort((left, right) -> compareString(left.field.name, right.field.name));
 		if (!type.meta.has(":keep")) {
-			type.meta.add(":keep", [], value.cache.metadata.pos);
+			type.meta.add(":keep", [], markPosition());
 		}
 		final modulePath = implementationModule(type, value.path, value.cache.metadata.pos);
 		final alias = implementationAlias(type);

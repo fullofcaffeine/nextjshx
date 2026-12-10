@@ -5,6 +5,8 @@ import haxe.macro.Compiler;
 import haxe.macro.Context;
 import haxe.macro.Expr;
 import haxe.macro.Type.ClassType;
+import nextjshx.compiler.MarkPosition.markPosition;
+import nextjshx.compiler.MarkPosition.markText;
 
 using Lambda;
 #end
@@ -44,11 +46,8 @@ class ReactAnalyzerFunctionMacro {
 			fail("NXHX-REACT-ANALYZER-0006",
 				'${field.name} must not declare @:genes.moduleFunction directly; NextJsHx derives the analyzer-visible React function name.', position);
 		}
-		metadata.push({
-			name: MODULE_FUNCTION_METADATA,
-			params: [{expr: EConst(CString(emittedName, DoubleQuotes)), pos: position}],
-			pos: position
-		});
+		// No position, so that the request answers no editor question inside the function (see MarkPosition.hx).
+		metadata.push({name: MODULE_FUNCTION_METADATA, params: [markText(emittedName)], pos: markPosition()});
 		field.meta = metadata;
 	}
 
