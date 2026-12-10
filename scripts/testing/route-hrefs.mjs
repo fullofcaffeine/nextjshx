@@ -7,10 +7,13 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { verifyNextRoutingFacts } from "../../tests/route-hrefs/next-routing-oracle.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/route-hrefs");
 const OUTPUT = path.join(FIXTURE, ".tmp");
 const TYPESCRIPT_OUTPUT = path.join(OUTPUT, "typescript");
+const TYPESCRIPT_RUNTIME = path.join(OUTPUT, "typescript-runtime");
 const CLASSIC_OUTPUT = path.join(OUTPUT, "classic");
 const NEXT_APP = path.join(FIXTURE, "next-app");
 const NEXT_OUTPUT = path.join(NEXT_APP, ".next");
@@ -19,8 +22,11 @@ const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 const HAXE_VERSION = "4.3.7";
 const GENES_VERSION = "1.50.0";
 const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
+const RUNTIME_ASSERTIONS = 111;
 const DIAGNOSTIC_SOURCE = "tests/route-hrefs/src/route_href_fixture/NegativeDeclarations.hx";
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const LITERAL_SEGMENT_REASON =
+  'Next.js does not route an empty, "." or ".." segment back to this page. Change the value to one that is not empty, "." or "..".';
 
 const NEGATIVE_CASES = [
   {
@@ -111,6 +117,50 @@ const NEGATIVE_CASES = [
     define: "query_path_arity",
     lines: [
       `${DIAGNOSTIC_SOURCE}:58: characters 54-76 : [NXHX-ROUTE-QUERY-HREF-0004] Dynamic query route "todos/[id]" requires exact params followed by the query value.`,
+    ],
+  },
+  // A literal that the runtime check would certainly reject fails at compile
+  // time, at the literal, with the runtime code.
+  {
+    define: "href_literal_parent",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:117: characters 49-53 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "id" cannot be "..": ${LITERAL_SEGMENT_REASON}`,
+    ],
+  },
+  {
+    define: "href_literal_empty",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:119: characters 73-75 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "memberId" cannot be "": ${LITERAL_SEGMENT_REASON}`,
+    ],
+  },
+  {
+    define: "href_literal_local",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:121: characters 14-17 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "id" cannot be ".": ${LITERAL_SEGMENT_REASON}`,
+    ],
+  },
+  {
+    define: "href_literal_catch_all_empty",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:124: characters 51-53 : [NXHX-ROUTE-HREF-VALUE-0002] Route param "slug" needs at least one segment: a required catch-all route does not match an empty list. Add at least one segment to the list.`,
+    ],
+  },
+  {
+    define: "href_literal_catch_all_part",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:126: characters 63-66 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "slug" cannot be ".": ${LITERAL_SEGMENT_REASON}`,
+    ],
+  },
+  {
+    define: "href_literal_query_path",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:129: characters 65-67 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "section" cannot be "": ${LITERAL_SEGMENT_REASON}`,
+    ],
+  },
+  {
+    define: "href_literal_handler",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:137: characters 52-56 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "id" cannot be "..": ${LITERAL_SEGMENT_REASON}`,
     ],
   },
 ];
@@ -220,9 +270,28 @@ function verifyGeneratedOutput() {
   const segment = read("nextjs/route/RouteHrefSegment.ts");
   assert(segment.includes("encodeURIComponent(value)"), "dynamic hrefs lost URL encoding");
   assert(
-    segment.includes("NXHX-ROUTE-HREF-VALUE-0001") && segment.includes("NXHX-ROUTE-HREF-VALUE-0002"),
+    segment.includes("NXHX-ROUTE-HREF-VALUE-0001") &&
+      segment.includes("NXHX-ROUTE-HREF-VALUE-0002") &&
+      segment.includes("NXHX-ROUTE-HREF-VALUE-0003"),
     "the unroutable-segment check lost its diagnostic codes",
   );
+  // hrefOrNull: the same rule without a throw, and a route text used only where no encoded value is null.
+  assert(
+    runtime.includes("const __nextRoute0Encoded0: string | null = RouteHrefSegment_Fields_.encodeSegmentOrNull(__nextRoute0Params_id);") &&
+      runtime.includes("if (__nextRoute0Encoded0 == null || __nextRoute0Encoded1 == null) {") &&
+      runtime.includes('encodeCatchAllOrNull(__nextRoute0Params_slug, true)') &&
+      runtime.includes("encodeCatchAllOrNull(((__nextRoute0Optional)! as string[]), false)"),
+    "hrefOrNull no longer encodes every value with the non-throwing segment check",
+  );
+  assert(
+    /static todoOrNull\(id: string\): import\('next'\)\.Route<`\/todos\/\$\{string\}`> \| null \{/.test(runtime),
+    "hrefOrNull lost its nullable Next Route<T> type",
+  );
+  assert(
+    /static todoApiOrNull\(id: string\): import\('next'\)\.Route<`\/api\/todos\/\$\{string\}`> \| null \{/.test(runtime),
+    "Route Handler hrefOrNull lost its nullable Next Route<T> type",
+  );
+  assert(runtime.includes("NoteTitleCodec.encode"), "a codec-backed href no longer runs its codec before the segment check");
   assert(runtime.includes("NumericIdCodec.encode"), "domain codec no longer runs before encoding");
   assert(runtime.includes("new URLSearchParams()"), "query hrefs lost native URLSearchParams encoding");
   assert(runtime.includes("PageNumberCodec.encode"), "query domain codec no longer runs before native encoding");
@@ -273,7 +342,7 @@ function verifyGeneratedOutput() {
   };
   assert.equal(method(client), method(server), "server and client route expansion drifted");
 
-  for (const route of ["Root", "About", "Todo", "Member", "Docs", "Archive"]) {
+  for (const route of ["Root", "About", "Todo", "Member", "Docs", "Archive", "TodoApi"]) {
     assert(
       !fs.existsSync(path.join(TYPESCRIPT_OUTPUT, `route_href_fixture/routes/${route}Route.ts`)),
       `${route}Route created an unnecessary runtime module`,
@@ -282,6 +351,17 @@ function verifyGeneratedOutput() {
   const codecModule = read("route_href_fixture/routes/OrderRoute.ts");
   assert(codecModule.includes("export class NumericIdCodec"));
   assert(!codecModule.includes("class OrderRoute"), "the inline route companion leaked beside its required codec");
+  const noteModule = read("route_href_fixture/routes/NoteRoute.ts");
+  assert(noteModule.includes("export class NoteTitleCodec"));
+  assert(!noteModule.includes("class NoteRoute"), "the inline route companion leaked beside its required codec");
+  for (const outputRoot of [TYPESCRIPT_OUTPUT, CLASSIC_OUTPUT]) {
+    for (const file of walk(outputRoot)) {
+      assert(
+        !/\b(?:static|function)\s+hrefOrNull\b|\bhrefOrNull\s*=/.test(fs.readFileSync(file, "utf8")),
+        `${path.relative(ROOT, file)} emitted the extern inline hrefOrNull companion`,
+      );
+    }
+  }
   const queryCodecModule = read("route_href_fixture/routes/SearchRoute.ts");
   assert(queryCodecModule.includes("export class PageNumberCodec"));
   assert(!queryCodecModule.includes("class SearchRoute"), "the inline query companion leaked beside its required codec");
@@ -301,6 +381,7 @@ function verifyGeneratedOutput() {
   assert(classic.includes('return ("/todos/" + (__nextRoute0Encoded0) + "");'));
   assert(classic.includes('return ("/teams/" + (__nextRoute0Encoded0) + "/members/" + (__nextRoute0Encoded1) + "");'));
   assert(classic.includes("new URLSearchParams()"));
+  assert(classic.includes("RouteHrefSegment_Fields_.encodeSegmentOrNull("), "classic hrefOrNull lost the non-throwing segment check");
 
   for (const outputRoot of [TYPESCRIPT_OUTPUT, CLASSIC_OUTPUT]) {
     for (const file of walk(outputRoot)) {
@@ -334,6 +415,8 @@ function verifyNextParity() {
     'Route<"/catalog/nextjshx-probe">',
     'Route<"/docs/nextjshx-probe/tail">',
     'Route<"/todos/nextjshx-probe?page=2&tag=haxe">',
+    'Route<"/notes/nextjshx-probe">',
+    'Route<"/api/todos/nextjshx-probe">',
     '"/teams/nextjshx-probe/members/nextjshx-probe"',
   ]) {
     assert(paritySource.includes(route), `tracked parity source lost ${route}`);
@@ -364,14 +447,29 @@ try {
   verifyToolchain();
   run("haxe", ["tests/route-hrefs/build-typescript.hxml"]);
   run("haxe", ["tests/route-hrefs/build-classic.hxml"]);
-  run(process.execPath, [TSC_BIN, "--project", "tests/route-hrefs/tsconfig.json", "--noEmit"]);
+  // Strict TypeScript checks the generated output and emits it, so the runtime test can execute it too.
+  run(process.execPath, [
+    TSC_BIN,
+    "--project",
+    "tests/route-hrefs/tsconfig.json",
+    "--noEmit",
+    "false",
+    "--rootDir",
+    TYPESCRIPT_OUTPUT,
+    "--outDir",
+    TYPESCRIPT_RUNTIME,
+  ]);
   verifyGeneratedOutput();
+  const oracleFacts = verifyNextRoutingFacts();
   const runtime = run(process.execPath, ["tests/route-hrefs/runtime.mjs"]);
-  assert.equal(runtime.trim(), "route-hrefs-runtime: OK: 28 path/query, shared-consumer, and unroutable-value assertions");
+  assert.equal(
+    runtime.trim(),
+    `route-hrefs-runtime: OK: ${RUNTIME_ASSERTIONS} path/query, handler, codec, hrefOrNull, unroutable-value, and Next-oracle assertions on each of classic and typescript`,
+  );
   verifyNegativeCases();
   verifyNextParity();
   console.log(
-    `route-hrefs: OK: 11 typed path/query calls, 1 native route-group shape, 28 runtime assertions, ${NEGATIVE_CASES.length + 1} compile failures, strict generated TypeScript, and Next Route<T> parity`,
+    `route-hrefs: OK: 23 typed path/query/handler calls, 1 native route-group shape, ${oracleFacts} pinned-Next routing facts, ${RUNTIME_ASSERTIONS} runtime assertions on each of 2 targets, ${NEGATIVE_CASES.length + 1} compile failures, strict generated TypeScript, and Next Route<T> parity`,
   );
 } catch (error) {
   console.error(`[route-hrefs] ERROR: ${error.message}`);

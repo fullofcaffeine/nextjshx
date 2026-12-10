@@ -70,28 +70,6 @@ then join the encoded segments with `/`; an authored slash inside a segment can
 therefore never become a path separator. A codec-backed value is converted to
 `String` by its validated codec and then encoded exactly once.
 
-### Values that cannot be routed
-
-Some strings are valid for the param type but would send the user to a
-different page. `encodeURIComponent` keeps `.` and `..` unchanged, and the
-browser normalizes `/todos/..` to `/`. Next.js also matches a dynamic segment
-only when it holds at least one character, so `/todos/` does not reach
-`todos/[id]`. Static hrefs already reject such segments at compile time. For
-dynamic values, the generated code calls the small runtime module
-`nextjs.route.RouteHrefSegment`, which applies this rule:
-
-| Route segment | Rejected value | Diagnostic |
-| --- | --- | --- |
-| `[id]` | `""`, `"."`, `".."` | `NXHX-ROUTE-HREF-VALUE-0001` |
-| `[...slug]` | an empty array | `NXHX-ROUTE-HREF-VALUE-0002` |
-| `[...slug]`, `[[...slug]]` | an element that is `""`, `"."` or `".."` | `NXHX-ROUTE-HREF-VALUE-0001` |
-
-An optional catch-all accepts an empty array and an absent value; both produce
-the trailing-slash form described below. Dots inside a segment, such as
-`v1.2..3`, are ordinary characters. The check throws a JavaScript `Error` when
-the href is built, so validate untrusted values first, for example with the
-route's codec or a domain abstract.
-
 The internal macro uses `genes.TemplateLiteral.value` only after parsing the
 closed route grammar and validating params. TypeScript therefore retains a
 native template-literal expression and useful route shape:
@@ -110,6 +88,112 @@ The only opaque-type construction is a private, erased representation coercion
 inside `RouteHref`; application code cannot call it. It emits no cast or helper
 in either target, and strict TypeScript checks the resulting literal or native
 template against Next's independently generated `Route<T>` union.
+
+### Values that cannot be routed
+
+Some strings are valid for the param type but would send the user to a
+different page. `encodeURIComponent` keeps `.` and `..` unchanged, and the
+browser normalizes `/todos/..` to `/`. Percent-encoding does not help, because
+the browser also normalizes `/todos/%2E%2E` to `/`. Next.js matches a dynamic
+segment only when it holds at least one character, so `/todos/` does not reach
+`todos/[id]`. An empty catch-all element does not survive either: Next
+redirects `/docs/a//b` to `/docs/a/b`. A lone UTF-16 surrogate cannot be
+URL-encoded at all. Static hrefs already reject such segments at compile time.
+For dynamic values, the generated code calls the small runtime module
+`nextjs.route.RouteHrefSegment`, which applies this rule:
+
+| Route segment | Rejected value | Diagnostic |
+| --- | --- | --- |
+| `[id]` | `""`, `"."`, `".."` | `NXHX-ROUTE-HREF-VALUE-0001` |
+| `[...slug]` | an empty array | `NXHX-ROUTE-HREF-VALUE-0002` |
+| `[...slug]`, `[[...slug]]` | an element that is `""`, `"."` or `".."` | `NXHX-ROUTE-HREF-VALUE-0001` |
+| any of them | a value or element with a lone surrogate, such as `"\uD800"` | `NXHX-ROUTE-HREF-VALUE-0003` |
+
+An optional catch-all accepts an empty array and an absent value; both produce
+the trailing-slash form described below. Dots inside a segment, such as
+`v1.2..3` or `...`, are ordinary characters. The rule applies to the text that
+a route codec returns, so a codec that encodes a blank title to `""` fails
+too. `hrefWithQuery` applies the rule to its pathname params, and a Route
+Handler `href` applies it as well.
+
+#### When the check runs
+
+A literal is known when Haxe compiles, so a literal that the rule rejects is a
+compile error at the literal, with the same code:
+
+```haxe
+TodoPage.href({id: ".."});
+// [NXHX-ROUTE-HREF-VALUE-0001] Route param "id" cannot be "..": Next.js does
+// not route an empty, "." or ".." segment back to this page. Change the value
+// to one that is not empty, "." or "..".
+DocsPage.href({slug: []});
+// [NXHX-ROUTE-HREF-VALUE-0002] Route param "slug" needs at least one segment ...
+```
+
+The check, `nextjshx.route.RouteHrefLiteralCheck`, runs after Haxe types the
+program. It follows a value back to its literal only through code that cannot
+change the value: a string local that is never assigned again, a params value
+or array literal that no other code reads, and a `final` field that a
+`@:structInit` constructor stores unchanged. Any other value, such as a
+function argument, a value read from storage, or a local that is assigned
+again, keeps the runtime check.
+
+At run time, `href()` throws a JavaScript `Error` with the code and a fix
+sentence. One bad stored id would then fail the whole render. For a value that
+the program does not control, use the `hrefOrNull()` companion that each
+dynamic page and Route Handler also gets. It applies the same rule, but returns
+`null` instead of throwing:
+
+```haxe
+switch TodoPage.hrefOrNull({id: storedId}) {
+  case null:
+    <span>{label}</span>; // the stored id cannot be routed
+  case href:
+    <NextLink href={href}>{label}</NextLink>;
+}
+```
+
+Its type is `Null<RouteHref<Pattern>>`, so the possible `null` is part of the
+signature, and strict TypeScript sees `Route<Pattern> | null`. A static route
+has no `hrefOrNull()`, because its `href()` cannot fail. The companion is
+`extern inline`: Haxe expands it at each call and emits no method, so a page
+that never calls it keeps its emitted module unchanged. TypeScript code that
+calls a Haxe page therefore sees only `href()`. `hrefWithQuery()` has no
+non-throwing form yet; its query part cannot fail, so call `hrefOrNull()` with
+the same params first when they are untrusted.
+
+#### Evidence
+
+The route.hrefs lane asks the installed, pinned Next.js release instead of
+restating its rules. `tests/route-hrefs/next-routing-oracle.mjs` loads Next's
+own `getRouteRegex` and `getRouteMatcher` and checks that `/todos/` and `/docs`
+reach no page. It checks that the WHATWG URL parser turns `/todos/..` into `/`,
+and that Next's repeated-slash redirect removes an empty catch-all element. The
+runtime test then runs on both the classic and the TypeScript output. For each
+of a list of values, `hrefOrNull()` must return an href exactly when Next routes
+the browser-normalized href back to the same page with the same value.
+
+### Values that reach another route
+
+The rule above covers values that no page can receive. These values build an
+href that Next routes, but possibly to another page or response. The companions
+do not reject them:
+
+- **A value equal to a static sibling.** If `todos/new/page` exists,
+  `TodoPage.href({id: "new"})` builds `/todos/new`, and Next serves the static
+  page: a static segment wins over a dynamic one. Whether a sibling exists
+  depends on the whole route graph, and the value is known only at run time.
+  Keep such words out of the id type, for example with a domain abstract whose
+  codec rejects them.
+- **A value that ends in `.rsc`.** In minimal mode, which some hosting
+  platforms use, Next removes a trailing `.rsc` from the pathname and answers
+  with the React Server Components payload of the shorter path. An id
+  `report.rsc` therefore requests the payload of `/todos/report`. The lane
+  checks this with Next's own `RSCPathnameNormalizer`. If ids can end in
+  `.rsc`, encode them in a codec.
+- **A lone surrogate in a query value.** `hrefWithQuery()` passes query values
+  to `URLSearchParams`, which replaces a lone surrogate with U+FFFD instead of
+  throwing. The pathname rule does not apply to query values.
 
 ## Topology-aware references
 

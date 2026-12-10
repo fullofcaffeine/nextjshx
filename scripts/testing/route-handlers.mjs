@@ -207,6 +207,11 @@ function validateGeneratedTypescript() {
     "Route Handler href did not erase to one canonical encoded pathname",
   );
   assert(!consumer.includes("EchoHandlers"), "inline Route Handler href retained the server implementation");
+  assert(
+    consumer.includes("NoRuntime.retainNullable((__nextRoute0Encoded01 == null) ? null : `/api/echo/${__nextRoute0Encoded01}`);"),
+    "Route Handler hrefOrNull lost its non-throwing segment check or its typed route text",
+  );
+  assert(!/\b(?:static|function)\s+hrefOrNull\b/.test(handler), "Route Handler emitted its extern inline hrefOrNull companion");
   const hrefStart = handler.indexOf("\tstatic href(");
   const hrefEnd = handler.indexOf("\tstatic get __name__", hrefStart);
   assert(hrefStart !== -1 && hrefEnd !== -1, "generated Route Handler href section is missing");

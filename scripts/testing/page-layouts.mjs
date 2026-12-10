@@ -434,6 +434,14 @@ function validateGeneratedTypescript() {
   assert(!consumer.includes("RootPage"), "static page href retained its server implementation");
   assert(!consumer.includes("DynamicPage"), "dynamic page href retained its server implementation");
   assert(consumer.includes("NoRuntime.retain(`/todos/${__nextRoute0Encoded0}`);"));
+  assert(
+    consumer.includes("NoRuntime.retainNullable((__nextRoute0Encoded04 == null) ? null : `/todos/${__nextRoute0Encoded04}`);") &&
+      consumer.includes("NoRuntime.retainNullable((__nextRoute0Encoded05 == null) ? null : `/module-products/${__nextRoute0Encoded05}`);"),
+    "page hrefOrNull lost its non-throwing segment check or its typed route text",
+  );
+  for (const [label, source] of [["DynamicPage", dynamic], ["ModuleProductPage", moduleProduct]]) {
+    assert(!/\b(?:static|function)\s+hrefOrNull\b/.test(source), `${label} emitted its extern inline hrefOrNull companion`);
+  }
   assert(consumer.includes("/offers/"), "route-group href leaked its filesystem group or lost its public path");
   assert(consumer.includes("/photo/"), "intercepted href lost its canonical hard-navigation target");
   assert(consumer.includes("/module-products/"), "module page href lost its public route");

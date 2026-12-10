@@ -22,6 +22,7 @@ import nextjshx.cache.CacheDirectiveMacro;
 import nextjshx.cache.CacheDirectiveMacro.CacheDirectiveDeclaration;
 import nextjshx.compiler.MarkPosition.markPosition;
 import nextjshx.compiler.MarkPosition.markText;
+import nextjshx.route.RouteHrefLiteralCheck.installRouteHrefLiteralCheck;
 import nextjshx.route.RouteParameterValidator;
 import nextjshx.route.RoutePattern;
 import nextjshx.route.RoutePatternMacro;
@@ -941,6 +942,30 @@ class PageLayoutMacro {
 		};
 	}
 
+	/**
+	 * The `hrefOrNull()` companion of a dynamic page: `null` where `href()` throws.
+	 *
+	 * It is `extern inline`: Haxe expands it at each call and emits no method,
+	 * so a page whose links never call it keeps its emitted module unchanged.
+	 */
+	static function hrefOrNullField(type:ClassType, pattern:RoutePattern, paramsType:Type, marker:ComplexType, position:Position):Field {
+		final paramsComplex = paramsType.toComplexType();
+		if (paramsComplex == null) {
+			return fail("NXHX-PAGE-LAYOUT-PROPS-0005", 'Page params for ${fullTypeName(type)} cannot be represented in the generated href companion.',
+				position);
+		}
+		return {
+			name: "hrefOrNull",
+			pos: position,
+			access: [APublic, AStatic, AInline, AExtern],
+			kind: FFun({
+				args: [{name: "params", type: paramsComplex, opt: false}],
+				ret: TPath({pack: [], name: "Null", params: [TPType(hrefReturnType(marker))]}),
+				expr: macro return nextjshx.route.RouteHrefMacro.buildOrNull($v{pattern.filesystemPath}, params)
+			})
+		};
+	}
+
 	static function hrefWithQueryField(type:ClassType, pattern:RoutePattern, paramsType:Type, query:PageQueryDeclaration, marker:ComplexType,
 			position:Position):Field {
 		final paramsComplex = paramsType.toComplexType();
@@ -984,6 +1009,9 @@ class PageLayoutMacro {
 		}
 		installed = true;
 		installSuspenseBoundaryCheck();
+		// A compilation server may keep a page and type only a changed caller of its href, so the
+		// check cannot wait for a companion expansion to install it.
+		installRouteHrefLiteralCheck();
 		Compiler.addGlobalMetadata("", "@:build(nextjshx.app.PageLayoutMacro.build())", true, true, false);
 	}
 
@@ -1134,6 +1162,9 @@ class PageLayoutMacro {
 		if (value.kind == Page) {
 			final marker = hrefPattern(type, pattern, value.metadata.pos);
 			named.fields.push(hrefField(type, pattern, render.paramsType, marker, value.metadata.pos));
+			if (pattern.parameters.length != 0) {
+				named.fields.push(hrefOrNullField(type, pattern, render.paramsType, marker, value.metadata.pos));
+			}
 			if (query != null) {
 				named.fields.push(hrefWithQueryField(type, pattern, render.paramsType, query, marker, value.metadata.pos));
 			}

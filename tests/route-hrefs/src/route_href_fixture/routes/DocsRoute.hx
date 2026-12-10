@@ -20,4 +20,8 @@ class DocsRoute {
 	public static inline function href(params:DocsParams):RouteHref<DocsPattern> {
 		return RouteHrefMacro.build("docs/[...slug]", params);
 	}
+
+	public static extern inline function hrefOrNull(params:DocsParams):Null<RouteHref<DocsPattern>> {
+		return RouteHrefMacro.buildOrNull("docs/[...slug]", params);
+	}
 }

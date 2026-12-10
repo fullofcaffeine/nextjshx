@@ -15,6 +15,7 @@ import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
 import nextjshx.compiler.MarkPosition.markPosition;
+import nextjshx.route.RouteHrefLiteralCheck.installRouteHrefLiteralCheck;
 
 using StringTools;
 using haxe.macro.TypeTools;
@@ -308,6 +309,29 @@ class RouteHandlerMacro {
 		};
 	}
 
+	/**
+	 * The `hrefOrNull()` companion of a dynamic Route Handler: `null` where `href()` throws.
+	 *
+	 * It is `extern inline`, like the page companion, so it emits no method.
+	 */
+	static function hrefOrNullField(type:ClassType, pattern:RoutePattern, paramsType:Type, marker:ComplexType, position:Position):Field {
+		final paramsComplex = paramsType.toComplexType();
+		if (paramsComplex == null) {
+			return fail("NXHX-ROUTE-HANDLER-TYPE-0003",
+				'Route Handler params for ${fullTypeName(type)} cannot be represented in the generated href companion.', position);
+		}
+		return {
+			name: "hrefOrNull",
+			pos: position,
+			access: [APublic, AStatic, AInline, AExtern],
+			kind: FFun({
+				args: [{name: "params", type: paramsComplex, opt: false}],
+				ret: TPath({pack: [], name: "Null", params: [TPType(hrefReturnType(marker))]}),
+				expr: macro return nextjshx.route.RouteHrefMacro.buildHandlerOrNull($v{pattern.filesystemPath}, params)
+			})
+		};
+	}
+
 	static function portableDefine(name:String, position:Position):Array<String> {
 		final value = Context.definedValue(name);
 		if (value == null || value == "" || value.indexOf("\\") != -1 || value.startsWith("/") || ~/^[A-Za-z]:/.match(value)) {
@@ -365,6 +389,8 @@ class RouteHandlerMacro {
 			return;
 		}
 		installed = true;
+		// See `PageLayoutMacro.install`: a compilation server may type a changed caller of a kept companion.
+		installRouteHrefLiteralCheck();
 		Compiler.addGlobalMetadata("", "@:build(nextjshx.route.RouteHandlerMacro.build())", true, true, false);
 	}
 
@@ -423,6 +449,9 @@ class RouteHandlerMacro {
 		methods.sort((left, right) -> compareString(left.httpName, right.httpName));
 		final marker = hrefPattern(type, pattern, declaration.pos);
 		fields.push(hrefField(type, pattern, methods[0].paramsType, marker, declaration.pos));
+		if (pattern.parameters.length != 0) {
+			fields.push(hrefOrNullField(type, pattern, methods[0].paramsType, marker, declaration.pos));
+		}
 		if (!type.meta.has(":keep")) {
 			type.meta.add(":keep", [], markPosition());
 		}

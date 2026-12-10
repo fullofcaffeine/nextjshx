@@ -1214,15 +1214,21 @@ companions inline at every server and client call site, so their output contains
 neither a route-helper class nor a page-implementation import.
 
 The positive matrix covers root, static, String-backed, codec-backed,
-multi-parameter, catch-all, and optional catch-all paths, then required,
-optional, repeated, renamed, domain-codec, and zero-pair query forms. It asserts
-native TypeScript templates and `URLSearchParams`, classic-JavaScript runtime
-parity, per-segment and query encoding, canonical query-key order, absent
-compiler markers/assertions, and zero emitted helper modules when no runtime
-codec is needed. Fourteen Haxe compile-fail calls prove the six pathname errors
-plus missing, extra, wrong, unsupported, malformed-codec, forged-string, and
-mutable-field query errors plus a dynamic-path arity error. A fifteenth
-strict-TypeScript control proves a well-typed
+multi-parameter, catch-all, optional catch-all, and Route Handler paths, each
+`hrefOrNull()` form, then required, optional, repeated, renamed, domain-codec,
+and zero-pair query forms. It asserts native TypeScript templates and
+`URLSearchParams`, per-segment and query encoding, canonical query-key order,
+absent compiler markers/assertions, and zero emitted helper modules when no
+runtime codec is needed. The runtime test runs the same assertions on the
+classic JavaScript output and on the TypeScript output, which the runner
+compiles with `tsc`. It compares the unroutable-value rule with the installed
+Next release (`tests/route-hrefs/next-routing-oracle.mjs`): a value is accepted
+exactly when Next's own route matcher sends the browser-normalized href back to
+the same page and value. Twenty-one Haxe compile-fail calls prove the six
+pathname errors, missing, extra, wrong, unsupported, malformed-codec,
+forged-string, and mutable-field query errors, a dynamic-path arity error, and
+seven literal values that the segment rule rejects at compile time. A
+twenty-second strict-TypeScript control proves a well-typed
 `Route<"/not-in-next-route-graph">` claim still fails when Next did not
 discover that URL.
 
