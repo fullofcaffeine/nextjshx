@@ -3,14 +3,13 @@ package client_components_negative;
 #if macro
 import haxe.macro.Context;
 import haxe.macro.Expr;
-import nextjshx.adapter.AdapterPlanRegistry;
 import nextjshx.app.PageLayoutMacro;
 import nextjshx.client.ClientComponentMacro;
+import nextjshx_fixture.FixtureToolchain.installAdapterPlan;
 
 class Fixture {
 	public static macro function install():Expr {
-		AdapterPlanRegistry.install("tests/client-components/.tmp/rejected-plan.json", "0.0.0-development", "4.3.7",
-			"1.50.0+603ed8349775f86438a8b5be99cafa1a36544644", "16.5.1");
+		installAdapterPlan("tests/client-components/.tmp/rejected-plan.json");
 		PageLayoutMacro.install();
 		ClientComponentMacro.install();
 		return macro null;

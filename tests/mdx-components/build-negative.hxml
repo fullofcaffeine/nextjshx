@@ -1,6 +1,7 @@
 -lib genes-ts
 -cp tests/mdx-components/negative
 -cp src
+-cp tests/support
 --main MdxComponentsNegativeMain
 -js tests/mdx-components/.tmp/rejected.tsx
 

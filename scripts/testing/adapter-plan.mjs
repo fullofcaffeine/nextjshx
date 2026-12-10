@@ -25,6 +25,15 @@ const COMPILER_DATA_BOUNDARY = path.join(OUTPUT_ROOT, "compiler-data-boundary.js
 const SNAPSHOT_PATH = path.join(ROOT, "tests/snapshots/adapter-plan-v2.json");
 const SCHEMA_PATH = path.join(ROOT, "schemas/adapter-plan.schema.json");
 const HAXE_VERSION = "4.3.7";
+const EXPECTED_TOOLCHAIN = Object.freeze({
+  nextjshx: "0.0.0-development",
+  haxe: HAXE_VERSION,
+  genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+  next: NEXT_VERSION,
+});
+const TOOLCHAIN_HELPER = "tests/support/nextjshx_fixture/FixtureToolchain.hx";
+const IDENTITY_ROOT = path.join(OUTPUT_ROOT, "identity");
+const FAKE_NEXT_VERSION = "99.88.77";
 const SENTINEL = "existing-plan-must-survive\n";
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const DIAGNOSTIC_LINE =
@@ -67,7 +76,11 @@ function compilerDataDescriptor() {
 }
 
 function runHaxe(build, expectedStatus = 0, extraArgs = []) {
-  const result = spawnSync("haxe", [build, ...extraArgs], {
+  return runHaxeArguments([build, ...extraArgs], expectedStatus);
+}
+
+function runHaxeArguments(args, expectedStatus) {
+  const result = spawnSync("haxe", args, {
     cwd: ROOT,
     encoding: "utf8",
     env: { ...process.env, NO_COLOR: "1" },
@@ -76,7 +89,7 @@ function runHaxe(build, expectedStatus = 0, extraArgs = []) {
     throw result.error;
   }
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-  assert.equal(result.status, expectedStatus, `${build} exited ${result.status}:\n${output}`);
+  assert.equal(result.status, expectedStatus, `haxe ${args.join(" ")} exited ${result.status}:\n${output}`);
   return output;
 }
 
@@ -150,12 +163,7 @@ function validatePosition(position, expectedFile) {
 function validatePlanContract(plan, encoded) {
   assert.equal(plan.$schema, "https://nextjshx.dev/schemas/adapter-plan.schema.json");
   assert.equal(plan.schemaVersion, 2);
-  assert.deepEqual(plan.toolchain, {
-    nextjshx: "0.0.0-development",
-    haxe: "4.3.7",
-    genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
-    next: NEXT_VERSION,
-  });
+  assert.deepEqual(plan.toolchain, EXPECTED_TOOLCHAIN);
   assert.deepEqual(
     plan.intents.map((intent) => intent.targetPath),
     ["todos/[id]/page.tsx", "todos/_components/TodoToggle.tsx"],
@@ -233,6 +241,52 @@ function validateDuplicateDiagnostic(plan, output) {
   assert.equal(fs.readFileSync(DUPLICATE_PATH, "utf8"), SENTINEL);
 }
 
+/**
+ * Every fixture installer gets its toolchain identity from one helper, which
+ * reads support_matrix.json and package.json. A copy of the helper in a
+ * scratch repository root proves that a new Next version reaches the plan
+ * with no installer edit, and that a matrix without the Next version stops
+ * the build, names the field, and writes no plan.
+ */
+function validateFixtureToolchainHelper() {
+  const support = path.join(IDENTITY_ROOT, "tests/support");
+  const planPath = path.join(IDENTITY_ROOT, "plan.json");
+  const matrixPath = path.join(IDENTITY_ROOT, "support_matrix.json");
+  fs.mkdirSync(path.join(support, "nextjshx_fixture"), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, TOOLCHAIN_HELPER), path.join(support, "nextjshx_fixture/FixtureToolchain.hx"));
+  fs.copyFileSync(path.join(ROOT, "package.json"), path.join(IDENTITY_ROOT, "package.json"));
+  const compile = (expectedStatus) =>
+    runHaxeArguments(
+      [
+        ...["-cp", "src", "-cp", repositoryRelative(support), "-cp", "tests/adapter-plan/src"],
+        ...["-main", "adapter_plan.NoRuntime", "-js", repositoryRelative(path.join(IDENTITY_ROOT, "application.js")), "--no-output"],
+        ...["--macro", `nextjshx_fixture.FixtureToolchain.installAdapterPlan('${repositoryRelative(planPath)}')`],
+      ],
+      expectedStatus,
+    );
+
+  const matrix = readJson(path.join(ROOT, "support_matrix.json"));
+  matrix.framework.next.stable.version = FAKE_NEXT_VERSION;
+  fs.writeFileSync(matrixPath, JSON.stringify(matrix), "utf8");
+  compile(0);
+  assert.deepEqual(
+    readJson(planPath).toolchain,
+    { ...EXPECTED_TOOLCHAIN, next: FAKE_NEXT_VERSION },
+    "the fixture helper must take the Next version from support_matrix.json",
+  );
+
+  delete matrix.framework.next.stable.version;
+  fs.writeFileSync(matrixPath, JSON.stringify(matrix), "utf8");
+  fs.rmSync(planPath);
+  const output = compile(1);
+  assert.match(
+    output,
+    /The fixture adapter plan cannot read its toolchain identity: support_matrix\.json must give framework\.next\.stable\.version as a non-empty string\./,
+    `the fixture helper failed for the wrong reason:\n${output}`,
+  );
+  assert(!fs.existsSync(planPath), "the fixture helper wrote a plan without a Next version");
+}
+
 try {
   verifyHaxeVersion();
   fs.rmSync(OUTPUT_ROOT, { recursive: true, force: true });
@@ -298,9 +352,10 @@ try {
   fs.writeFileSync(DUPLICATE_PATH, SENTINEL, "utf8");
   const duplicateOutput = runHaxe("tests/adapter-plan/build-duplicate.hxml", 1);
   validateDuplicateDiagnostic(plan, duplicateOutput);
+  validateFixtureToolchainHelper();
 
   console.log(
-    "adapter-plan: OK: private compiler data, schema v2, CLI output override, canonical bytes, portable positions, duplicate fail-closed behavior",
+    "adapter-plan: OK: private compiler data, schema v2, CLI output override, canonical bytes, portable positions, duplicate fail-closed behavior, fixture toolchain identity from support_matrix.json",
   );
 } catch (error) {
   console.error(`[adapter-plan] ERROR: ${error.message}`);

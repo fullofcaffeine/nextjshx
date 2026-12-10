@@ -5,8 +5,8 @@
  * Why: a sync that silently skips a copy, or rewrites a history note, would
  * make a Next or React bump look complete when it is not. A pre-commit check that
  * misses a staged copy lets it reach main and turn CI red.
- * What: controls 1 to 5 copy the managed files into a temporary directory,
- * change one thing, and run the planner and writer there. Control 6 stages
+ * What: controls 1 to 6 copy the managed files into a temporary directory,
+ * change one thing, and run the planner and writer there. Control 7 stages
  * files in a temporary Git repository and runs the pre-commit check there.
  * The checked-in tree is never written.
  * How: `npm run test:support-matrix` runs these controls after its checks.
@@ -20,6 +20,7 @@ import path from "node:path";
 
 import {
   BENCHMARK_TWINS,
+  FIXTURE_TOOLCHAIN_HELPER,
   findStagedUnmanagedVersionCopies,
   findTwinPinDrift,
   managedFiles,
@@ -39,7 +40,7 @@ function replaceOnce(text, from, to, label) {
 }
 
 /**
- * Control 6: the pre-commit check of staged files. It runs in a temporary Git
+ * Control 7: the pre-commit check of staged files. It runs in a temporary Git
  * repository whose `support_matrix.json` is a copy of the real one. Git finds
  * that repository from its directory: a hook's GIT_DIR or GIT_INDEX_FILE must
  * not point the control at the repository being committed.
@@ -169,9 +170,9 @@ export function runNextVersionControls(root, versions) {
   };
   const read = (file) => fs.readFileSync(path.join(temp, file), "utf8");
   const edit = (file, from, to) => fs.writeFileSync(path.join(temp, file), replaceOnce(read(file), from, to, file), "utf8");
-  const expectRefusal = (file, why) => {
+  const expectRefusal = (file, why, files = tracked) => {
     const before = managed.map(read);
-    const plan = planVersionSync(temp, versions, { tracked });
+    const plan = planVersionSync(temp, versions, { tracked: files });
     assert(
       plan.errors.some((error) => error.startsWith(`${file}:`)),
       `${why} must fail and name ${file}; errors: ${JSON.stringify(plan.errors)}`,
@@ -233,7 +234,22 @@ export function runNextVersionControls(root, versions) {
     edit("tools/cli/src/toolchain-identities.ts", reactIdentity, `${reactIdentity}\n${reactIdentity}`);
     expectRefusal("tools/cli/src/toolchain-identities.ts", "an over-matched React copy");
 
-    // 5. A benchmark twin whose React pin, locked Next, or lint pin leaves its Haxe app's pin is reported,
+    // 5. A Haxe fixture that calls AdapterPlanRegistry.install itself holds its
+    // own toolchain copy, which no sync rewrites; only the shared helper may.
+    fresh();
+    const ownInstall = `AdapterPlanRegistry.install(".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "1.0.0+control", "${version}");\n`;
+    const fixture = "tests/control-app/haxe/control_app/AdapterPlan.hx";
+    for (const file of [fixture, FIXTURE_TOOLCHAIN_HELPER]) {
+      fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
+      fs.writeFileSync(path.join(temp, file), ownInstall, "utf8");
+    }
+    const helperOnly = planVersionSync(temp, versions, { tracked: [...tracked, FIXTURE_TOOLCHAIN_HELPER] });
+    assert.deepEqual(helperOnly.errors, [], "the shared fixture helper may call AdapterPlanRegistry.install");
+    expectRefusal(fixture, "a fixture's own AdapterPlanRegistry.install call", [...tracked, FIXTURE_TOOLCHAIN_HELPER, fixture]);
+    const [ownCopy] = planVersionSync(temp, versions, { tracked: [...tracked, fixture] }).errors;
+    assert.match(ownCopy, new RegExp(`call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER.replaceAll(".", "\\.")}`));
+
+    // 6. A benchmark twin whose React pin, locked Next, or lint pin leaves its Haxe app's pin is reported,
     // and so is a twin list that misses a pair of the benchmark's area map.
     assert.deepEqual(findTwinPinDrift(root), [], "the checked-in twins must pin their Haxe apps' Next and React");
     fresh();
@@ -276,7 +292,7 @@ export function runNextVersionControls(root, versions) {
     fs.rmSync(temp, { recursive: true, force: true });
   }
 
-  // 6. The pre-commit check rejects a staged unmanaged copy in any path.
+  // 7. The pre-commit check rejects a staged unmanaged copy in any path.
   runStagedCopyControl(root, versions);
-  return { controls: 6, managed: managed.length };
+  return { controls: 7, managed: managed.length };
 }

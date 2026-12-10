@@ -412,19 +412,34 @@ the locked versions still build and run together.
 ### Next.js `agentUpgrade`
 
 Next 16.4 has an upgrade reminder that is on by default
-(`experimental.agentUpgrade: "security"`). When Next finds that an AI coding
-agent runs `next build` or `next dev`, it asks the npm registry about Next
-security advisories. If the installed Next is affected, the first build stops
-with an upgrade notice, and a retry within five minutes continues. That makes
-the result depend on the network, the clock, and who runs the command. Every
+(`experimental.agentUpgrade: "security"`). With the pinned Next release, the
+reminder asks the npm registry about Next security advisories in these cases:
+
+- `next dev` asks each time it starts outside CI, for a person, an agent, or
+  a script. The answer sets the DevTools security notice. In CI, it asks only
+  when Next finds an AI coding agent.
+- `next build` asks only when Next finds an AI coding agent, or when a person
+  runs it in an interactive terminal outside CI, where Next can show an
+  upgrade menu.
+
+Next finds an agent from variables such as `CLAUDECODE` or `AI_AGENT`. When it
+finds one and the installed Next is affected, the command stops with an
+upgrade notice, and a retry within five minutes continues. That makes the
+result depend on the network, the clock, and who runs the command. Every
 next.config in `tests/` and `examples/` therefore sets `agentUpgrade: false`:
 these builds stay offline and give the same result for a person, an agent, and
-CI. Security is not lost, because `npm run security:audit` and Dependabot
-report vulnerable packages. The stable fixture checks its own setting. The
-starter config from `nextjshx setup --typed-routes` keeps Next's default, so
-real applications still get the reminder. The TypeScript benchmark twins in
+CI. Next's private variable `__NEXT_AGENT_UPGRADE` can turn the check on again
+over a `false` config; no lane sets it. Security is not lost, because
+`npm run security:audit` and Dependabot report vulnerable packages.
+`npm run test:fixture:next-stable` loads every tracked next.config outside
+`benchmarks/` and fails when one does not set `agentUpgrade: false`, or when
+one in `examples/` does not also set `agentRules: false`. So a new fixture or
+example cannot leave the settings out. The starter config from
+`nextjshx setup --typed-routes` keeps Next's default, so real applications
+still get the reminder. The TypeScript benchmark twins in
 `benchmarks/field-ledger-ts` and `benchmarks/commerce-ts` set it too, with
-`agentRules: false`, as their Haxe apps do (nxhx-s8y.6.31).
+`agentRules: false`, as their Haxe apps do (nxhx-s8y.6.31), and
+`npm run test:d8-fixtures` checks their lines.
 
 ### Next.js `agentRules`
 

@@ -6,10 +6,12 @@
  * What: in `support_matrix.json`, `framework.next.stable.version` and
  * `framework.react.version` are the only places a person edits. Scripts
  * import `NEXT_VERSION` and `REACT_VERSION` from this module. Files that must
- * hold a literal (npm package.json pins, the CLI identity module, Haxe
- * fixture plan installers, plan snapshots, the lane copies in the matrix)
- * are "managed copies" that `npm run next:sync-version` rewrites and
- * `npm run test:support-matrix` checks.
+ * hold a literal (npm package.json pins, the CLI identity module, plan
+ * snapshots, the lane copies in the matrix) are "managed copies" that
+ * `npm run next:sync-version` rewrites and `npm run test:support-matrix`
+ * checks. The Haxe test fixtures hold no copy: they start their adapter plan
+ * through FIXTURE_TOOLCHAIN_HELPER, which reads the matrix while Haxe
+ * compiles.
  * How: each managed copy is one narrow regular expression on a known shape,
  * and it names the pin that it copies. History notes and prose that happen
  * to mention an old version are never rewritten, because no pattern below
@@ -178,14 +180,6 @@ const MANAGED_COPIES = Object.freeze([
     pattern: new RegExp(String.raw`("next"\s*:\s*\{\s*"name"\s*:\s*"next"\s*,\s*"version"\s*:\s*")(${SEMVER})(")`, "g"),
   },
   {
-    // The last string argument of each fixture AdapterPlanRegistry.install call.
-    label: "Haxe fixture plan installers",
-    pin: "next",
-    discover: (tracked) => tracked.filter((file) => /^(tests|examples)\/.*\.hx$/.test(file)),
-    expected: (text) => text.split("AdapterPlanRegistry.install(").length - 1,
-    pattern: new RegExp(String.raw`(AdapterPlanRegistry\.install\([^;]*?")(${SEMVER})("\s*\);)`, "g"),
-  },
-  {
     label: "adapter-plan snapshot toolchain",
     pin: "next",
     discover: (tracked) => tracked.filter((file) => /^tests\/snapshots\/.*\.json$/.test(file)),
@@ -228,6 +222,28 @@ const MANAGED_COPIES = Object.freeze([
   },
 ]);
 
+/**
+ * The one Haxe module that starts the adapter plan of a test fixture. It reads
+ * the toolchain identity, the Next version included, from support_matrix.json.
+ */
+export const FIXTURE_TOOLCHAIN_HELPER = "tests/support/nextjshx_fixture/FixtureToolchain.hx";
+
+/**
+ * Returns one error for each tracked Haxe file under tests/ or examples/,
+ * other than FIXTURE_TOOLCHAIN_HELPER, that calls AdapterPlanRegistry.install
+ * itself. Such a call holds its own copy of the toolchain identity, which no
+ * sync rewrites, so it would keep an old Next version after a bump.
+ */
+function fixtureInstallErrors(root, tracked, texts) {
+  return tracked
+    .filter((file) => /^(tests|examples)\/.*\.hx$/.test(file) && file !== FIXTURE_TOOLCHAIN_HELPER)
+    .filter((file) => (texts.get(file) ?? fs.readFileSync(path.join(root, file), "utf8")).includes("AdapterPlanRegistry.install("))
+    .map(
+      (file) =>
+        `${file}: calls AdapterPlanRegistry.install with its own toolchain identity; call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER}, which reads it from support_matrix.json`,
+    );
+}
+
 function git(root, args) {
   const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (result.error !== undefined || result.status !== 0) {
@@ -240,9 +256,10 @@ function git(root, args) {
  * Computes the managed-copy rewrite for `versions` (`{ next, react }`, as
  * readPinnedVersions returns them) without writing anything. Returns the
  * files whose text would change; `managedCounts`, which maps each pin to how
- * many of its managed copies each file holds; and one error for every copy
- * whose match count is not the expected one. `tracked` defaults to the files
- * Git tracks under `root`.
+ * many of its managed copies each file holds; one error for every copy whose
+ * match count is not the expected one; and one error for every Haxe fixture
+ * that calls AdapterPlanRegistry.install itself. `tracked` defaults to the
+ * files Git tracks under `root`.
  */
 export function planVersionSync(root, versions, { tracked = git(root, ["ls-files"]) } = {}) {
   const texts = new Map();
@@ -298,6 +315,7 @@ export function planVersionSync(root, versions, { tracked = git(root, ["ls-files
       }
     }
   }
+  errors.push(...fixtureInstallErrors(root, tracked, texts));
   return { changes: [...changed.values()], managedCounts, errors };
 }
 

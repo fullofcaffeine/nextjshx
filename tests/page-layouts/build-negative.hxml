@@ -1,5 +1,6 @@
 -lib genes-ts
 -cp src
+-cp tests/support
 -cp tests/page-layouts/src
 -main page_layouts.NegativeRuntime
 -js tests/page-layouts/.tmp/rejected.js

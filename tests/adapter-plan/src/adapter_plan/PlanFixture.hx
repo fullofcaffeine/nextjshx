@@ -14,6 +14,7 @@ import nextjshx.adapter.AdapterImport;
 import nextjshx.adapter.AdapterKind;
 import nextjshx.adapter.AdapterPlanRegistry;
 import nextjshx.adapter.AdapterPlanRegistry.AdapterIntentRegistration;
+import nextjshx_fixture.FixtureToolchain.installAdapterPlan;
 
 class PlanFixture {
 	static function requireClass(typeName:String):ClassType {
@@ -101,7 +102,7 @@ class PlanFixture {
 	}
 
 	public static macro function emit(outputPath:String, order:String):Expr {
-		AdapterPlanRegistry.install(outputPath, "0.0.0-development", "4.3.7", "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644", "16.5.1");
+		installAdapterPlan(outputPath);
 
 		final page = pageRegistration(requireClass("adapter_plan.PageDeclaration"));
 		final client = clientRegistration(requireClass("adapter_plan.ClientDeclaration"), order == "duplicate");

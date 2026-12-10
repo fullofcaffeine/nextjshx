@@ -1,6 +1,7 @@
 -lib genes-ts
 -cp haxe
 -cp ../../../src
+-cp ../../../tests/support
 --main FixtureMain
 
 # The CLI supplies every reviewed define from nextjshx.config.json. Keeping

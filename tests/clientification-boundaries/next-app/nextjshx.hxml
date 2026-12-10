@@ -1,6 +1,7 @@
 -lib genes-ts
 -cp haxe
 -cp ../../../src
+-cp ../../../tests/support
 --main ClientificationMain
 -js src-gen/index.tsx
 
