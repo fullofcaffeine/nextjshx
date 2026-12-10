@@ -216,6 +216,11 @@ export function processIsRunning(pid: number): boolean {
  * when no process has its PID, or when the process with its PID started at
  * another time. A running PID without a recorded start time still counts as
  * live.
+ *
+ * The rule for this process's own PID assumes that one PID holds one copy
+ * of the CLI modules: worker threads share their process's PID, so two of
+ * them would read each other's live records as stale. The CLI starts no
+ * worker thread; keep it so, or give records a per-thread identity first.
  */
 export function recordedProcessHasExited(record: RecordedProcess): boolean {
   if (record.hostname !== hostname()) {
@@ -249,17 +254,31 @@ export interface ProcessEntry {
   readonly pgid: number;
   /** As processStartTime gives it, or null in a table from `pgrep`. */
   readonly started: string | null;
+  /**
+   * Whether the process was in the process group of the process that read
+   * the table. Every entry of a table from `pgrep` is.
+   */
+  readonly inOwnGroup: boolean;
 }
 
 export type ProcessTable = ReadonlyMap<number, ProcessEntry>;
 
-/** Whether two entries, from two tables, are the same process. */
+/**
+ * Whether two entries, from two tables that this process read, are the same
+ * process. Entries from `ps` or `/proc` must have the same group and start
+ * time. A table from `pgrep` has neither, and it can follow a table from
+ * `ps`, for example when `ps` takes longer than its 5 seconds on a busy
+ * computer. With such an entry on one side, the pid and this process's
+ * group decide: both entries must be in it. A later process with the same
+ * pid in this group is a process that a member of the group started.
+ */
 export function sameProcess(left: ProcessEntry, right: ProcessEntry): boolean {
-  return (
-    left.pid === right.pid &&
-    left.pgid === right.pgid &&
-    left.started === right.started
-  );
+  if (left.pid !== right.pid) {
+    return false;
+  }
+  return left.started !== null && right.started !== null
+    ? left.pgid === right.pgid && left.started === right.started
+    : left.inOwnGroup && right.inOwnGroup;
 }
 
 // The arguments are the same for macOS and Linux `ps`. `lstart` is last
@@ -283,13 +302,21 @@ function linuxProcessTable(): ProcessTable | null {
   } catch {
     return null;
   }
-  const table = new Map<number, ProcessEntry>();
+  const stats = new Map<number, LinuxProcessStat>();
   for (const name of names.filter((entry) => /^[0-9]+$/.test(entry))) {
     const pid = Number(name);
     const stat = linuxProcessStat(pid);
     if (stat !== null) {
-      table.set(pid, Object.freeze({ pid, ...stat }));
+      stats.set(pid, stat);
     }
+  }
+  const ownGroup = stats.get(process.pid)?.pgid;
+  const table = new Map<number, ProcessEntry>();
+  for (const [pid, stat] of stats) {
+    table.set(
+      pid,
+      Object.freeze({ pid, ...stat, inOwnGroup: stat.pgid === ownGroup }),
+    );
   }
   return table.size > 0 ? table : null;
 }
@@ -298,7 +325,7 @@ function psProcessTable(output: string | null): ProcessTable | null {
   if (output === null) {
     return null;
   }
-  const table = new Map<number, ProcessEntry>();
+  const rows: Omit<ProcessEntry, "inOwnGroup">[] = [];
   for (const line of output.split("\n")) {
     const [, pid, ppid, pgid, started] =
       /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line) ?? [];
@@ -308,17 +335,21 @@ function psProcessTable(output: string | null): ProcessTable | null {
       pgid !== undefined &&
       started !== undefined
     ) {
-      table.set(
-        Number(pid),
-        Object.freeze({
-          pid: Number(pid),
-          ppid: Number(ppid),
-          pgid: Number(pgid),
-          started: `ps:${started.replace(/\s+/g, " ")}`,
-        }),
-      );
+      rows.push({
+        pid: Number(pid),
+        ppid: Number(ppid),
+        pgid: Number(pgid),
+        started: `ps:${started.replace(/\s+/g, " ")}`,
+      });
     }
   }
+  const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
+  const table = new Map<number, ProcessEntry>(
+    rows.map((row) => [
+      row.pid,
+      Object.freeze({ ...row, inOwnGroup: row.pgid === ownGroup }),
+    ]),
+  );
   return table.size > 0 ? table : null;
 }
 
@@ -359,7 +390,13 @@ function ownGroupProcessTable(): ProcessTable | null {
     group.map((pid) => [
       pid,
       // A member whose parent is outside the group gets the parent 0.
-      Object.freeze({ pid, ppid: parents.get(pid) ?? 0, pgid: 0, started: null }),
+      Object.freeze({
+        pid,
+        ppid: parents.get(pid) ?? 0,
+        pgid: 0,
+        started: null,
+        inOwnGroup: true,
+      }),
     ]),
   );
 }
@@ -428,7 +465,8 @@ export function processDescendants(
  * The entries of an earlier snapshot that still run as the same processes.
  * A process whose parent exited keeps its group and its start time, and a
  * later process that reuses a PID has another start time. A table from
- * `pgrep` has no start times, so there the group alone decides.
+ * `pgrep` has no start times, so there the group alone decides; see
+ * sameProcess.
  */
 export function stillRunning(
   entries: readonly ProcessEntry[],

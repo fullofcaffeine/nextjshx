@@ -38,15 +38,22 @@ another time, or its PID is the recovering process's own and that process
 holds no lock. A PID can come back after a container restart, so the PID alone
 proves nothing. A foreign-host, malformed, changed, or live lock is
 preserved. A version 1 lock has no start time; its live PID still blocks.
+Recovery removes a stale lock only after it has created the takeover marker
+of that exact lock, `.nextjshx/publish.<identity>.takeover`, and read the
+lock again. Of two recoveries that find the same stale lock, one removes it,
+and the other stops with `NXHX-TRANSACTION-LOCKED-0001`; retry it. Without
+the marker, the second could take a new lock that the first then removed.
+The marker names its process, so a later recovery removes the marker of a
+recovery that crashed.
 
 The hostname stands for one PID namespace. Two containers or machines with the
 same hostname that share the project folder each read the other's live lock as
 stale. Do not publish one project from two such places at the same time.
 
-A CLI command that writes the generated tree passes its `nextjshx dev` check
-to the publisher, which runs it under the lock before recovery and before
-publication. `nextjshx dev` in turn does not start while a live process holds
-the lock. See
+A CLI command that writes the generated tree holds the lock once, from its
+recovery through its Haxe build to its publication, and runs its
+`nextjshx dev` check under the lock first. `nextjshx dev` in turn does not
+start while a live process holds the lock. See
 [Other commands while `dev` runs](cli.md#other-commands-while-dev-runs).
 
 The CLI requests one unpredictable plan path for each Haxe process and removes

@@ -15,10 +15,12 @@ import { fileURLToPath } from "node:url";
 import type { ToolCommand } from "./commands.js";
 import {
   type ProcessEntry,
+  type ProcessTable,
   processDescendants,
   processIsRunning,
   readProcessTable,
   readProcessTableAsync,
+  sameProcess,
   stillRunning,
 } from "./process-identity.js";
 
@@ -150,6 +152,37 @@ export async function endProcesses(
   for (const entry of after === null ? [] : stillRunning(entries, after)) {
     signalQuietly(entry.pid, "SIGKILL");
   }
+}
+
+/**
+ * The process tree of the watchdog's child that the watchdog may end, from
+ * the table `table` that it reads after dev ended, or null when `target` is
+ * no longer that child. `started` is the table from when the watchdog
+ * started, right after the child.
+ *
+ * The child joined dev's process group, as the watchdog did, and keeps the
+ * start time that it had in `started`. A process that reused the pid after
+ * the child exited has another group or start time; see sameProcess for a
+ * table from `pgrep`.
+ */
+export function abandonedTree(
+  target: number,
+  started: ProcessTable | null,
+  table: ProcessTable,
+  self: number = process.pid,
+): ProcessEntry[] | null {
+  const own = table.get(self);
+  const root = table.get(target);
+  const first = started?.get(target);
+  if (
+    own === undefined ||
+    root === undefined ||
+    root.pgid !== own.pgid ||
+    (first !== undefined && !sameProcess(root, first))
+  ) {
+    return null;
+  }
+  return [root, ...processDescendants(target, table)];
 }
 
 // How long after the child's output this process looks at the child's

@@ -1,18 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
-  closeSync,
-  constants,
-  fchmodSync,
-  fstatSync,
-  fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   renameSync,
   unlinkSync,
-  writeSync,
 } from "node:fs";
 import path from "node:path";
 
@@ -23,6 +16,14 @@ import {
   type RecordedProcess,
 } from "./process-identity.js";
 import { publicationLockHolder } from "./publisher.js";
+import {
+  createExclusive,
+  errorCode,
+  type FileSnapshot,
+  readSnapshot,
+  sameSnapshot,
+  takeOverStaleFile,
+} from "./takeover-marker.js";
 
 /**
  * Project-relative path of the record that a running `nextjshx dev` keeps.
@@ -32,26 +33,43 @@ import { publicationLockHolder } from "./publisher.js";
  * later candidate is rejected. Commands that write the same files (`generate`,
  * `typecheck`, `adopt`, `release`, `repair`, `clean`, and `build`) read this
  * record first and refuse while it names a running process. They read it
- * again under the publication lock before they publish, because dev can
- * start while their Haxe build runs. Otherwise their Haxe build and
- * publication would replace the tree that dev serves, for example with a
- * candidate that dev has just rejected.
+ * again under the publication lock, which they hold from their recovery
+ * through their Haxe build to their publication, because dev can start
+ * after their first read. Otherwise their Haxe build and publication would
+ * replace the tree that dev serves, for example with a candidate that dev
+ * has just rejected.
  */
 export const DEVELOPMENT_SESSION_LEASE_PATH = ".nextjshx/dev-session.json";
 const CONTROL_DIRECTORY = ".nextjshx";
 const PUBLICATION_LOCK_PATH = ".nextjshx/publish.lock";
 const LEASE_PROTOCOL = "nextjshx.dev-session-lease";
-/** Version 2 added `startTime`. Version 1 records are still read. */
+/**
+ * Version 2 added `startTime`. No release wrote version 1, so this version
+ * reads only version 2.
+ */
 const LEASE_VERSION = 2;
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /**
- * This version links a complete record into place, so it never shows an
- * empty or partial lease. Earlier versions wrote the record after they
- * created the file. An incomplete record younger than this can belong to
- * such a dev that writes it now.
+ * A dev links a complete record into place, so its lease is never empty.
+ * Where the filesystem has no hard links, a dev creates the lease and then
+ * writes its record, in one step of its own: an empty lease that stays empty
+ * this long, measured on this process's clock, belongs to a dev that crashed
+ * between the two. The file's modification time is not used, because a
+ * network share sets it with the server's clock.
  */
-const INCOMPLETE_LEASE_GRACE_MS = 5_000;
+const EMPTY_LEASE_WATCH_MS = 2_000;
+const EMPTY_LEASE_POLL_MS = 50;
+/**
+ * The errors of a hard link on a filesystem without hard links, such as
+ * exFAT and some shared folders: ENOTSUP on macOS, EPERM on Linux.
+ */
+const NO_HARD_LINKS: ReadonlySet<string> = new Set([
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EPERM",
+  "ENOSYS",
+]);
 /** How long a claim waits for another dev that replaces the same record. */
 const CLAIM_WAIT_MS = 1_000;
 const CLAIM_RETRY_MS = 20;
@@ -75,30 +93,14 @@ export interface DevelopmentSessionLease {
 export interface DevelopmentSessionLeaseHooks {
   /** Runs after a claim has verified a stale record, before it replaces it. */
   readonly beforeTakeover?: () => void;
-}
-
-/** The bytes of a lease file and the identity of the file that held them. */
-interface LeaseSnapshot {
-  readonly bytes: string;
-  readonly ino: number;
-  readonly mtimeMs: number;
+  /** Replaces `linkSync`, to act as a filesystem without hard links. */
+  readonly link?: (existing: string, target: string) => void;
 }
 
 type LeaseState =
   | { readonly kind: "absent" }
-  | { readonly kind: "stale"; readonly snapshot: LeaseSnapshot }
+  | { readonly kind: "stale"; readonly snapshot: FileSnapshot }
   | { readonly kind: "held"; readonly owner: string };
-
-type TakeoverOutcome =
-  | { readonly kind: "claimed" }
-  | { readonly kind: "changed" }
-  | { readonly kind: "contended"; readonly marker: string };
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String((error as { readonly code?: unknown }).code)
-    : undefined;
-}
 
 function leaseFile(projectRoot: string): string {
   return path.join(projectRoot, ...DEVELOPMENT_SESSION_LEASE_PATH.split("/"));
@@ -109,16 +111,19 @@ function sleepSync(milliseconds: number): void {
 }
 
 /**
- * Parse a lease. A record that is not JSON is incomplete: a crash or an
- * earlier version left it before its bytes were written. A JSON record in
- * any other shape is damaged, or comes from a later version.
+ * Parse a lease. An empty lease is a dev's that crashed between its create
+ * and its write, or that writes now (EMPTY_LEASE_WATCH_MS). Any other record
+ * that this version cannot read is damaged, or comes from a later version.
  */
-function parseLease(bytes: string): LeaseRecord | "incomplete" | null {
+function parseLease(bytes: string): LeaseRecord | "empty" | null {
+  if (bytes === "") {
+    return "empty";
+  }
   let decoded: unknown;
   try {
     decoded = JSON.parse(bytes);
   } catch {
-    return "incomplete";
+    return null;
   }
   if (
     typeof decoded !== "object" ||
@@ -128,18 +133,16 @@ function parseLease(bytes: string): LeaseRecord | "incomplete" | null {
     return null;
   }
   const value = decoded as Record<string, unknown>;
-  const keys = Object.keys(value).sort().join(",");
-  const version1 =
-    value.version === 1 && keys === "hostname,nonce,pid,protocol,version";
-  const version2 =
-    value.version === LEASE_VERSION &&
-    keys === "hostname,nonce,pid,protocol,startTime,version" &&
-    (value.startTime === null ||
+  if (
+    value.version !== LEASE_VERSION ||
+    Object.keys(value).sort().join(",") !==
+      "hostname,nonce,pid,protocol,startTime,version" ||
+    !(
+      value.startTime === null ||
       (typeof value.startTime === "string" &&
         value.startTime.length > 0 &&
-        value.startTime.length <= 256));
-  if (
-    (!version1 && !version2) ||
+        value.startTime.length <= 256)
+    ) ||
     value.protocol !== LEASE_PROTOCOL ||
     typeof value.nonce !== "string" ||
     !UUID_V4.test(value.nonce) ||
@@ -154,48 +157,40 @@ function parseLease(bytes: string): LeaseRecord | "incomplete" | null {
     pid: value.pid as number,
     hostname: value.hostname,
     nonce: value.nonce,
-    ...(version2 ? { startTime: value.startTime as string | null } : {}),
+    startTime: value.startTime,
   });
 }
 
-/** Read a regular lease file, or return null when there is none. */
-function readLease(file: string): LeaseSnapshot | null {
-  let descriptor: number;
-  try {
-    descriptor = openSync(
-      file,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") {
-      return null;
+/**
+ * Whether an empty lease stays the same empty file while this process
+ * watches it for EMPTY_LEASE_WATCH_MS.
+ */
+function emptyLeaseStays(file: string, empty: FileSnapshot): boolean {
+  const deadline = performance.now() + EMPTY_LEASE_WATCH_MS;
+  while (performance.now() < deadline) {
+    sleepSync(EMPTY_LEASE_POLL_MS);
+    let current: FileSnapshot | null;
+    try {
+      current = readSnapshot(file);
+    } catch {
+      return false;
     }
-    throw error;
-  }
-  try {
-    const stats = fstatSync(descriptor);
-    if (!stats.isFile()) {
-      throw new Error("the lease is not a regular file");
+    if (!sameSnapshot(current, empty)) {
+      return false;
     }
-    return Object.freeze({
-      bytes: readFileSync(descriptor, "utf8"),
-      ino: stats.ino,
-      mtimeMs: stats.mtimeMs,
-    });
-  } finally {
-    closeSync(descriptor);
   }
+  return true;
 }
 
 /**
  * A record is stale only when it proves that its dev has stopped: its process
- * on this host has exited, or it is an incomplete record that no running dev
- * still writes. A record from another host, or one that cannot be read, may
- * still belong to a running session, so it counts as held.
+ * on this host has exited, or it is an empty lease that stays empty while
+ * this process watches it. A record from another host, or one that cannot be
+ * read, may still belong to a running session, so it counts as held.
  */
 function inspectLease(projectRoot: string): LeaseState {
   const file = leaseFile(projectRoot);
-  let snapshot: LeaseSnapshot | null;
+  let snapshot: FileSnapshot | null;
   try {
     const stats = lstatSync(file);
     if (stats.isSymbolicLink() || !stats.isFile()) {
@@ -204,7 +199,7 @@ function inspectLease(projectRoot: string): LeaseState {
         owner: "a link or special file instead of a dev session lease",
       });
     }
-    snapshot = readLease(file);
+    snapshot = readSnapshot(file);
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
       return Object.freeze({ kind: "absent" });
@@ -220,14 +215,11 @@ function inspectLease(projectRoot: string): LeaseState {
     return Object.freeze({ kind: "absent" });
   }
   const record = parseLease(snapshot.bytes);
-  if (record === "incomplete") {
-    return Date.now() - snapshot.mtimeMs >= INCOMPLETE_LEASE_GRACE_MS
+  if (record === "empty") {
+    // When the lease changed while this process watched it, read it again.
+    return emptyLeaseStays(file, snapshot)
       ? Object.freeze({ kind: "stale", snapshot })
-      : Object.freeze({
-          kind: "held",
-          owner:
-            "an incomplete dev session lease that a starting dev may still write",
-        });
+      : inspectLease(projectRoot);
   }
   if (record === null) {
     return Object.freeze({
@@ -258,7 +250,7 @@ function holdsLease(
     return false;
   }
   try {
-    return readLease(leaseFile(projectRoot))?.bytes === bytes;
+    return readSnapshot(leaseFile(projectRoot))?.bytes === bytes;
   } catch {
     return false;
   }
@@ -324,17 +316,6 @@ function ensureControlDirectory(projectRoot: string): string {
   return control;
 }
 
-function writePrivateFile(file: string, bytes: string): void {
-  const descriptor = openSync(file, "wx", 0o600);
-  try {
-    fchmodSync(descriptor, 0o600);
-    writeSync(descriptor, bytes);
-    fsyncSync(descriptor);
-  } finally {
-    closeSync(descriptor);
-  }
-}
-
 function removeIfPresent(file: string): void {
   try {
     unlinkSync(file);
@@ -342,63 +323,6 @@ function removeIfPresent(file: string): void {
     if (errorCode(error) !== "ENOENT") {
       throw error;
     }
-  }
-}
-
-/**
- * Replace one verified stale record with this dev's record.
- *
- * Only the dev that creates the takeover marker of this exact record may
- * replace it. Two devs that found the same stale record compete for the same
- * marker, and the loser reads the lease again. While the marker exists,
- * nothing else changes the record: its own dev has stopped, a new claim
- * fails because the file exists, and every other takeover needs the marker.
- * The rename then replaces the record atomically, so the lease never goes
- * missing in between.
- */
-function takeOver(
-  file: string,
-  temporary: string,
-  stale: LeaseSnapshot,
-  hooks: DevelopmentSessionLeaseHooks,
-): TakeoverOutcome {
-  const identity = createHash("sha256")
-    .update(`${stale.ino}:${stale.mtimeMs}:${stale.bytes}`)
-    .digest("hex")
-    .slice(0, 32);
-  const marker = path.join(
-    path.dirname(file),
-    `dev-session.${identity}.takeover`,
-  );
-  try {
-    closeSync(openSync(marker, "wx", 0o600));
-  } catch (error) {
-    if (errorCode(error) === "EEXIST") {
-      return Object.freeze({ kind: "contended", marker });
-    }
-    throw error;
-  }
-  try {
-    let current: LeaseSnapshot | null;
-    try {
-      current = readLease(file);
-    } catch {
-      // The next inspection reports what replaced the record.
-      return Object.freeze({ kind: "changed" });
-    }
-    if (
-      current === null ||
-      current.bytes !== stale.bytes ||
-      current.ino !== stale.ino ||
-      current.mtimeMs !== stale.mtimeMs
-    ) {
-      return Object.freeze({ kind: "changed" });
-    }
-    hooks.beforeTakeover?.();
-    renameSync(temporary, file);
-    return Object.freeze({ kind: "claimed" });
-  } finally {
-    removeIfPresent(marker);
   }
 }
 
@@ -415,22 +339,63 @@ function refuseRunningSession(owner: string): never {
   );
 }
 
+function refuseChangedLease(): never {
+  cliFailure(
+    "NXHX-CLI-DEV-0010",
+    "The dev session lease changed while dev claimed it.",
+    DEVELOPMENT_SESSION_LEASE_PATH,
+    "one dev session claiming the project",
+    "a concurrent claim",
+    "Check for another nextjshx dev process, then start dev again.",
+  );
+}
+
 /**
- * Link the complete record at `temporary` into place. A new lease is a hard
- * link, which fails when the file exists; a stale one is replaced by
- * `takeOver`. Either way the lease is never empty or partial.
+ * Put a new lease in place: a hard link of the complete record at
+ * `temporary`, which fails with EEXIST when a lease exists. Where the
+ * filesystem has no hard links, create the lease exclusively, which also
+ * fails then, and write the record. That lease is empty until the write;
+ * see EMPTY_LEASE_WATCH_MS.
+ */
+function placeLease(
+  file: string,
+  temporary: string,
+  bytes: string,
+  link: (existing: string, target: string) => void,
+): void {
+  try {
+    link(temporary, file);
+    return;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === undefined || !NO_HARD_LINKS.has(code)) {
+      throw error;
+    }
+  }
+  createExclusive(file, bytes);
+  // Another dev replaces an empty lease only after it watched it stay empty.
+  if (readSnapshot(file)?.bytes !== bytes) {
+    refuseChangedLease();
+  }
+}
+
+/**
+ * Put this dev's complete record in place. A new lease is linked into place
+ * (placeLease); a stale one is replaced by one rename under its takeover
+ * marker (takeOverStaleFile).
  */
 function claimLease(
   projectRoot: string,
   file: string,
   temporary: string,
+  bytes: string,
   hooks: DevelopmentSessionLeaseHooks,
 ): void {
   const deadline = Date.now() + CLAIM_WAIT_MS;
   let contended: string | null = null;
   for (;;) {
     try {
-      linkSync(temporary, file);
+      placeLease(file, temporary, bytes, hooks.link ?? linkSync);
       return;
     } catch (error) {
       if (errorCode(error) !== "EEXIST") {
@@ -443,8 +408,11 @@ function claimLease(
     }
     contended = null;
     if (state.kind === "stale") {
-      const outcome = takeOver(file, temporary, state.snapshot, hooks);
-      if (outcome.kind === "claimed") {
+      const outcome = takeOverStaleFile(file, state.snapshot, () => {
+        hooks.beforeTakeover?.();
+        renameSync(temporary, file);
+      });
+      if (outcome.kind === "done") {
         return;
       }
       if (outcome.kind === "contended") {
@@ -474,14 +442,7 @@ function claimLease(
         `none runs, delete ${marker}, then start dev again.`,
     );
   }
-  cliFailure(
-    "NXHX-CLI-DEV-0010",
-    "The dev session lease changed while dev claimed it.",
-    DEVELOPMENT_SESSION_LEASE_PATH,
-    "one dev session claiming the project",
-    "a concurrent claim",
-    "Check for another nextjshx dev process, then start dev again.",
-  );
+  refuseChangedLease();
 }
 
 /**
@@ -517,9 +478,9 @@ export function acquireDevelopmentSessionLease(
   // The complete record goes into a private file first; the claim links it
   // into place.
   const temporary = path.join(control, `dev-session.${nonce}.tmp`);
-  writePrivateFile(temporary, bytes);
+  createExclusive(temporary, bytes);
   try {
-    claimLease(projectRoot, file, temporary, hooks);
+    claimLease(projectRoot, file, temporary, bytes, hooks);
   } finally {
     removeIfPresent(temporary);
   }

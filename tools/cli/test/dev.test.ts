@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdtempSync,
@@ -1492,3 +1493,133 @@ test("a signal after startup stops Next and the Genes session once", async () =>
   // The project lease ends only after the Genes session stops publishing.
   assert.deepEqual(state.leaseReleases, [1]);
 });
+
+/**
+ * A stand-in for `nextjshx dev` in its own process: runDevCommand with the
+ * process's real signal handlers, a real project lease in `root`, a fake
+ * Next, and a fake Genes session whose close takes `closeMs`, as a session
+ * that finishes its build before it stops. It prints dev's lines.
+ */
+function startSignalledDev(root: string, closeMs: number): ChildProcess {
+  const source = `
+    const [devUrl, leaseUrl, root, closeMs] = process.argv.slice(1);
+    const { processSignalSource, runDevCommand } = await import(devUrl);
+    const { acquireDevelopmentSessionLease } = await import(leaseUrl);
+    let accept;
+    const firstAccepted = new Promise((resolve) => { accept = resolve; });
+    const session = {
+      subscribe: () => () => undefined,
+      start: async () => accept({}),
+      firstAccepted,
+      close: () => new Promise((resolve) => setTimeout(resolve, Number(closeMs))),
+    };
+    let finish;
+    const exit = new Promise((resolve) => { finish = resolve; });
+    // A real Next process keeps dev's event loop alive.
+    const alive = setInterval(() => undefined, 1_000);
+    const result = await runDevCommand({
+      start: root,
+      emit: (event) => process.stdout.write(event.line + "\\n"),
+      runtime: {
+        createSession: async () => ({
+          project: { projectRoot: root },
+          session,
+          lease: acquireDevelopmentSessionLease(root),
+        }),
+        startNext: () => ({
+          pid: process.pid,
+          exit,
+          stop: async () => finish({ code: 143, signal: "SIGTERM" }),
+          forceStop: () => undefined,
+        }),
+        signals: processSignalSource(),
+      },
+    });
+    clearInterval(alive);
+    process.exitCode = result.exitCode;
+  `;
+  return spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      source,
+      new URL("../src/dev.js", import.meta.url).href,
+      new URL("../src/dev-session-lease.js", import.meta.url).href,
+      root,
+      String(closeMs),
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+}
+
+/** Resolves when `child` has printed a line that contains `text`. */
+function printed(child: ChildProcess, text: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timer = setTimeout(
+      () => reject(new Error(`dev did not print "${text}": ${output}`)),
+      10_000,
+    );
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      output += chunk;
+      if (output.includes(text)) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+}
+
+test(
+  "a copy of the stop signal that npm or a helper passes on does not end dev before it releases its lease",
+  { skip: process.platform === "win32", timeout: 60_000 },
+  async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "nextjshx-dev-signal-"));
+    const lease = path.join(root, ".nextjshx", "dev-session.json");
+    const children: ChildProcess[] = [];
+    try {
+      // A SIGTERM to the process group of `npm run dev`, or of the styled
+      // examples' helper, reaches dev, and the helper then passes one more
+      // SIGTERM on to dev. Before, the second one ended dev at once: its
+      // handler had run once, so the lease stayed behind.
+      const dev = startSignalledDev(root, 500);
+      children.push(dev);
+      await printed(dev, "Next dev started");
+      assert(existsSync(lease));
+      const stopping = printed(dev, "received SIGTERM");
+      dev.kill("SIGTERM");
+      await stopping;
+      const exit = once(dev, "exit");
+      dev.kill("SIGTERM");
+      const [code, signal] = await exit;
+      assert.equal(signal, null, "the second SIGTERM ended dev");
+      assert.equal(code, 143);
+      assert.equal(existsSync(lease), false, "dev left its project lease");
+
+      // A signal well after the first one still ends a cleanup that hangs,
+      // as a second Ctrl-C does. The lease then stays, and it names a
+      // process that no longer runs, so the next command treats it as stale.
+      const hung = startSignalledDev(root, 60_000);
+      children.push(hung);
+      await printed(hung, "Next dev started");
+      const hanging = printed(hung, "received SIGTERM");
+      hung.kill("SIGTERM");
+      await hanging;
+      await new Promise((resolve) => setTimeout(resolve, 3_500));
+      const ended = once(hung, "exit");
+      hung.kill("SIGTERM");
+      const [, endedBy] = await ended;
+      assert.equal(endedBy, "SIGTERM");
+      assert(existsSync(lease));
+    } finally {
+      for (const child of children) {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+      }
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

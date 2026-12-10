@@ -10,13 +10,15 @@
  */
 import process from "node:process";
 
-import { endProcesses, signalQuietly } from "./dev-process.js";
+import {
+  abandonedTree,
+  endProcesses,
+  signalQuietly,
+} from "./dev-process.js";
 import {
   type ProcessTable,
-  processDescendants,
   processIsRunning,
   readProcessTable,
-  sameProcess,
 } from "./process-identity.js";
 
 const GRACE_MS = 3_000;
@@ -40,21 +42,10 @@ async function endAbandonedTree(
     }
     return;
   }
-  // The child joined dev's process group, as this watchdog did, and keeps
-  // the start time that it had when this watchdog started. A process that
-  // reused the pid after the child exited has another group or start time.
-  const self = table.get(process.pid);
-  const root = table.get(target);
-  const first = started?.get(target);
-  if (
-    self === undefined ||
-    root === undefined ||
-    root.pgid !== self.pgid ||
-    (first !== undefined && !sameProcess(root, first))
-  ) {
-    return;
+  const tree = abandonedTree(target, started, table);
+  if (tree !== null) {
+    await endProcesses(tree, GRACE_MS);
   }
-  await endProcesses([root, ...processDescendants(target, table)], GRACE_MS);
 }
 
 const target = Number(process.argv[2]);

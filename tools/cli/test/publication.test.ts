@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -1114,6 +1116,110 @@ test("recovery clears a same-host lock whose PID now belongs to another process"
       assert.equal(existsSync(path.join(root, LOCK_PATH)), false);
     }
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("only one of two recoveries that find the same stale lock removes it", async () => {
+  // Without a guard, the second recovery removed the stale lock and took a
+  // new one while the first was about to remove the stale lock. The first
+  // then removed the second's live lock, and both held the project lock.
+  const root = fixtureRoot();
+  const result = path.join(root, "second-recovery-result");
+  const go = path.join(root, "second-recovery-go");
+  let second: ChildProcess | null = null;
+  try {
+    mkdirSync(path.join(root, ".nextjshx"), { recursive: true });
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    assert(exited !== undefined);
+    writeFileSync(
+      path.join(root, LOCK_PATH),
+      `${JSON.stringify(
+        {
+          protocol: "nextjshx.generated-output-lock",
+          version: 2,
+          nonce: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          transactionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          pid: exited,
+          hostname: hostname(),
+          startTime: null,
+        },
+        null,
+        2,
+      )}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    );
+    // The second recovery reports "locked" once it holds the lock and keeps
+    // it until `go` exists, or reports its refusal.
+    const source = `
+      import { existsSync, renameSync, writeFileSync } from "node:fs";
+      const [moduleUrl, root, result, go] = process.argv.slice(1);
+      const { recoverGeneratedOutputPublication } = await import(moduleUrl);
+      const report = (text) => {
+        writeFileSync(result + ".tmp", text);
+        renameSync(result + ".tmp", result);
+      };
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      try {
+        await recoverGeneratedOutputPublication({
+          projectRoot: root,
+          requireWriteAccess: () => {
+            report("locked");
+            while (!existsSync(go)) Atomics.wait(pause, 0, 0, 5);
+          },
+        });
+      } catch (error) {
+        if (!existsSync(result)) {
+          report("refused " + (error?.diagnostic?.code ?? String(error)));
+        }
+      }
+    `;
+    const recovery = await recoverGeneratedOutputPublication({
+      projectRoot: root,
+      beforeStaleLockRemoval: () => {
+        // This recovery has verified that the lock is stale and is about to
+        // remove it. A second recovery runs now.
+        second = spawn(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            source,
+            new URL("../src/publisher.js", import.meta.url).href,
+            root,
+            result,
+            go,
+          ],
+          { stdio: ["ignore", "ignore", "inherit"] },
+        );
+        const deadline = Date.now() + 10_000;
+        while (!existsSync(result)) {
+          assert(Date.now() < deadline, "the second recovery did not report");
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+        }
+      },
+    });
+    assert.equal(recovery.action, "none");
+    assert.equal(
+      readFileSync(result, "utf8"),
+      "refused NXHX-TRANSACTION-LOCKED-0001",
+    );
+    assert.equal(existsSync(path.join(root, LOCK_PATH)), false);
+    assert.deepEqual(
+      readdirSync(path.join(root, ".nextjshx")).filter((name) =>
+        name.endsWith(".takeover"),
+      ),
+      [],
+    );
+  } finally {
+    writeFileSync(go, "");
+    const child = second as ChildProcess | null;
+    if (child !== null && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      const timer = setTimeout(() => child.kill("SIGKILL"), 5_000);
+      await exited;
+      clearTimeout(timer);
+    }
     rmSync(root, { recursive: true, force: true });
   }
 });

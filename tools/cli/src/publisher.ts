@@ -49,6 +49,7 @@ import {
   type RecordedProcess,
   recordedProcessHasExited,
 } from "./process-identity.js";
+import { readSnapshot, takeOverStaleFile } from "./takeover-marker.js";
 import {
   createPublicationJournal,
   encodePublicationJournal,
@@ -103,9 +104,11 @@ export interface PublishGeneratedOutputsOptions extends OwnershipPreflightOption
   /**
    * Runs under the publication lock before anything is read or written. A
    * command passes its `nextjshx dev` guard here: dev can start after the
-   * command's first check, for example during its Haxe build.
+   * command's first check.
    */
   readonly requireWriteAccess?: () => void;
+  /** The lock of withPublicationLock, which this publication then uses. */
+  readonly heldLock?: HeldPublicationLock;
   readonly formatter?: GeneratedOutputFormatter;
   readonly postValidate?: () => void | Promise<void>;
   /** @internal Deterministic crash injection used by the recovery test corpus. */
@@ -125,7 +128,14 @@ export interface RecoverGeneratedOutputsOptions {
   readonly projectRoot: string;
   /** As for publication: runs under the lock before recovery acts. */
   readonly requireWriteAccess?: () => void;
+  /** The lock of withPublicationLock, which this recovery then uses. */
+  readonly heldLock?: HeldPublicationLock;
   readonly postValidate?: () => void | Promise<void>;
+  /**
+   * @internal Runs after recovery has verified a stale lock, before it
+   * removes it.
+   */
+  readonly beforeStaleLockRemoval?: () => void;
   /** @internal Deterministic crash injection used by the recovery test corpus. */
   readonly faultInjector?: (point: PublicationFaultPoint) => void;
 }
@@ -161,6 +171,17 @@ interface PublicationLock {
   readonly record: LockRecord;
   release(): void;
 }
+
+/**
+ * The project publication lock while withPublicationLock holds it. Recovery
+ * and publication that receive it use it and do not take their own.
+ */
+export interface HeldPublicationLock {
+  /** The canonical project root. */
+  readonly projectRoot: string;
+}
+
+const HELD_LOCKS = new WeakMap<HeldPublicationLock, PublicationLock>();
 
 interface FileState {
   readonly sha256: string;
@@ -722,10 +743,15 @@ function readLock(root: string): LockRecord | null {
   if (state === null) {
     return null;
   }
+  return parseLockBytes(() =>
+    readFileSync(absolutePath(root, LOCK_PATH), "utf8"),
+  );
+}
+
+/** Parse the lock that `read` returns; a failed read is reported as one. */
+function parseLockBytes(read: () => string): LockRecord {
   try {
-    return parseLock(
-      JSON.parse(readFileSync(absolutePath(root, LOCK_PATH), "utf8")),
-    );
+    return parseLock(JSON.parse(read()));
   } catch (error) {
     if (error instanceof PublicationDiagnosticError) {
       throw error;
@@ -741,11 +767,27 @@ function readLock(root: string): LockRecord | null {
   }
 }
 
-function clearProvablyStaleLock(root: string): void {
-  const lock = readLock(root);
-  if (lock === null) {
+/**
+ * Remove the lock of a publisher that provably exited. Only the process that
+ * creates the takeover marker of this exact lock removes it, after it has
+ * read the lock again (takeOverStaleFile). Without the marker, a second
+ * recovery could remove the stale lock and take a new one between the first
+ * recovery's last read and its removal, and the first would then remove the
+ * second's live lock.
+ */
+function clearProvablyStaleLock(
+  root: string,
+  beforeRemoval: (() => void) | undefined,
+): void {
+  if (inspectFile(root, LOCK_PATH) === null) {
     return;
   }
+  const file = absolutePath(root, LOCK_PATH);
+  const snapshot = readSnapshot(file);
+  if (snapshot === null) {
+    return;
+  }
+  const lock = parseLockBytes(() => snapshot.bytes);
   if (ACTIVE_LOCKS.has(root) || !recordedProcessHasExited(lock)) {
     publicationFailure(
       "NXHX-TRANSACTION-LOCKED-0001",
@@ -756,18 +798,30 @@ function clearProvablyStaleLock(root: string): void {
       "Wait for the active publisher; only recovery may clear a provably dead same-host PID.",
     );
   }
-  const current = readLock(root);
-  if (current?.nonce !== lock.nonce) {
+  const outcome = takeOverStaleFile(file, snapshot, () => {
+    beforeRemoval?.();
+    unlinkSync(file);
+  });
+  if (outcome.kind === "changed") {
     publicationFailure(
       "NXHX-TRANSACTION-LOCKED-0001",
       "The publication lock changed during stale-lock inspection.",
       LOCK_PATH,
       lock.nonce,
-      current?.nonce ?? "missing",
+      "another lock or none",
       "Retry recovery; never remove a lock whose identity changed.",
     );
   }
-  unlinkSync(absolutePath(root, LOCK_PATH));
+  if (outcome.kind === "contended") {
+    publicationFailure(
+      "NXHX-TRANSACTION-LOCKED-0001",
+      "Another recovery is removing the stale publication lock.",
+      path.relative(root, outcome.marker).split(path.sep).join("/"),
+      "one recovery removing the stale lock",
+      `the takeover marker of the lock of pid ${lock.pid}`,
+      "Retry recovery. If no other nextjshx command runs, delete the takeover marker, then retry.",
+    );
+  }
   fsyncDirectory(absolutePath(root, CONTROL_DIRECTORY));
 }
 
@@ -796,6 +850,57 @@ export function publicationLockHolder(projectRoot: string): string | null {
     return null;
   }
   return `transaction ${lock.transactionId}, pid ${lock.pid} on ${lock.hostname}`;
+}
+
+/**
+ * Hold the project publication lock while `body` runs, and pass it to the
+ * recovery and publication inside. A command runs its recovery, its Haxe
+ * build, and its publication in one `body`, so the lock is never free in
+ * between: a `nextjshx dev` that starts meanwhile sees the lock and refuses.
+ * Otherwise the Haxe build, which rewrites the genes-ts output in place,
+ * could change files that the dev session serves. `requireWriteAccess` runs
+ * under the lock before `body`, as for publication.
+ */
+export async function withPublicationLock<T>(
+  options: {
+    readonly projectRoot: string;
+    readonly requireWriteAccess?: () => void;
+  },
+  body: (held: HeldPublicationLock) => Promise<T>,
+): Promise<T> {
+  const root = canonicalProjectRoot(options.projectRoot);
+  ensureDirectory(root, CONTROL_DIRECTORY);
+  clearProvablyStaleLock(root, undefined);
+  const lock = acquireLock(root, randomUUID());
+  requireWriteAccessUnderLock(lock, options.requireWriteAccess);
+  const held: HeldPublicationLock = Object.freeze({ projectRoot: root });
+  HELD_LOCKS.set(held, lock);
+  try {
+    return await body(held);
+  } finally {
+    HELD_LOCKS.delete(held);
+    lock.release();
+  }
+}
+
+/**
+ * The lock for one recovery or publication: a new one, or the held lock when
+ * the caller passes one. Releasing the held lock here does nothing, because
+ * withPublicationLock releases it.
+ */
+function transactionLock(
+  root: string,
+  transactionId: string,
+  held: HeldPublicationLock | undefined,
+): PublicationLock {
+  if (held === undefined) {
+    return acquireLock(root, transactionId);
+  }
+  const lock = HELD_LOCKS.get(held);
+  if (lock === undefined || held.projectRoot !== root) {
+    throw new Error("The held publication lock is not active for this project.");
+  }
+  return Object.freeze({ record: lock.record, release: () => undefined });
 }
 
 /** Run a command's write guard under the lock; a refusal releases the lock. */
@@ -1690,7 +1795,7 @@ export async function publishGeneratedOutputs(
   }
   const root = canonicalProjectRoot(options.projectRoot);
   const transactionId = randomUUID();
-  const lock = acquireLock(root, transactionId);
+  const lock = transactionLock(root, transactionId, options.heldLock);
   requireWriteAccessUnderLock(lock, options.requireWriteAccess);
   let journal: PublicationJournal | null = null;
   let journalPersisted = false;
@@ -1846,9 +1951,10 @@ export async function recoverGeneratedOutputPublication(
 ): Promise<RecoveryResult> {
   const root = canonicalProjectRoot(options.projectRoot);
   ensureDirectory(root, CONTROL_DIRECTORY);
-  clearProvablyStaleLock(root);
-  const recoveryId = randomUUID();
-  const lock = acquireLock(root, recoveryId);
+  if (options.heldLock === undefined) {
+    clearProvablyStaleLock(root, options.beforeStaleLockRemoval);
+  }
+  const lock = transactionLock(root, randomUUID(), options.heldLock);
   requireWriteAccessUnderLock(lock, options.requireWriteAccess);
   try {
     removeJournalTemporary(root);

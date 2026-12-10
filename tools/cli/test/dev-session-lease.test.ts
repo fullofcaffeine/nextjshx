@@ -39,32 +39,33 @@ interface LeaseFields {
   readonly pid: number;
   readonly hostname?: string;
   readonly nonce?: string;
-  /** Omitted: a version 1 record, written before the lease kept it. */
-  readonly startTime?: string | null;
+  /** null: the platform reported no start time. */
+  readonly startTime: string | null;
 }
 
 function leaseBytes(fields: LeaseFields): string {
   return `${JSON.stringify(
     {
       protocol: "nextjshx.dev-session-lease",
-      version: fields.startTime === undefined ? 1 : 2,
+      version: 2,
       nonce: fields.nonce ?? STALE_NONCE,
       pid: fields.pid,
       hostname: fields.hostname ?? os.hostname(),
-      ...(fields.startTime === undefined
-        ? {}
-        : { startTime: fields.startTime }),
+      startTime: fields.startTime,
     },
     null,
     2,
   )}\n`;
 }
 
-/** Write a lease file; `ageMs` moves its modification time into the past. */
+/**
+ * Write a lease file; `ageMs` moves its modification time into the past, or
+ * into the future when it is negative.
+ */
 function writeLease(root: string, bytes: string, ageMs = 0): void {
   mkdirSync(path.join(root, ".nextjshx"), { recursive: true, mode: 0o700 });
   writeFileSync(leaseFile(root), bytes, { mode: 0o600 });
-  if (ageMs > 0) {
+  if (ageMs !== 0) {
     const then = new Date(Date.now() - ageMs);
     utimesSync(leaseFile(root), then, then);
   }
@@ -121,6 +122,13 @@ async function waitForFile(file: string, timeoutMs: number): Promise<string> {
 }
 
 /**
+ * What a child dev does once it has verified a stale lease and is about to
+ * replace it: "crash" ends it with SIGKILL, and "hold" reports in
+ * `<result>.holding` and then waits until it is killed.
+ */
+type TakeoverAct = "crash" | "hold";
+
+/**
  * A second `nextjshx dev` in its own process. It waits for `go` when given,
  * claims the lease, reports "acquired" or "refused <code>" in `result`, and
  * holds an acquired lease until its standard input closes.
@@ -129,10 +137,11 @@ function startLeaseChild(
   root: string,
   result: string,
   go: string | null = null,
+  takeover: TakeoverAct | null = null,
 ): ChildProcess {
   const source = `
     import { existsSync, renameSync, writeFileSync } from "node:fs";
-    const [moduleUrl, root, result, go] = process.argv.slice(1);
+    const [moduleUrl, root, result, go, takeover] = process.argv.slice(1);
     const { acquireDevelopmentSessionLease } = await import(moduleUrl);
     const pause = new Int32Array(new SharedArrayBuffer(4));
     while (go !== "" && !existsSync(go)) Atomics.wait(pause, 0, 0, 1);
@@ -140,9 +149,20 @@ function startLeaseChild(
       writeFileSync(result + ".tmp", text);
       renameSync(result + ".tmp", result);
     };
+    const hooks =
+      takeover === "crash"
+        ? { beforeTakeover: () => process.kill(process.pid, "SIGKILL") }
+        : takeover === "hold"
+          ? {
+              beforeTakeover: () => {
+                writeFileSync(result + ".holding", "");
+                Atomics.wait(pause, 0, 0);
+              },
+            }
+          : {};
     let lease;
     try {
-      lease = acquireDevelopmentSessionLease(root);
+      lease = acquireDevelopmentSessionLease(root, hooks);
     } catch (error) {
       report("refused " + (error?.diagnostic?.code ?? String(error)));
       process.exit(0);
@@ -164,6 +184,7 @@ function startLeaseChild(
       root,
       result,
       go ?? "",
+      takeover ?? "",
     ],
     { stdio: ["pipe", "ignore", "inherit"] },
   );
@@ -224,7 +245,7 @@ test("a lease that names this process's own PID, written by an earlier process, 
     // In a container, PIDs start again after a restart, so the killed dev
     // and the new one can have the same PID.
     for (const bytes of [
-      leaseBytes({ pid: process.pid }),
+      leaseBytes({ pid: process.pid, startTime: null }),
       leaseBytes({
         pid: process.pid,
         startTime: processStartTime(process.pid),
@@ -266,14 +287,15 @@ test("a lease whose PID now belongs to a later process is stale, and the dev's o
       () => acquireDevelopmentSessionLease(root),
       refusal(/another nextjshx dev session/),
     );
-    // A version 1 record has no start time, so a running PID blocks too.
-    writeLease(root, leaseBytes({ pid: other.pid }));
+    // Without a start time, for example from a macOS sandbox that refuses
+    // ps, a running PID blocks too.
+    writeLease(root, leaseBytes({ pid: other.pid, startTime: null }));
     assert.throws(
       () => acquireDevelopmentSessionLease(root),
       refusal(/another nextjshx dev session/),
     );
-    // A version 1 record of an exited process is stale, as before.
-    writeLease(root, leaseBytes({ pid: exitedPid() }));
+    // Such a record of an exited process is stale.
+    writeLease(root, leaseBytes({ pid: exitedPid(), startTime: null }));
     acquireDevelopmentSessionLease(root).release();
   } finally {
     await stopProcess(other);
@@ -281,35 +303,180 @@ test("a lease whose PID now belongs to a later process is stale, and the dev's o
   }
 });
 
-test("an empty or partial lease left by a crash is recovered once it is old", () => {
+test("a lease that is not a complete record blocks, however old it is", () => {
   const root = projectRoot();
   try {
-    for (const bytes of ["", '{\n  "protocol": "nextjshx.dev-se']) {
-      // A fresh incomplete record can belong to a dev that writes it now.
-      writeLease(root, bytes);
+    const exited = exitedPid();
+    for (const bytes of [
+      // A live dev's lease that something damaged.
+      '{\n  "protocol": "nextjshx.dev-se',
+      // A version 1 record. No release wrote one, so no dev can still hold
+      // it, but nothing proves that.
+      `${JSON.stringify({
+        protocol: "nextjshx.dev-session-lease",
+        version: 1,
+        nonce: STALE_NONCE,
+        pid: exited,
+        hostname: os.hostname(),
+      })}\n`,
+      // A complete record that this version cannot read is not guessed at.
+      `${JSON.stringify({
+        protocol: "nextjshx.dev-session-lease",
+        version: 99,
+      })}\n`,
+    ]) {
+      writeLease(root, bytes, 60_000);
       assert.throws(
         () => acquireDevelopmentSessionLease(root),
-        refusal(/incomplete dev session lease/),
+        refusal(/damaged dev session lease/),
       );
       assert.equal(readFileSync(leaseFile(root), "utf8"), bytes);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-      writeLease(root, bytes, 60_000);
+test("an empty lease is stale once it stays empty while dev watches it, whatever its file time says", () => {
+  const root = projectRoot();
+  try {
+    // A dev on a filesystem without hard links creates the lease and then
+    // writes it, so a crash between the two leaves it empty. The time of a
+    // file on a network share comes from the server's clock: here it is a
+    // minute ahead, and then a minute behind.
+    for (const ageMs of [-60_000, 60_000]) {
+      writeLease(root, "", ageMs);
+      const started = performance.now();
       const lease = acquireDevelopmentSessionLease(root);
+      assert(
+        performance.now() - started >= 1_900,
+        "dev watched the empty lease before it replaced it",
+      );
       assert.equal(leaseRecord(root).pid, process.pid);
       lease.release();
     }
-    // A complete record that this version cannot read is not guessed at.
-    const unknown = `${JSON.stringify({
-      protocol: "nextjshx.dev-session-lease",
-      version: 99,
-    })}\n`;
-    writeLease(root, unknown, 60_000);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an empty lease that a starting dev writes while dev watches it blocks", async () => {
+  const root = projectRoot();
+  writeLease(root, "", 60_000);
+  // A dev on a filesystem without hard links, between its create and its
+  // write: it writes its record a moment later and keeps running.
+  const record = leaseBytes({ pid: 1, startTime: null }).replace(
+    '"pid": 1,',
+    '"pid": PID,',
+  );
+  const starting = spawn(
+    process.execPath,
+    [
+      "-e",
+      [
+        "const [file, record] = process.argv.slice(1);",
+        "setTimeout(() => require('node:fs').writeFileSync(file, record.replace('PID', String(process.pid))), 300);",
+        "setInterval(() => {}, 1000);",
+      ].join(" "),
+      leaseFile(root),
+      record,
+    ],
+    { stdio: "ignore" },
+  );
+  try {
     assert.throws(
       () => acquireDevelopmentSessionLease(root),
-      refusal(/another nextjshx dev session/),
+      refusal(
+        new RegExp(`another nextjshx dev session\\. \\(pid ${starting.pid} `),
+      ),
     );
-    assert.equal(readFileSync(leaseFile(root), "utf8"), unknown);
   } finally {
+    await stopProcess(starting);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("where the filesystem has no hard links, dev creates the lease exclusively", () => {
+  // exFAT and some shared folders refuse a hard link: macOS says ENOTSUP,
+  // Linux says EPERM.
+  for (const code of ["ENOTSUP", "EPERM"]) {
+    const root = projectRoot();
+    const noHardLinks = {
+      link(): void {
+        throw Object.assign(
+          new Error(`${code}: operation not supported, link`),
+          { code },
+        );
+      },
+    };
+    try {
+      const lease = acquireDevelopmentSessionLease(root, noHardLinks);
+      assert.equal(leaseRecord(root).pid, process.pid);
+      // The lease is held: a second claim refuses.
+      assert.throws(
+        () => acquireDevelopmentSessionLease(root, noHardLinks),
+        refusal(/another nextjshx dev session/),
+      );
+      lease.release();
+      assert.deepEqual(readdirSync(path.join(root, ".nextjshx")), []);
+
+      // A stale lease is replaced by a rename, which needs no hard link.
+      writeLease(root, leaseBytes({ pid: exitedPid(), startTime: null }));
+      const replaced = acquireDevelopmentSessionLease(root, noHardLinks);
+      assert.equal(leaseRecord(root).pid, process.pid);
+      replaced.release();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a takeover marker that a crashed dev left is recovered, and a live dev's marker still blocks", async () => {
+  const root = projectRoot();
+  const markers = (): string[] =>
+    readdirSync(path.join(root, ".nextjshx")).filter((name) =>
+      name.endsWith(".takeover"),
+    );
+  let holder: ChildProcess | null = null;
+  try {
+    // A dev verified the stale lease, created the marker, and crashed
+    // before it replaced the lease.
+    writeLease(root, leaseBytes({ pid: exitedPid(), startTime: null }));
+    const crashed = startLeaseChild(
+      root,
+      path.join(root, "crashed-result"),
+      null,
+      "crash",
+    );
+    const exit = once(crashed, "exit");
+    crashed.stdin?.end();
+    const [, signal] = await exit;
+    assert.equal(signal, "SIGKILL");
+    assert.equal(markers().length, 1);
+    const lease = acquireDevelopmentSessionLease(root);
+    assert.equal(leaseRecord(root).pid, process.pid);
+    assert.deepEqual(markers(), []);
+    lease.release();
+
+    // A dev that is replacing the stale lease now holds the marker.
+    writeLease(root, leaseBytes({ pid: exitedPid(), startTime: null }));
+    const result = path.join(root, "holder-result");
+    holder = startLeaseChild(root, result, null, "hold");
+    await waitForFile(`${result}.holding`, 10_000);
+    assert.throws(
+      () => acquireDevelopmentSessionLease(root),
+      refusal(/Another nextjshx dev is claiming this project/),
+    );
+    // Once that dev has died, its marker no longer blocks.
+    await stopProcess(holder);
+    const after = acquireDevelopmentSessionLease(root);
+    assert.equal(leaseRecord(root).pid, process.pid);
+    assert.deepEqual(markers(), []);
+    after.release();
+  } finally {
+    if (holder !== null) {
+      await stopProcess(holder);
+    }
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -319,7 +486,7 @@ test("only one of two devs that find the same stale lease claims the project", a
   const result = path.join(root, "second-dev-result");
   let second: ChildProcess | null = null;
   try {
-    writeLease(root, leaseBytes({ pid: exitedPid() }));
+    writeLease(root, leaseBytes({ pid: exitedPid(), startTime: null }));
     let first: unknown;
     try {
       first = acquireDevelopmentSessionLease(root, {
@@ -351,7 +518,7 @@ test("devs that start together against a stale lease claim it exactly once", asy
   const go = path.join(root, "go");
   const children: ChildProcess[] = [];
   try {
-    writeLease(root, leaseBytes({ pid: exitedPid() }));
+    writeLease(root, leaseBytes({ pid: exitedPid(), startTime: null }));
     const results = [0, 1, 2, 3].map((index) =>
       path.join(root, `result-${index}`),
     );

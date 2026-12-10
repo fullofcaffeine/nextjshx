@@ -7,11 +7,14 @@ import path from "node:path";
 import process from "node:process";
 import test from "node:test";
 
+import { abandonedTree } from "../src/dev-process.js";
 import {
   startManagedProcess,
   type DevOutputEvent,
 } from "../src/index.js";
 import {
+  type ProcessEntry,
+  type ProcessTable,
   processStartTime,
   readProcessTable,
   stillRunning,
@@ -428,6 +431,8 @@ test(
       assert(entry !== undefined);
       assert.equal(entry.ppid, process.pid);
       assert.notEqual(entry.started, null);
+      // The child stayed in this process's group.
+      assert.equal(entry.inOwnGroup, true);
       // The same text as in a lock record.
       assert.equal(entry.started, processStartTime(pid));
       assert.deepEqual(stillRunning([entry], table), [entry]);
@@ -470,3 +475,94 @@ test(
     }
   },
 );
+
+// Stubbed process tables, as the watchdog reads them. The watchdog (pid 50)
+// and the child, `next dev` (pid 60), are in dev's process group 40; Next's
+// server (pid 61) is the child's child.
+const OWN_GROUP = 40;
+const WATCHDOG = 50;
+const CHILD = 60;
+const SERVER = 61;
+
+/** A table from `ps` or `/proc`, read by the watchdog. */
+function fullTable(
+  rows: readonly (readonly [pid: number, ppid: number, pgid: number, started: string])[],
+): ProcessTable {
+  return new Map(
+    rows.map(([pid, ppid, pgid, started]): [number, ProcessEntry] => [
+      pid,
+      { pid, ppid, pgid, started, inOwnGroup: pgid === OWN_GROUP },
+    ]),
+  );
+}
+
+/** A table from `pgrep`: only the watchdog's group, without start times. */
+function groupTable(
+  rows: readonly (readonly [pid: number, ppid: number])[],
+): ProcessTable {
+  return new Map(
+    rows.map(([pid, ppid]): [number, ProcessEntry] => [
+      pid,
+      { pid, ppid, pgid: 0, started: null, inOwnGroup: true },
+    ]),
+  );
+}
+
+const STARTED = fullTable([
+  [WATCHDOG, 1, OWN_GROUP, "ps:Thu Dec 10 10:00:01 2026"],
+  [CHILD, 1, OWN_GROUP, "ps:Thu Dec 10 10:00:00 2026"],
+  [SERVER, CHILD, OWN_GROUP, "ps:Thu Dec 10 10:00:00 2026"],
+]);
+
+test("the watchdog ends the child's tree when ps worked at its start but only pgrep works at the end", () => {
+  // `ps` timed out (5 s) on a busy computer, so the table at the end comes
+  // from `pgrep`. Dev has exited, so the child's parent is gone.
+  const end = groupTable([
+    [WATCHDOG, 1],
+    [CHILD, 1],
+    [SERVER, CHILD],
+  ]);
+  assert.deepEqual(
+    abandonedTree(CHILD, STARTED, end, WATCHDOG)?.map((entry) => entry.pid),
+    [CHILD, SERVER],
+  );
+  // The same holds for a later look that reads the other kind of table.
+  const tree = [...STARTED.values()].filter((entry) => entry.pid !== WATCHDOG);
+  assert.deepEqual(
+    stillRunning(tree, end).map((entry) => entry.pid),
+    [CHILD, SERVER],
+  );
+  assert.deepEqual(
+    stillRunning([...end.values()], STARTED).map((entry) => entry.pid),
+    [WATCHDOG, CHILD, SERVER],
+  );
+});
+
+test("the watchdog still refuses a process that is not the child it started with", () => {
+  // Negative controls. With `ps` at both ends, a process that reused the
+  // child's pid has another start time.
+  const reused = fullTable([
+    [WATCHDOG, 1, OWN_GROUP, "ps:Thu Dec 10 10:00:01 2026"],
+    [CHILD, 1, OWN_GROUP, "ps:Thu Dec 10 10:09:00 2026"],
+  ]);
+  assert.equal(abandonedTree(CHILD, STARTED, reused, WATCHDOG), null);
+  // A child that was outside the watchdog's group at the start does not
+  // match a `pgrep` entry, which is inside it.
+  const outside = fullTable([
+    [WATCHDOG, 1, OWN_GROUP, "ps:Thu Dec 10 10:00:01 2026"],
+    [CHILD, 1, 77, "ps:Thu Dec 10 10:00:00 2026"],
+  ]);
+  const end = groupTable([
+    [WATCHDOG, 1],
+    [CHILD, 1],
+  ]);
+  assert.equal(abandonedTree(CHILD, outside, end, WATCHDOG), null);
+  assert.deepEqual(stillRunning([...outside.values()], end).map((entry) => entry.pid), [
+    WATCHDOG,
+  ]);
+  // A child that `pgrep` does not list has left the group or exited.
+  assert.equal(
+    abandonedTree(CHILD, STARTED, groupTable([[WATCHDOG, 1]]), WATCHDOG),
+    null,
+  );
+});
