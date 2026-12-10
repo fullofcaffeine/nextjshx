@@ -347,6 +347,9 @@ test("the options are --json, --hxml <file>, --mode cold|warm, and --record <fil
  * call that hangs. Unlike that command, it does not stop that process on
  * SIGTERM, so only a stop of the whole process group stops both. It writes
  * both process ids of the server to `pids`, and of a hung call to `call-pids`.
+ * It writes each such file whole: first to a temporary file, which it then
+ * renames. So a file that exists always holds both ids, also when a stop
+ * comes in the middle of the write.
  * Files in its folder change what it does: `fail-build` makes the build fail;
  * `hang-start`, `hang-build`, and `hang-question` make that step never end
  * (the server never listens, or the call never exits); `leave-compiler` makes
@@ -367,7 +370,9 @@ const has = (name) => fs.existsSync(file(name));
 const forever = () => setInterval(() => {}, 1000);
 const compiler = (pids, ready = () => {}) => {
   const child = spawn(process.execPath, [__filename, "--compiler"], { stdio: ["ignore", "pipe", "ignore"] });
-  fs.writeFileSync(file(pids), process.pid + " " + child.pid);
+  const temporary = file(pids + "." + process.pid + ".tmp");
+  fs.writeFileSync(temporary, process.pid + " " + child.pid);
+  fs.renameSync(temporary, file(pids));
   child.stdout.once("data", ready);
 };
 const listen = () => net.createServer().listen(Number(args[1]), "127.0.0.1");
@@ -418,22 +423,42 @@ async function until(predicate, milliseconds) {
   return predicate();
 }
 
+/** The process ids in `text`, or null when it does not hold exactly two positive ids. */
+function parsePids(text) {
+  return /^[1-9]\d* [1-9]\d*$/.test(text) ? text.split(" ").map(Number) : null;
+}
+
+test("a process-id file that is empty or cut short gives no process id", () => {
+  assert.deepEqual(parsePids("123 456"), [123, 456]);
+  // Number("") is 0, and process.kill(0) signals the caller's whole process group.
+  for (const text of ["", "123", "123 ", "0 456", "123 456\n"]) assert.equal(parsePids(text), null, JSON.stringify(text));
+});
+
 /** Runs `body` with a folder that holds the stand-in; `pids(name)` reads a process-id file of it. */
 async function withStandIn(body) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "d7-warm-"));
   const command = path.join(folder, "haxe");
   fs.writeFileSync(command, STAND_IN, { mode: 0o755 });
   const file = (name) => path.join(folder, name);
-  const pids = (name) => fs.readFileSync(file(name), "utf8").split(" ").map(Number);
+  const pids = (name) => {
+    const text = fs.readFileSync(file(name), "utf8");
+    const ids = parsePids(text);
+    assert.ok(ids !== null, `${name} holds two process ids, not ${JSON.stringify(text)}`);
+    return ids;
+  };
   try {
     await body({ command, file, pids });
   } catch (error) {
-    // After a failed check, stop what the stand-in left, so that the test leaves no process either way.
-    for (const pid of ["pids", "call-pids"].filter((name) => fs.existsSync(file(name))).flatMap(pids)) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // The process is gone already.
+    // After a failed check, stop what the stand-in left, so that the test leaves no process either way. Only
+    // a positive id: process.kill(0) signals the test's own process group, and an empty file once read as 0
+    // made this cleanup stop the whole test run with SIGKILL, before it could name the failed test.
+    for (const name of ["pids", "call-pids"].filter((name) => fs.existsSync(file(name)))) {
+      for (const pid of parsePids(fs.readFileSync(file(name), "utf8")) ?? []) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // The process is gone already.
+        }
       }
     }
     throw error;
@@ -473,28 +498,35 @@ test("a stop sends SIGKILL to a process that ignores SIGTERM, after the grace pe
 });
 
 test("each Haxe step fails after its timeout and leaves no process", async () => {
-  const timeout = 2_000;
   // The server start has its own limit. In the build and question steps it is longer, so a slow start under
-  // a heavy load cannot use up the 2 s of the step under test.
+  // a heavy load cannot use up the time of the step under test.
   const startTimeout = 30_000;
-  const start = (command) => askWarm("build.hxml", REQUEST, { command, startTimeout: timeout, timeout });
-  const warm = (command) => askWarm("build.hxml", REQUEST, { command, startTimeout, timeout });
-  const cold = (command) => askCold("build.hxml", REQUEST, { command, timeout });
+  const start = (command, timeout) => askWarm("build.hxml", REQUEST, { command, startTimeout: timeout, timeout });
+  const warm = (command, timeout) => askWarm("build.hxml", REQUEST, { command, startTimeout, timeout });
+  const cold = (command, timeout) => askCold("build.hxml", REQUEST, { command, timeout });
   const steps = [
-    { hang: "hang-start", ask: start, message: /^haxe --wait \d+ did not accept connections within 2 s$/, files: ["pids"] },
-    { hang: "hang-build", ask: warm, message: /^the build through haxe --connect did not finish within 2 s$/, files: ["pids", "call-pids"] },
-    { hang: "hang-question", ask: warm, message: /^the question through haxe --connect did not finish within 2 s$/, files: ["pids", "call-pids"] },
-    { hang: "hang-question", ask: cold, message: /^haxe build\.hxml --display did not finish within 2 s$/, files: ["call-pids"] },
+    { hang: "hang-start", ask: start, message: "haxe --wait \\d+ did not accept connections", files: ["pids"] },
+    { hang: "hang-build", ask: warm, message: "the build through haxe --connect did not finish", files: ["pids", "call-pids"] },
+    { hang: "hang-question", ask: warm, message: "the question through haxe --connect did not finish", files: ["pids", "call-pids"] },
+    { hang: "hang-question", ask: cold, message: "haxe build\\.hxml --display did not finish", files: ["call-pids"] },
   ];
   await withStandIn(async ({ command, file, pids }) => {
     for (const step of steps) {
       const label = `${step.ask === cold ? "cold" : "warm"} ${step.hang}`;
       fs.writeFileSync(file(step.hang), "");
-      await assert.rejects(step.ask(command), (error) => {
-        assert.ok(error instanceof D7EditorFailure, label);
-        assert.match(error.message, step.message, label);
-        return true;
-      });
+      // The step must time out after the stand-in has started its processes, or the check below has no
+      // process to look at. Under a heavy load, starting Node twice can take longer than 2 s. So when a
+      // try ends before the stand-in wrote its process ids, it runs again with twice the time, up to 16 s.
+      for (let timeout = 2_000; ; timeout *= 2) {
+        await assert.rejects(step.ask(command, timeout), (error) => {
+          assert.ok(error instanceof D7EditorFailure, label);
+          assert.match(error.message, new RegExp(`^${step.message} within ${timeout / 1000} s$`), label);
+          return true;
+        });
+        if (step.files.every((name) => fs.existsSync(file(name)))) break;
+        assert.ok(timeout < 16_000, `${label}: the stand-in did not write its process ids within ${timeout / 1000} s`);
+        for (const name of step.files) fs.rmSync(file(name), { force: true });
+      }
       // askWarm and askCold settle only when no process of a step is left, also an exited one that its
       // parent has not reaped yet. So the check needs no wait, and a script that returns too early fails it.
       const left = step.files.flatMap(pids);
