@@ -896,7 +896,76 @@ async function runLane(lane, reasons, currentRunId) {
   }
 }
 
+// npm writes this record of the installed tree on every install.
+const INSTALL_RECORD = "node_modules/.package-lock.json";
+// The fields that decide which package bytes npm installs at a location.
+const INSTALL_IDENTITY = ["version", "resolved", "integrity", "link"];
+
+function describePackage(entry) {
+  return entry.link === true ? `a link to ${entry.resolved}` : (entry.version ?? "an unversioned package");
+}
+
+// Lists how the installed tree differs from package-lock.json. npm does not
+// install an optional package for another platform, so a missing optional
+// entry is not a difference.
+export function installDrift(locked, installed) {
+  const lockedPackages = locked.packages ?? {};
+  const installedPackages = installed.packages ?? {};
+  const drift = [];
+  for (const [location, entry] of Object.entries(lockedPackages)) {
+    const present = installedPackages[location];
+    if (location === "" || (present === undefined && entry.optional === true)) {
+      continue;
+    }
+    if (present === undefined) {
+      drift.push(`${location} ${describePackage(entry)} is in package-lock.json but not in node_modules`);
+      continue;
+    }
+    const field = INSTALL_IDENTITY.find((name) => present[name] !== entry[name]);
+    if (field === undefined) {
+      continue;
+    }
+    const installedAs = describePackage(present);
+    const lockedAs = describePackage(entry);
+    drift.push(
+      installedAs === lockedAs
+        ? `${location} ${lockedAs} has a different ${field} in node_modules than in package-lock.json`
+        : `${location} is ${installedAs} in node_modules but ${lockedAs} in package-lock.json`,
+    );
+  }
+  for (const [location, entry] of Object.entries(installedPackages)) {
+    if (location !== "" && !Object.hasOwn(lockedPackages, location)) {
+      drift.push(`${location} ${describePackage(entry)} is in node_modules but not in package-lock.json`);
+    }
+  }
+  return drift;
+}
+
+// A merge, checkout, or rebase that changes package-lock.json does not
+// reinstall the packages, so a lane later failed with an error such as
+// "react installation drifted" (nxhx-s8y.1.9). Every lane that declares the
+// locked-npm preparation passes this check first. It is one line, so a hook
+// output shows the fix.
+export function checkLockedInstall(root = ROOT) {
+  const record = path.join(root, INSTALL_RECORD);
+  if (!fs.existsSync(record)) {
+    throw new TestLaneFailure(
+      `${INSTALL_RECORD} is missing, so the locked npm packages are not installed in this checkout. Run npm ci, then try again.`,
+    );
+  }
+  const drift = installDrift(readJson(path.join(root, "package-lock.json")), readJson(record));
+  if (drift.length > 0) {
+    const more = drift.length > 1 ? ` (and ${drift.length - 1} more)` : "";
+    throw new TestLaneFailure(
+      `node_modules does not match package-lock.json: ${drift[0]}${more}. Run npm ci in this checkout, then try again.`,
+    );
+  }
+}
+
 async function runLanes(entries) {
+  if (entries.some(({ lane }) => lane.preparation.includes("locked-npm"))) {
+    checkLockedInstall();
+  }
   const currentRunId = runId();
   for (const entry of entries) {
     await runLane(entry.lane, entry.reasons, currentRunId);

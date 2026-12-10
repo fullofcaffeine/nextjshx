@@ -124,6 +124,21 @@ bad whitespace, validates staged JSON, scans staged bytes for secrets, and runs
 only the `hook` lanes that own the staged paths. An unknown or cross-cutting
 path runs every `hook` lane. It does not start Next servers or browsers.
 
+**The lane runner checks the installed packages first.** A merge, checkout,
+or rebase that changes `package-lock.json` does not change `node_modules`.
+Without a check, the next lane fails with a confusing error, such as "react
+installation drifted". So, before the first lane that lists `locked-npm` in
+its `preparation`, the runner compares `package-lock.json` with
+`node_modules/.package-lock.json`, the record that npm writes on each install.
+If they differ, the runner stops with one line that names the first
+difference and tells you to run `npm ci`. The check applies to the pre-commit
+and pre-push hooks, to `test:focused` and the other runner commands, and to
+CI. Each linked worktree has its own `node_modules`, and the runner checks the
+one in its own checkout. A missing optional package for another platform is
+not a difference. The hooks do not run `npm ci` for you. A post-merge hook
+would miss a rebase or a reset, and it would have to go in the Beads wrappers
+in `.beads/hooks`.
+
 Pre-commit also checks every staged file, whatever lane owns it, for a copy of
 the pinned Next or React version
 (`node scripts/compat/support-matrix.mjs check-staged`). The
@@ -726,9 +741,10 @@ package, with a 20-second deadline, and writes no file.
   annotation on the run's summary page.
 
 The nightly `stable-release-watch` job installs the locked packages, then runs
-the check as a step that continues on error, like the canary drift step.
-`governance-result` does not need the job. A push or pull request never runs
-it.
+the check as a step that continues on error, like the canary drift step. The
+whole job also continues on error, so a failed install does not turn the
+nightly run red. `governance-result` does not need the job. A push or pull
+request never runs it.
 
 `npm run test:release-drift` (lane `compat.release-drift`, in the CI harness
 job) proves these rules against stubbed registry answers and stubbed `next`
