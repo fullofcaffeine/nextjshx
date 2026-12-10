@@ -26,6 +26,7 @@ const PLAN = path.join(FIXTURE, ".tmp/plan.json");
 const REJECTED_PLAN = path.join(FIXTURE, ".tmp/rejected-plan.json");
 const REJECTED_HXX_OUTPUT = path.join(FIXTURE, ".tmp/rejected-hxx.tsx");
 const REJECTED_NUQS_HXX_OUTPUT = path.join(FIXTURE, ".tmp/rejected-nuqs-hxx.tsx");
+const ERASED_ABSTRACT_OUTPUT = path.join(FIXTURE, ".tmp/erased-abstract");
 const GENERATED_REACT_LINT_NEGATIVE_OUTPUT = path.join(
   FIXTURE,
   ".tmp/client_components_react_lint_negative/GeneratedMissingDependency.tsx",
@@ -298,6 +299,15 @@ tests/client-components/negative/client_components_negative/WrongQueryUpdater.hx
   [
     "mixed-string-literal-domains",
     "tests/client-components/negative/client_components_negative/MixedStringLiteralDomains.hx:18: characters 77-102 : [NXHX-NUQS-LITERAL-0003] Every valid value and the default must belong to the same closed Haxe string domain; expected client_components_negative.MixedStringLiteralDomains.PrimaryLiteralView<>, received client_components_negative.MixedStringLiteralDomains.SecondaryLiteralView<>.",
+  ],
+  // genes-ts reports these collisions without a file or line, because NextJsHx gives its requests no position.
+  [
+    "component-name-collision",
+    "tests/client-components/negative/client_components_negative/ComponentNameCollision.hx:14: lines 14-18 : [NXHX-REACT-ANALYZER-COLLISION-0007] The render function of Client Component client_components_negative.ComponentNameCollision becomes the module-level function ComponentNameCollisionComponent, which React's analyzers check, but module client_components_negative.ComponentNameCollision already declares typedef ComponentNameCollisionComponent. Rename one of them, or move one of them to another module.",
+  ],
+  [
+    "hook-name-collision",
+    "tests/client-components/negative/client_components_negative/HookNameCollision.hx:10: lines 10-12 : [NXHX-REACT-ANALYZER-COLLISION-0007] Haxe-authored Hook client_components_negative.HookNameCollision.useLabel becomes the module-level function useLabel, which React's analyzers check, but module client_components_negative.HookNameCollision already declares module-level field useLabel. Rename one of them, or move one of them to another module.",
   ],
 ]);
 
@@ -987,6 +997,15 @@ function verifyNegativeControls() {
   );
   assert.equal(fs.existsSync(REJECTED_NUQS_HXX_OUTPUT), false, "invalid nuqs adapter HXX emitted TSX");
   assert.equal(fs.existsSync(REJECTED_PLAN), false, "invalid nuqs adapter HXX emitted an adapter plan");
+
+  // The positive control of NXHX-REACT-ANALYZER-COLLISION-0007: genes-ts erases an abstract to its
+  // underlying type, so an abstract with the name of the render function must build, with output.
+  fs.rmSync(ERASED_ABSTRACT_OUTPUT, { recursive: true, force: true });
+  run("haxe", ["tests/client-components/build-erased-abstract.hxml"]);
+  const erased = fs.readFileSync(path.join(ERASED_ABSTRACT_OUTPUT, "client_components_negative/ErasedAbstractName.tsx"), "utf8");
+  assert(erased.includes("\tlabel: string\n"), "genes-ts no longer erases the abstract of the erased-abstract control");
+  assert(erased.includes("function ErasedAbstractNameComponent(props: ErasedAbstractNameProps): JSX.Element {"));
+  assert(erased.includes("ErasedAbstractName.render = ErasedAbstractNameComponent;"));
 }
 
 function generatedProof() {

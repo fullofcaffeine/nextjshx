@@ -454,6 +454,7 @@ typed Haxe APIs.
 | `NXHX-REACT-EXPORT-0002` | an export marker is malformed or not attached to one public static reviewed Haxe Hook | correct the Hook marker, name, owner, and implementation |
 | `NXHX-REACT-HOOK-0001/0002` | a reviewed Hook is outside a React function or in invalid local control flow | move it to the unconditional top level of a Client Component or custom Hook |
 | `NXHX-REACT-NAME-0006` | an ordinary use-prefixed helper is called from analyzer-visible React code | rename the helper without `use`, or make it a genuine reviewed Hook |
+| `NXHX-REACT-ANALYZER-COLLISION-0007` | a Hook's analyzer-visible module function has the name of another module-level field or Hook in the same module | rename one of them, or move one of them to another module |
 
 Haxe is the primary typechecker for Haxe Hook bodies. Strict TypeScript and
 Next remain independent parity and graph checks, not a substitute for Haxe

@@ -79,6 +79,9 @@ class Fixture {
 			case "stored-string-literal-values": "StoredStringLiteralValues";
 			case "open-string-literal-domain": "OpenStringLiteralDomain";
 			case "mixed-string-literal-domains": "MixedStringLiteralDomains";
+			case "component-name-collision": "ComponentNameCollision";
+			case "hook-name-collision": "HookNameCollision";
+			case "erased-abstract-name": "ErasedAbstractName";
 			case _:
 				Context.fatalError('Unknown client component fixture case "$name".', Context.currentPos());
 		};

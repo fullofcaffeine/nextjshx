@@ -202,6 +202,8 @@ class SpecialFileMacro {
 				field.pos);
 		}
 		// No position, so that the request answers no editor question inside the function (see MarkPosition.hx).
+		// The request keeps the module-level name of the function. Haxe rejects a type with that name in the
+		// module, and ReactAnalyzerFunctionMacro a React request with it, so it needs no collision check here.
 		metadata.push({name: MODULE_FUNCTION_METADATA, params: [markText(field.name)], pos: markPosition()});
 		field.meta = metadata;
 	}

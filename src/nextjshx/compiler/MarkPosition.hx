@@ -35,7 +35,9 @@ import haxe.macro.Expr;
  * metadata names. Dead-code elimination reads only the name of `:keep`.
  * genes-ts reads the position of a request only for a diagnostic about the
  * request, and NextJsHx makes each request well-formed; the diagnostic still
- * names the class and the field.
+ * names the class and the field. A request whose name another binding of the
+ * module has, NextJsHx reports first, at the class or the Hook (see
+ * `ReactAnalyzerFunctionMacro.moduleBindings`).
  */
 function markPosition():Position {
 	return Context.makePosition({min: -1, max: -1, file: "?"});
