@@ -260,20 +260,51 @@ function outputLines(
   }
 }
 
-function defaultSignalSource(): DevSignalSource {
+/**
+ * How long dev keeps its signal handlers after the first stop signal. A
+ * signal to the process group of `npm run dev`, or of the helper that runs
+ * the styled examples, reaches dev, and npm or the helper then passes one
+ * more copy on to dev, within milliseconds. Without a handler, that copy
+ * would end dev at once, before its cleanup releases the project lease.
+ * A signal after this time ends dev at once, with the default action, so a
+ * second Ctrl-C still stops a cleanup that hangs.
+ */
+const FORWARDED_SIGNAL_MS = 2_000;
+
+/** The process's stop signals; see FORWARDED_SIGNAL_MS. */
+export function processSignalSource(): DevSignalSource {
   return Object.freeze({
     subscribe(handler: (signal: DevShutdownSignal) => void): () => void {
-      const interrupt = (): void => handler("SIGINT");
-      const terminate = (): void => handler("SIGTERM");
-      const hangup = (): void => handler("SIGHUP");
-      process.once("SIGINT", interrupt);
-      process.once("SIGTERM", terminate);
-      process.once("SIGHUP", hangup);
-      return () => {
-        process.off("SIGINT", interrupt);
-        process.off("SIGTERM", terminate);
-        process.off("SIGHUP", hangup);
-      };
+      const signals: readonly DevShutdownSignal[] = [
+        "SIGINT",
+        "SIGTERM",
+        "SIGHUP",
+      ];
+      let expiry: NodeJS.Timeout | undefined;
+      const listeners = signals.map(
+        (signal) =>
+          [
+            signal,
+            (): void => {
+              if (expiry === undefined) {
+                expiry = setTimeout(unsubscribe, FORWARDED_SIGNAL_MS);
+                // The timer does not keep dev running.
+                expiry.unref();
+              }
+              handler(signal);
+            },
+          ] as const,
+      );
+      function unsubscribe(): void {
+        clearTimeout(expiry);
+        for (const [signal, listener] of listeners) {
+          process.off(signal, listener);
+        }
+      }
+      for (const [signal, listener] of listeners) {
+        process.on(signal, listener);
+      }
+      return unsubscribe;
     },
   });
 }
@@ -306,7 +337,7 @@ function defaultRuntime(
     ): ManagedDevProcess {
       return startManagedProcess(nextDevProcessRequest(project, args), emit);
     },
-    signals: defaultSignalSource(),
+    signals: processSignalSource(),
   });
 }
 

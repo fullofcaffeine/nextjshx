@@ -646,9 +646,14 @@ The temporary project checks the same program as
   skips `build/dev/types`. NextJsHx does not run `next.config`. It finds
   `distDir` in the pair of entries that Next adds to the `include` of
   `tsconfig.json`: `<distDir>/types/**/*.ts` and `<distDir>/dev/types/**/*.ts`.
-  Without that pair, for example with `experimental.strictRouteTypes`, it
-  skips `.next/dev/types`. `doctor` also accepts the pair as Next's route
-  types.
+  Your own folders can have the same shape, for example `lib/types` and
+  `lib/dev/types`. So NextJsHx skips `<distDir>/dev/types` only when
+  `<distDir>/types/routes.d.ts` starts with the line that Next writes,
+  `// This file is generated automatically by Next.js`. `next typegen` writes
+  that file just before the check. Otherwise `tsc` checks the folder as your
+  code. Without a confirmed pair, for example with
+  `experimental.strictRouteTypes`, it skips `.next/dev/types`. `doctor` also
+  accepts the pair as Next's route types.
 - **Project references.** `extends` does not copy `references`, so the
   temporary project copies the `references` of `tsconfig.json`. `tsc` then
   reads the declaration output of a referenced project, not its source, and a
@@ -966,6 +971,16 @@ when the signal comes during the first publication, while its Haxe build
 runs. The command stops only the Haxe and Next.js processes that it created.
 It never kills unrelated processes by name.
 
+A signal to a whole process group often reaches dev twice. For example, with
+`npm run dev`, or with the helper that runs the styled examples, dev gets the
+signal from the group and then one more copy from npm or the helper. During
+the first 2 seconds after a signal, dev ignores more signals, so it can stop
+its session and remove its file `.nextjshx/dev-session.json`. Before
+nxhx-s8y.1.41, the copy ended dev at once, and the file stayed behind. A
+signal after these 2 seconds ends dev at once, so a second Ctrl-C still
+stops a cleanup that does not finish. The file then stays, and the next
+command treats it as stale.
+
 `next dev` stays in the process group of `nextjshx dev`. Thus a signal to the
 whole group also stops `next dev` and its child processes. Examples are
 Ctrl-C in a terminal and a `SIGKILL` from a job runner. When only the
@@ -987,7 +1002,11 @@ The cleanup has these limits:
   `sandbox-exec` sandbox, for example one in which a tool runs the commands
   of a coding agent. There, NextJsHx uses `pgrep`, which lists the
   processes in the process group of `nextjshx dev`. `pgrep` gives no start
-  time, so the process group and the process ID alone identify a process. If
+  time, so the process group and the process ID alone identify a process.
+  The same is true when `ps` worked first but takes longer than 5 seconds
+  later, for example on a busy computer: a process from the `ps` table then
+  matches a process from the `pgrep` table when it has the same process ID
+  and was in the process group of `nextjshx dev` in both tables. If
   neither `ps` nor `pgrep` can run, the watchdog stops only `next dev`: it
   sends `SIGTERM`, and after 3 seconds `SIGKILL`. It checks only that the
   process ID still runs. Next passes `SIGTERM` to its own server.
@@ -1152,33 +1171,48 @@ compiles Haxe without output, then runs `next typegen` and strict TypeScript
 on the tree that dev published last. If that tree does not match the current
 Haxe source, for example because dev rejected your last edit, it refuses with
 `NXHX-CLI-ROUTE-0007`. The dev terminal then tells you why dev rejected the
-edit.
+edit. `next typegen` and the running `next dev` write different folders:
+`next typegen` writes `.next/types`, and it leaves `.next/dev/types` alone
+while `next dev` holds `.next/dev/lock`. But each one writes its own folder
+into `next-env.d.ts`. So after `routes --check`, `next-env.d.ts` imports
+`.next/types/routes.d.ts` instead of `.next/dev/types/routes.d.ts`.
 
-A writer can start before dev does. Therefore it reads the file again under
-the publication lock, `.nextjshx/publish.lock`, before its recovery and again
-before it publishes. If dev started in the meantime, the writer stops with
-`NXHX-CLI-DEV-0010` and publishes nothing. In turn, `dev` does not start
-while another command holds the publication lock. A writer takes the lock and
-then reads the dev file. `dev` writes the dev file and then reads the lock.
-Thus the second of the two always sees the first one and stops. One gap
-remains: a writer's Haxe build runs between its two checks and does not hold
-the lock. If dev starts during that build, the writer still publishes
-nothing, but its Haxe build can rewrite genes-ts files that dev serves. Then
-restart dev.
+A writer can start before dev does. Therefore it takes the publication lock,
+`.nextjshx/publish.lock`, and reads the file again. If dev started in the
+meantime, the writer stops with `NXHX-CLI-DEV-0010` before its Haxe build. In
+turn, `dev` does not start while another command holds the publication lock.
+A writer takes the lock and then reads the dev file. `dev` writes the dev
+file and then reads the lock. Thus the second of the two always sees the
+first one and stops. The writer holds the lock from its recovery through its
+Haxe build to its publication. So a dev that starts during the Haxe build
+stops with `NXHX-CLI-DEV-0010`, and the build cannot rewrite genes-ts files
+that a dev session serves. Before nxhx-s8y.1.41, the lock was free during the
+build. Start dev again when the other command has finished.
 
 A second `dev` for the same project stops with the same code. Two `dev`
 processes that start at the same time cannot both claim the project. The
-file appears complete, in one step, and only when no file exists. One rename
-replaces a stale file, and only one claimant gets to do it.
+file appears complete, in one step, and only when no file exists: dev writes
+its record to a private file and makes a hard link to it. One rename
+replaces a stale file, and only one claimant gets to do it: the one that
+creates the takeover marker of that exact file,
+`.nextjshx/dev-session.<identity>.takeover`. The marker names its process.
+If that process crashed before it removed the marker, the next `dev`
+removes the marker and continues.
+
+Some filesystems have no hard links, for example exFAT and some shared
+folders. There, dev creates the file only when no file exists and then
+writes its record. A crash between the two steps leaves an empty file. Such
+a file is stale when it stays empty while the next `dev` or writer watches
+it for 2 seconds. NextJsHx does not use the time of the file, because a
+network share sets it with the clock of the server.
 
 If a `dev` process is killed, its file stays. A later command on the same
 host ignores the file when its process has exited, and the next `dev`
 replaces it. The file is also stale when its process ID now belongs to a
 different process, because that process has a different start time. In a
 container, process IDs start again after a restart, so the new `dev` can even
-have the same process ID. An empty or partial file, which a crash of an
-earlier version can leave, is stale when it is 5 seconds old. A file from
-another host, or a damaged file, still blocks, because nothing proves that
+have the same process ID. A file from another host, a file that is not a
+complete record, or a damaged file still blocks, because nothing proves that
 its dev process has stopped. If no dev session runs, delete
 `.nextjshx/dev-session.json`.
 

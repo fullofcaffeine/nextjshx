@@ -70,11 +70,13 @@ import {
   preflightGeneratedOutputs,
 } from "./ownership-preflight.js";
 import {
+  type HeldPublicationLock,
   type PublicationFaultPoint,
   type PublicationResult,
   type RecoveryResult,
   publishGeneratedOutputs,
   recoverGeneratedOutputPublication,
+  withPublicationLock,
 } from "./publisher.js";
 import {
   type ProcessRequest,
@@ -477,9 +479,8 @@ function projectContext(
 
 /**
  * The `nextjshx dev` guard of a writer, for the publisher to run again under
- * its lock before recovery and before publication. dev can start after
- * `projectContext` checked, for example while the writer's Haxe build runs;
- * dev itself refuses to start while a writer holds the lock.
+ * its lock. dev can start after `projectContext` checked; dev itself refuses
+ * to start while a writer holds the lock.
  */
 function writeAccess(context: ProjectContext): () => void {
   const writer = context.writer;
@@ -489,6 +490,27 @@ function writeAccess(context: ProjectContext): () => void {
   const holder = context.holder ?? undefined;
   return () =>
     requireNoDevelopmentSession(context.discovery.packageRoot, writer, holder);
+}
+
+/**
+ * Run a writer's recovery, Haxe build, and publication while it holds the
+ * publication lock once (withPublicationLock). The writer's `nextjshx dev`
+ * guard runs under the lock first. A dev that starts later sees the lock and
+ * refuses, so the Haxe build, which rewrites the genes-ts output in place,
+ * cannot change files that a dev session serves, and dev cannot take the
+ * build's staging folder in src-gen for an empty folder.
+ */
+function underPublicationLock<T>(
+  context: ProjectContext,
+  body: (heldLock: HeldPublicationLock) => Promise<T>,
+): Promise<T> {
+  return withPublicationLock(
+    {
+      projectRoot: context.discovery.packageRoot,
+      requireWriteAccess: writeAccess(context),
+    },
+    body,
+  );
 }
 
 function containedBy(parent: string, child: string): boolean {
@@ -1651,9 +1673,11 @@ function productionTypeScriptFiles(
  * NextJsHx does not run next.config to read `distDir`. Next adds the pair
  * `<distDir>/types/**\/*.ts` and `<distDir>/dev/types/**\/*.ts` to the
  * `include` of tsconfig.json (`getTypeDefinitionGlobPatterns`), and
- * `next typegen` adds it again before each check. So each such pair names a
- * `distDir`. Requiring both entries keeps a `distDir` that ends in `/dev`,
- * such as `out/dev`, from naming its own production types.
+ * `next typegen` adds it again before each check. So each such pair can name
+ * a `distDir`; an application's own folders can have the same shape, so the
+ * typecheck confirms each one (nextDevelopmentTypeFolders). Requiring both
+ * entries keeps a `distDir` that ends in `/dev`, such as `out/dev`, from
+ * naming its own production types.
  */
 function nextTypeDistDirs(
   raw: Readonly<Record<string, unknown>>,
@@ -1670,17 +1694,43 @@ function nextTypeDistDirs(
   );
 }
 
+// The first line of each route type file that Next generates, also with
+// `experimental.strictRouteTypes` (`next/dist/server/lib/router-utils/typegen.js`).
+const NEXT_ROUTE_TYPES_HEADER =
+  "// This file is generated automatically by Next.js";
+
+/**
+ * Whether Next wrote its route types to `<distDir>/types`. Each check first
+ * runs `next typegen`, which writes `<distDir>/types/routes.d.ts` with
+ * NEXT_ROUTE_TYPES_HEADER. An application's own pair of folders, such as
+ * `lib/types` and `lib/dev/types`, has no such file, so its `dev/types`
+ * folder is checked as the application's code.
+ */
+function nextWroteRouteTypes(root: string, distDir: string): boolean {
+  try {
+    return readFileSync(
+      path.resolve(root, distDir, "types", "routes.d.ts"),
+      "utf8",
+    ).startsWith(NEXT_ROUTE_TYPES_HEADER);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The folders where `next dev` writes its route types, `<distDir>/dev/types`,
- * as absolute paths; see nextTypeDistDirs. Without a pair in the `include`,
- * for example with `experimental.strictRouteTypes`, the folder of the default
- * `.next` is used.
+ * as absolute paths: one for each pair that nextTypeDistDirs finds and in
+ * whose `<distDir>/types` Next wrote its route types (nextWroteRouteTypes).
+ * Without such a pair, for example with `experimental.strictRouteTypes`,
+ * the folder of the default `.next` is used.
  */
 function nextDevelopmentTypeFolders(
   root: string,
   raw: Readonly<Record<string, unknown>>,
 ): readonly string[] {
-  const distDirs = nextTypeDistDirs(raw);
+  const distDirs = nextTypeDistDirs(raw).filter((distDir) =>
+    nextWroteRouteTypes(root, distDir),
+  );
   return Object.freeze(
     (distDirs.length > 0 ? distDirs : [NEXT_DEFAULT_DIST_DIR]).map((distDir) =>
       path.resolve(root, distDir, "dev", "types"),
@@ -2634,39 +2684,40 @@ async function generateTransaction(
   runtime: CommandRuntime | undefined,
   validate: boolean,
 ): Promise<GenerateCommandResult> {
-  const requireWriteAccess = writeAccess(context);
-  const recovery = await recoverGeneratedOutputPublication({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-  });
-  const plan = collectAdapterPlan(context, runtime, false);
-  const outputs = renderPlanOutputs(context, plan);
-  const publication = await publishGeneratedOutputs({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-    manifestPath: relativeManifestPath(context),
-    allowedOutputRoots: [context.discovery.appRootRelative],
-    allowedOutputFiles: exactConventionOutputFiles(context),
-    nextVersion: plan.toolchain.next,
-    genesVersion: plan.toolchain.genesTs,
-    outputProfile: effectiveOutputProfile(context.config),
-    compilerOutputs: currentCompilerOutputRecords(context),
-    outputs,
-    ...(validate
-      ? {
-          postValidate: () => {
-            validationCommands(context, runtime);
-          },
-        }
-      : {}),
-  });
-  return Object.freeze({
-    command: "generate",
-    projectRoot: context.discovery.packageRoot,
-    recovery,
-    publication,
-    blocked: Object.freeze([]),
-    validation: validate ? "passed" : "skipped",
+  return underPublicationLock(context, async (heldLock) => {
+    const recovery = await recoverGeneratedOutputPublication({
+      projectRoot: context.discovery.packageRoot,
+      heldLock,
+    });
+    const plan = collectAdapterPlan(context, runtime, false);
+    const outputs = renderPlanOutputs(context, plan);
+    const publication = await publishGeneratedOutputs({
+      projectRoot: context.discovery.packageRoot,
+      heldLock,
+      manifestPath: relativeManifestPath(context),
+      allowedOutputRoots: [context.discovery.appRootRelative],
+      allowedOutputFiles: exactConventionOutputFiles(context),
+      nextVersion: plan.toolchain.next,
+      genesVersion: plan.toolchain.genesTs,
+      outputProfile: effectiveOutputProfile(context.config),
+      compilerOutputs: currentCompilerOutputRecords(context),
+      outputs,
+      ...(validate
+        ? {
+            postValidate: () => {
+              validationCommands(context, runtime);
+            },
+          }
+        : {}),
+    });
+    return Object.freeze({
+      command: "generate",
+      projectRoot: context.discovery.packageRoot,
+      recovery,
+      publication,
+      blocked: Object.freeze([]),
+      validation: validate ? "passed" : "skipped",
+    });
   });
 }
 
@@ -2746,48 +2797,49 @@ export async function runCleanCommand(
   options: CleanCommandOptions,
 ): Promise<CleanCommandResult> {
   const context = projectContext(options, "clean");
-  const requireWriteAccess = writeAccess(context);
-  const recovery = await recoverGeneratedOutputPublication({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-  });
-  const manifest = ownershipManifestForClean(context);
-  if (manifest === null) {
+  return underPublicationLock(context, async (heldLock) => {
+    const recovery = await recoverGeneratedOutputPublication({
+      projectRoot: context.discovery.packageRoot,
+      heldLock,
+    });
+    const manifest = ownershipManifestForClean(context);
+    if (manifest === null) {
+      return Object.freeze({
+        command: "clean",
+        projectRoot: context.discovery.packageRoot,
+        recovery,
+        action: "no-manifest",
+        removed: Object.freeze([]),
+        retainedManifest: false,
+      });
+    }
+    const publication = await publishGeneratedOutputs({
+      projectRoot: context.discovery.packageRoot,
+      heldLock,
+      manifestPath: relativeManifestPath(context),
+      allowedOutputRoots: [context.discovery.appRootRelative],
+      allowedOutputFiles: exactConventionOutputFiles(context),
+      nextVersion: manifest.nextVersion,
+      genesVersion: manifest.genesVersion,
+      outputProfile: manifest.outputProfile,
+      compilerOutputs: Object.freeze([]),
+      outputs: Object.freeze([]),
+      ...(options.faultInjector === undefined
+        ? {}
+        : { faultInjector: options.faultInjector }),
+    });
+    removeEmptyOwnedParents(context, publication.removed);
     return Object.freeze({
       command: "clean",
       projectRoot: context.discovery.packageRoot,
       recovery,
-      action: "no-manifest",
-      removed: Object.freeze([]),
-      retainedManifest: false,
+      action:
+        publication.removed.length === 0 && publication.action === "unchanged"
+          ? "already-empty"
+          : "cleaned",
+      removed: publication.removed,
+      retainedManifest: true,
     });
-  }
-  const publication = await publishGeneratedOutputs({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-    manifestPath: relativeManifestPath(context),
-    allowedOutputRoots: [context.discovery.appRootRelative],
-    allowedOutputFiles: exactConventionOutputFiles(context),
-    nextVersion: manifest.nextVersion,
-    genesVersion: manifest.genesVersion,
-    outputProfile: manifest.outputProfile,
-    compilerOutputs: Object.freeze([]),
-    outputs: Object.freeze([]),
-    ...(options.faultInjector === undefined
-      ? {}
-      : { faultInjector: options.faultInjector }),
-  });
-  removeEmptyOwnedParents(context, publication.removed);
-  return Object.freeze({
-    command: "clean",
-    projectRoot: context.discovery.packageRoot,
-    recovery,
-    action:
-      publication.removed.length === 0 && publication.action === "unchanged"
-        ? "already-empty"
-        : "cleaned",
-    removed: publication.removed,
-    retainedManifest: true,
   });
 }
 
@@ -2818,46 +2870,47 @@ export async function runOwnershipTransferCommand(
     options,
     options.path === null ? "adopt --all" : options.operation,
   );
-  const requireWriteAccess = writeAccess(context);
-  const recovery = await recoverGeneratedOutputPublication({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-  });
-  const plan = collectAdapterPlan(context, options.runtime, false);
-  const outputs = renderPlanOutputs(context, plan);
-  const publication = await publishGeneratedOutputs({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-    manifestPath: relativeManifestPath(context),
-    allowedOutputRoots: [context.discovery.appRootRelative],
-    allowedOutputFiles: exactConventionOutputFiles(context),
-    nextVersion: plan.toolchain.next,
-    genesVersion: plan.toolchain.genesTs,
-    outputProfile: effectiveOutputProfile(context.config),
-    compilerOutputs: currentCompilerOutputRecords(context),
-    outputs,
-    ...(options.path === null
-      ? { adoptMatchingUnowned: true }
-      : {
-          transfer: Object.freeze({
-            operation: options.operation,
-            path: options.path,
+  return underPublicationLock(context, async (heldLock) => {
+    const recovery = await recoverGeneratedOutputPublication({
+      projectRoot: context.discovery.packageRoot,
+      heldLock,
+    });
+    const plan = collectAdapterPlan(context, options.runtime, false);
+    const outputs = renderPlanOutputs(context, plan);
+    const publication = await publishGeneratedOutputs({
+      projectRoot: context.discovery.packageRoot,
+      heldLock,
+      manifestPath: relativeManifestPath(context),
+      allowedOutputRoots: [context.discovery.appRootRelative],
+      allowedOutputFiles: exactConventionOutputFiles(context),
+      nextVersion: plan.toolchain.next,
+      genesVersion: plan.toolchain.genesTs,
+      outputProfile: effectiveOutputProfile(context.config),
+      compilerOutputs: currentCompilerOutputRecords(context),
+      outputs,
+      ...(options.path === null
+        ? { adoptMatchingUnowned: true }
+        : {
+            transfer: Object.freeze({
+              operation: options.operation,
+              path: options.path,
+            }),
           }),
-        }),
-    postValidate: () => {
-      validationCommands(context, options.runtime);
-    },
-    ...(options.faultInjector === undefined
-      ? {}
-      : { faultInjector: options.faultInjector }),
-  });
-  return Object.freeze({
-    command: options.operation,
-    projectRoot: context.discovery.packageRoot,
-    path: options.path,
-    recovery,
-    publication,
-    validation: "passed",
+      postValidate: () => {
+        validationCommands(context, options.runtime);
+      },
+      ...(options.faultInjector === undefined
+        ? {}
+        : { faultInjector: options.faultInjector }),
+    });
+    return Object.freeze({
+      command: options.operation,
+      projectRoot: context.discovery.packageRoot,
+      path: options.path,
+      recovery,
+      publication,
+      validation: "passed" as const,
+    });
   });
 }
 
@@ -2867,34 +2920,37 @@ export async function runTypecheckCommand(
   // While `nextjshx dev` runs, its session is the only writer of the
   // generated tree; the Haxe build below would already rewrite src-gen.
   const context = projectContext(options, "typecheck");
-  const requireWriteAccess = writeAccess(context);
-  const recovery = await recoverGeneratedOutputPublication({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-  });
-  const plan = collectAdapterPlan(context, options.runtime, false);
-  const outputs = await formattedPlanOutputs(context, plan);
-  const compilerOutputs = currentCompilerOutputRecords(context);
-  // The Haxe build above has already replaced the genes-ts output that the
-  // adapters import. Checking the adapters as they were would test a mix of
-  // the two, so first publish the current plan as `generate --no-check`
-  // would, then check exactly those bytes. The publisher writes nothing when
-  // the tree is current. Under its lock it keeps every ownership guard: an
-  // unowned file at a planned path, a hand-edited or missing owned adapter,
-  // and an interrupted transaction all stop before any write. It also stops
-  // when a dev session started during the Haxe build.
-  const publication = await publishGeneratedOutputs({
-    projectRoot: context.discovery.packageRoot,
-    requireWriteAccess,
-    manifestPath: relativeManifestPath(context),
-    allowedOutputRoots: [context.discovery.appRootRelative],
-    allowedOutputFiles: exactConventionOutputFiles(context),
-    nextVersion: plan.toolchain.next,
-    genesVersion: plan.toolchain.genesTs,
-    outputProfile: effectiveOutputProfile(context.config),
-    compilerOutputs,
-    outputs,
-  });
+  const { recovery, plan, outputs, compilerOutputs, publication } =
+    await underPublicationLock(context, async (heldLock) => {
+      const recovery = await recoverGeneratedOutputPublication({
+        projectRoot: context.discovery.packageRoot,
+        heldLock,
+      });
+      const plan = collectAdapterPlan(context, options.runtime, false);
+      const outputs = await formattedPlanOutputs(context, plan);
+      const compilerOutputs = currentCompilerOutputRecords(context);
+      // The Haxe build above has already replaced the genes-ts output that
+      // the adapters import. Checking the adapters as they were would test a
+      // mix of the two, so first publish the current plan as
+      // `generate --no-check` would, then check exactly those bytes. The
+      // publisher writes nothing when the tree is current. It keeps every
+      // ownership guard: an unowned file at a planned path, a hand-edited or
+      // missing owned adapter, and an interrupted transaction all stop
+      // before any write.
+      const publication = await publishGeneratedOutputs({
+        projectRoot: context.discovery.packageRoot,
+        heldLock,
+        manifestPath: relativeManifestPath(context),
+        allowedOutputRoots: [context.discovery.appRootRelative],
+        allowedOutputFiles: exactConventionOutputFiles(context),
+        nextVersion: plan.toolchain.next,
+        genesVersion: plan.toolchain.genesTs,
+        outputProfile: effectiveOutputProfile(context.config),
+        compilerOutputs,
+        outputs,
+      });
+      return { recovery, plan, outputs, compilerOutputs, publication };
+    });
   validationCommands(context, options.runtime);
   requireCheckedTreeUnchanged(
     context,
