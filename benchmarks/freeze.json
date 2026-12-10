@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
-  "date": "2026-12-09",
-  "madeFrom": "f016ae53fff2272d8bbe5bcd2bf80c8764f54667",
+  "date": "2026-12-10",
+  "madeFrom": "f3fc39bc0a5e3f67288f09535a23bd49e490c1d0",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -110,11 +110,11 @@
     },
     {
       "path": "benchmarks/commerce-ts/package-lock.json",
-      "sha256": "e519ebd6ebd60bc7f586e76303700e704162774a94e2740e1932f07b7ffaf22f"
+      "sha256": "fcfb4afc136b2f14ee2ae2e8ad09188ea2df7b564c1d55428940289a169c1664"
     },
     {
       "path": "benchmarks/commerce-ts/package.json",
-      "sha256": "19ad2a6232f91c2a3a6e60c7c6baff439fdd347d96c5f99b79a20228b8d8291f"
+      "sha256": "381ddfc09604a3acbfc073d6fbbdac1cb659467ae86bbd9be40dda97c08f2da5"
     },
     {
       "path": "benchmarks/commerce-ts/postcss.config.mjs",
@@ -646,11 +646,11 @@
     },
     {
       "path": "benchmarks/field-ledger-ts/package-lock.json",
-      "sha256": "bbe2b8220124476b32ba9fe7d359d79e8e2fc6a6655d384b1163a56c4b2ab643"
+      "sha256": "a664d199cc7e10b9d33c3d10e82df8e3787607d00c6f6ba38da908464797646d"
     },
     {
       "path": "benchmarks/field-ledger-ts/package.json",
-      "sha256": "720de86435b046ffe3003110d5ded220e666f6f94ed73619563a6f9f5e60e446"
+      "sha256": "d623ed3cb518b75069e1dc0e05454261bb5a4c9bafdc5149ca2db0aa348f6368"
     },
     {
       "path": "benchmarks/field-ledger-ts/playwright.config.mjs",

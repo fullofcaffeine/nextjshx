@@ -65,6 +65,7 @@ import {
   NEXT_UPSTREAM_COMMIT,
   NEXT_UPSTREAM_VERSION,
   NEXT_VERSION,
+  REACT_VERSION,
 } from "../src/toolchain-identities.js";
 import { versionTwoManifest } from "./support/legacy-manifest.js";
 
@@ -342,8 +343,8 @@ function fixtureRoot(): string {
     },
     dependencies: {
       next: NEXT_VERSION,
-      react: "19.2.8",
-      "react-dom": "19.2.8",
+      react: REACT_VERSION,
+      "react-dom": REACT_VERSION,
     },
     devDependencies: {
       typescript: "6.0.2",
@@ -396,8 +397,8 @@ function fixtureRoot(): string {
   });
   for (const [name, version] of [
     ["next", NEXT_VERSION],
-    ["react", "19.2.8"],
-    ["react-dom", "19.2.8"],
+    ["react", REACT_VERSION],
+    ["react-dom", REACT_VERSION],
     ["typescript", "6.0.2"],
   ] as const) {
     writeJson(path.join(root, "node_modules", name, "package.json"), {

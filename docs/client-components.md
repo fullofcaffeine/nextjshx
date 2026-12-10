@@ -315,7 +315,7 @@ support. It recursively accepts:
 - enum abstracts represented by an allowed string, number, or boolean; and
 - `nextjs.raw.react.ReactNode` for normal server-rendered child composition.
 
-For the pinned React 19.2.8 / pinned Next.js lane, the versioned
+For the pinned React and Next.js lane, the versioned
 `nextjs.client.flight.v19` package adds only values whose Haxe identity,
 generated TypeScript, and Flight runtime behavior are all exercised:
 

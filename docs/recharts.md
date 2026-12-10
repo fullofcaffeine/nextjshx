@@ -45,9 +45,9 @@ The supported named exports are deliberately limited to:
 - `YAxis`.
 
 Recharts requires `react-is` to match the application React version. The
-example therefore pins both `react` and `react-is` to `19.2.8`; the latter has
-lock integrity
-`sha512-s5un28nYxKJw5gvUHyW5PCC28CvBqLu9r3cWgzHT4Vo/5fqqkFcdRYsGcKf50WMPpjjFZS5d76fn3YCo2njKwQ==`.
+example therefore pins both `react` and `react-is` to the pinned React release
+in `support_matrix.json`, and `npm run next:sync-version` moves them together.
+The root `package-lock.json` records the integrity of each.
 
 There is one temporary transitive compatibility constraint. Recharts accepts
 any Redux Toolkit `2.x`, but the newest resolution currently selects Redux

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import Ajv2020 from "ajv/dist/2020.js";
 
-import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -323,8 +323,8 @@ function verifyToolchainAndSources() {
   assert.equal(packageValue.packageManager, "npm@10.8.2");
   assert.deepEqual(packageValue.dependencies, {
     next: NEXT_VERSION,
-    react: "19.2.8",
-    "react-dom": "19.2.8",
+    react: REACT_VERSION,
+    "react-dom": REACT_VERSION,
   });
   assert.deepEqual(packageValue.devDependencies, { typescript: "6.0.2" });
   const tsconfigSource = fs.readFileSync(TSCONFIG, "utf8");

@@ -18,7 +18,7 @@ import ts from "typescript";
 
 import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
-import { NEXT_VERSION } from "../compat/next-version.mjs";
+import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
 
@@ -87,9 +87,9 @@ const EXPECTED_VERSIONS = new Map([
   ["@tailwindcss/cli", "4.3.3"],
   ["next", NEXT_VERSION],
   ["nuqs", "2.9.1"],
-  ["react", "19.2.8"],
-  ["react-dom", "19.2.8"],
-  ["react-is", "19.2.8"],
+  ["react", REACT_VERSION],
+  ["react-dom", REACT_VERSION],
+  ["react-is", REACT_VERSION],
   ["recharts", "3.10.1"],
   ["typescript", "6.0.2"],
   ["tailwindcss", "4.3.3"],
@@ -221,9 +221,9 @@ async function sourceProof() {
     "@nextjshx/showcase-ui": "0.0.0",
     next: NEXT_VERSION,
     nuqs: "2.9.1",
-    react: "19.2.8",
-    "react-dom": "19.2.8",
-    "react-is": "19.2.8",
+    react: REACT_VERSION,
+    "react-dom": REACT_VERSION,
+    "react-is": REACT_VERSION,
     recharts: "3.10.1",
   });
   assert.deepEqual(packageValue.devDependencies, {

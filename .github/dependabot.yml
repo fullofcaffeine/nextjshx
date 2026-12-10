@@ -19,9 +19,10 @@ updates:
   # test apps, and the benchmark twins. A Dependabot bump changes only some
   # of these copies. It also bumps one package at a time, so react-is can
   # move away from react. Such a pull request fails CI and cannot be merged.
-  # Move Next and React together, by hand, with the steps in "Changing the
-  # Next.js version" in docs/compatibility.md; npm run next:sync-version
-  # rewrites the managed Next copies. Instead of these pull requests, the
+  # Move Next and React by hand, with the steps in "Changing the Next.js
+  # version" and "Changing the React version" in docs/compatibility.md;
+  # npm run next:sync-version rewrites the managed Next and React copies
+  # together. Instead of these pull requests, the
   # nightly Governance job stable-release-watch (npm run drift:releases)
   # reports when a newer stable next or react is on the npm registry.
   #
