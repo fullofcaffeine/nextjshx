@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import test from "node:test";
@@ -9,6 +11,11 @@ import {
   startManagedProcess,
   type DevOutputEvent,
 } from "../src/index.js";
+import {
+  processStartTime,
+  readProcessTable,
+  stillRunning,
+} from "../src/process-identity.js";
 
 async function eventually(
   condition: () => boolean | Promise<boolean>,
@@ -144,18 +151,38 @@ const FAKE_NEXT = [
   "process.stdout.write('next=' + process.pid + '\\nserver=' + server.pid + '\\n');",
   "setInterval(() => {}, 1000);",
 ].join(" ");
+// A fake Next that ignores SIGTERM: only a SIGKILL ends it.
+const STUBBORN_NEXT = `process.on('SIGTERM', () => {}); ${FAKE_NEXT}`;
 
 /** A stand-in for `nextjshx dev`: it starts the fake Next as dev starts Next. */
-function hostScript(): string {
+function hostScript(fakeNext: string): string {
   const index = new URL("../src/index.js", import.meta.url).href;
   return [
     `import { startManagedProcess } from ${JSON.stringify(index)};`,
     "const managed = startManagedProcess(",
-    `  { command: process.execPath, args: ["-e", ${JSON.stringify(FAKE_NEXT)}], cwd: process.cwd(), source: "next" },`,
+    `  { command: process.execPath, args: ["-e", ${JSON.stringify(fakeNext)}], cwd: process.cwd(), source: "next" },`,
     "  (event) => process.stdout.write(event.line + '\\n'),",
     ");",
     "await managed.exit;",
   ].join("\n");
+}
+
+const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+const MACOS_SANDBOX = {
+  skip: process.platform !== "darwin" || !existsSync(SANDBOX_EXEC),
+};
+// macOS refuses to start a setuid program, such as /bin/ps, in any
+// sandbox-exec profile, this permissive one and the D8 agent's included
+// (scripts/benchmarks/d8-runner.test.mjs checks the agent's).
+const PERMISSIVE_SANDBOX = "(version 1)(allow default)";
+// The same, and no pgrep either: the watchdog has no process lister.
+const NO_LISTER_SANDBOX = `${PERMISSIVE_SANDBOX}(deny process-exec (literal "/usr/bin/pgrep"))`;
+
+interface HostOptions {
+  /** The fake Next's script; FAKE_NEXT by default. */
+  readonly fakeNext?: string;
+  /** A sandbox-exec profile for the dev stand-in and all that it starts. */
+  readonly sandbox?: string;
 }
 
 interface HostedNext {
@@ -187,12 +214,21 @@ function stopHostedNext(
   killQuietly(facts.get("server"));
 }
 
-async function startHostedNext(): Promise<HostedNext> {
+async function startHostedNext(
+  options: HostOptions = {},
+): Promise<HostedNext> {
+  const args = [
+    "--input-type=module",
+    "-e",
+    hostScript(options.fakeNext ?? FAKE_NEXT),
+  ];
   // The host leads its own process group, as a shell job or a D8 runner
   // command does.
   const host = spawn(
-    process.execPath,
-    ["--input-type=module", "-e", hostScript()],
+    options.sandbox === undefined ? process.execPath : SANDBOX_EXEC,
+    options.sandbox === undefined
+      ? args
+      : ["-p", options.sandbox, process.execPath, ...args],
     { detached: true, stdio: ["ignore", "pipe", "inherit"] },
   );
   const hostPid = host.pid;
@@ -264,6 +300,25 @@ async function assertNextIsGone(
   assert.equal(await portIsFree(hosted.port), true, "Next's port is still taken");
 }
 
+/** Waits for `promise`, and fails after `timeoutMs`. */
+async function within(
+  promise: Promise<void>,
+  timeoutMs: number,
+  message: string,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function hostedFacts(hosted: HostedNext): ReadonlyMap<string, number> {
   return new Map([
     ["next", hosted.next],
@@ -299,6 +354,119 @@ test(
       await assertNextIsGone(hosted, 8_000);
     } finally {
       stopHostedNext(hosted.hostPid, hostedFacts(hosted));
+    }
+  },
+);
+
+test(
+  "when Next dies alone, the dev session ends the server that Next left behind",
+  { skip: process.platform === "win32" },
+  async () => {
+    const hosted = await startHostedNext();
+    try {
+      // Dev looks at Next's descendants shortly after Next's output.
+      await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+      // For example the out-of-memory killer, or `kill -9` of Next's pid:
+      // Next cannot pass a signal to its server.
+      process.kill(hosted.next, "SIGKILL");
+      await assertNextIsGone(hosted, 8_000);
+      // Dev saw Next exit and stopped; the server held its output pipe.
+      await within(hosted.hostExit, 8_000, "the dev stand-in did not exit");
+    } finally {
+      stopHostedNext(hosted.hostPid, hostedFacts(hosted));
+    }
+  },
+);
+
+test(
+  "in a macOS sandbox that refuses ps, the watchdog still ends Next and its server",
+  MACOS_SANDBOX,
+  async () => {
+    const hosted = await startHostedNext({ sandbox: PERMISSIVE_SANDBOX });
+    try {
+      process.kill(hosted.hostPid, "SIGKILL");
+      await hosted.hostExit;
+      await assertNextIsGone(hosted, 8_000);
+    } finally {
+      stopHostedNext(hosted.hostPid, hostedFacts(hosted));
+    }
+  },
+);
+
+test(
+  "with no process lister, the watchdog ends a Next that ignores SIGTERM with SIGKILL",
+  MACOS_SANDBOX,
+  async () => {
+    const hosted = await startHostedNext({
+      fakeNext: STUBBORN_NEXT,
+      sandbox: NO_LISTER_SANDBOX,
+    });
+    try {
+      process.kill(hosted.hostPid, "SIGKILL");
+      await hosted.hostExit;
+      // The watchdog cannot see the server, so only Next is checked.
+      await eventually(() => !isAlive(hosted.next), 8_000);
+    } finally {
+      stopHostedNext(hosted.hostPid, hostedFacts(hosted));
+    }
+  },
+);
+
+test(
+  "the process table tells a running process from a later process with its pid",
+  { skip: process.platform === "win32" },
+  async () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      stdio: "ignore",
+    });
+    const pid = child.pid;
+    assert(pid !== undefined);
+    try {
+      const table = readProcessTable();
+      assert(table !== null, "ps or /proc lists the processes");
+      const entry = table.get(pid);
+      assert(entry !== undefined);
+      assert.equal(entry.ppid, process.pid);
+      assert.notEqual(entry.started, null);
+      // The same text as in a lock record.
+      assert.equal(entry.started, processStartTime(pid));
+      assert.deepEqual(stillRunning([entry], table), [entry]);
+      // A later process with this pid started at another time.
+      const earlier = { ...entry, started: `${entry.started ?? ""}-earlier` };
+      assert.deepEqual(stillRunning([earlier], table), []);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  },
+);
+
+test(
+  "the start time comes from the system ps, not from a ps on PATH",
+  // Linux reads /proc and runs no ps.
+  { skip: process.platform === "win32" || process.platform === "linux" },
+  async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "nextjshx-fake-ps-"));
+    writeFileSync(
+      path.join(folder, "ps"),
+      "#!/bin/sh\necho 'Mon Jan  1 00:00:00 2001'\n",
+      { mode: 0o755 },
+    );
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      stdio: "ignore",
+    });
+    const pid = child.pid;
+    assert(pid !== undefined);
+    const pathBefore = process.env.PATH;
+    try {
+      process.env.PATH = `${folder}${path.delimiter}${pathBefore ?? ""}`;
+      const started = processStartTime(pid);
+      assert.notEqual(started, null);
+      assert.doesNotMatch(started ?? "", /2001/);
+      assert.equal(started, readProcessTable()?.get(pid)?.started);
+    } finally {
+      process.env.PATH = pathBefore;
+      child.kill("SIGKILL");
+      rmSync(folder, { recursive: true, force: true });
     }
   },
 );

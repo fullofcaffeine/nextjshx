@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   accessSync,
   constants,
@@ -13,6 +13,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { ToolCommand } from "./commands.js";
+import {
+  type ProcessEntry,
+  processDescendants,
+  processIsRunning,
+  readProcessTable,
+  readProcessTableAsync,
+  stillRunning,
+} from "./process-identity.js";
 
 export type DevOutputSource = "haxe" | "nextjshx" | "next" | "tsc";
 export type DevOutputChannel = "stdout" | "stderr";
@@ -103,92 +111,6 @@ function exitCode(code: number | null, signal: NodeJS.Signals | null): number {
         : 1;
 }
 
-/** One row of the process table. */
-export interface ProcessEntry {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly pgid: number;
-}
-
-/**
- * The process table, or null where `ps` cannot run. macOS and Linux `ps`
- * accept the same arguments.
- */
-export function readProcessTable(): ReadonlyMap<number, ProcessEntry> | null {
-  if (process.platform === "win32") {
-    return null;
-  }
-  const result = spawnSync(
-    "ps",
-    ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="],
-    {
-      encoding: "utf8",
-      env: { PATH: "/bin:/usr/bin" },
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-    },
-  );
-  if (result.status !== 0 || typeof result.stdout !== "string") {
-    return null;
-  }
-  const table = new Map<number, ProcessEntry>();
-  for (const line of result.stdout.split("\n")) {
-    const [, pid, ppid, pgid] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line) ?? [];
-    if (pid !== undefined && ppid !== undefined && pgid !== undefined) {
-      table.set(
-        Number(pid),
-        Object.freeze({
-          pid: Number(pid),
-          ppid: Number(ppid),
-          pgid: Number(pgid),
-        }),
-      );
-    }
-  }
-  return table;
-}
-
-/** Every process below `root` in `table`. */
-export function processDescendants(
-  root: number,
-  table: ReadonlyMap<number, ProcessEntry>,
-): ProcessEntry[] {
-  const children = new Map<number, ProcessEntry[]>();
-  for (const entry of table.values()) {
-    const siblings = children.get(entry.ppid);
-    if (siblings === undefined) {
-      children.set(entry.ppid, [entry]);
-    } else {
-      siblings.push(entry);
-    }
-  }
-  const found: ProcessEntry[] = [];
-  const seen = new Set([root]);
-  const pending = [root];
-  for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
-    for (const child of children.get(pid) ?? []) {
-      if (!seen.has(child.pid)) {
-        seen.add(child.pid);
-        found.push(child);
-        pending.push(child.pid);
-      }
-    }
-  }
-  return found;
-}
-
-/**
- * The entries of an earlier snapshot that still run. A process whose parent
- * exited keeps its process group, and a new process that reuses a pid
- * almost never has the same one.
- */
-export function stillRunning(
-  entries: readonly ProcessEntry[],
-  table: ReadonlyMap<number, ProcessEntry>,
-): ProcessEntry[] {
-  return entries.filter((entry) => table.get(entry.pid)?.pgid === entry.pgid);
-}
-
 /** Signal a process that may have exited or may not be ours to signal. */
 export function signalQuietly(pid: number, signal: NodeJS.Signals): void {
   try {
@@ -204,6 +126,35 @@ export function signalQuietly(pid: number, signal: NodeJS.Signals): void {
     }
   }
 }
+
+/**
+ * Ends processes from a process table: SIGTERM to each, up to `graceMs` for
+ * them to exit, then SIGKILL to each that still runs as the same process.
+ * Without a process table at the end, it sends no SIGKILL.
+ */
+export async function endProcesses(
+  entries: readonly ProcessEntry[],
+  graceMs: number,
+): Promise<void> {
+  for (const entry of entries) {
+    signalQuietly(entry.pid, "SIGTERM");
+  }
+  const deadline = Date.now() + graceMs;
+  while (
+    Date.now() < deadline &&
+    entries.some((entry) => processIsRunning(entry.pid))
+  ) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+  const after = readProcessTable();
+  for (const entry of after === null ? [] : stillRunning(entries, after)) {
+    signalQuietly(entry.pid, "SIGKILL");
+  }
+}
+
+// How long after the child's output this process looks at the child's
+// descendants; a burst of output gives one look.
+const LOOK_DELAY_MS = 500;
 
 const WATCHDOG_ENTRY = fileURLToPath(
   new URL("./dev-process-watchdog.js", import.meta.url),
@@ -254,6 +205,14 @@ function startWatchdog(
  * each of its descendants, because a group signal would also hit this
  * process and its parents. A watchdog ends the child's tree when this process
  * ends without cleanup.
+ *
+ * When the child dies alone, for example by a SIGKILL to `next dev` only,
+ * its descendants, such as Next's server, lose their parent, and a look at
+ * the process table then cannot find them. So this process looks at the
+ * child's descendants after each burst of the child's output, such as the
+ * line that Next's server prints when it is ready. When the child exits, the
+ * processes of the last look that still run as the same processes are ended
+ * before `exit` settles.
  */
 export function startManagedProcess(
   request: ManagedProcessRequest,
@@ -280,22 +239,80 @@ export function startManagedProcess(
   const pid = child.pid;
   const stdout = new LineEmitter(request.source, "stdout", emit);
   const stderr = new LineEmitter(request.source, "stderr", emit);
-  child.stdout?.on("data", (chunk: Buffer) => stdout.write(chunk));
-  child.stderr?.on("data", (chunk: Buffer) => stderr.write(chunk));
   const watchdog = startWatchdog(pid, request.source, emit);
+  const cleanupMs = request.cleanupMs ?? 3_000;
   let settled = false;
+  const running = (): boolean =>
+    !settled && child.exitCode === null && child.signalCode === null;
+  // The child's descendants at the last look, which follows the child's
+  // output. One look runs at a time, and output during a look asks for one
+  // more.
+  let seen: readonly ProcessEntry[] = [];
+  let looking = false;
+  let lookAgain = false;
+  const look = (): void => {
+    if (!running()) {
+      return;
+    }
+    if (looking) {
+      lookAgain = true;
+      return;
+    }
+    looking = true;
+    const timer = setTimeout(() => {
+      void readProcessTableAsync()
+        .then((table) => {
+          if (table !== null && table.has(pid) && running()) {
+            seen = processDescendants(pid, table);
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          looking = false;
+          if (lookAgain) {
+            lookAgain = false;
+            look();
+          }
+        });
+    }, LOOK_DELAY_MS);
+    // A pending look does not keep this process running.
+    timer.unref();
+  };
+  child.stdout?.on("data", (chunk: Buffer) => {
+    stdout.write(chunk);
+    look();
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderr.write(chunk);
+    look();
+  });
+  // The processes of the last look that the child left behind.
+  const endLeftovers = async (): Promise<void> => {
+    const table = seen.length === 0 ? null : readProcessTable();
+    const left = table === null ? [] : stillRunning(seen, table);
+    if (left.length > 0) {
+      await endProcesses(left, cleanupMs);
+    }
+  };
+  // The child has exited; `exit` settles later, after endLeftovers.
+  let markExited = (): void => undefined;
+  const exited = new Promise<void>((resolve) => {
+    markExited = resolve;
+  });
   const exit = new Promise<DevProcessExit>((resolve) => {
     const settle = (result: DevProcessExit): void => {
       if (settled) {
         return;
       }
       settled = true;
+      markExited();
       // The child has exited, so its pid can be reused: the watchdog must
       // not signal it any more.
       watchdog?.kill("SIGKILL");
       stdout.end();
       stderr.end();
-      resolve(Object.freeze(result));
+      const done = (): void => resolve(Object.freeze(result));
+      void endLeftovers().then(done, done);
     };
     child.once("error", (error) => {
       emit(
@@ -311,8 +328,6 @@ export function startManagedProcess(
       settle({ code: exitCode(code, signal), signal });
     });
   });
-  const running = (): boolean =>
-    !settled && child.exitCode === null && child.signalCode === null;
   // The child's descendants now, and those of an earlier snapshot that still
   // run after the child has exited and left them to init.
   const descendants = (earlier: readonly ProcessEntry[]): ProcessEntry[] => {
@@ -342,7 +357,6 @@ export function startManagedProcess(
       signalQuietly(entry.pid, signal);
     }
   };
-  const cleanupMs = request.cleanupMs ?? 3_000;
   return Object.freeze({
     pid,
     exit,
@@ -355,7 +369,7 @@ export function startManagedProcess(
       signalTree("SIGTERM", tree);
       let cleanupTimer: NodeJS.Timeout | null = null;
       const completed = await Promise.race([
-        exit.then(() => true),
+        exited.then(() => true),
         new Promise<false>((resolve) => {
           cleanupTimer = setTimeout(() => resolve(false), cleanupMs);
         }),
@@ -366,11 +380,11 @@ export function startManagedProcess(
       const left = descendants(tree);
       if (!completed || left.length > 0) {
         signalTree("SIGKILL", left);
-        await exit;
       }
+      await exit;
     },
     forceStop(): void {
-      signalTree("SIGKILL", descendants([]));
+      signalTree("SIGKILL", descendants(seen));
     },
   });
 }
