@@ -236,18 +236,37 @@ export function runNextVersionControls(root, versions) {
 
     // 5. A Haxe fixture that calls AdapterPlanRegistry.install itself holds its
     // own toolchain copy, which no sync rewrites; only the shared helper may.
+    // An alias in the same file does not hide the call. A fixture that only
+    // registers intents, as tests/adapter-plan does, may name the registry.
     fresh();
-    const ownInstall = `AdapterPlanRegistry.install(".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "1.0.0+control", "${version}");\n`;
+    const installArguments = `".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "1.0.0+control", "${version}"`;
     const fixture = "tests/control-app/haxe/control_app/AdapterPlan.hx";
-    for (const file of [fixture, FIXTURE_TOOLCHAIN_HELPER]) {
+    const writeFixture = (file, text) => {
       fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
-      fs.writeFileSync(path.join(temp, file), ownInstall, "utf8");
+      fs.writeFileSync(path.join(temp, file), text, "utf8");
+    };
+    for (const file of [fixture, FIXTURE_TOOLCHAIN_HELPER]) {
+      writeFixture(file, `AdapterPlanRegistry.install(${installArguments});\n`);
     }
     const helperOnly = planVersionSync(temp, versions, { tracked: [...tracked, FIXTURE_TOOLCHAIN_HELPER] });
     assert.deepEqual(helperOnly.errors, [], "the shared fixture helper may call AdapterPlanRegistry.install");
     expectRefusal(fixture, "a fixture's own AdapterPlanRegistry.install call", [...tracked, FIXTURE_TOOLCHAIN_HELPER, fixture]);
     const [ownCopy] = planVersionSync(temp, versions, { tracked: [...tracked, fixture] }).errors;
     assert.match(ownCopy, new RegExp(`call installAdapterPlan from ${FIXTURE_TOOLCHAIN_HELPER.replaceAll(".", "\\.")}`));
+    const registry = "import nextjshx.adapter.AdapterPlanRegistry";
+    for (const [alias, text] of [
+      ["an alias of the registry", `${registry} as Plans;\nPlans.install(${installArguments});\n`],
+      ["an alias of install", `${registry}.install as startPlan;\nstartPlan(${installArguments});\n`],
+    ]) {
+      writeFixture(fixture, text);
+      expectRefusal(fixture, `a fixture's install call through ${alias}`, [...tracked, fixture]);
+    }
+    writeFixture(fixture, `${registry};\ninstallAdapterPlan(".nextjshx/default-plan.json");\nAdapterPlanRegistry.register(registration);\n`);
+    assert.deepEqual(
+      planVersionSync(temp, versions, { tracked: [...tracked, fixture] }).errors,
+      [],
+      "a fixture that calls installAdapterPlan and only registers intents may name AdapterPlanRegistry",
+    );
 
     // 6. A benchmark twin whose React pin, locked Next, or lint pin leaves its Haxe app's pin is reported,
     // and so is a twin list that misses a pair of the benchmark's area map.

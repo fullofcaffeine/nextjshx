@@ -377,6 +377,28 @@
       "expansion": "none"
     },
     {
+      "id": "next-config.offline",
+      "description": "Load every tracked next.config outside benchmarks/ with Node and require experimental.agentUpgrade: false, and agentRules: false in examples/, so no lane-built app asks the npm registry or lets next dev write agent rules.",
+      "npmScript": "test:next-config-offline",
+      "owners": ["offline Next configs"],
+      "paths": ["scripts/testing/next-config-offline.mjs", "**/next.config.*"],
+      "reverseDependencies": [],
+      "ring": "R0",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:next-config-offline",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "diagnostics.inventory",
       "description": "Compare the NXHX codes that the framework raises with the codes that test lanes assert, against a shrink-only baseline.",
       "npmScript": "test:diagnostic-inventory",

@@ -446,12 +446,14 @@ these builds stay offline and give the same result for a person, an agent, and
 CI. Next's private variable `__NEXT_AGENT_UPGRADE` can turn the check on again
 over a `false` config; no lane sets it. Security is not lost, because
 `npm run security:audit` and Dependabot report vulnerable packages.
-`npm run test:fixture:next-stable` loads every tracked next.config outside
+`npm run test:next-config-offline` loads every tracked next.config outside
 `benchmarks/` and fails when one does not set `agentUpgrade: false`, or when
 one in `examples/` does not also set `agentRules: false`. So a new fixture or
-example cannot leave the settings out. The starter config from
-`nextjshx setup --typed-routes` keeps Next's default, so real applications
-still get the reminder. The TypeScript benchmark twins in
+example cannot leave the settings out. Its lane, `next-config.offline`, owns
+every `next.config.*` path and takes less than a second, so the pre-commit
+hook runs it when a config changes, without a Next build. The starter config
+from `nextjshx setup --typed-routes` keeps Next's default, so real
+applications still get the reminder. The TypeScript benchmark twins in
 `benchmarks/field-ledger-ts` and `benchmarks/commerce-ts` set it too, with
 `agentRules: false`, as their Haxe apps do (nxhx-s8y.6.31), and
 `npm run test:d8-fixtures` checks their lines.
