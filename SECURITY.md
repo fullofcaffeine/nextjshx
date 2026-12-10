@@ -175,6 +175,9 @@ opens version updates and security updates as before.
 - Each pull request has its own Governance concurrency group. So a newer push
   to a pull request, such as a requested rebase, cancels the older run of that
   pull request. A run for `main` that has started is never cancelled.
+  `scripts/ci/check_security_tooling.py` requires the top-level concurrency
+  block and refuses a concurrency block in a job, which could cancel a
+  started run.
 
 `@genes-ts/tooling` comes from a GitHub Release archive, not from the npm
 registry, so npm audit cannot check it. `npm run security:audit` downloads

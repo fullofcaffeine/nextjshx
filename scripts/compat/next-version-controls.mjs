@@ -73,15 +73,30 @@ function runStagedCopyControl(root, versions) {
     "package.json": `${JSON.stringify({ name: "control", dependencies: { next: FAKE_VERSION, react: FAKE_REACT_VERSION } }, null, 2)}\n`,
   };
   const pinnedManifest = baseline["package.json"].replace(FAKE_VERSION, version).replace(FAKE_REACT_VERSION, versions.react);
+  const matrix = fs.readFileSync(path.join(root, "support_matrix.json"), "utf8");
   try {
     git(["init", "-q"]);
-    stage({ ...baseline, "support_matrix.json": fs.readFileSync(path.join(root, "support_matrix.json"), "utf8") });
+    // A committed copy that this commit does not change is not checked: the
+    // rule applies to the staged files only.
+    stage({ ...baseline, "docs/history.md": `Upgraded to Next ${version}.\n`, "support_matrix.json": matrix });
     git(["commit", "-q", "-m", "baseline"]);
     assert.deepEqual(
       results(),
       Object.entries(versions).map(([pin, pinned]) => ({ pin, version: pinned, findings: [] })),
       "nothing staged, nothing found",
     );
+
+    // The pinned version comes from the staged matrix, not the working tree.
+    const stagedMatrix = JSON.parse(matrix);
+    stagedMatrix.framework.next.stable.version = FAKE_VERSION;
+    stage({ "support_matrix.json": `${JSON.stringify(stagedMatrix, null, 2)}\n`, "docs/guide.md": `${baseline["docs/guide.md"]}Next ${FAKE_VERSION}\n` });
+    write("support_matrix.json", matrix);
+    assert.deepEqual(
+      results().find(({ pin }) => pin === "next"),
+      { pin: "next", version: FAKE_VERSION, findings: ["docs/guide.md:4"] },
+      "the check must read the pinned version from the staged support_matrix.json",
+    );
+    stage({ "support_matrix.json": matrix, "docs/guide.md": baseline["docs/guide.md"] });
 
     // A docs-only change that writes the version into prose fails and names the line.
     stage({ "docs/guide.md": `${baseline["docs/guide.md"]}Measured with Next.js ${version}.\n` });
@@ -126,7 +141,16 @@ function runStagedCopyControl(root, versions) {
     // The managed Next pin does not excuse a React copy, and the other way round.
     stage({ "package.json": `${JSON.stringify({ ...described, description: `Built on React ${versions.react}` }, null, 2)}\n` });
     assert.deepEqual(check(), { ...none, react: ["package.json:5,7"] }, "a React copy beside the managed pin must be reported");
+    // A "next" key outside the dependency sections has the shape of a pin, but
+    // the sync does not own it, so it is reported too.
+    stage({ "package.json": `${JSON.stringify({ ...described, config: { next: version } }, null, 2)}\n` });
+    assert.deepEqual(check(), { ...none, next: ["package.json:4,8"] }, "a pin-shaped copy outside the dependency sections must be reported");
     stage({ "package.json": baseline["package.json"] });
+
+    // A root file whose name looks like an index stage ("1:") is read by its name.
+    stage({ "1:notes.md": `Next ${version}\n` });
+    assert.deepEqual(check(), { ...none, next: ["1:notes.md:1"] }, "a file named 1:notes.md must be read as itself");
+    git(["rm", "-q", "--cached", "--", "1:notes.md"]);
 
     // The check reads the bytes being committed: an unstaged copy passes, and a
     // staged copy that the working tree no longer holds still fails.
@@ -146,6 +170,15 @@ function runStagedCopyControl(root, versions) {
     const committed = check({ env: { ...env, GIT_INDEX_FILE: otherIndex } });
     assert.deepEqual(committed, { ...none, next: ["scripts/tool.mjs:1"] }, "the check must read the index in GIT_INDEX_FILE");
     assert.deepEqual(check(), none, "the default index does not hold the copy");
+
+    // A staged file that Git cannot read fails the check: git grep reports it
+    // on stderr but still exits 0 or 1. This case comes last, because the
+    // index keeps pointing at the removed object.
+    stage({ "docs/lost.md": `Next ${version}\n` });
+    const lost = spawnSync("git", ["rev-parse", ":docs/lost.md"], { cwd: repo, env, encoding: "utf8" }).stdout.trim();
+    assert.match(lost, /^[0-9a-f]{40,64}$/, "the staged blob must have an object name");
+    fs.rmSync(path.join(repo, ".git", "objects", lost.slice(0, 2), lost.slice(2)));
+    assert.throws(() => results(), /git grep --cached could not read every staged file: .*unable to read/, "an unreadable staged blob must fail");
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

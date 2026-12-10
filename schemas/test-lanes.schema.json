@@ -129,6 +129,39 @@
           },
           "uniqueItems": true
         },
+        "pathReverseDependencies": {
+          "description": "Reverse dependencies that only some of this lane's files need. When a changed path matches this lane and one of an entry's paths, the entry's lanes are selected too.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "paths",
+              "reverseDependencies"
+            ],
+            "properties": {
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "reverseDependencies": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9.-]*$"
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        },
         "ring": {
           "enum": [
             "R0",
@@ -234,7 +267,7 @@
           ]
         },
         "coveredBy": {
-          "description": "An aggregate lane whose command CI runs and which executes this lane's checks. Use it only for a subset lane that CI does not run directly.",
+          "description": "An aggregate lane whose command CI runs and which executes every check of this lane. Use it only for a subset lane that CI does not run directly. When both lanes are selected, the selector leaves this lane out, unless this lane is a hook lane and the aggregate is not.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9.-]*$"
         }

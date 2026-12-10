@@ -102,40 +102,92 @@ const apps = exampleWorkspaces.filter(isApp).map((workspace) => {
 });
 
 // Library code that apps use: the lane that owns it, and the exact text that
-// marks a use in an app. Each `@:next.page` gets a generated href() companion
-// that calls RouteHrefMacro, so a page uses the route href code.
-const CODE_USES = {
-  "route.patterns": /@:next\.(?:page|layout|route|loading|error|notFound|default)\b/,
-  "route.hrefs": /@:next\.page\b|\bnextjs\.(?:route|navigation)\./,
-  "page.layouts": /@:next\.(?:page|layout)\b/,
-  "metadata.segment": /\bnextjs\.raw\.metadata\.|\bSegment(?:Config|Runtime)\b/,
-  "special.files": /@:next\.(?:loading|error|notFound|default)\b/,
-  "next.components": /\bnextjs\.(?:raw\.)?(?:components|font)\./,
-  "integration.dnd-kit": /\bnextjs\.(?:raw\.)?integrations\.dndkit\./,
-  "integration.recharts": /\bnextjs\.(?:raw\.)?integrations\.recharts\./,
-  // The app's build script runs runBuildCommand.
-  "cli.commands": /\bnextjshx build\b/,
+// marks a use in an app. An entry covers every library file of its lane, or,
+// with `files`, only the lane's files that match one of those patterns, so
+// that each file needs only the builds of the apps that use that file
+// (nxhx-s8y.1.27). Each `@:next.page` gets a generated href() companion that
+// calls RouteHrefMacro, so a page uses the route href code.
+const CODE_USES = [
+  { lane: "route.patterns", use: /@:next\.(?:page|layout|route|loading|error|notFound|default)\b/ },
+  { lane: "route.hrefs", use: /@:next\.page\b|\bnextjs\.(?:route|navigation)\./ },
+  { lane: "page.layouts", use: /@:next\.(?:page|layout)\b/ },
+  // The apps name the metadata types. Only Field Ledger declares a segment
+  // config, and no app names SegmentRuntime.
+  {
+    lane: "metadata.segment",
+    files: ["src/nextjs/raw/metadata/**", "src/nextjs/app/MetadataProps.hx", "src/nextjs/app/PageMetadataProps.hx"],
+    use: /\bnextjs\.raw\.metadata\.|\b(?:Page)?MetadataProps\b/,
+  },
+  { lane: "metadata.segment", files: ["src/nextjs/app/SegmentConfig.hx"], use: /\bSegmentConfig\b/ },
+  { lane: "special.files", use: /@:next\.(?:loading|error|notFound|default)\b/ },
+  { lane: "next.components", use: /\bnextjs\.(?:raw\.)?(?:components|font)\./ },
+  { lane: "integration.dnd-kit", use: /\bnextjs\.(?:raw\.)?integrations\.dndkit\./ },
+  { lane: "integration.recharts", use: /\bnextjs\.(?:raw\.)?integrations\.recharts\./ },
+  // The shared UI uses cmdk, so every app that compiles the shared UI does.
+  {
+    lane: "integrations.runtime",
+    files: ["src/nextjs/raw/integrations/cmdk/**"],
+    use: /\bnextjs\.raw\.integrations\.cmdk\./,
+  },
+  {
+    lane: "integrations.runtime",
+    files: ["src/nextjs/integrations/nuqs/**", "src/nextjs/raw/integrations/nuqs/**"],
+    use: /\bnextjs\.(?:raw\.)?integrations\.nuqs\./,
+  },
+  { lane: "codecs", use: /\bnextjs\.codec\./ },
+  // AdapterPlanRegistry registers the environment of every route module
+  // through this macro.
+  {
+    lane: "environment.boundaries",
+    files: ["src/nextjshx/boundary/EnvironmentBoundaryMacro.hx"],
+    use: /@:next\.(?:page|layout|route)\b/,
+  },
+  // PageLayoutMacro and SpecialFileMacro run the Suspense check for every
+  // page, layout, and loading file.
+  {
+    lane: "cache.boundaries",
+    files: ["src/nextjshx/app/SuspenseBoundaryCheck.hx"],
+    use: /@:next\.(?:page|layout|loading)\b/,
+  },
+  {
+    lane: "cache.boundaries",
+    files: ["src/nextjshx/cache/**", "src/nextjs/cache/**", "src/nextjs/raw/cache/**", "src/nextjs/raw/Cache.hx"],
+    use: /\bnextjs\.(?:raw\.)?cache\.|@:next\.cache\b/,
+  },
+  // Each app's build script runs nextjshx build, and the CLI first compiles
+  // every file of tools/cli/src (tools/cli/tsconfig.runtime.json).
+  { lane: "cli.all", files: ["tools/cli/src/**"], use: /\bnextjshx build\b/ },
   // The app compiles the shared UI Haxe and imports the shared UI package.
-  "showcase.ui": /"@nextjshx\/showcase-ui"/,
-};
+  { lane: "showcase.ui", use: /"@nextjshx\/showcase-ui"/ },
+];
+
+// Library code: the framework, the CLI, and example workspaces that apps
+// share but that are not apps themselves, such as examples/showcase-ui.
+const libraryCode = trackedFiles(
+  "src",
+  "tools/cli/src",
+  ...exampleWorkspaces.filter((workspace) => !isApp(workspace)),
+);
+
+function appBuilds(changedPath) {
+  return selectLanes(manifest, [changedPath])
+    .selectedLanes.map((selected) => selected.lane)
+    .filter((selected) => BUILD_RINGS.has(selected.ring));
+}
 
 test("a change to code that apps use selects a build of every app that uses it", () => {
-  // Library code: the framework, the CLI, and example workspaces that apps
-  // share but that are not apps themselves, such as examples/showcase-ui.
-  const shared = exampleWorkspaces.filter((workspace) => !isApp(workspace));
-  const code = trackedFiles("src", "tools/cli/src", ...shared);
   const missing = new Map();
-  for (const [id, signal] of Object.entries(CODE_USES)) {
+  for (const { lane: id, files, use } of CODE_USES) {
     const lane = manifest.lanes.find((candidate) => candidate.id === id);
     assert(lane !== undefined, `unknown lane ${id}`);
-    const users = apps.filter((app) => signal.test(app.text));
-    assert(users.length > 0, `no app matches ${signal}, so the ${id} check proves nothing`);
-    const owned = code.filter((file) => owns(lane, file));
-    assert(owned.length > 0, `${id} owns no library code`);
+    const users = apps.filter((app) => use.test(app.text));
+    assert(users.length > 0, `no app matches ${use}, so the ${id} check proves nothing`);
+    const owned = libraryCode.filter(
+      (file) => owns(lane, file) && (files === undefined || files.some((pattern) => compilePattern(pattern).test(file))),
+    );
+    assert(owned.length > 0, `${id} owns no library code${files === undefined ? "" : ` in ${files.join(", ")}`}`);
     for (const file of owned) {
-      const builds = selectLanes(manifest, [file])
-        .selectedLanes.map((selected) => selected.lane)
-        .filter((selected) => BUILD_RINGS.has(selected.ring));
+      const builds = appBuilds(file);
       for (const { workspace } of users) {
         if (!builds.some((build) => owns(build, `${workspace}/nextjshx.config.json`))) {
           missing.set(`${id} -> ${workspace}`, file);
@@ -150,25 +202,166 @@ test("a change to code that apps use selects a build of every app that uses it",
   );
 });
 
-// An aggregate build covers the single builds that name it in `coveredBy`:
-// showcases.all builds every showcase. A change that selects the aggregate
-// must not also select a single build through a reverse dependency. The single
-// build still runs when the change is inside that app.
-test("no change builds a showcase twice", () => {
+// The other direction for the files that nxhx-s8y.1.27 found: a change builds
+// only the apps that use the changed file.
+test("a library file builds only the apps that use it", () => {
+  const ids = (file) => appBuilds(file).map((lane) => lane.id).sort();
+  // No app names SegmentRuntime, and the metadata fixture is no app.
+  assert.deepEqual(ids("src/nextjs/app/SegmentRuntime.hx"), []);
+  assert.deepEqual(ids("tests/metadata-segment/build-positive.hxml"), []);
+  // Only Field Ledger declares a segment config.
+  assert.deepEqual(ids("src/nextjs/app/SegmentConfig.hx"), ["todo.build", "todo.e2e", "todo.smoke"]);
+  // Field Atlas is the only showcase that draws a Recharts chart.
+  for (const file of ["src/nextjs/integrations/recharts/StackedBars.hx", "tests/recharts/build-positive.hxml"]) {
+    assert.deepEqual(ids(file), ["showcase.field-atlas", "todo.e2e"], file);
+  }
+});
+
+// A lane that names a `coveredBy` lane is left out when that lane is also
+// selected, because the covering lane runs all of its checks: showcases.all
+// builds every showcase, so a change inside one showcase builds it once. A
+// hook lane stays when its covering lane is not a hook lane, because
+// pre-commit runs only hook lanes.
+test("no change selects a lane together with the lane that covers it", () => {
   const twice = new Map();
   for (const file of trackedFiles()) {
-    const selection = selectLanes(manifest, [file]);
-    if (selection.fullExpansion) {
-      continue;
-    }
-    const ids = new Set(selection.selectedLanes.map(({ lane }) => lane.id));
-    for (const { lane } of selection.selectedLanes) {
-      if (BUILD_RINGS.has(lane.ring) && ids.has(lane.coveredBy) && !owns(lane, file)) {
+    const ids = new Set(selectLanes(manifest, [file]).selectedLanes.map(({ lane }) => lane.id));
+    for (const lane of manifest.lanes) {
+      const target = manifest.lanes.find((candidate) => candidate.id === lane.coveredBy);
+      if (ids.has(lane.id) && ids.has(lane.coveredBy) && (target.hook || !lane.hook)) {
         twice.set(`${lane.id} and ${lane.coveredBy}`, file);
       }
     }
   }
   assert.deepEqual([...twice].map(([pair, file]) => `${pair} (e.g. ${file})`), []);
+});
+
+// The selector leaves a lane out on the word of `coveredBy`. So each pair that
+// it can leave out must show, from the two lanes' commands, that the covering
+// lane runs every check of the covered lane. A new pair needs a case here.
+const cliScripts = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/cli/package.json"), "utf8")).scripts;
+const showcasesScript = fs.readFileSync(path.join(ROOT, "scripts/examples/showcases.mjs"), "utf8");
+
+function coverageEvidence(covered, covering) {
+  const small = packageValue.scripts[covered.npmScript];
+  const large = packageValue.scripts[covering.npmScript];
+  // `verify <name>` runs verifyAll on that one showcase; `verify` runs it on all.
+  if (
+    large === "node scripts/examples/showcases.mjs verify" &&
+    /^ [a-z-]+$/.test(small.slice(large.length)) &&
+    small.startsWith(large) &&
+    showcasesScript.includes(
+      "requested === undefined\n        ? SHOWCASES\n        : SHOWCASES.filter((showcase) => showcase.name === requested);",
+    )
+  ) {
+    return "the aggregate command for one showcase";
+  }
+  // verifyAll runs the shared UI check before it builds any showcase.
+  if (
+    large === "node scripts/examples/showcases.mjs verify" &&
+    small === "node scripts/testing/showcase-ui.mjs" &&
+    showcasesScript.includes(
+      'async function verifyAll(showcases = SHOWCASES) {\n  await verifySourceContracts();\n  run(process.execPath, ["scripts/testing/showcase-ui.mjs"]);\n',
+    )
+  ) {
+    return "the shared UI check that verifyAll runs first";
+  }
+  // A CLI test subset: the workspace test script runs every compiled test file.
+  const subset = /^npm run (test:[a-z]+) --workspace @nextjshx\/cli-internal$/.exec(small)?.[1];
+  const files = /^npm run build:test && node --test (.+)$/.exec(cliScripts[subset] ?? "")?.[1].split(" ");
+  if (
+    large === "npm test --workspace @nextjshx/cli-internal" &&
+    cliScripts.test === "npm run build:test && node --test .tmp/test/*.test.js" &&
+    files?.every((file) => /^\.tmp\/test\/[A-Za-z0-9-]+\.test\.js$/.test(file))
+  ) {
+    return `the CLI test files of ${subset}, which the full CLI test glob holds`;
+  }
+  return undefined;
+}
+
+test("each lane that the selector can leave out is provably covered", () => {
+  const unproven = [];
+  let proven = 0;
+  for (const lane of manifest.lanes) {
+    const target = manifest.lanes.find((candidate) => candidate.id === lane.coveredBy);
+    if (target === undefined || (lane.hook && !target.hook)) {
+      continue;
+    }
+    if (coverageEvidence(lane, target) === undefined) {
+      unproven.push(`${lane.id} by ${target.id}`);
+    } else {
+      proven += 1;
+    }
+  }
+  assert.deepEqual(unproven, []);
+  assert(proven >= 9, `only ${proven} coveredBy pairs were checked`);
+  // A look-alike command that does more than the aggregate is not covered.
+  const blog = manifest.lanes.find((lane) => lane.id === "showcase.blog");
+  const all = manifest.lanes.find((lane) => lane.id === "showcases.all");
+  const original = packageValue.scripts[blog.npmScript];
+  try {
+    packageValue.scripts[blog.npmScript] = `${original} && node extra.mjs`;
+    assert.equal(coverageEvidence(blog, all), undefined);
+  } finally {
+    packageValue.scripts[blog.npmScript] = original;
+  }
+});
+
+// Lanes for the selector cases below: only the fields that selectLanes reads.
+function syntheticLane(id, fields = {}) {
+  return { id, owners: [id], paths: [`${id}/**`], reverseDependencies: [], hook: false, expansion: "none", alwaysRun: false, ...fields };
+}
+
+function selectedIds(lanes, changedPaths) {
+  return selectLanes({ lanes }, changedPaths).selectedLanes.map(({ lane }) => lane.id);
+}
+
+test("the selector leaves out a lane whose covering lane it selects, and says why", () => {
+  const lanes = [
+    syntheticLane("one", { coveredBy: "all", reverseDependencies: ["after"] }),
+    syntheticLane("all", { paths: ["one/**", "two/**"] }),
+    syntheticLane("after"),
+    syntheticLane("cheap", { coveredBy: "all", hook: true, paths: ["one/**"] }),
+  ];
+  // The covered lane's reverse dependencies still run: they are other checks.
+  assert.deepEqual(selectedIds(lanes, ["one/page.hx"]), ["all", "after", "cheap"]);
+  const omitted = selectLanes({ lanes }, ["one/page.hx"]).omittedLanes.map(({ lane, reason }) => [lane.id, reason]);
+  assert.deepEqual(omitted, [["one", "covered: all is selected and runs every check of this lane (coveredBy)"]]);
+  // Without the covering lane, the covered lane runs.
+  assert.deepEqual(selectedIds(lanes.slice(0, 1).concat(lanes[2]), ["one/page.hx"]), ["one", "after"]);
+  // A hook lane goes only when its covering lane is a hook lane too.
+  lanes[1].hook = true;
+  assert.deepEqual(selectedIds(lanes, ["one/page.hx"]), ["all", "after"]);
+  // A covering lane that is itself covered covers nothing.
+  lanes[1].coveredBy = "one";
+  assert.deepEqual(selectedIds(lanes, ["one/page.hx"]), ["one", "all", "after", "cheap"]);
+});
+
+test("a path reverse dependency runs only for the paths that it names", () => {
+  const lanes = [
+    syntheticLane("library", {
+      paths: ["library/**"],
+      reverseDependencies: ["fixture"],
+      pathReverseDependencies: [{ paths: ["library/used/**"], reverseDependencies: ["app"] }],
+    }),
+    syntheticLane("fixture"),
+    syntheticLane("app", { reverseDependencies: ["browser"] }),
+    syntheticLane("browser"),
+    // An entry never widens ownership: this path is not the lane's.
+    syntheticLane("other", { pathReverseDependencies: [{ paths: ["library/used/**"], reverseDependencies: ["app"] }] }),
+  ];
+  assert.deepEqual(selectedIds(lanes, ["library/unused/Tool.hx"]), ["library", "fixture"]);
+  assert.deepEqual(selectedIds(lanes, ["library/used/Page.hx"]), ["library", "fixture", "app", "browser"]);
+  const reasons = selectLanes({ lanes }, ["library/used/Page.hx"]).selectedLanes.find(({ lane }) => lane.id === "app").reasons;
+  assert.deepEqual(reasons, ["reverse dependency of library for library/used/Page.hx"]);
+});
+
+test("manifest validation rejects an unknown path reverse dependency", () => {
+  const invalid = structuredClone(manifest);
+  invalid.lanes[0].pathReverseDependencies = [{ paths: ["config/test-lanes.json"], reverseDependencies: ["missing.lane"] }];
+  assert.throws(() => validateManifestValue(invalid), /references unknown reverse dependency missing\.lane/);
+  invalid.lanes[0].pathReverseDependencies = [{ paths: ["/absolute"], reverseDependencies: ["loop.self"] }];
+  assert.throws(() => validateManifestValue(invalid), /unsafe test-lane path pattern "\/absolute"/);
 });
 
 // The offline check loads every tracked next.config with Node. A change to one
@@ -181,18 +374,93 @@ test("every tracked next.config selects the offline config check", () => {
   }
 });
 
-// Lanes that own all of `src/` only prove that the package compiles. Each route
-// source file also needs the lane that tests what it does.
-test("every route source file has a focused lane", () => {
-  const files = trackedFiles("src/nextjshx/route", "src/nextjs/route");
-  assert(files.length > 0, "found no route sources");
-  const unowned = files.filter((file) => {
-    const directory = `${path.posix.dirname(file)}/`;
-    return !manifest.lanes.some((lane) =>
-      lane.paths.some((pattern) => pattern.startsWith(directory) && compilePattern(pattern).test(file)),
-    );
-  });
-  assert.deepEqual(unowned, []);
+// Lanes that own a whole source tree (package.shape, the diagnostics
+// inventory, the D8 fixtures, the primary fixture) only prove that the package
+// compiles. Each source file also needs a lane that tests what it does: one
+// that owns it through a narrower pattern.
+const WHOLE_TREE_PATTERNS = new Set(["src/**", "src/nextjshx/**", "src/nextjs/**"]);
+
+function hasFocusedLane(file) {
+  return manifest.lanes.some((lane) =>
+    lane.paths.some((pattern) => !WHOLE_TREE_PATTERNS.has(pattern) && compilePattern(pattern).test(file)),
+  );
+}
+
+test("every source file has a focused lane", () => {
+  // A file in a new subfolder counts through the pattern of its parent
+  // folder; the earlier rule wanted a pattern that starts with its own folder.
+  assert(hasFocusedLane("src/nextjs/route/future/RouteFuture.hx"));
+  assert(!hasFocusedLane("src/nextjs/unowned/Future.hx"));
+  const files = trackedFiles("src");
+  assert(files.length > 0, "found no sources");
+  assert.deepEqual(files.filter((file) => !hasFocusedLane(file)), []);
+});
+
+// A pattern that matches no tracked file selects nothing, so it hides a
+// renamed or deleted folder. Each exception names the file that it waits for.
+const UNTRACKED_PATTERNS = new Map([
+  ["benchmarks/d8-sealed-tasks.json", "the D8 runner reads the hashes of the approved sealed task sets here"],
+]);
+
+test("every lane path pattern matches a tracked file", () => {
+  const files = trackedFiles();
+  const stale = manifest.lanes.flatMap((lane) =>
+    [...lane.paths, ...(lane.pathReverseDependencies ?? []).flatMap((entry) => entry.paths)]
+      .filter((pattern) => !UNTRACKED_PATTERNS.has(pattern))
+      .filter((pattern) => !files.some((file) => compilePattern(pattern).test(file)))
+      .map((pattern) => `${lane.id}: ${pattern}`),
+  );
+  assert.deepEqual(stale, []);
+  for (const pattern of UNTRACKED_PATTERNS.keys()) {
+    assert(!files.includes(pattern), `${pattern} is tracked now; remove it from UNTRACKED_PATTERNS`);
+  }
+});
+
+// docs/compatibility.md is generated from support_matrix.json, and its owner,
+// support.matrix, expands to full validation.
+const GENERATED_DOCS = new Set(["docs/compatibility.md"]);
+
+// Docs pages are prose for people. A lane other than docs.general owns a page
+// only when one of the lane's other files names the page, by its path under
+// docs/ or by a folder that holds it: that file is the check that reads it.
+// So editing prose builds no app (nxhx-s8y.1.27).
+test("a docs page selects only the lanes whose checks read it", () => {
+  const files = trackedFiles();
+  const texts = new Map();
+  const text = (file) => {
+    if (!texts.has(file)) {
+      texts.set(file, fs.readFileSync(path.join(ROOT, file), "utf8"));
+    }
+    return texts.get(file);
+  };
+  const problems = [];
+  for (const page of trackedFiles("docs")) {
+    const selection = selectLanes(manifest, [page]);
+    if (selection.fullExpansion !== GENERATED_DOCS.has(page)) {
+      problems.push(`${page} ${selection.fullExpansion ? "expands" : "does not expand"} to full validation`);
+      continue;
+    }
+    if (selection.fullExpansion) {
+      continue;
+    }
+    const relative = page.slice("docs/".length);
+    const folders = relative.split("/").slice(0, -1).map((_, index, parts) => `docs/${parts.slice(0, index + 1).join("/")}`);
+    for (const { lane, reasons } of selection.selectedLanes) {
+      if (lane.id === "docs.general" || lane.alwaysRun) {
+        continue;
+      }
+      if (!owns(lane, page)) {
+        problems.push(`${page} selects ${lane.id}: ${reasons.join("; ")}`);
+      } else if (
+        !files.some(
+          (file) => !file.startsWith("docs/") && owns(lane, file) && [relative, ...folders].some((name) => text(file).includes(name)),
+        )
+      ) {
+        problems.push(`${lane.id} owns ${page}, but no other file of the lane names it`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
 });
 
 test("the plan explains why each lane was selected or omitted", () => {
@@ -234,10 +502,11 @@ test("pre-commit runs only the hook lanes of the changed paths", () => {
 });
 
 test("a cross-cutting change still expands, but pre-commit runs only the cheap hook lanes", () => {
-  const plan = planValue(selectLanes(manifest, ["package.json"]), true);
-  assert.equal(plan.fullExpansion, true);
-  assert.equal(plan.selected.length, manifest.lanes.length);
+  const selection = selectLanes(manifest, ["package.json"]);
+  assertRunsEveryLane(selection, "package.json");
+  const plan = planValue(selection, true);
   const executed = plan.selected.filter((lane) => lane.executeNow).map((lane) => lane.id);
+  // The coveredBy rule never drops a hook lane for a lane that pre-commit skips.
   assert.deepEqual(executed, manifest.lanes.filter((lane) => lane.hook).map((lane) => lane.id));
   // These lanes take several seconds each; CI's harness runs all of them.
   const slow = [
@@ -294,8 +563,9 @@ test("Server Function, cache, and codec changes select focused production eviden
 });
 
 test("CLI publication and dev-loop changes expand beyond unit tests", () => {
-  requireIds("tools/cli/src/publisher.ts", [
-    "cli.publication",
+  // cli.all runs every CLI test, the publication tests too, so cli.publication
+  // itself is left out; its reverse dependencies still run.
+  const publisher = requireIds("tools/cli/src/publisher.ts", [
     "cli.all",
     "fixture.stable.primary",
     "cli.dev",
@@ -303,6 +573,7 @@ test("CLI publication and dev-loop changes expand beyond unit tests", () => {
     "todo.smoke",
     "showcases.all",
   ]);
+  assert(!publisher.has("cli.publication"), "cli.publication runs beside cli.all");
   requireIds("tools/cli/src/dev.ts", [
     "cli.dev",
     "cli.all",
@@ -310,15 +581,14 @@ test("CLI publication and dev-loop changes expand beyond unit tests", () => {
   ]);
 });
 
-test("one showcase stays selectable and shared UI expands to every consumer", () => {
-  requireIds("examples/showcase-blog/haxe/blog/app/HomePage.hx", [
-    "showcases.source",
-    "showcase.blog",
-    "showcases.all",
-  ]);
-  // Every app depends on the shared UI; showcases.all builds all showcases.
+test("a showcase page builds its showcase once, and shared UI expands to every consumer", () => {
+  // showcases.all builds every showcase, so the single blog build is left
+  // out; npm run test:focused -- --id showcase.blog still runs it alone.
+  const blog = requireIds("examples/showcase-blog/haxe/blog/app/HomePage.hx", ["showcases.source", "showcases.all"]);
+  assert(!blog.has("showcase.blog"), "showcase.blog runs beside showcases.all");
+  // Every app depends on the shared UI; showcases.all builds all showcases and
+  // runs the shared UI check of showcase.ui first.
   requireIds("examples/showcase-ui/src/components/ui/button.tsx", [
-    "showcase.ui",
     "showcases.all",
     "example.mixed.full",
     "todo.build",
@@ -326,11 +596,7 @@ test("one showcase stays selectable and shared UI expands to every consumer", ()
 });
 
 test("Field Atlas and Todo have maintained owners", () => {
-  requireIds("examples/showcase-field-atlas/haxe/field_atlas/app/HomePage.hx", [
-    "showcases.source",
-    "showcase.field-atlas",
-    "showcases.all",
-  ]);
+  requireIds("examples/showcase-field-atlas/haxe/field_atlas/app/HomePage.hx", ["showcases.source", "showcases.all"]);
   requireIds("examples/todoapp-next/haxe/todoapp/actions/TodoActions.hx", [
     "todo.source",
     "todo.build",
@@ -359,6 +625,17 @@ test("the shared dev-server environment allowlist selects every consumer", () =>
   ]);
 });
 
+// Full validation runs every lane, or the selected lane that covers it.
+function assertRunsEveryLane(selection, label) {
+  assert.equal(selection.fullExpansion, true, `${label} did not expand fully`);
+  const ran = new Set(selection.selectedLanes.map(({ lane }) => lane.id));
+  const skipped = manifest.lanes.filter((lane) => !ran.has(lane.id) && !ran.has(lane.coveredBy)).map((lane) => lane.id);
+  assert.deepEqual(skipped, [], `${label} omitted a lane during full expansion`);
+  for (const { lane, reason } of selection.omittedLanes) {
+    assert.equal(reason, `covered: ${lane.coveredBy} is selected and runs every check of this lane (coveredBy)`, lane.id);
+  }
+}
+
 test("workflow, selector, support, and lock changes fail safe to full validation", () => {
   for (const changedPath of [
     ".github/workflows/governance.yml",
@@ -367,21 +644,14 @@ test("workflow, selector, support, and lock changes fail safe to full validation
     "package-lock.json",
     "tools/cli/package.json",
   ]) {
-    const selection = selectLanes(manifest, [changedPath]);
-    assert.equal(selection.fullExpansion, true, `${changedPath} did not expand fully`);
-    assert.equal(
-      selection.selectedLanes.length,
-      manifest.lanes.length,
-      `${changedPath} omitted a lane during full expansion`,
-    );
+    assertRunsEveryLane(selectLanes(manifest, [changedPath]), changedPath);
   }
 });
 
 test("unowned paths fail safe instead of selecting nothing", () => {
   const selection = selectLanes(manifest, ["new/unowned-contract.bin"]);
   assert.deepEqual(selection.unmatched, ["new/unowned-contract.bin"]);
-  assert.equal(selection.fullExpansion, true);
-  assert.equal(selection.selectedLanes.length, manifest.lanes.length);
+  assertRunsEveryLane(selection, "new/unowned-contract.bin");
 });
 
 test("manifest validation rejects a stale reverse dependency", () => {

@@ -475,6 +475,15 @@ def validate_workflows() -> int:
             raise SecurityToolingFailure(
                 "governance workflow lost required guard: " + fragment.strip()
             )
+    # Only the top-level block above may set concurrency. A job's own block,
+    # for example with cancel-in-progress: true, could cancel a started run
+    # of main (nxhx-s8y.1.59).
+    for line_number, line in enumerate(workflow.splitlines(), start=1):
+        if re.match(r"[ \t]+(?:- )?concurrency[ \t]*:", line):
+            raise SecurityToolingFailure(
+                f"{WORKFLOW.name}:{line_number} sets a job-level concurrency block; "
+                "only the top-level concurrency block may exist"
+            )
 
     # Two jobs need the full history: the secret scan reads every revision,
     # and the diagnostics inventory (in the harness) compares its baseline
@@ -526,24 +535,67 @@ def validate_workflows() -> int:
     return action_count
 
 
+# The only workflow commands that may name lix or haxelib. Each one runs a
+# Haxe download through scripts/ci/retry.sh.
+RETRIED_DOWNLOADS = (
+    "bash scripts/ci/retry.sh npx --no-install lix download",
+    (
+        "bash scripts/ci/retry.sh npx --no-install haxelib install formatter "
+        f"{EXPECTED_FORMATTER_VERSION} --quiet"
+    ),
+)
+
+
+def indent_of(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
 def validate_download_retries() -> int:
     """Each Lix or haxelib download in the governance workflow runs through
-    scripts/ci/retry.sh. Lix and haxelib try a download only once, so one
-    network error failed a whole job (governance run 47282293964). This is a
-    reliability rule, not a security gate: a failed download still fails the
-    job after the last attempt."""
+    scripts/ci/retry.sh. Lix tries a download only once, and haxelib 4.1.1
+    (the version in the pinned Haxe) tries a library file 3 times, 1 second
+    apart, so one network error failed a whole job (governance run
+    47282293964). This is a reliability rule, not a security gate: a failed
+    download still fails the job after the last attempt.
+
+    A workflow line that names lix or haxelib, other than a comment or a step
+    name, must be exactly one of RETRIED_DOWNLOADS, after `run:` or `- run:`.
+    It must also stay one shell line: a one-line `run:` with no deeper line
+    after it, or a line of a literal `run: |` block. A folded block or a
+    deeper line would join the next line to the command. The rule reads
+    lines, not YAML or shell: reviewers own the other ways to hide a
+    download, such as a variable that holds the word lix."""
+    lines = read_text(WORKFLOW).splitlines()
+    content = [
+        index
+        for index, line in enumerate(lines)
+        if line.strip() != "" and not line.strip().startswith("#")
+    ]
     downloads = 0
-    for line_number, line in enumerate(read_text(WORKFLOW).splitlines(), start=1):
-        command = line.strip()
-        if command.startswith("run:"):
-            command = command[len("run:"):].strip()
-        if command.startswith("#") or re.search(
-            r"\b(?:lix|haxelib)\s+(?:download|install)\b", command
-        ) is None:
+    for index in content:
+        line = lines[index]
+        text = line.strip()
+        if re.match(r"(?:- )?name:", text) or re.search(r"(?i)\b(?:lix|haxelib)\b", text) is None:
             continue
-        if not command.startswith("bash scripts/ci/retry.sh npx --no-install "):
+        one_line = re.fullmatch(r"(- )?run:[ \t]*(.*)", text)
+        command = text if one_line is None else one_line.group(2).strip()
+        if command not in RETRIED_DOWNLOADS:
             raise SecurityToolingFailure(
-                f"{WORKFLOW.name}:{line_number} downloads without scripts/ci/retry.sh: {command}"
+                f"{WORKFLOW.name}:{index + 1} names lix or haxelib but is not exactly "
+                f"a retried download command: {text}"
+            )
+        later = [other for other in content if other > index]
+        if one_line is not None:
+            key_indent = indent_of(line) + (2 if one_line.group(1) else 0)
+            joined = bool(later) and indent_of(lines[later[0]]) > key_indent
+        else:
+            earlier = [other for other in content if other < index and indent_of(lines[other]) < indent_of(line)]
+            header = lines[earlier[-1]].strip() if earlier else ""
+            joined = re.fullmatch(r"(?:- )?run:[ \t]*\|-?", header) is None
+        if joined:
+            raise SecurityToolingFailure(
+                f"{WORKFLOW.name}:{index + 1} must keep the retried download on its own line, "
+                f"in a one-line run: or a run: | block: {text}"
             )
         downloads += 1
     if downloads == 0:

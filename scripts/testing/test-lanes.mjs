@@ -98,12 +98,13 @@ export function validateManifestValue(
     if (!lane.reproduction.startsWith(`npm run ${lane.npmScript}`)) {
       throw new TestLaneFailure(`${lane.id} reproduction must invoke npm run ${lane.npmScript}`);
     }
-    for (const dependent of lane.reverseDependencies) {
+    const pathEntries = lane.pathReverseDependencies ?? [];
+    for (const dependent of [...lane.reverseDependencies, ...pathEntries.flatMap((entry) => entry.reverseDependencies)]) {
       if (!idSet.has(dependent)) {
         throw new TestLaneFailure(`${lane.id} references unknown reverse dependency ${dependent}`);
       }
     }
-    for (const pattern of lane.paths) {
+    for (const pattern of [...lane.paths, ...pathEntries.flatMap((entry) => entry.paths)]) {
       compilePattern(pattern);
     }
   }
@@ -569,9 +570,22 @@ function laneMatchesPath(lane, changedPath) {
   return lane.paths.some((pattern) => compilePattern(pattern).test(changedPath));
 }
 
+// Selection has four steps:
+// 1. Each lane that owns a changed path is selected. So is each lane in a
+//    `pathReverseDependencies` entry of that lane whose paths match the
+//    changed path: an entry narrows a reverse dependency to the files that
+//    need it, for example the library files that the apps use.
+// 2. An unowned path, or a path of an `expansion: "full"` lane, selects every
+//    lane.
+// 3. The `reverseDependencies` of each selected lane are selected, repeatedly.
+// 4. A lane is left out when its `coveredBy` lane is also selected, because
+//    the manifest says that the covering lane runs every check of the covered
+//    lane. A hook lane stays when its covering lane is not a hook lane:
+//    pre-commit runs only hook lanes, so it would otherwise lose the check.
 export function selectLanes(manifest, changedPaths) {
   const normalizedPaths = [...new Set(changedPaths.map(portable).filter(Boolean))].sort();
   const selected = new Map();
+  const pathDependents = [];
   const unmatched = [];
   let fullExpansion = false;
 
@@ -593,7 +607,17 @@ export function selectLanes(manifest, changedPaths) {
       reasons.push(`${changedPath} matches ${lane.paths.find((pattern) => compilePattern(pattern).test(changedPath))}`);
       selected.set(lane.id, reasons);
       fullExpansion ||= lane.expansion === "full";
+      for (const entry of lane.pathReverseDependencies ?? []) {
+        if (entry.paths.some((pattern) => compilePattern(pattern).test(changedPath))) {
+          for (const dependent of entry.reverseDependencies) {
+            pathDependents.push([dependent, `reverse dependency of ${lane.id} for ${changedPath}`]);
+          }
+        }
+      }
     }
+  }
+  for (const [dependent, reason] of pathDependents) {
+    selected.set(dependent, [...(selected.get(dependent) ?? []), reason]);
   }
 
   if (fullExpansion) {
@@ -623,14 +647,30 @@ export function selectLanes(manifest, changedPaths) {
     }
   }
 
+  const coveredBy = new Map();
+  for (const lane of manifest.lanes) {
+    const target = lanesById.get(lane.coveredBy);
+    if (
+      selected.has(lane.id) &&
+      target !== undefined &&
+      target.coveredBy === undefined &&
+      selected.has(target.id) &&
+      (target.hook || !lane.hook)
+    ) {
+      coveredBy.set(lane.id, target.id);
+    }
+  }
+
   const selectedLanes = manifest.lanes
-    .filter((lane) => selected.has(lane.id))
+    .filter((lane) => selected.has(lane.id) && !coveredBy.has(lane.id))
     .map((lane) => ({ lane, reasons: [...new Set(selected.get(lane.id))] }));
   const omittedLanes = manifest.lanes
-    .filter((lane) => !selected.has(lane.id))
+    .filter((lane) => !selected.has(lane.id) || coveredBy.has(lane.id))
     .map((lane) => ({
       lane,
-      reason: "no changed path, always-run rule, full expansion, or reverse dependency selected this owner",
+      reason: coveredBy.has(lane.id)
+        ? `covered: ${coveredBy.get(lane.id)} is selected and runs every check of this lane (coveredBy)`
+        : "no changed path, always-run rule, full expansion, or reverse dependency selected this owner",
     }));
   return { changedPaths: normalizedPaths, selectedLanes, omittedLanes, unmatched, fullExpansion };
 }
@@ -1003,8 +1043,10 @@ async function selfTest(manifest) {
   if (ordinaryDocs.fullExpansion || ordinaryDocs.unmatched.length > 0) {
     throw new TestLaneFailure("ordinary documentation did not stay on its declared fast path");
   }
+  // Full validation runs every lane, or the selected lane that covers it.
   const unknown = selectLanes(manifest, ["unowned/new-surface.bin"]);
-  if (!unknown.fullExpansion || unknown.selectedLanes.length !== manifest.lanes.length) {
+  const ran = new Set(unknown.selectedLanes.map(({ lane }) => lane.id));
+  if (!unknown.fullExpansion || manifest.lanes.some((lane) => !ran.has(lane.id) && !ran.has(lane.coveredBy))) {
     throw new TestLaneFailure("unknown paths did not fail safe to full validation");
   }
   const failure = await runProcess(process.execPath, ["-e", "process.exit(7)"], 5, {

@@ -72,21 +72,44 @@ plan, run strict generated TypeScript, and run cheap codec and runtime
 assertions. They do not start a production Next server or a
 browser. CI supplies that evidence.
 
-The selector only chooses local work. Changes to the selector, the manifest,
-its schema, package or lock files, toolchain files, the support matrix,
-workflows, hooks, security policy, core publication code, or any unknown path
-expand to every lane. Ordinary prose under `docs/` and the passive Beads
-export `.beads/issues.jsonl` stay on a fast path.
-Agent and contributor instructions, security policy, compatibility claims,
-architecture decisions, schemas, and generated docs keep their own owners.
+The selector only chooses local work. It picks lanes in four steps:
 
-A lane's `reverseDependencies` are the lanes that also run when one of its
-paths changes. When a lane owns library code, they must include a build (ring
-R3 or later) of every example app that uses that code. When more than one
-showcase uses the code, list `showcases.all`, not the single showcases, so that
-no change builds a showcase twice. `scripts/testing/test-lanes.test.mjs` finds
-the apps that use each lane's code from their source, for example each
-`@:next.page` for the page and href code, and fails when a build is missing.
+1. Each lane that owns a changed path is selected. When the lane has a
+   `pathReverseDependencies` entry whose paths match the changed path, the
+   lanes of that entry are selected too.
+2. Changes to the selector, the manifest, its schema, package or lock files,
+   toolchain files, the support matrix, workflows, hooks, security policy,
+   core publication code, or any unknown path select every lane.
+3. The `reverseDependencies` of each selected lane are selected, and then
+   theirs, until no lane is added.
+4. A lane is left out when its `coveredBy` lane is also selected, because the
+   covering lane runs every check of the covered lane. `test:loop:explain`
+   lists it as omitted and names the covering lane. A hook lane stays when
+   its covering lane is not a hook lane, because pre-commit runs only hook
+   lanes. For example, a change inside `examples/showcase-blog` builds the
+   blog once, in `showcases.all`, not also in `showcase.blog`.
+
+A page under `docs/` and the passive Beads export `.beads/issues.jsonl`
+select `docs.general` and the always-run `loop.validate`. Another lane owns a
+docs page only when one of its other files names that page, so that its
+check reads the page. For example, `architecture` owns `docs/architecture.md`
+because `scripts/ci/check_architecture_docs.py` reads it. So an edit to prose
+builds no app. The one exception is the generated `docs/compatibility.md`:
+its owner, `support.matrix`, selects every lane. Agent and contributor
+instructions, security policy, compatibility claims, architecture decisions,
+schemas, and generated docs keep their own owners.
+
+Library code needs a build (ring R3 or later) of every example app that uses
+it. Put a build in `reverseDependencies` when all files of the lane need it,
+and in a `pathReverseDependencies` entry when only some files need it. List a
+single showcase when only that showcase uses the code, and `showcases.all`
+when more than one does. `scripts/testing/test-lanes.test.mjs` has a list of
+library files, each with the text that marks a use in an app, for example
+each `@:next.page` for the page and href code. It fails when a change to one
+of these files selects no build of an app that uses the file. The list does
+not hold every library file. The test also checks the other direction, that a
+change builds no other app, but only for a few files, such as
+`src/nextjs/app/SegmentRuntime.hx` and the Recharts code.
 
 ### What CI runs
 
@@ -97,9 +120,12 @@ lane runs nowhere in CI. A lane counts as covered when one of these is true:
 - it is in the `harness` group;
 - `.github/workflows/governance.yml` runs its npm script, directly or through
   `package.json` scripts whose whole body is `npm run a && npm run b`;
-- it sets `coveredBy` to an aggregate lane that CI runs and that runs the same
-  checks. For example, one showcase sets `coveredBy` to `showcases.all`. Keep
-  that claim true when you change either lane.
+- it sets `coveredBy` to an aggregate lane that CI runs and that runs every
+  check of this lane. For example, one showcase sets `coveredBy` to
+  `showcases.all`. The selector also relies on this claim (step 4 above).
+  For each pair that the selector can leave out, a test in
+  `scripts/testing/test-lanes.test.mjs` reads the two commands and fails
+  unless they show the claim. A new pair needs a new case there.
 
 The workflow reader counts only exact whole-line commands. A `run:` value
 counts only when every non-empty line is exactly `npm run <name>`. Anything
@@ -151,8 +177,11 @@ would otherwise reach a commit. A script imports `NEXT_VERSION` or
 `REACT_VERSION`, and prose says "the pinned Next release" or "the pinned React
 release". The paths in `UNMANAGED_VERSION_PATHS` in
 `scripts/compat/next-version.mjs` may hold the number, and so may the managed
-copies that `npm run next:sync-version` rewrites. Control 6 of
-`npm run test:support-matrix` proves the check.
+copies that `npm run next:sync-version` rewrites. A managed copy counts only
+as often as the sync expects it in that file, so a pin-shaped copy outside a
+dependency section is reported. The check reads the staged bytes and the
+staged `support_matrix.json`, and it fails when Git cannot read a staged
+file. Control 7 of `npm run test:support-matrix` proves the check.
 
 **Pre-push** scans every reachable Git revision and the decoded Beads history
 for secrets, runs `scripts/ci/check_security_tooling.py` (pins, hook wiring,
@@ -207,15 +236,19 @@ succeeded.
 **CI tries a Haxe download again when it fails.** Each job that needs Haxe
 runs `npx --no-install lix download`. It fetches the pinned Haxe compiler from
 GitHub and the pinned Haxe libraries. The formatter job also runs
-`haxelib install`. Lix and haxelib try a download only once, so one network
-error can fail a job. For example, governance run 47282293964 failed with
-"socket hang up". So CI runs these commands through `scripts/ci/retry.sh`:
+`haxelib install`. Lix tries a download only once. haxelib 4.1.1, the version
+in the pinned Haxe, tries a library file 3 times, but only 1 second apart. So
+one network error can fail a job. For example, governance run 47282293964
+failed with "socket hang up". So CI runs these commands through
+`scripts/ci/retry.sh`:
 
 - It makes at most 3 attempts. It waits 10 seconds after the first failure
   and 30 seconds after the second.
 - It does not change the command's output, so the real error stays in the log.
 - Each retry also writes a warning to the run summary, so that frequent
-  retries stay visible.
+  retries stay visible. The warning and the script's own log lines show the
+  command with `%`, CR, and LF escaped, as GitHub's workflow-command rules
+  say, so an argument cannot start a new workflow command.
 - When the last attempt fails, the step fails with the command's exit status.
 
 Lix moves a download into place only when it is complete, so a new attempt
@@ -223,8 +256,17 @@ does not use a partial file. On your machine, run the commands without the
 script, and run them again when a download fails. The Gitleaks installer uses
 the retry option of curl, and npm has its own retries.
 `npm run test:security-tooling` runs `scripts/ci/retry.test.mjs`, which
-proves the policy with a fake download. It also fails when a workflow line
-runs a Lix or haxelib download without the script.
+proves the policy with a fake download, and
+`scripts/ci/check_security_tooling.py`, which checks the workflow. Each
+workflow line that names lix or haxelib, other than a comment or a step name,
+must be exactly `bash scripts/ci/retry.sh npx --no-install lix download` or
+the formatter install `bash scripts/ci/retry.sh npx --no-install haxelib
+install formatter <version> --quiet`. The command must stay one shell line: a
+one-line `run:` with no deeper line after it, or a line of a `run: |` block.
+So an extra option, quotes, a second command, `|| true`, a backslash, or a
+folded block fails. The check reads lines, not shell, so a reviewer still
+owns other ways to hide a download, such as a variable that holds the word
+lix.
 
 CI does not cache the Haxe toolchain. Lix downloads Haxe and the libraries in
 3 to 5 seconds per job, so a cache would save little time. Also, Lix checks no

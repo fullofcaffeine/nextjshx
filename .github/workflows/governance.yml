@@ -62,9 +62,10 @@ jobs:
           node-version: 20.19.3
           cache: npm
 
-      # Lix and haxelib try a download only once. scripts/ci/retry.sh tries
-      # it up to three times, after waits of 10 and 30 seconds, so a network
-      # error does not fail the job. Every job that downloads Haxe uses it.
+      # Lix tries a download only once, and haxelib tries a file 3 times,
+      # only 1 second apart. scripts/ci/retry.sh tries the whole command up
+      # to three times, after waits of 10 and 30 seconds, so a network error
+      # does not fail the job. Every job that downloads Haxe uses it.
       - name: Resolve exact Lix and Haxe tools
         run: |
           npm ci --ignore-scripts
