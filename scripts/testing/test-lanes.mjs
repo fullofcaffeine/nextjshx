@@ -3,12 +3,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import Ajv2020 from "ajv/dist/2020.js";
-
+const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const MANIFEST_PATH = path.join(ROOT, "config/test-lanes.json");
 const SCHEMA_PATH = path.join(ROOT, "schemas/test-lanes.schema.json");
@@ -43,6 +43,25 @@ function readJson(file) {
   }
 }
 
+// ajv is the only npm package that the runner needs. It loads when the
+// runner first validates a manifest, not at import, so the runner starts even
+// without node_modules (nxhx-s8y.1.107). When ajv cannot load, the install
+// check runs and names the fix: run npm ci.
+let Ajv2020;
+function loadAjv2020() {
+  if (Ajv2020 === undefined) {
+    try {
+      Ajv2020 = require("ajv/dist/2020.js");
+    } catch (error) {
+      if (error.code === "MODULE_NOT_FOUND") {
+        checkLockedInstall();
+      }
+      throw error;
+    }
+  }
+  return Ajv2020;
+}
+
 function formatAjvErrors(errors) {
   return (errors ?? [])
     .map((error) => `${error.instancePath || "/"} ${error.message}`)
@@ -55,7 +74,8 @@ export function validateManifestValue(
   workflowSource = readText(WORKFLOW_PATH),
 ) {
   const schema = readJson(SCHEMA_PATH);
-  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(schema);
+  const Ajv = loadAjv2020();
+  const validate = new Ajv({ allErrors: true, strict: true }).compile(schema);
   if (!validate(manifest)) {
     throw new TestLaneFailure(`test-lane manifest violates its schema: ${formatAjvErrors(validate.errors)}`);
   }

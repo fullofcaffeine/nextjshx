@@ -16,11 +16,17 @@ import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 import ts from "typescript";
 
-import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
+
+// Playwright gives some calls no timeout, such as locator.count and
+// keyboard.press, so each one goes through the shared step deadline
+// (docs/testing.md, "Browser step deadlines").
+const browserCall = (step, call) =>
+  withStepDeadline(call, { label: "todoapp-next", step, timeoutMs: 60_000 });
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXAMPLE = path.join(ROOT, "examples/todoapp-next");
@@ -1239,7 +1245,7 @@ async function deleteAfterReload(page, port, statePath, title, headers) {
     title,
     { timeout: 10_000 },
   );
-  assert.equal(await row.count(), 0, `"Delete" after a reload was answered as a replay of an earlier change`);
+  assert.equal(await browserCall("locator.count", row.count()), 0, `"Delete" after a reload was answered as a replay of an earlier change`);
   const records = parseState(await fs.readFile(statePath, "utf8"));
   assert(!records.some((record) => record.title === title), `"Delete" after a reload left "${title}" in persistence`);
 }
@@ -1336,7 +1342,7 @@ async function browserProof(port, statePath) {
     });
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "networkidle", timeout: 20_000 });
     await page.locator("#todo-list-page:visible").waitFor({ state: "visible" });
-    assert.equal(await page.locator(".todo-row").count(), 3, "browser saw the wrong todo count");
+    assert.equal(await browserCall("locator.count", page.locator(".todo-row").count()), 3, "browser saw the wrong todo count");
     assert.equal(
       await page.locator(".todo-link").first().textContent(),
       "Runtime state won the read",
@@ -1386,7 +1392,7 @@ async function browserProof(port, statePath) {
       beforeMalformedApi,
       "malformed API JSON mutated persistence",
     );
-    assert.equal(await page.locator(".todo-row").count(), 3, "malformed API JSON changed the visible ledger");
+    assert.equal(await browserCall("locator.count", page.locator(".todo-row").count()), 3, "malformed API JSON changed the visible ledger");
 
     const apiCreatedTitle = "Invalidate the shared cache";
     const apiCreatedId = "invalidate-the-shared-cache";
@@ -1409,7 +1415,7 @@ async function browserProof(port, statePath) {
       "valid API create lost request context",
     );
     assert.equal(
-      await page.locator(".todo-row").count(),
+      await browserCall("locator.count", page.locator(".todo-row").count()),
       3,
       "an external mutation unexpectedly rewrote an already rendered browser tree",
     );
@@ -1417,10 +1423,10 @@ async function browserProof(port, statePath) {
     await page.locator("#todo-list-page:visible").waitFor({ state: "visible" });
     const apiCreatedRow = page.locator(".todo-row").filter({ hasText: apiCreatedTitle });
     await apiCreatedRow.waitFor({ state: "visible", timeout: 10_000 });
-    assert.equal(await page.locator(".todo-row").count(), 4, "tag invalidation did not update the visible cached list");
+    assert.equal(await browserCall("locator.count", page.locator(".todo-row").count()), 4, "tag invalidation did not update the visible cached list");
     await apiCreatedRow.getByRole("button", { name: `Delete ${apiCreatedTitle}` }).click();
     await apiCreatedRow.waitFor({ state: "detached", timeout: 10_000 });
-    assert.equal(await page.locator(".todo-row").count(), 3, "action invalidation did not restore the visible list");
+    assert.equal(await browserCall("locator.count", page.locator(".todo-row").count()), 3, "action invalidation did not restore the visible list");
     assert.equal(
       await fs.readFile(statePath, "utf8"),
       SMOKE_STATE,
@@ -1434,7 +1440,7 @@ async function browserProof(port, statePath) {
       state: "visible",
       timeout: 10_000,
     });
-    assert.equal(await page.locator(".todo-row").count(), 3, "invalid create mutated the ledger");
+    assert.equal(await browserCall("locator.count", page.locator(".todo-row").count()), 3, "invalid create mutated the ledger");
     assert.equal(
       await fs.readFile(statePath, "utf8"),
       SMOKE_STATE,
@@ -1454,7 +1460,7 @@ async function browserProof(port, statePath) {
     await page.locator("#create-todo-form button[type=submit]").click();
     const createdRow = page.locator(".todo-row").filter({ hasText: createdTitle });
     await createdRow.waitFor({ state: "visible", timeout: 10_000 });
-    assert.equal(await page.locator(".todo-row").count(), 4, "valid create did not refresh the server list");
+    assert.equal(await browserCall("locator.count", page.locator(".todo-row").count()), 4, "valid create did not refresh the server list");
     let stateRecords = parseState(await fs.readFile(statePath, "utf8"));
     const createdRecord = stateRecords.find((record) => record.id === createdId);
     assert(createdRecord !== undefined, "valid create did not persist its deterministic slug");
@@ -1488,7 +1494,7 @@ async function browserProof(port, statePath) {
     const refreshedCreatedRow = page.locator(".todo-row").filter({ hasText: createdTitle });
     await refreshedCreatedRow.getByRole("button", { name: `Delete ${createdTitle}` }).click();
     await refreshedCreatedRow.waitFor({ state: "detached", timeout: 10_000 });
-    assert.equal(await page.locator(".todo-row").count(), 3, "delete did not refresh the server list");
+    assert.equal(await browserCall("locator.count", page.locator(".todo-row").count()), 3, "delete did not refresh the server list");
     stateRecords = parseState(await fs.readFile(statePath, "utf8"));
     assert(!stateRecords.some((record) => record.id === createdId), "delete left the record in persistence");
 
@@ -1790,7 +1796,7 @@ async function devBrowserProof(port) {
       state: "visible",
       timeout: 30_000,
     });
-    await page.keyboard.press("Escape");
+    await browserCall("keyboard.press", page.keyboard.press("Escape"));
     await page.getByRole("dialog", { name: "Field Ledger command desk" }).waitFor({
       state: "hidden",
       timeout: 30_000,

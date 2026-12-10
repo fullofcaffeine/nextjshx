@@ -14,8 +14,14 @@ import { ESLint } from "eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 
-import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
+
+// Playwright gives some calls no timeout, such as page.evaluate and
+// page.setViewportSize, so each one goes through the shared step deadline
+// (docs/testing.md, "Browser step deadlines").
+const browserCall = (step, call) =>
+  withStepDeadline(call, { label: "mixed-adoption", step, timeoutMs: 60_000 });
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const APP = path.join(ROOT, "examples/mixed-adoption");
@@ -419,10 +425,11 @@ async function verifyBrowser() {
     await page.getByRole("button", { name: "+ 04" }).click();
     await page.getByText("56 DB", { exact: true }).first().waitFor();
 
-    await page.setViewportSize({ width: 390, height: 844 });
+    await browserCall("page.setViewportSize", page.setViewportSize({ width: 390, height: 844 }));
     await page.goto(`http://127.0.0.1:${PORT}`, { waitUntil: "networkidle" });
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    const overflow = await browserCall(
+      "page.evaluate",
+      page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
     );
     assert(overflow <= 1, `mobile layout has ${overflow}px horizontal overflow`);
   } catch (error) {

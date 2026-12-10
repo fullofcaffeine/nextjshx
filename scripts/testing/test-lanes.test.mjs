@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -935,8 +936,7 @@ test("added, removed, relinked, and re-downloaded packages are differences too",
   }
 });
 
-// Without node_modules, Node cannot load the runner itself and names the
-// missing package. A tool cache can create node_modules without an install.
+// A tool cache can create node_modules without an install.
 test("a node_modules without npm's install record fails with the same advice", () => {
   const root = checkoutWith(LOCKED_TREE, undefined);
   fs.mkdirSync(path.join(root, "node_modules/.cache"), { recursive: true });
@@ -945,6 +945,49 @@ test("a node_modules without npm's install record fails with the same advice", (
       () => checkLockedInstall(root),
       /^Error: node_modules\/\.package-lock\.json is missing, so the locked npm packages are not installed in this checkout\. Run npm ci, then try again\.$/,
     );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// With no node_modules at all, the runner must still start and give the same
+// advice, not a stack trace about its own npm package (nxhx-s8y.1.107). The
+// test copies the runner and the files that it reads into a temporary
+// checkout without node_modules, so the real node_modules is never touched.
+test("a checkout without node_modules gets the npm ci advice from every runner command", () => {
+  // The real path, because the runner starts only when its own path matches.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-no-modules-")));
+  const runner = path.join(root, "scripts/testing/test-lanes.mjs");
+  try {
+    for (const file of [
+      "scripts/testing/test-lanes.mjs",
+      "config/test-lanes.json",
+      "schemas/test-lanes.schema.json",
+      "package.json",
+      "package-lock.json",
+      ".github/workflows/governance.yml",
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, file), path.join(root, file));
+    }
+    // The proof needs a folder from which no ajv package can be found.
+    assert.throws(
+      () => createRequire(runner).resolve("ajv/dist/2020.js"),
+      { code: "MODULE_NOT_FOUND" },
+      `${os.tmpdir()} can reach an ajv package; set TMPDIR to a folder outside any node_modules tree`,
+    );
+    const env = { ...process.env };
+    delete env.NODE_PATH;
+    for (const args of [["smoke"], ["focused", "--id", "loop.validate"], ["validate"]]) {
+      const result = spawnSync(process.execPath, [runner, ...args], { cwd: root, encoding: "utf8", env, timeout: 30_000 });
+      assert.equal(
+        result.stderr,
+        "[test-loop] ERROR: node_modules/.package-lock.json is missing, so the locked npm packages are not " +
+          "installed in this checkout. Run npm ci, then try again.\n",
+        args.join(" "),
+      );
+      assert.equal(result.status, 1, args.join(" "));
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

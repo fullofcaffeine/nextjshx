@@ -135,7 +135,10 @@ difference and tells you to run `npm ci`. The check applies to the pre-commit
 and pre-push hooks, to `test:focused` and the other runner commands, and to
 CI. Each linked worktree has its own `node_modules`, and the runner checks the
 one in its own checkout. A missing optional package for another platform is
-not a difference. The hooks do not run `npm ci` for you. A post-merge hook
+not a difference. When `node_modules` is missing completely, every runner
+command gives the same advice. The runner loads its only npm package, `ajv`,
+when it first reads the manifest. If `ajv` cannot load, the runner does this
+check first. The hooks do not run `npm ci` for you. A post-merge hook
 would miss a rebase or a reset, and it would have to go in the Beads wrappers
 in `.beads/hooks`.
 
@@ -410,6 +413,21 @@ that names the step, and the test is not retried. The module then stops only
 the Chrome process that this Node process launched. It does not change
 navigation or assertion timeouts; each test keeps those.
 `npm run test:bounded-browser` tests the module.
+
+Some Playwright calls inside a test also have no timeout of their own:
+`page.evaluate`, the evaluation step of `locator.evaluate`, `locator.count`,
+`page.title`, `page.setViewportSize`, `page.close`, `page.keyboard.press`, and
+the context calls `addCookies`, `cookies`, `clearCookies`, and `route`. Each
+browser script sends such a call through `withStepDeadline` from the same
+module, with a deadline of 60 s. That is longer than the 30 s action timeout of
+Playwright, so a slow element still fails with the Playwright error. A call
+that has its own timeout, such as `goto`, `click`, `waitFor`, or
+`textContent`, keeps it. When a call misses its deadline, the error names the
+step, and the browser close that follows keeps that error as its cause.
+`npm run test:showcases:unit` proves this with a fake page whose
+`page.evaluate` never answers. The frozen D4 runner,
+`scripts/benchmarks/dx-mistakes.mjs`, does not wrap single calls. It gives
+each whole witness one deadline instead.
 
 ### Dependency audits
 
@@ -864,6 +882,10 @@ Each built site is then served with `next start` and driven in system Chrome at
 generated metadata, custom not-found views, horizontal overflow, console/page
 errors, failed requests, lazy images, the tide controls, blog navigation,
 commerce filtering, cart quantity and total, and product navigation.
+If the server exits during this pass, the lane reports the exit with the
+server output, and the browser error becomes its cause. A browser close that
+also fails keeps that report as its own cause. `npm run test:showcases:unit`
+tests this with a fake server and a fake Chrome.
 
 React reports a missing or repeated list `key` only in its development build,
 so the production browser cannot see these mistakes. After the browser pass,
