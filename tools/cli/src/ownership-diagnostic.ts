@@ -14,6 +14,15 @@ export type OwnershipDiagnosticCode =
   | "NXHX-OWNERSHIP-TARGET-0013"
   | "NXHX-OWNERSHIP-TRANSFER-0014";
 
+/** One file that `adopt --all` cannot accept. */
+export interface OwnershipMismatch {
+  readonly code: OwnershipDiagnosticCode;
+  readonly target: string;
+  readonly expected: string;
+  readonly actual: string;
+  readonly source?: string;
+}
+
 export interface OwnershipDiagnostic {
   readonly code: OwnershipDiagnosticCode;
   readonly message: string;
@@ -22,6 +31,11 @@ export interface OwnershipDiagnostic {
   readonly actual: string;
   readonly resolution: string;
   readonly source?: string;
+  /**
+   * Every file that `adopt --all` cannot accept, in path order. The other
+   * fields describe the first one.
+   */
+  readonly mismatches?: readonly OwnershipMismatch[];
   readonly docs: "docs/generated-output-ownership.md";
 }
 

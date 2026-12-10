@@ -18,6 +18,7 @@ import {
   archiveDigestProblems,
   auditProblems,
   auditSummary,
+  fileLinkedDependencies,
   lockProblems,
   npmAuditArgs,
   npmEnvironment,
@@ -372,6 +373,57 @@ test("legacy-peer-deps in an .npmrc cannot drop a peer dependency from the audit
   assert.deepEqual(RUNS["peer-root-legacy-peer-deps"].args, args);
   assert.deepEqual(findings("peer-root-legacy-peer-deps"), peer);
   assert.deepEqual(requestProblems(RUNS["peer-root-legacy-peer-deps"].stderr, expected), []);
+});
+
+test("a file: dependency in a workspace root fails the request check, and the message names it", () => {
+  // npm's own audit, without workspace flags, is the oracle: it asks about
+  // json5, the dependency of the file: package local, and finds its advisory.
+  const { args, expected } = scratchRoot("file-root", "<scratch file root>");
+  assert.deepEqual(RUNS["file-root"].args, npmAuditArgs("<scratch file root>", POLICIES.ci));
+  assert.deepEqual(findings("file-root"), ["high: json5"]);
+  assert.deepEqual(requestProblems(RUNS["file-root"].stderr, expected), []);
+  // With the script's arguments, the workspace flags make npm leave json5
+  // out of its request, and npm prints a clean report.
+  const linked = RUNS["file-root-file-link"];
+  assert.deepEqual(linked.args, args);
+  assert.ok(args.includes("--workspace=local"));
+  assert.deepEqual(findings("file-root-file-link"), []);
+  // The request check fails, and says that the file: dependency is the cause.
+  assert.deepEqual(fileLinkedDependencies(LOCKFILES["file-root"]), ["local"]);
+  const [problem, ...rest] = requestProblems(linked.stderr, expected, fileLinkedDependencies(LOCKFILES["file-root"]));
+  assert.deepEqual(rest, []);
+  assert.match(
+    problem,
+    /^npm audit left 1 locked package\(s\) in the policy's scope out of its advisory request: json5@2\.2\.1; this workspace root has the file: dependency local, and with the workspace flags of this audit, npm leaves out the dependencies of a file: package\. List the folder of local under workspaces in package\.json, or install the package from the npm registry$/,
+  );
+  assert.match(
+    requestProblems(linked.stderr, expected, ["a", "b"])[0],
+    /; this workspace root has the file: dependencies a, b, .* List their folders under workspaces in package\.json, or install the packages from the npm registry$/,
+  );
+  // Without a file: dependency, the message names npm settings, as before.
+  assert.match(requestProblems(linked.stderr, expected)[0], /; an npm setting may narrow the audit$/);
+  // The advice works: when vendor/local is a workspace, npm asks about json5
+  // and finds its advisory with the script's arguments.
+  const workspace = scratchRoot("file-workspace-root", "<scratch file workspace root>");
+  assert.deepEqual(RUNS["file-workspace-root"].args, workspace.args);
+  assert.deepEqual(fileLinkedDependencies(LOCKFILES["file-workspace-root"]), []);
+  assert.deepEqual(findings("file-workspace-root"), ["high: json5"]);
+  assert.deepEqual(requestProblems(RUNS["file-workspace-root"].stderr, workspace.expected), []);
+  // Only a root dependency with a file: spec that npm links counts.
+  const lock = {
+    packages: {
+      "": {
+        dependencies: { local: "file:./vendor/local", registry: "1.0.0", tarball: "file:./vendor/tarball.tgz" },
+        devDependencies: { tools: "file:tools" },
+      },
+      "node_modules/local": { link: true, resolved: "vendor/local" },
+      "node_modules/registry": { version: "1.0.0" },
+      "node_modules/tarball": { version: "1.0.0", resolved: "file:vendor/tarball.tgz" },
+      "node_modules/tools": { link: true, resolved: "tools" },
+    },
+  };
+  assert.deepEqual(fileLinkedDependencies(lock), ["local", "tools"]);
+  assert.deepEqual(fileLinkedDependencies({ packages: {} }), []);
 });
 
 test("an npm error or unparsable output fails, with npm's message", () => {

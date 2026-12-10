@@ -1096,6 +1096,34 @@ function assertPreviousState(root: string, journal: PublicationJournal): void {
   );
 }
 
+/**
+ * The unchanged path writes no journal and no live file. A file that changed
+ * during its check therefore gets a diagnostic that names no journal to keep.
+ */
+function assertUnchangedAfterCheck(
+  root: string,
+  journal: PublicationJournal,
+): void {
+  try {
+    assertPreviousState(root, journal);
+  } catch (error) {
+    if (
+      !(error instanceof PublicationDiagnosticError) ||
+      error.diagnostic.code !== "NXHX-TRANSACTION-STATE-0003"
+    ) {
+      throw error;
+    }
+    publicationFailure(
+      "NXHX-TRANSACTION-STATE-0003",
+      "A generated adapter or the ownership manifest changed while the check ran.",
+      error.diagnostic.target,
+      error.diagnostic.expected,
+      error.diagnostic.actual,
+      "This run wrote nothing and kept no journal, so the file stays as it is now. Run the command again when nothing else edits generated files: it checks the file again and says what to do if it still differs.",
+    );
+  }
+}
+
 function assertIntendedState(root: string, journal: PublicationJournal): void {
   for (const change of journal.changes) {
     changeIntendedState(root, change);
@@ -1155,13 +1183,27 @@ function assertRecoverableState(
   for (const change of journal.changes) {
     if (!stateMatchesEither(root, change)) {
       const actual = inspectFile(root, change.path);
+      const previous = expectedState(
+        change.previousSha256,
+        change.previousMode,
+      );
+      const intended = expectedState(
+        change.intendedSha256,
+        change.intendedMode,
+      );
       publicationFailure(
         "NXHX-TRANSACTION-STATE-0003",
         "An interrupted output matches neither journaled state.",
         change.path,
-        `${expectedState(change.previousSha256, change.previousMode)} or ${expectedState(change.intendedSha256, change.intendedMode)}`,
+        // `adopt --all` journals a deleted file that the plan drops as
+        // missing before and after.
+        previous === intended ? previous : `${previous} or ${intended}`,
         describeState(actual),
-        "Preserve the unexpected bytes and journal; resolve ownership explicitly before recovery.",
+        // Here a file exists. When one accepted state is "missing", moving
+        // the file away lets recovery go on without losing its bytes.
+        change.previousSha256 === null || change.intendedSha256 === null
+          ? "Recovery can go on when this file is missing. Move the file out of the project and run the command again, so that recovery can finish. Then move the file back if you want to keep it, and follow the next diagnostic if one names it."
+          : "Preserve the unexpected bytes and journal; resolve ownership explicitly before recovery.",
       );
     }
   }
@@ -1728,7 +1770,7 @@ export async function publishGeneratedOutputs(
       // removed first, so an interrupt during the check leaves nothing behind.
       cleanupWithoutJournal(root, transactionId);
       await runPostValidation(options.postValidate, false);
-      assertPreviousState(root, journal);
+      assertUnchangedAfterCheck(root, journal);
       return categorizedResult(null, "unchanged", preflight);
     }
 
@@ -1782,7 +1824,7 @@ export async function publishGeneratedOutputs(
         "NXHX-TRANSACTION-VALIDATION-0008",
         error.published
           ? "Post-publication validation failed and prior adapters were restored."
-          : "Validation failed on the unchanged live adapters. Nothing was published or restored, so the failing adapters remain live.",
+          : "Validation failed on a tree that this run did not change. Nothing was published or restored, so every file stays as it was. The error can come from a generated adapter, or from an input that NextJsHx does not track: native TypeScript files, tsconfig.json, or installed dependencies.",
         ".nextjshx",
         "a successful Next typecheck or configured validation oracle",
         error.validationError instanceof Error
@@ -1790,7 +1832,7 @@ export async function publishGeneratedOutputs(
           : "unknown validation failure",
         error.published
           ? "Fix the generated adapters or application types, then publish the complete tree again."
-          : "Fix the generated adapters or application types, then run the command again.",
+          : "Read the error in the actual field. Fix what it names: for a generated adapter, change its Haxe source; otherwise fix the native TypeScript file, tsconfig.json, or the installed dependencies. Then run the command again.",
       );
     }
     wrapFilesystemFailure(error);

@@ -63,6 +63,7 @@ export {
   type OwnershipDiagnostic,
   type OwnershipDiagnosticCode,
   OwnershipDiagnosticError,
+  type OwnershipMismatch,
 } from "./ownership-diagnostic.js";
 export {
   type OutputDisposition,

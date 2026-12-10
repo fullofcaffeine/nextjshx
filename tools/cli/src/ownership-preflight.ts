@@ -16,7 +16,11 @@ import {
   parseGeneratedOutputManifest,
 } from "./manifest.js";
 import type { OutputProfile } from "./config.js";
-import { ownershipFailure } from "./ownership-diagnostic.js";
+import {
+  OwnershipDiagnosticError,
+  type OwnershipMismatch,
+  ownershipFailure,
+} from "./ownership-diagnostic.js";
 import {
   validateOutputPath,
   validatePortableProjectPath,
@@ -724,6 +728,55 @@ export function preflightOwnershipTransfer(
   });
 }
 
+/** A file that `adopt --all` cannot accept, with its own diagnostic text. */
+interface AdoptMismatch extends OwnershipMismatch {
+  readonly message: string;
+  readonly resolution: string;
+}
+
+const LINE_ENDING_HINT =
+  " If only the line endings differ, Git may have changed them on " +
+  "checkout; see Committed adapters in docs/cli.md.";
+
+/**
+ * Stop `adopt --all` when it found a file that it cannot accept. The first
+ * file in path order gives the code, message, and resolution, so that each
+ * code keeps its meaning; `mismatches` lists every file.
+ */
+function failOnAdoptMismatches(found: readonly AdoptMismatch[]): void {
+  const sorted = [...found].sort((left, right) =>
+    Buffer.from(left.target).compare(Buffer.from(right.target)),
+  );
+  const [first] = sorted;
+  if (first === undefined) {
+    return;
+  }
+  const listed = sorted.map(
+    (mismatch): OwnershipMismatch =>
+      Object.freeze({
+        code: mismatch.code,
+        target: mismatch.target,
+        expected: mismatch.expected,
+        actual: mismatch.actual,
+        ...(mismatch.source === undefined ? {} : { source: mismatch.source }),
+      }),
+  );
+  throw new OwnershipDiagnosticError({
+    code: first.code,
+    message:
+      sorted.length === 1
+        ? first.message
+        : `${first.message} adopt --all found ${sorted.length} files that ` +
+          "it cannot accept, and wrote nothing. mismatches lists each one.",
+    target: first.target,
+    expected: first.expected,
+    actual: first.actual,
+    resolution: first.resolution,
+    ...(first.source === undefined ? {} : { source: first.source }),
+    mismatches: Object.freeze(listed),
+  });
+}
+
 /**
  * Plan a complete publication. With `adoptMatchingUnowned` (only the explicit
  * `nextjshx adopt --all`), an existing unowned target whose bytes equal its
@@ -776,6 +829,9 @@ export function preflightGeneratedOutputs(
   // Owned paths whose live state differs from the record but that
   // `adopt --all` accepts: the live digest, or null for a deleted file.
   const drifted = new Map<string, string | null>();
+  // The files that `adopt --all` cannot accept. It checks every file before
+  // it stops, so that one run names them all.
+  const mismatches: AdoptMismatch[] = [];
   for (const previous of previousManifest?.outputs ?? []) {
     const target = targetPath(root, allowedRoots, allowedFiles, previous.path);
     if (target.stats === null) {
@@ -805,23 +861,38 @@ export function preflightGeneratedOutputs(
       continue;
     }
     if (adoptMatchingUnowned) {
-      ownershipFailure(
-        "NXHX-OWNERSHIP-MODIFIED-0009",
-        "A manifest-owned output has changed, and its bytes match neither " +
+      mismatches.push({
+        code: "NXHX-OWNERSHIP-MODIFIED-0009",
+        message:
+          "A manifest-owned output has changed, and its bytes match neither " +
           "the recorded adapter nor the planned adapter. adopt --all does " +
           "not take ownership of them or overwrite them.",
-        previous.path,
-        planned === undefined
-          ? `recorded ${previous.sha256} or missing ` +
-            "(the Haxe plan drops this path)"
-          : `recorded ${previous.sha256} or planned ${planned.sha256}`,
+        target: previous.path,
+        expected:
+          planned === undefined
+            ? `recorded ${previous.sha256} or missing ` +
+              "(the Haxe plan drops this path)"
+            : `recorded ${previous.sha256} or planned ${planned.sha256}`,
         actual,
-        "Review the change. To keep the planned result, delete the file " +
-          "and run nextjshx adopt --all again. To keep these bytes, change " +
-          "the Haxe source until it plans them, then run nextjshx adopt " +
-          "--all again.",
-        previous.source,
-      );
+        resolution:
+          planned === undefined
+            ? "Review the change. The Haxe plan no longer has this path, so " +
+              "NextJsHx cannot keep owning these bytes. To drop them, delete " +
+              "the file and run nextjshx adopt --all again; this loses any " +
+              "change that Git has not committed. To keep them as a " +
+              "handwritten file, move the file out of the project, run " +
+              "nextjshx adopt --all, then move the file back. To keep them " +
+              "as an adapter, add the Haxe route again until it plans these " +
+              "bytes, then run nextjshx adopt --all again."
+            : "Review the change. To keep the planned result, delete the " +
+              "file and run nextjshx adopt --all again; this loses any " +
+              "change that Git has not committed. To keep these bytes, " +
+              "change the Haxe source until it plans them, then run " +
+              "nextjshx adopt --all again." +
+              LINE_ENDING_HINT,
+        source: previous.source,
+      });
+      continue;
     }
     ownershipFailure(
       "NXHX-OWNERSHIP-MODIFIED-0009",
@@ -865,8 +936,9 @@ export function preflightGeneratedOutputs(
           "The planned target already exists without verified NextJsHx " +
             `ownership. Source ${intended.source} cannot claim it.`,
           intended.path,
-          "a missing target or an exact record in the verified previous manifest",
-          "existing unowned native file",
+          // The shape of every UNOWNED-0008 here: "missing" or a digest.
+          "missing",
+          fileSha256(target.absolute),
           "Rename or move the Haxe route, keep the native route, explicitly " +
             "adopt ownership, or remove one source. In a fresh clone of a " +
             "repository that commits its adapters, or when adapters from an " +
@@ -885,19 +957,23 @@ export function preflightGeneratedOutputs(
       }
       const actual = fileSha256(target.absolute);
       if (actual !== intended.sha256) {
-        ownershipFailure(
-          "NXHX-OWNERSHIP-UNOWNED-0008",
-          "The planned target already exists without verified NextJsHx " +
+        mismatches.push({
+          code: "NXHX-OWNERSHIP-UNOWNED-0008",
+          message:
+            "The planned target already exists without verified NextJsHx " +
             "ownership, and its bytes differ from the planned adapter. " +
             `Source ${intended.source} cannot claim it.`,
-          intended.path,
-          intended.sha256,
+          target: intended.path,
+          expected: intended.sha256,
           actual,
-          "Review the difference. If the file is a stale copy of the " +
+          resolution:
+            "Review the difference. If the file is a stale copy of the " +
             "adapter, delete it and run nextjshx adopt --all again; " +
-            "otherwise rename the Haxe route or keep the native route.",
-          intended.source,
-        );
+            "otherwise rename the Haxe route or keep the native route." +
+            LINE_ENDING_HINT,
+          source: intended.source,
+        });
+        continue;
       }
       // The ownership is new; the live bytes stay exactly as they are.
       changes.push(
@@ -927,6 +1003,7 @@ export function preflightGeneratedOutputs(
       ),
     );
   }
+  failOnAdoptMismatches(mismatches);
   for (const previous of previousManifest?.outputs ?? []) {
     if (!intendedPaths.has(previous.path)) {
       // A drifted path that the plan drops is always a deleted file: only

@@ -504,6 +504,10 @@ test("rejects an existing unowned target even when its bytes match", () => {
       "NXHX-OWNERSHIP-UNOWNED-0008",
     );
     assert.equal(error.diagnostic.source, "fixture.HomePage");
+    // The same expected and actual shape as under adopt --all: a state is
+    // "missing" or the SHA-256 of the bytes.
+    assert.equal(error.diagnostic.expected, "missing");
+    assert.equal(error.diagnostic.actual, sha256("native\n"));
     assert.match(error.diagnostic.resolution, /keep the native route/);
     // The steps for leftover adapters delete files. A repository that commits
     // its adapters tracks a leftover one too, so the resolution tells an

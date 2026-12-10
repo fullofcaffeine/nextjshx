@@ -722,6 +722,14 @@ test("an unchanged tree still runs requested validation because no earlier check
       /Nothing was published or restored/,
     );
     assert.doesNotMatch(failure.diagnostic.message, /were restored/);
+    // The check also reads files that the manifest does not hash, so the
+    // message must not blame the adapters alone.
+    assert.doesNotMatch(failure.diagnostic.message, /failing adapters/);
+    assert.match(
+      failure.diagnostic.message,
+      /native TypeScript files, tsconfig\.json, or installed dependencies/,
+    );
+    assert.match(failure.diagnostic.resolution, /change its Haxe source/);
     assertPreviousState(root, previousManifest);
     assert.deepEqual(transactionWorkspaces(root), []);
     assert.equal(existsSync(path.join(root, JOURNAL_PATH)), false);
@@ -730,7 +738,7 @@ test("an unchanged tree still runs requested validation because no earlier check
     // A live edit during the check is reported, as on the published path.
     const editedPath = path.join(root, "src/app/a/page.tsx");
     const edited = "export const value = 'edited during the check';\n";
-    await expectRejectedDiagnostic(
+    const changed = await expectRejectedDiagnostic(
       publishGeneratedOutputs(
         options(root, PREVIOUS, {
           postValidate(): void {
@@ -739,6 +747,14 @@ test("an unchanged tree still runs requested validation because no earlier check
         }),
       ),
       "NXHX-TRANSACTION-STATE-0003",
+    );
+    // This path writes no journal, so the diagnostic must not name one.
+    assert.equal(changed.diagnostic.target, "src/app/a/page.tsx");
+    assert.match(changed.diagnostic.message, /changed while the check ran/);
+    assert.match(changed.diagnostic.resolution, /kept no journal/);
+    assert.doesNotMatch(
+      `${changed.diagnostic.message} ${changed.diagnostic.resolution}`,
+      /journal;|\.nextjshx journal|Preserve/,
     );
     assert.equal(readFileSync(editedPath, "utf8"), edited);
     assert.equal(live(root, MANIFEST_PATH), previousManifest);
