@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, realpathSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
@@ -12,11 +12,17 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import ts from "typescript";
 
-import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
+
+// Playwright gives some calls no timeout, such as page.evaluate and
+// locator.count, so each one goes through the shared step deadline
+// (docs/testing.md, "Browser step deadlines").
+const browserCall = (step, call) =>
+  withStepDeadline(call, { label: "showcases", step, timeoutMs: 60_000 });
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLI_BIN = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
@@ -138,7 +144,7 @@ const SHOWCASES = Object.freeze([
   }),
 ]);
 
-class ShowcaseFailure extends Error {}
+export class ShowcaseFailure extends Error {}
 
 function commandLine(command, args) {
   return [command, ...args]
@@ -901,18 +907,22 @@ function observePage(page) {
   return { pageErrors, consoleErrors, failedRequests, badResponses };
 }
 
-async function assertNoOverflow(page, label) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+export async function assertNoOverflow(page, label) {
+  const overflow = await browserCall(
+    "page.evaluate",
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
   );
   assert(overflow <= 1, `${label} has ${overflow}px horizontal overflow`);
 }
 
 async function assertReducedMotion(page, label) {
-  const preference = await page.evaluate(() => ({
-    matches: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    scrollBehavior: getComputedStyle(document.documentElement).scrollBehavior,
-  }));
+  const preference = await browserCall(
+    "page.evaluate",
+    page.evaluate(() => ({
+      matches: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      scrollBehavior: getComputedStyle(document.documentElement).scrollBehavior,
+    })),
+  );
   assert.equal(preference.matches, true, `${label} did not receive reduced-motion media`);
   assert.equal(
     preference.scrollBehavior,
@@ -971,12 +981,12 @@ async function smokeBlog(page, port, viewport) {
   const response = await open(page, port, "/");
   assert.equal(response?.status(), 200);
   await assertReducedMotion(page, `blog ${viewport.name}`);
-  assert.equal(await page.locator(".dispatch-card").count(), 2);
+  assert.equal(await browserCall("locator.count", page.locator(".dispatch-card").count()), 2);
   await page.getByRole("link", { name: /Read the field note/ }).click();
   await page.locator(".article-shell article").waitFor({ state: "visible" });
   assert.equal(new URL(page.url()).pathname, "/journal/after-the-burn");
   assert.equal(await page.locator("article h1").textContent(), "What returns after the burn");
-  assert((await page.title()).includes("What returns after the burn"));
+  assert((await browserCall("page.title", page.title())).includes("What returns after the burn"));
   await assertNoOverflow(page, `blog article ${viewport.name}`);
 
   const missingPath = "/journal/not-in-this-journal";
@@ -1004,7 +1014,10 @@ async function waitForFocusInside(page, selector, label) {
     selector,
   );
   assert(
-    await page.locator(selector).evaluate((container) => container.contains(document.activeElement)),
+    await browserCall(
+      "locator.evaluate",
+      page.locator(selector).evaluate((container) => container.contains(document.activeElement)),
+    ),
     `${label} did not keep focus inside ${selector}`,
   );
 }
@@ -1015,7 +1028,10 @@ async function waitForFocusOn(page, selector, label) {
     selector,
   );
   assert(
-    await page.locator(selector).evaluate((element) => element === document.activeElement),
+    await browserCall(
+      "locator.evaluate",
+      page.locator(selector).evaluate((element) => element === document.activeElement),
+    ),
     `${label} did not restore focus to ${selector}`,
   );
 }
@@ -1027,12 +1043,17 @@ async function smokeCommerce(page, port, viewport) {
   await assertReducedMotion(page, `commerce ${viewport.name}`);
   await waitForProductCount(page, 3);
   const images = page.locator(".product-visual img");
-  assert.equal(await images.count(), 3);
+  assert.equal(await browserCall("locator.count", images.count()), 3);
   for (let index = 0; index < 3; index += 1) {
     const image = images.nth(index);
     await image.scrollIntoViewIfNeeded();
-    await image.evaluate((element) => element.decode());
-    assert(await image.evaluate((element) => element.complete && element.naturalWidth > 0));
+    await browserCall("locator.evaluate", image.evaluate((element) => element.decode()));
+    assert(
+      await browserCall(
+        "locator.evaluate",
+        image.evaluate((element) => element.complete && element.naturalWidth > 0),
+      ),
+    );
   }
 
   await page.getByRole("button", { name: "Tools", exact: true }).click();
@@ -1044,15 +1065,15 @@ async function smokeCommerce(page, port, viewport) {
   const sheetTriggerSelector = "[data-slot=sheet-trigger]";
   const sheetContentSelector = "[data-slot=sheet-content]";
   const sheetTrigger = page.locator(sheetTriggerSelector);
-  assert.equal(await sheetTrigger.count(), 1);
+  assert.equal(await browserCall("locator.count", sheetTrigger.count()), 1);
   await page.getByRole("button", { name: /Bag 1/ }).click();
   await page.locator(sheetContentSelector).waitFor({ state: "visible" });
   await waitForFocusInside(page, sheetContentSelector, `commerce Sheet open ${viewport.name}`);
-  await page.keyboard.press("Shift+Tab");
+  await browserCall("keyboard.press", page.keyboard.press("Shift+Tab"));
   await waitForFocusInside(page, sheetContentSelector, `commerce Sheet reverse tab ${viewport.name}`);
-  await page.keyboard.press("Tab");
+  await browserCall("keyboard.press", page.keyboard.press("Tab"));
   await waitForFocusInside(page, sheetContentSelector, `commerce Sheet forward tab ${viewport.name}`);
-  await page.keyboard.press("Escape");
+  await browserCall("keyboard.press", page.keyboard.press("Escape"));
   await page.locator(sheetContentSelector).waitFor({ state: "hidden" });
   await waitForFocusOn(page, sheetTriggerSelector, `commerce Sheet Escape ${viewport.name}`);
 
@@ -1069,7 +1090,7 @@ async function smokeCommerce(page, port, viewport) {
   await page.locator(".product-detail").waitFor({ state: "visible" });
   assert.equal(new URL(page.url()).pathname, "/products/frame-window-farm");
   assert.equal(await page.locator(".product-detail h1").textContent(), "Frame 01");
-  assert((await page.title()).includes("Frame 01"));
+  assert((await browserCall("page.title", page.title())).includes("Frame 01"));
   await assertNoOverflow(page, `commerce detail ${viewport.name}`);
 
   const missingPath = "/products/not-in-this-season";
@@ -1088,26 +1109,32 @@ async function smokeFieldAtlas(page, port, viewport) {
   await assertReducedMotion(page, `field atlas home ${viewport.name}`);
   assert.equal(await page.locator("h1").textContent(), "Read the ground.Keep the signal.");
   const primary = page.locator(".hero-actions a").first();
-  assert.equal((await primary.evaluate((element) => getComputedStyle(element).color)), "rgb(243, 239, 228)");
+  assert.equal(
+    await browserCall("locator.evaluate", primary.evaluate((element) => getComputedStyle(element).color)),
+    "rgb(243, 239, 228)",
+  );
   await assertNoOverflow(page, `field atlas home ${viewport.name}`);
 
   const briefing = await open(page, port, "/briefing");
   assert.equal(briefing?.status(), 200);
-  assert.equal(await page.locator(".portable-content > *").count(), 8);
-  assert.equal(await page.locator(".content-data-series li").count(), 3);
-  assert.equal(await page.evaluate(() => Object.hasOwn(window, "compromised")), false);
+  assert.equal(await browserCall("locator.count", page.locator(".portable-content > *").count()), 8);
+  assert.equal(await browserCall("locator.count", page.locator(".content-data-series li").count()), 3);
+  assert.equal(
+    await browserCall("page.evaluate", page.evaluate(() => Object.hasOwn(window, "compromised"))),
+    false,
+  );
   await assertNoOverflow(page, `field atlas briefing ${viewport.name}`);
 
   const dispatch = await open(page, port, "/dispatches/soil-signals");
   assert.equal(dispatch?.status(), 200);
   // The MDX page's metadata comes from the Haxe SoilSignalsLayout.
-  assert.equal(await page.title(), "The soil keeps a second weather | Field Atlas");
+  assert.equal(await browserCall("page.title", page.title()), "The soil keeps a second weather | Field Atlas");
   assert.equal(await page.locator("main h1").textContent(), "The soil keeps a second weather.");
-  assert.equal(await page.locator("h2[id]").count(), 2);
-  assert.equal(await page.locator("[data-rehype-pretty-code-figure]").count(), 1);
-  assert.equal(await page.locator(".dispatch-kicker ~ table tbody tr").count(), 3);
+  assert.equal(await browserCall("locator.count", page.locator("h2[id]").count()), 2);
+  assert.equal(await browserCall("locator.count", page.locator("[data-rehype-pretty-code-figure]").count()), 1);
+  assert.equal(await browserCall("locator.count", page.locator(".dispatch-kicker ~ table tbody tr").count()), 3);
   await page.locator(".signal-chart svg").waitFor({ state: "visible" });
-  assert.equal(await page.locator(".signal-plot tbody tr").count(), 3);
+  assert.equal(await browserCall("locator.count", page.locator(".signal-plot tbody tr").count()), 3);
   assert.equal(
     await page.locator(".signal-chart svg desc").textContent(),
     "Moisture signal by observation plot",
@@ -1137,52 +1164,74 @@ async function browserSmoke(showcase) {
     process.stderr.write(chunk);
   });
   const exitPromise = new Promise((resolve) => child.once("exit", resolve));
+  await withServerAndBrowser({
+    name: showcase.name,
+    server: {
+      exited: () => child.exitCode !== null || child.signalCode !== null,
+      output: () => output,
+      stop: () => stopServer(child, exitPromise),
+    },
+    openBrowser: async () => {
+      await waitForPage(port);
+      const executablePath = await browserExecutable();
+      // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
+      // a named step instead of hanging the smoke (see bounded-browser.mjs).
+      return launchBoundedBrowser({
+        label: `showcases ${showcase.name}`,
+        executablePath,
+        launch: () =>
+          chromium.launch({
+            executablePath,
+            headless: true,
+            args: ["--disable-dev-shm-usage", "--no-sandbox"],
+          }),
+      });
+    },
+    run: async (browser) => {
+      for (const viewport of VIEWPORTS) {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          reducedMotion: "reduce",
+        });
+        try {
+          const page = await browser.newContextPage(context);
+          if (showcase.name === "landing") {
+            await smokeLanding(page, port, viewport);
+          } else if (showcase.name === "blog") {
+            await smokeBlog(page, port, viewport);
+          } else if (showcase.name === "commerce") {
+            await smokeCommerce(page, port, viewport);
+          } else {
+            await smokeFieldAtlas(page, port, viewport);
+          }
+        } catch (error) {
+          await browser.closeContext(context, { cause: error });
+          throw error;
+        }
+        await browser.closeContext(context);
+      }
+    },
+  });
+  console.log(`[showcases] ${showcase.name}: desktop and mobile production-browser smoke passed`);
+}
+
+// Opens a bounded browser with `openBrowser`, runs `run(browser)`, and then
+// always closes the browser and stops the production `server`. When the
+// server exited during the run, the exit is the failure to report: it holds
+// the server output and keeps the browser error as its cause. A browser close
+// that also fails keeps that failure as its own cause, so the first failure
+// is never lost (nxhx-s8y.1.15).
+export async function withServerAndBrowser({ name, server, openBrowser, run }) {
   let browser = null;
   let failure;
   try {
-    await waitForPage(port);
-    const executablePath = await browserExecutable();
-    // Every browser lifecycle step has a deadline, so a stuck Chrome fails with
-    // a named step instead of hanging the smoke (see bounded-browser.mjs).
-    browser = await launchBoundedBrowser({
-      label: `showcases ${showcase.name}`,
-      executablePath,
-      launch: () =>
-        chromium.launch({
-          executablePath,
-          headless: true,
-          args: ["--disable-dev-shm-usage", "--no-sandbox"],
-        }),
-    });
-    for (const viewport of VIEWPORTS) {
-      const context = await browser.newContext({
-        viewport: { width: viewport.width, height: viewport.height },
-        reducedMotion: "reduce",
-      });
-      try {
-        const page = await browser.newContextPage(context);
-        if (showcase.name === "landing") {
-          await smokeLanding(page, port, viewport);
-        } else if (showcase.name === "blog") {
-          await smokeBlog(page, port, viewport);
-        } else if (showcase.name === "commerce") {
-          await smokeCommerce(page, port, viewport);
-        } else {
-          await smokeFieldAtlas(page, port, viewport);
-        }
-      } catch (error) {
-        await browser.closeContext(context, { cause: error });
-        throw error;
-      }
-      await browser.closeContext(context);
-    }
-    console.log(`[showcases] ${showcase.name}: desktop and mobile production-browser smoke passed`);
+    browser = await openBrowser();
+    await run(browser);
   } catch (error) {
-    failure = error;
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new ShowcaseFailure(`${showcase.name} server exited unexpectedly:\n${output}`);
-    }
-    throw error;
+    failure = server.exited()
+      ? new ShowcaseFailure(`${name} server exited unexpectedly:\n${server.output()}`, { cause: error })
+      : error;
+    throw failure;
   } finally {
     try {
       // A failed close keeps `failure` as its cause; the server still stops.
@@ -1190,7 +1239,7 @@ async function browserSmoke(showcase) {
         await browser.close({ cause: failure });
       }
     } finally {
-      await stopServer(child, exitPromise);
+      await server.stop();
     }
   }
 }
@@ -1243,7 +1292,7 @@ async function fillCommerceBag(page, port) {
   await page.locator(".cart-line").nth(1).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Add one Frame 01" }).click();
   await page.locator("#cart-count").filter({ hasText: "3" }).waitFor();
-  await page.keyboard.press("Escape");
+  await browserCall("keyboard.press", page.keyboard.press("Escape"));
   await page.locator("[data-slot=sheet-content]").waitFor({ state: "hidden" });
 }
 
@@ -1447,7 +1496,7 @@ async function verifyAll(showcases = SHOWCASES) {
   );
 }
 
-try {
+async function main() {
   const mode = process.argv[2] ?? "verify";
   if (mode === "source") {
     await verifySourceContracts();
@@ -1494,7 +1543,14 @@ try {
   } else {
     throw new ShowcaseFailure(`unknown mode ${mode}; expected source, verify, or clean`);
   }
-} catch (error) {
-  console.error(`[showcases] ERROR: ${error.message}`);
-  process.exitCode = 1;
+}
+
+// Run only as a script: showcases.test.mjs imports this module.
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(`[showcases] ERROR: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

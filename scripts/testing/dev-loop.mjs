@@ -13,7 +13,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { chromium } from "playwright-core";
 
-import { launchBoundedBrowser, parseProcessTable } from "./bounded-browser.mjs";
+import { launchBoundedBrowser, parseProcessTable, withStepDeadline } from "./bounded-browser.mjs";
+
+// Playwright gives some calls no timeout, such as the evaluation step of
+// locator.evaluate, so each one goes through the shared step deadline
+// (docs/testing.md, "Browser step deadlines").
+const browserCall = (step, call) =>
+  withStepDeadline(call, { label: "dev-loop", step, timeoutMs: 60_000 });
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -878,9 +884,14 @@ try {
   });
   const copy = page.locator("#haxe-page p");
   const styledHeader = page.locator("#nextjshx-fixture");
+  const headerColor = () =>
+    browserCall(
+      "locator.evaluate",
+      styledHeader.evaluate((element) => getComputedStyle(element).color),
+    );
   assert.equal(await copy.textContent(), ORIGINAL_MARKER);
   assert.equal(
-    await styledHeader.evaluate((element) => getComputedStyle(element).color),
+    await headerColor(),
     ORIGINAL_CSS_COLOR,
     "the initial Haxe-requested stylesheet did not reach Next dev",
   );
@@ -895,19 +906,13 @@ try {
   );
   await eventually(
     "browser CSS update through Next dev",
-    async () =>
-      (await styledHeader.evaluate(
-        (element) => getComputedStyle(element).color,
-      )) === EDITED_CSS_COLOR,
+    async () => (await headerColor()) === EDITED_CSS_COLOR,
     loadScaled(30_000),
   );
   await fs.writeFile(GLOBAL_CSS, originalCss, "utf8");
   await eventually(
     "browser CSS restoration through Next dev",
-    async () =>
-      (await styledHeader.evaluate(
-        (element) => getComputedStyle(element).color,
-      )) === ORIGINAL_CSS_COLOR,
+    async () => (await headerColor()) === ORIGINAL_CSS_COLOR,
     loadScaled(30_000),
   );
 

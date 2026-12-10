@@ -1508,6 +1508,28 @@
       "expansion": "none"
     },
     {
+      "id": "showcases.unit",
+      "description": "Prove two failure paths of the showcase browser smoke with a fake Chrome and a fake server: a page.evaluate that never answers fails at its 60 s deadline and names the step, and when the server exited and closing the browser also fails, the reported error keeps the server exit, with its output, as its cause.",
+      "npmScript": "test:showcases:unit",
+      "owners": ["showcase browser smoke failure paths"],
+      "paths": ["scripts/examples/showcases.mjs", "scripts/examples/showcases.test.mjs"],
+      "reverseDependencies": [],
+      "ring": "R1",
+      "costClass": "tiny",
+      "alwaysRun": false,
+      "environments": [{"node": ["20.19.3"], "bundler": ["none"], "profile": ["typescript/optimized"]}],
+      "mode": "clean",
+      "timeoutSeconds": 60,
+      "mutatingRoots": [],
+      "isolation": "shared-readonly",
+      "preparation": ["locked-npm"],
+      "artifacts": [],
+      "reproduction": "npm run test:showcases:unit",
+      "groups": ["harness", "main", "nightly", "release"],
+      "hook": true,
+      "expansion": "none"
+    },
+    {
       "id": "showcase.landing",
       "description": "Build and browser-test only the landing showcase plus its shared UI owner, then build it again with nextjshx build -- --webpack.",
       "npmScript": "test:showcase:landing",

@@ -11,11 +11,17 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import ts from "typescript";
 
-import { launchBoundedBrowser } from "../testing/bounded-browser.mjs";
+import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 
 import { prepareStableCssModule } from "./next-stable-css-modules.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
+
+// Playwright gives some calls no timeout, such as locator.count and
+// page.close, so each one goes through the shared step deadline
+// (docs/testing.md, "Browser step deadlines").
+const browserCall = (step, call) =>
+  withStepDeadline(call, { label: "next-stable", step, timeoutMs: 60_000 });
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/fixtures/next-stable");
@@ -1119,8 +1125,9 @@ async function browserNavigationProofs(port) {
       timeout: 20_000,
     });
     assert.equal(
-      await cssModulePage.locator("#haxe-page").evaluate((element) =>
-        getComputedStyle(element).color,
+      await browserCall(
+        "locator.evaluate",
+        cssModulePage.locator("#haxe-page").evaluate((element) => getComputedStyle(element).color),
       ),
       "rgb(18, 52, 86)",
       "Next did not apply the CSS Module imported from typed Haxe",
@@ -1130,7 +1137,7 @@ async function browserNavigationProofs(port) {
       /\S/u,
       "the dashed CSS Module key did not produce a runtime class name",
     );
-    await cssModulePage.close();
+    await browserCall("page.close", cssModulePage.close());
     console.log(
       "[next-stable] smoke: OK: the typed CSS Module reached Next's real loader and browser",
     );
@@ -1141,8 +1148,9 @@ async function browserNavigationProofs(port) {
       timeout: 20_000,
     });
     assert.equal(
-      await topologyPage.locator("#nextjshx-fixture").evaluate((element) =>
-        getComputedStyle(element).color,
+      await browserCall(
+        "locator.evaluate",
+        topologyPage.locator("#nextjshx-fixture").evaluate((element) => getComputedStyle(element).color),
       ),
       "rgb(12, 34, 56)",
       "the CSS requested by the Haxe root layout did not reach the browser through Next",
@@ -1150,7 +1158,7 @@ async function browserNavigationProofs(port) {
     await topologyPage.locator("#feed-page").waitFor({ state: "visible", timeout: 10_000 });
     await topologyPage.locator("#modal-default").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(
-      await topologyPage.locator("#photo-modal, #canonical-photo").count(),
+      await browserCall("locator.count", topologyPage.locator("#photo-modal, #canonical-photo").count()),
       0,
       "the initial feed rendered a photo view before navigation",
     );
@@ -1165,7 +1173,7 @@ async function browserNavigationProofs(port) {
     await topologyPage.locator("#photo-modal").waitFor({ state: "visible", timeout: 10_000 });
     await topologyPage.locator("#feed-page").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(
-      await topologyPage.locator("#canonical-photo, #modal-default").count(),
+      await browserCall("locator.count", topologyPage.locator("#canonical-photo, #modal-default").count()),
       0,
       "soft navigation did not preserve the feed behind only the intercepted modal",
     );
@@ -1174,11 +1182,11 @@ async function browserNavigationProofs(port) {
     await topologyPage.locator("#canonical-photo").waitFor({ state: "visible", timeout: 10_000 });
     await topologyPage.locator("#modal-default").waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(
-      await topologyPage.locator("#feed-page, #photo-modal").count(),
+      await browserCall("locator.count", topologyPage.locator("#feed-page, #photo-modal").count()),
       0,
       "hard navigation did not select the canonical photo page and default modal slot",
     );
-    await topologyPage.close();
+    await browserCall("page.close", topologyPage.close());
     console.log(
       "[next-stable] smoke: OK: native layout CSS reached the browser; intercepted photo used a modal on soft navigation and the canonical page after reload",
     );
@@ -1197,7 +1205,7 @@ async function browserNavigationProofs(port) {
       "HAXE-NOT-FOUND",
       "the hydrated browser view lost the Haxe not-found content",
     );
-    await notFoundPage.close();
+    await browserCall("page.close", notFoundPage.close());
     console.log("[next-stable] smoke: OK: browser rendered the Haxe not-found view");
 
     const page = await browser.newPage();
@@ -1219,7 +1227,11 @@ async function browserNavigationProofs(port) {
     await page.waitForTimeout(900);
     await page.locator("#haxe-error-reset").click();
     await page.locator("#error-proof-ready").waitFor({ state: "visible", timeout: 10_000 });
-    assert.equal(await boundary.count(), 0, "the typed reset callback did not clear the boundary");
+    assert.equal(
+      await browserCall("locator.count", boundary.count()),
+      0,
+      "the typed reset callback did not clear the boundary",
+    );
     console.log("[next-stable] smoke: OK: error.tsx caught and reset a client render failure");
   } catch (error) {
     await browser.close({ cause: error });

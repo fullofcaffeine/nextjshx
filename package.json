@@ -122,6 +122,7 @@
     "test:example:todoapp": "npm run test:example:todoapp:build && npm run test:example:todoapp:smoke && npm run test:example:todoapp:e2e && npm run test:example:todoapp:dev",
     "example:showcases:clean": "node scripts/examples/showcases.mjs clean",
     "test:showcases:source": "node scripts/examples/showcases.mjs source",
+    "test:showcases:unit": "node --test scripts/examples/showcases.test.mjs",
     "test:showcases": "node scripts/examples/showcases.mjs verify",
     "test:next-surface": "node scripts/testing/next-surface.mjs",
     "test:next-bindings": "node scripts/testing/next-bindings.mjs",

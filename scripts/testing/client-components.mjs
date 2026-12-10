@@ -15,9 +15,15 @@ import { ESLint } from "eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 
-import { launchBoundedBrowser } from "./bounded-browser.mjs";
+import { launchBoundedBrowser, withStepDeadline } from "./bounded-browser.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
+
+// Playwright gives some calls no timeout, such as locator.count, so each one
+// goes through the shared step deadline (docs/testing.md, "Browser step
+// deadlines").
+const browserCall = (step, call) =>
+  withStepDeadline(call, { label: "client-components", step, timeoutMs: 60_000 });
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/client-components");
@@ -1276,8 +1282,8 @@ async function verifyHydration(viewport, verifyAllInteractions) {
         flightLoading.waitFor({ state: "visible", timeout: 5_000 }),
         rejectionLoading.waitFor({ state: "visible", timeout: 5_000 }),
       ]);
-      assert.equal(await page.locator("#flight-promise").count(), 0);
-      assert.equal(await page.locator("#flight-rejection").count(), 0);
+      assert.equal(await browserCall("locator.count", page.locator("#flight-promise").count()), 0);
+      assert.equal(await browserCall("locator.count", page.locator("#flight-rejection").count()), 0);
 
       await navigation;
       const value = page.locator("#client-counter-value");
@@ -1286,7 +1292,7 @@ async function verifyHydration(viewport, verifyAllInteractions) {
       assert.equal(await page.locator("#client-counter-panel").getAttribute("data-tone"), "tide");
       assert.equal(await page.locator("#client-counter-panel").getAttribute("data-pathname"), "/");
       assert.equal(await page.locator("#server-summary").textContent(), "Ordinary Haxe Server Component");
-      assert.equal(await page.locator(".shared-status").count(), 2);
+      assert.equal(await browserCall("locator.count", page.locator(".shared-status").count()), 2);
       assert.equal(await page.locator("#client-counter-child").textContent(), "Server-rendered child composition");
       assert.match(await page.locator("#client-counter-panel small").textContent(), /fresh$/);
 
@@ -1298,15 +1304,15 @@ async function verifyHydration(viewport, verifyAllInteractions) {
       assert.equal(await page.locator("#flight-buffer").textContent(), "35");
       assert.equal(await page.locator("#flight-symbol").textContent(), "Symbol(nextjshx.flight)");
       assert.equal(await flightPromise.textContent(), "Resolved through React use / 19");
-      assert.equal(await flightLoading.count(), 0);
+      assert.equal(await browserCall("locator.count", flightLoading.count()), 0);
       const flightRejection = page.locator("#flight-rejection");
       await flightRejection.waitFor({ state: "visible" });
       assert.equal(
         await flightRejection.textContent(),
         "Rejected Flight value reached the Error Boundary",
       );
-      assert.equal(await rejectionLoading.count(), 0);
-      assert.equal(await page.locator("#unexpected-flight-resolution").count(), 0);
+      assert.equal(await browserCall("locator.count", rejectionLoading.count()), 0);
+      assert.equal(await browserCall("locator.count", page.locator("#unexpected-flight-resolution").count()), 0);
       assert.equal(await page.locator("#flight-action-result").textContent(), "not called");
       await page.locator("#flight-action").click();
       await page.waitForFunction(
