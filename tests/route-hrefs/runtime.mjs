@@ -120,10 +120,13 @@ function verifyTarget({ ClientConsumer, RuntimeConsumer, ServerConsumer }) {
   equal(RuntimeConsumer.todo("\u{1F600}"), "/todos/%F0%9F%98%80");
 
   // A literal "..." compiles and routes. A local that starts as "" but is
-  // assigned again is not a compile-time literal, so the runtime check judges it.
+  // assigned again is not a compile-time literal, and neither is a static var,
+  // so the runtime check judges them.
   equal(RuntimeConsumer.literalDots(), "/todos/...");
   equal(RuntimeConsumer.reassigned("x"), "/todos/x");
   throws(() => RuntimeConsumer.reassigned(""), unroutableSegment);
+  equal(RuntimeConsumer.staticVar("x"), "/todos/x");
+  throws(() => RuntimeConsumer.staticVar(""), unroutableSegment);
 
   // hrefOrNull: null where href throws, the same href otherwise.
   equal(RuntimeConsumer.memberOrNull("team a", ""), null);

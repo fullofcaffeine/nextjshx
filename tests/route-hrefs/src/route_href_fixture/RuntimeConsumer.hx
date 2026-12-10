@@ -129,6 +129,14 @@ class RuntimeConsumer {
 		return TodoRoute.href({id: id});
 	}
 
+	/** Any code can assign a `static var` again, so only the runtime check can judge it. */
+	static var fallbackId = "";
+
+	public static function staticVar(id:String):RouteHref<TodoPattern> {
+		fallbackId = id;
+		return TodoRoute.href({id: fallbackId});
+	}
+
 	public static function todoOrNull(id:String):Null<RouteHref<TodoPattern>> {
 		return TodoRoute.hrefOrNull({id: id});
 	}

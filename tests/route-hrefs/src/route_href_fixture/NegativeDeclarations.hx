@@ -135,6 +135,22 @@ class LiteralHrefDeclarations {
 		});
 		#elseif href_literal_handler
 		route_href_fixture.routes.TodoApiRoute.href({id: ".."});
+		#elseif href_literal_guarded
+		linkOrNull("");
+		#elseif href_literal_static
+		route_href_fixture.routes.TodoRoute.href({id: PARENT_ID});
 		#end
+	}
+
+	/** A non-inline `static final` String keeps its literal, so the check follows it to the call. */
+	static final PARENT_ID = "..";
+
+	/**
+	 * The guard never lets `""` reach `href()`, but the check reads no
+	 * condition. Haxe copies this body to each call, so `linkOrNull("")` fails at
+	 * the `""`. `TodoRoute.hrefOrNull({id: id})` needs no guard.
+	 */
+	static inline function linkOrNull(id:String):Null<nextjs.route.RouteHref<route_href_fixture.routes.TodoRoute.TodoPattern>> {
+		return id != "" ? route_href_fixture.routes.TodoRoute.href({id: id}) : null;
 	}
 }

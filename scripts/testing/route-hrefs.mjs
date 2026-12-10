@@ -22,7 +22,7 @@ const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 const HAXE_VERSION = "4.3.7";
 const GENES_VERSION = "1.50.0";
 const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
-const RUNTIME_ASSERTIONS = 111;
+const RUNTIME_ASSERTIONS = 113;
 const DIAGNOSTIC_SOURCE = "tests/route-hrefs/src/route_href_fixture/NegativeDeclarations.hx";
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const LITERAL_SEGMENT_REASON =
@@ -161,6 +161,20 @@ const NEGATIVE_CASES = [
     define: "href_literal_handler",
     lines: [
       `${DIAGNOSTIC_SOURCE}:137: characters 52-56 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "id" cannot be "..": ${LITERAL_SEGMENT_REASON}`,
+    ],
+  },
+  // The check reads no condition: an inline helper that guards the value still fails at the literal of its call.
+  {
+    define: "href_literal_guarded",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:139: characters 14-16 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "id" cannot be "": ${LITERAL_SEGMENT_REASON}`,
+    ],
+  },
+  // A non-inline static final String is followed; the error points at the read.
+  {
+    define: "href_literal_static",
+    lines: [
+      `${DIAGNOSTIC_SOURCE}:141: characters 49-58 : [NXHX-ROUTE-HREF-VALUE-0001] Route param "id" cannot be "..": ${LITERAL_SEGMENT_REASON}`,
     ],
   },
 ];

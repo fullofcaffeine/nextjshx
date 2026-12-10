@@ -48,14 +48,23 @@ private var installed = false;
  * `encodeCatchAll` in `nextjs.route.RouteHrefSegment`. They throw at run time
  * for an empty, `.` or `..` segment and for an empty required catch-all list.
  * When the value is a literal in the source, for example
- * `TodoPage.href({id: ".."})`, the throw is certain. The mistake is then a
- * compile error at the literal, with the same code as the runtime error.
+ * `TodoPage.href({id: ".."})`, the call throws each time it runs. The mistake
+ * is then a compile error at the literal, with the same code as the runtime
+ * error.
  *
  * What: after typing, the check reads each call to those two encoders. It
  * reports `NXHX-ROUTE-HREF-VALUE-0001` at an empty, `.` or `..` string literal,
  * and `NXHX-ROUTE-HREF-VALUE-0002` at an empty array literal for a required
  * catch-all. Any other value keeps the runtime check. The `OrNull` encoders of
  * `hrefOrNull()` never throw, so the check does not read them.
+ *
+ * The check reads no condition. It also reports a call that a guard on the
+ * same value never lets run: `final id = ""; id != "" ? TodoPage.href({id: id})
+ * : null`, or an inline helper with that guard that is called with `""`. The
+ * page Suspense check (`SuspenseBoundaryCheck`) has the same rule: it reports
+ * a call in an `if (false)` branch. A guarded or untrusted value needs
+ * `hrefOrNull()`, which applies the same rule and returns `null`, so it needs
+ * no guard.
  *
  * How: a companion is inline, so Haxe copies its body to the call site, for
  * example `var params = new TodoParams("..")` and then
@@ -68,10 +77,13 @@ private var installed = false;
  *   code can add an element or change a field first;
  * - a field of an object literal, or a `final` field of a class whose
  *   constructor stores one argument in it unchanged (a `@:structInit` params
- *   class).
+ *   class);
+ * - a `static final` field, also a module-level `final`, whose initializer is
+ *   a string literal. The error then goes to the read of the field.
  *
- * It does not follow a function argument, a call, or any other expression, so
- * a reported literal always reaches the encoder unchanged.
+ * It does not follow a function argument, a `static var`, a call, or any other
+ * expression, so a reported literal reaches the encoder unchanged whenever the
+ * call runs.
  *
  * A Haxe compilation server (`haxe --wait`, which editors use) keeps the typed
  * classes of earlier requests. After typing, compiler steps change that kept
@@ -246,11 +258,41 @@ private function stringLiteral(value:TypedExpr, facts:LocalFacts, depth:Int):Nul
 		case TLocal(variable):
 			final initializer = stableInitializer(variable, facts, false);
 			initializer == null ? null : stringLiteral(initializer, facts, depth + 1);
+		case TField(_, FStatic(_, field)):
+			staticLiteral(field.get(), expression.pos);
 		case TField(record, access):
 			final fieldValue = recordField(record, access, facts, depth + 1);
 			fieldValue == null ? null : stringLiteral(fieldValue, facts, depth + 1);
 		case _:
 			null;
+	};
+}
+
+/**
+ * The string literal of a `static final` field, placed at the read `use`, or
+ * `null`.
+ *
+ * A module-level `final` is such a field too. Haxe runs the initializer once,
+ * no code can assign the field again, and a string cannot change, so each read
+ * gets the literal. The check follows only an initializer that is the literal
+ * itself: for an initializer that reads another field, the value depends on
+ * the order in which the fields start. The error goes to the read, because the
+ * declaration can be in another file and serve other calls. An array or an
+ * object in such a field is not followed: other code can still change its
+ * contents.
+ */
+private function staticLiteral(field:ClassField, use:Position):Null<TypedExpr> {
+	if (!field.isFinal || !field.kind.match(FVar(AccNormal, _))) {
+		return null;
+	}
+	final initializer = field.expr();
+	if (initializer == null) {
+		return null;
+	}
+	final literal = unwrap(initializer);
+	return switch literal.expr {
+		case TConst(TString(_)): {expr: literal.expr, pos: use, t: literal.t};
+		case _: null;
 	};
 }
 

@@ -21,7 +21,8 @@
  * code that typing made, because the compiler steps after typing change it; a
  * deleted stylesheet did not make the server type its layout again; and a
  * route query marker type that a kept module defined was defined again.
- * What: these sequences, each on its own server on a free loopback port.
+ * What: these sequences, each on its own server on a free loopback port,
+ * except the two route-hrefs sequences, which share one.
  * - Field Ledger (examples/todoapp-next) with its real compiler file
  *   (.nextjshx/toolchain/nextjshx.hxml): a build, the D7 completion request
  *   `control.completion.toplevel` (inside `render`, from
@@ -82,6 +83,17 @@
  *   href for the same pathname and so share one marker type. A first build,
  *   a build after a `server/invalidate` notice for each of the two files, and
  *   an unchanged build must pass, as a fresh build does.
+ * - The route href literal control, on the same server, with two modules that
+ *   the test writes in an ignored folder: `LiteralCaller` passes the
+ *   module-level `final ID` of `LiteralValue` to `TodoRoute.href`. The
+ *   literal check (RouteHrefLiteralCheck) reads a class only in the request
+ *   that types it, so a class that the server kept after a failed build could
+ *   skip the check. The builds install the check in each request, as a
+ *   NextJsHx compiler file does. A first build with `ID = "item"` passes.
+ *   Then only `LiteralValue` changes to `ID = ".."`, and that build and two
+ *   more of the unchanged source must each report the exact
+ *   NXHX-ROUTE-HREF-VALUE-0001 line of a fresh build at the unchanged call in
+ *   `LiteralCaller`. With `ID = "item"` again, a build passes.
  * - The boundary negative control, the environment-boundaries fixture: a
  *   build of the positive modules passes and leaves the server-only module
  *   `ServerSecrets` in the server. The next build adds the client-only module
@@ -211,6 +223,34 @@ const ROUTE_QUERY_FILES = Object.freeze([
   "tests/route-hrefs/src/route_href_fixture/routes/AboutRoute.hx",
   "tests/route-hrefs/src/route_href_fixture/routes/SparseRoute.hx",
 ]);
+/** The ignored folder of the route href literal control; the test writes its modules there. */
+const LITERAL_FOLDER = "tests/route-hrefs/.tmp/literal-check";
+const LITERAL_CALLER_FILE = path.join(ROOT, LITERAL_FOLDER, "route_href_literal/LiteralCaller.hx");
+const LITERAL_VALUE_FILE = path.join(ROOT, LITERAL_FOLDER, "route_href_literal/LiteralValue.hx");
+/**
+ * ROUTE_QUERY_BUILD with the same defines, so the literal builds reuse the fixture modules that the server
+ * keeps, and the two modules. The route-hrefs fixture installs the literal check only when a companion
+ * expands, which a kept companion does not do again. A NextJsHx compiler file installs it in every request
+ * (`PageLayoutMacro.install` and `RouteHandlerMacro.install`), so this build does that too.
+ */
+const LITERAL_BUILD = Object.freeze([
+  ...ROUTE_QUERY_BUILD,
+  ...["--macro", "nextjshx.route.RouteHrefLiteralCheck.installRouteHrefLiteralCheck()"],
+  ...["-cp", LITERAL_FOLDER, "--macro", "include('route_href_literal')"],
+]);
+const LITERAL_CODE = "NXHX-ROUTE-HREF-VALUE-0001";
+const LITERAL_CALLER = [
+  "package route_href_literal;",
+  "",
+  "/** The test never changes this caller. */",
+  "class LiteralCaller {",
+  "\tpublic static function link() {",
+  "\t\treturn route_href_fixture.routes.TodoRoute.href({id: LiteralValue.ID});",
+  "\t}",
+  "}",
+  "",
+].join("\n");
+const literalValue = (id) => ["package route_href_literal;", "", `final ID = ${JSON.stringify(id)};`, ""].join("\n");
 // Both boundary builds have the case define, so they share one cache in the server.
 const BOUNDARY_CASE = Object.freeze(["-D", "environment_boundary_case=client-server-only"]);
 const BOUNDARY_POSITIVE = Object.freeze(["tests/environment-boundaries/build-typescript.hxml", ...BOUNDARY_CASE, "--no-output"]);
@@ -700,6 +740,7 @@ function removeLeftovers() {
     console.log(`[compiler-server] removed ${relative}, which an earlier run that was stopped left behind`);
   }
   fs.rmSync(path.join(ROOT, KEPT_FOLDER), { recursive: true, force: true });
+  fs.rmSync(path.join(ROOT, LITERAL_FOLDER), { recursive: true, force: true });
 }
 
 /**
@@ -750,20 +791,65 @@ async function closureCall() {
 }
 
 /** Two modules share one route query marker type; the server types either one again alone. */
-async function routeQuery() {
+async function routeQuery(server) {
   assertBuildPasses(await freshBuild(ROOT, ROUTE_QUERY_BUILD, "A fresh route-hrefs build"), "A fresh route-hrefs build");
+  assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, "The first route-hrefs build"), "The first route-hrefs build");
+  for (const [index, file] of ROUTE_QUERY_FILES.entries()) {
+    const invalidate = { jsonrpc: "2.0", id: index + 1, method: "server/invalidate", params: { file } };
+    const notice = `The server/invalidate notice for ${file}`;
+    assertAnswered(await compile(server, ROOT, [...ROUTE_QUERY_BUILD, "--display", JSON.stringify(invalidate)], notice), notice);
+    const label = `The route-hrefs build after ${path.basename(file)} changed`;
+    assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, label), label);
+  }
+  const label = "The route-hrefs build of the unchanged source";
+  assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, label), label);
+}
+
+/**
+ * A literal that RouteHrefLiteralCheck rejects must fail each build through
+ * the server until the literal changes, as in a fresh build, although the
+ * check skips a class that it read in an earlier request. Only the module that
+ * holds the literal changes; the caller stays the same.
+ */
+async function literalControl(server) {
+  const folder = path.join(ROOT, LITERAL_FOLDER);
+  ownedFolders.add(folder);
+  try {
+    writeTestModule(LITERAL_CALLER_FILE, LITERAL_CALLER);
+    // The oracle: a fresh build without a server, with the bad literal.
+    writeTestModule(LITERAL_VALUE_FILE, literalValue(".."));
+    const fresh = await freshBuild(ROOT, LITERAL_BUILD, 'A fresh literal-check build with ID = ".."');
+    const expected = codeLine(fresh.output, LITERAL_CODE);
+    assert.equal(fresh.status, 1, 'A fresh literal-check build with ID = ".." must fail');
+    assert(expected?.includes("route_href_literal/LiteralCaller.hx"), `unexpected fresh failure:\n${shown(fresh.output)}`);
+    writeTestModule(LITERAL_VALUE_FILE, literalValue("item"));
+    const first = 'The first literal-check build, with ID = "item"';
+    assertBuildPasses(await compile(server, ROOT, LITERAL_BUILD, first), first);
+    writeTestModule(LITERAL_VALUE_FILE, literalValue(".."));
+    for (const round of ['with ID = ".."', "of the unchanged source", "of the unchanged source again"]) {
+      const label = `The literal-check build ${round}`;
+      const result = await compile(server, ROOT, LITERAL_BUILD, label);
+      if (result.status !== 1 || codeLine(result.output, LITERAL_CODE) !== expected) {
+        throw new CompilerServerFailure(
+          `${label} must fail as a fresh build does, at the unchanged call:\n${shown(expected)}\nIt exited ${result.status}:\n${shown(result.output)}`,
+        );
+      }
+    }
+    writeTestModule(LITERAL_VALUE_FILE, literalValue("item"));
+    const fixed = 'The literal-check build with ID = "item" again';
+    assertBuildPasses(await compile(server, ROOT, LITERAL_BUILD, fixed), fixed);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+    ownedFolders.delete(folder);
+  }
+}
+
+/** The route-hrefs sequences share one server, so the literal control reuses the fixture modules that it keeps. */
+async function routeHrefs() {
   const server = await startServer(ROOT, "route-hrefs");
   try {
-    assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, "The first route-hrefs build"), "The first route-hrefs build");
-    for (const [index, file] of ROUTE_QUERY_FILES.entries()) {
-      const invalidate = { jsonrpc: "2.0", id: index + 1, method: "server/invalidate", params: { file } };
-      const notice = `The server/invalidate notice for ${file}`;
-      assertAnswered(await compile(server, ROOT, [...ROUTE_QUERY_BUILD, "--display", JSON.stringify(invalidate)], notice), notice);
-      const label = `The route-hrefs build after ${path.basename(file)} changed`;
-      assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, label), label);
-    }
-    const label = "The route-hrefs build of the unchanged source";
-    assertBuildPasses(await compile(server, ROOT, ROUTE_QUERY_BUILD, label), label);
+    await routeQuery(server);
+    await literalControl(server);
   } finally {
     await server.stop();
   }
@@ -794,15 +880,16 @@ async function boundaryControl() {
 }
 
 /**
- * Writes a module of the kept-source control. Haxe compares file times in
- * whole seconds, so each write gets a later time than the one before.
+ * Writes a module that the test owns in an ignored folder, for the kept-source
+ * or the literal control. Haxe compares file times in whole seconds, so each
+ * write gets a later time than the one before.
  */
-let keptTime = Math.floor(Date.now() / 1000);
-function writeKeptModule(file, content) {
+let moduleTime = Math.floor(Date.now() / 1000);
+function writeTestModule(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content, "utf8");
-  keptTime += 2;
-  fs.utimesSync(file, keptTime, keptTime);
+  moduleTime += 2;
+  fs.utimesSync(file, moduleTime, moduleTime);
 }
 
 /** Builds the kept-source control, fresh when `server` is null, and returns the result with the report that it wrote. */
@@ -818,14 +905,14 @@ async function keptSourceControl() {
   const folder = path.join(ROOT, KEPT_FOLDER);
   ownedFolders.add(folder);
   try {
-    writeKeptModule(KEPT_SOURCE_FILE, KEPT_SOURCE);
+    writeTestModule(KEPT_SOURCE_FILE, KEPT_SOURCE);
     // The oracles: fresh builds without a server, with each version of KeptTarget.
-    writeKeptModule(KEPT_TARGET_FILE, serverOnly);
+    writeTestModule(KEPT_TARGET_FILE, serverOnly);
     const freshNegative = await keptBuild(null, "A fresh kept-source build with a server-only KeptTarget");
     const expected = codeLine(freshNegative.output, BOUNDARY_CODE);
     assert.equal(freshNegative.status, 1, "A fresh kept-source build with a server-only KeptTarget must fail");
     assert(expected?.includes("environment_boundaries_kept.KeptSource"), `unexpected fresh failure:\n${shown(freshNegative.output)}`);
-    writeKeptModule(KEPT_TARGET_FILE, shared);
+    writeTestModule(KEPT_TARGET_FILE, shared);
     const freshPositive = await keptBuild(null, "A fresh kept-source build with a shared KeptTarget");
     assertBuildPasses(freshPositive, "A fresh kept-source build with a shared KeptTarget");
     assert(freshPositive.report !== null, `A fresh kept-source build wrote no boundary report (${KEPT_FOLDER}/boundary-plan.json)`);
@@ -840,14 +927,14 @@ async function keptSourceControl() {
       };
       await passes("The first kept-source build");
       await passes("The kept-source build of the unchanged source");
-      writeKeptModule(KEPT_TARGET_FILE, serverOnly);
+      writeTestModule(KEPT_TARGET_FILE, serverOnly);
       const negative = await keptBuild(server, "The kept-source build with a server-only KeptTarget");
       if (negative.status !== 1 || codeLine(negative.output, BOUNDARY_CODE) !== expected) {
         throw new CompilerServerFailure(
           `The kept-source build with a server-only KeptTarget must fail as a fresh build does, at the unchanged call:\n${shown(expected)}\nIt exited ${negative.status}:\n${shown(negative.output)}`,
         );
       }
-      writeKeptModule(KEPT_TARGET_FILE, shared);
+      writeTestModule(KEPT_TARGET_FILE, shared);
       await passes("The kept-source build with a shared KeptTarget again");
     } finally {
       await server.stop();
@@ -877,7 +964,7 @@ const SEQUENCE_GROUPS = Object.freeze([
   },
   { name: "page-layouts and metadata-segment", sequences: [() => fileControl(MISSING_CSS_CONTROL), fixturePlans] },
   { name: "environment-boundaries", sequences: [boundaryControl, keptSourceControl] },
-  { name: "route-hrefs", sequences: [routeQuery] },
+  { name: "route-hrefs", sequences: [routeHrefs] },
 ]);
 
 const elapsed = (started) => `${((Date.now() - started) / 1000).toFixed(1)} s`;

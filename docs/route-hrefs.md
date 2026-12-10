@@ -118,8 +118,9 @@ Handler `href` applies it as well.
 
 #### When the check runs
 
-A literal is known when Haxe compiles, so a literal that the rule rejects is a
-compile error at the literal, with the same code:
+A literal is known when Haxe compiles. A call that gets a literal that the rule
+rejects throws each time it runs, so the check makes the literal a compile
+error, with the same code:
 
 ```haxe
 TodoPage.href({id: ".."});
@@ -133,10 +134,29 @@ DocsPage.href({slug: []});
 The check, `nextjshx.route.RouteHrefLiteralCheck`, runs after Haxe types the
 program. It follows a value back to its literal only through code that cannot
 change the value: a string local that is never assigned again, a params value
-or array literal that no other code reads, and a `final` field that a
-`@:structInit` constructor stores unchanged. Any other value, such as a
-function argument, a value read from storage, or a local that is assigned
-again, keeps the runtime check.
+or array literal that no other code reads, a `final` field that a
+`@:structInit` constructor stores unchanged, and a `static final` field or
+module-level `final` whose initializer is a string literal. For such a field,
+the error points at the read, not at the declaration. Any other value, such as
+a function argument, a value read from storage, a `static var`, or a local that
+is assigned again, keeps the runtime check.
+
+The check reads no condition. A literal that reaches `href()` fails even when a
+guard on the same value means that the call never runs:
+
+```haxe
+inline function todoLink(id:String):Null<RouteHref<TodoPattern>> {
+  return id != "" ? TodoPage.href({id: id}) : null;
+}
+
+todoLink(""); // NXHX-ROUTE-HREF-VALUE-0001 at the ""
+```
+
+Haxe copies an inline function into each call, so the `""` reaches `href()`.
+The page Suspense check of [Cache Components](cache-components.md) has the
+same rule: it reports a request call in an `if (false)` branch. For a value
+that needs a guard, call `hrefOrNull()`, described below. It applies the same
+rule and returns `null` instead of throwing, so it needs no guard.
 
 At run time, `href()` throws a JavaScript `Error` with the code and a fix
 sentence. One bad stored id would then fail the whole render. For a value that

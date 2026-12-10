@@ -401,7 +401,7 @@ function renderCompatibilityDoc(matrix) {
     "",
     "`npm run test:support-matrix` fails when a copy disagrees with the matrix, and when a tracked file repeats the current version outside the managed copies and the declared generated or historical files.",
     "",
-    "Dependabot opens no version updates for `next`, `@next/*`, `react`, `react-dom`, or `react-is`, because each bump must move all copies together. Instead, the nightly Governance run calls `npm run drift:releases`. It reads the `latest` tag of `next` and `react` from the public npm registry, and it fails, without blocking, when one is newer than this matrix. Its message names these steps. A prerelease tag, a registry error, or a timeout gives only a warning. It never edits a file.",
+    "Dependabot opens no version updates for `next`, `@next/*`, `react`, `react-dom`, or `react-is`, because each bump must move all copies together. Instead, the nightly Governance run calls `npm run drift:releases`. It reads the `latest` tag of `next` and `react` from the public npm registry, and it fails, without blocking, when one is newer than this matrix. Its message names these steps. A newer React counts only when the installed `next` accepts it in its `peerDependencies.react`; otherwise the message says that the React upgrade waits for Next. A prerelease tag, a registry error, or a timeout gives only a warning. It never edits a file.",
     "",
     "## Read-only source discovery",
     "",
