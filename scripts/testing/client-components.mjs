@@ -26,6 +26,7 @@ const PLAN = path.join(FIXTURE, ".tmp/plan.json");
 const REJECTED_PLAN = path.join(FIXTURE, ".tmp/rejected-plan.json");
 const REJECTED_HXX_OUTPUT = path.join(FIXTURE, ".tmp/rejected-hxx.tsx");
 const REJECTED_NUQS_HXX_OUTPUT = path.join(FIXTURE, ".tmp/rejected-nuqs-hxx.tsx");
+const ERASED_ABSTRACT_OUTPUT = path.join(FIXTURE, ".tmp/erased-abstract");
 const GENERATED_REACT_LINT_NEGATIVE_OUTPUT = path.join(
   FIXTURE,
   ".tmp/client_components_react_lint_negative/GeneratedMissingDependency.tsx",
@@ -996,6 +997,15 @@ function verifyNegativeControls() {
   );
   assert.equal(fs.existsSync(REJECTED_NUQS_HXX_OUTPUT), false, "invalid nuqs adapter HXX emitted TSX");
   assert.equal(fs.existsSync(REJECTED_PLAN), false, "invalid nuqs adapter HXX emitted an adapter plan");
+
+  // The positive control of NXHX-REACT-ANALYZER-COLLISION-0007: genes-ts erases an abstract to its
+  // underlying type, so an abstract with the name of the render function must build, with output.
+  fs.rmSync(ERASED_ABSTRACT_OUTPUT, { recursive: true, force: true });
+  run("haxe", ["tests/client-components/build-erased-abstract.hxml"]);
+  const erased = fs.readFileSync(path.join(ERASED_ABSTRACT_OUTPUT, "client_components_negative/ErasedAbstractName.tsx"), "utf8");
+  assert(erased.includes("\tlabel: string\n"), "genes-ts no longer erases the abstract of the erased-abstract control");
+  assert(erased.includes("function ErasedAbstractNameComponent(props: ErasedAbstractNameProps): JSX.Element {"));
+  assert(erased.includes("ErasedAbstractName.render = ErasedAbstractNameComponent;"));
 }
 
 function generatedProof() {

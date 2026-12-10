@@ -1,0 +1,15 @@
+# A positive control with output: genes-ts must generate the case below, which
+# the build-negative.hxml checks of NXHX-REACT-ANALYZER-COLLISION-0007 must not reject.
+-lib genes-ts
+-cp src
+-cp tests/client-components/negative
+-main client_components_negative.NoRuntime
+-js tests/client-components/.tmp/erased-abstract/index.tsx
+-D genes.ts
+-D genes.ts.no_extension
+-D nextjshx.app-root=tests/client-components/next-app/app
+-D nextjshx.generated-root=tests/client-components/.tmp/erased-abstract
+-D nextjshx.adapter-plan-output=tests/client-components/.tmp/erased-abstract/plan.json
+-D client_component_case=erased-abstract-name
+--macro client_components_negative.Fixture.install()
+--macro client_components_negative.Fixture.reject()

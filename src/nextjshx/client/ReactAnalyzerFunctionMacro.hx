@@ -111,19 +111,37 @@ class ReactAnalyzerFunctionMacro {
 	 * Component `SortableTodoRow` had that error. So this macro checks the
 	 * names first and points at the Client Component or the Hook.
 	 *
-	 * What: every type of the module except extern classes and enums, which
-	 * genes-ts does not emit, and the public module-level fields and the
-	 * requests of the classes that Haxe built before `type`. Haxe builds the
-	 * classes of a module one after another, so `checkModuleFields` checks a
-	 * module-level field that Haxe builds after a request. Names that only
-	 * genes-ts makes, such as import names, stay its own check.
+	 * What: the classes, interfaces, enums, and typedefs of the module, except
+	 * extern classes and enums, which genes-ts does not emit, and the public
+	 * module-level fields and the requests of the classes that Haxe built
+	 * before `type`. Haxe builds the classes of a module one after another, so
+	 * `checkModuleFields` checks a module-level field that Haxe builds after a
+	 * request.
+	 *
+	 * A class, interface, or enum counts even when nothing uses it. genes-ts
+	 * rejects it only when dead-code elimination keeps it, so an unused one
+	 * builds there, and the first use of it, in any module, breaks the build.
+	 * This check does not depend on dead-code elimination: the module gives the
+	 * same verdict whether or not the type is used.
+	 *
+	 * An abstract does not count. genes-ts erases it to its underlying type,
+	 * for example `string`, so it gives the module no binding. Only the
+	 * implementation class of an abstract with a method that is not inline is
+	 * a binding (with the abstract's name), and that one stays the genes-ts
+	 * check.
+	 *
+	 * Names that only genes-ts makes also stay its check, for example the name
+	 * of an imported class: a Client Component `Name` that imports a class
+	 * `NameComponent` gets GENES-MODULE-FUNCTION-COLLISION-005. That error has
+	 * no file or line until genes-ts falls back to the position of the field
+	 * when a request has none, which is tracked as a separate genes-ts change.
 	 */
 	static function moduleBindings(type:ClassType):Map<String, String> {
 		final bindings = new Map<String, String>();
 		for (moduleType in Context.getModule(type.module)) {
 			switch moduleType {
 				case TInst(_.get() => other, _) if (other.name != type.name):
-					// An abstract has its own entry, and the class of the module-level fields is no binding.
+					// The class of the module-level fields is no binding, and the implementation class of an abstract stays the genes-ts check.
 					if (!other.isExtern && !isModuleFields(other) && !other.kind.match(KAbstractImpl(_))) {
 						bindings.set(other.name, '${other.isInterface ? "interface" : "class"} ${other.name}');
 					}
@@ -139,8 +157,6 @@ class ReactAnalyzerFunctionMacro {
 					bindings.set(other.name, 'enum ${other.name}');
 				case TType(_.get() => other, _):
 					bindings.set(other.name, 'typedef ${other.name}');
-				case TAbstract(_.get() => other, _):
-					bindings.set(other.name, 'abstract ${other.name}');
 				case _:
 			}
 		}
