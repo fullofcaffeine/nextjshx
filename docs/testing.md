@@ -21,15 +21,72 @@ shape.
 
 A lane's `mutatingRoots` list every file and folder in the repository that
 the lane creates, changes, or deletes while it runs, also when it removes or
-restores them before it ends. A folder covers everything in it. Writes to the
-system temporary folder do not count. The lane runner runs the lanes of one
-command one after another. It does not read this list, and it does not stop
-a second command in the same checkout. So do not run two lanes at the same
-time in one checkout when their lists overlap; for example, `cli.dev`, the
-`fixture.stable.*` lanes, and `snapshots` all write into
-`tests/fixtures/next-stable`. Use a second worktree instead. A lane that only
-needs to compile shared files can compile a copy: `haxe.positive` compiles
-the next-stable fixture as a copy in `tests/haxe/.tmp`.
+restores them before it ends. A folder covers everything in it, and `*`
+matches as it does in `paths`. Writes to the system temporary folder do not
+count.
+
+**The runner checks this list.** Before and after each lane, the runner
+reads the type, inode, mode, size, and modification time of each path in the
+checkout. When a path outside the list was added, changed, or removed, the
+lane fails with the outcome `undeclared-writes`, and the error lists the
+paths. A new or removed folder shows as one line. To fix the failure, add the
+path, or a folder that holds it, to the list, or stop the lane from writing
+it. The check does not read a path in the list. It also does not read:
+
+- `.git`, `.beads`, and `.claude`, because Git, Beads, and agent tools write
+  there from other commands;
+- the runner's own records in `.nextjshx/testing/results`;
+- a nested Git checkout, such as a worktree;
+- `.DS_Store` files, which the macOS Finder writes;
+- the files in an installed package in `node_modules`. The check reads each
+  package folder and every dot-folder, such as `node_modules/.cache`, so it
+  sees a new or removed package, a new file at the top of a package, and a
+  cache write. It does not see an edit deeper in a package: reading every
+  package file (about 30,000 entries) takes seconds per lane on a loaded
+  host, and no lane edits an installed package.
+
+The check reads file metadata, not `git status --ignored`. Git status shows
+an ignored folder as one line, so it does not see a write into an ignored
+folder that is already there, such as `tools/cli/.tmp` or `.next`, where
+most lanes write. The check cannot see a file that a lane changes and then
+puts back with the same size, modification time, and inode. It also cannot
+tell which program wrote a path, so a file that you edit while a lane runs
+fails the lane. Run the lane again.
+
+The check runs in CI and on your machine: in the pre-commit and pre-push
+hooks, and in `test:focused`, `test:changed`, `test:smoke`, and
+`test:harness`. CI gives the clearest result, because nothing else writes in
+its fresh checkout, and it runs the check on every push. But in CI only the
+harness lanes go through the runner; the other CI jobs run their npm scripts
+directly. So a lane outside the `harness` group is checked only when you run
+it with `test:focused` or `test:changed`, or when a hook runs it. On your
+machine the check finds an undeclared write before the commit. It adds less
+than a second per lane. Each result record holds the paths in
+`undeclaredWrites`, and the time of the check in `durationsMs.setup` and
+`durationsMs.cleanup`.
+
+**One runner command at a time in each checkout.** While a runner command
+runs lanes, it holds a lock, the file `nextjshx-test-lanes.lock` in the Git
+folder of the checkout. A second runner command in the same checkout waits.
+It prints which command holds the lock and which lane that command runs. It
+stops with an error after the longest lane timeout in the manifest
+(30 minutes). Every lane takes the lock, also a lane with an empty list,
+because its write check needs the checkout to itself. Each linked worktree
+has its own Git folder and so its own lock: lanes in two worktrees run at the
+same time. A lock whose runner no longer runs on this host is removed. A
+runner command that a lane starts does not wait for its own parent. When you
+stop the runner, for example with Ctrl-C, it also stops the lane that runs
+and releases the lock.
+
+So to run two lanes at the same time, use a second worktree. For example,
+`cli.dev`, the `fixture.stable.*` lanes, and `snapshots` all write into
+`tests/fixtures/next-stable`. A lane that only needs to compile shared files
+can compile a copy: `haxe.positive` compiles the next-stable fixture as a
+copy in `tests/haxe/.tmp`. Its unit test
+(`scripts/testing/haxe-fixtures.test.mjs`) then makes the copy again,
+without the compiled output, so the compiled output is gone when the lane
+ends. To read it, run `node scripts/testing/haxe-fixtures.mjs positive`
+alone.
 
 Each lane also names its groups:
 
@@ -435,7 +492,8 @@ responses fail the test.
 Focused, changed, smoke, and harness runs write ignored records under
 `.nextjshx/testing/`. Each record holds the commit and dirty-patch identity,
 the selection reason, the environment, the time taken, the outcome, timeout
-and retry state, prepared-build state, artifacts, and the reproduction command.
+and retry state, prepared-build state, the paths that the lane wrote outside
+its `mutatingRoots`, artifacts, and the reproduction command.
 
 Failing tests are never retried into green. Playwright has zero automatic
 retries. Every lane has a timeout and its own process group with TERM/KILL
