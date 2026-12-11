@@ -13,6 +13,22 @@ import { prepareStableCssModule } from "../fixtures/next-stable-css-modules.mjs"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CONTRACT_PATH = path.join(ROOT, "tests/haxe/fixtures.json");
+// The next-stable fixture is shared: cli.dev, snapshots, and the fixture
+// lanes build it in place. This lane compiles a copy in its own folder, so a
+// lane that runs at the same time never sees this lane's output.
+const STABLE_FIXTURE = "tests/fixtures/next-stable";
+const STABLE_COPY = "tests/haxe/.tmp/next-stable";
+// Generated output and tool state in the shared fixture; the copy leaves them out.
+const STABLE_GENERATED = new Set([
+  ".genes",
+  ".next",
+  ".nextjshx",
+  "cache",
+  "next-env.d.ts",
+  "node_modules",
+  "src-gen",
+  "tsconfig.tsbuildinfo",
+]);
 const SCHEMA_PATH = path.join(ROOT, "schemas/haxe-fixtures.schema.json");
 const HAXE_VERSION = "4.3.7";
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
@@ -93,13 +109,38 @@ function verifyHaxeVersion() {
   assert.equal(result.stdout.trim(), HAXE_VERSION, `expected Haxe ${HAXE_VERSION}`);
 }
 
+/**
+ * Copies the next-stable fixture, without its generated output, to
+ * STABLE_COPY and returns the copy's build file, in which each path of the
+ * fixture names the copy instead. Haxe reads the paths of a build file from
+ * the repository root, so only the paths that start with STABLE_FIXTURE change.
+ */
+export function copyStableFixture() {
+  const copy = path.join(ROOT, STABLE_COPY);
+  fs.rmSync(copy, { recursive: true, force: true });
+  fs.cpSync(path.join(ROOT, STABLE_FIXTURE), copy, {
+    recursive: true,
+    filter: (source) => !STABLE_GENERATED.has(path.relative(path.join(ROOT, STABLE_FIXTURE), source)),
+  });
+  const build = path.join(copy, "build.hxml");
+  const text = fs.readFileSync(build, "utf8").replaceAll(`${STABLE_FIXTURE}/`, `${STABLE_COPY}/`);
+  if (text.includes(STABLE_FIXTURE)) {
+    throw new FixtureFailure(`${STABLE_FIXTURE}/build.hxml names the fixture in a form that the copy cannot rewrite`);
+  }
+  fs.writeFileSync(build, text);
+  return { copy, build: `${STABLE_COPY}/build.hxml` };
+}
+
 async function runPositive(fixtures) {
   for (const fixture of fixtures) {
     console.log(`[haxe-fixtures] positive ${fixture.id}`);
+    let build = fixture.build;
     if (fixture.id === "next-stable-app-router") {
-      await prepareStableCssModule();
+      const stable = copyStableFixture();
+      await prepareStableCssModule(stable.copy);
+      build = stable.build;
     }
-    const result = runHaxe(fixture.build, "inherit");
+    const result = runHaxe(build, "inherit");
     assert.equal(result.status, 0, `${fixture.id} failed to compile`);
   }
   console.log(`[haxe-fixtures] positive: OK: ${fixtures.length} fixture(s)`);
@@ -155,7 +196,7 @@ function runNegative(fixtures) {
   console.log(`[haxe-fixtures] negative: OK: ${fixtures.length} fixture(s)`);
 }
 
-try {
+async function main() {
   verifyHaxeVersion();
   const contract = validateContract();
   const mode = process.argv[2] ?? "all";
@@ -173,7 +214,13 @@ try {
     default:
       throw new FixtureFailure(`unknown mode ${mode}; expected positive, negative, or all`);
   }
-} catch (error) {
-  console.error(`[haxe-fixtures] ERROR: ${error.message}`);
-  process.exitCode = 1;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(`[haxe-fixtures] ERROR: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

@@ -33,6 +33,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const EXAMPLE = path.join(ROOT, "examples/todoapp-next");
 const GENERATED = path.join(EXAMPLE, "src-gen");
 const CONTROL = path.join(EXAMPLE, ".nextjshx");
+// With CI set, Next's telemetry creates `<working directory>/cache` even when
+// it is disabled (see clean() in scripts/testing/cache-boundaries.mjs).
+const TELEMETRY_CACHE = path.join(EXAMPLE, "cache");
 const STATE = path.join(CONTROL, "todoapp-state.tsv");
 const SEED = path.join(EXAMPLE, "data/seed.tsv");
 const NEXT_CONFIG = path.join(EXAMPLE, "next.config.mjs");
@@ -473,6 +476,7 @@ async function removeGeneratedState({ keepBuild = false } = {}) {
     fs.rm(path.join(EXAMPLE, "next-env.d.ts"), { force: true }),
     fs.rm(path.join(EXAMPLE, "tsconfig.tsbuildinfo"), { force: true }),
     fs.rm(path.join(EXAMPLE, "public/styles.css"), { force: true }),
+    fs.rm(TELEMETRY_CACHE, { recursive: true, force: true }),
     ...(keepBuild ? [] : [fs.rm(path.join(EXAMPLE, ".next"), { recursive: true, force: true })]),
   ]);
   await removeEmptyAdapterDirectories();
@@ -483,6 +487,7 @@ async function removePublishedSources() {
     fs.rm(GENERATED, { recursive: true, force: true }),
     fs.rm(path.join(CONTROL, "default-plan.json"), { force: true }),
     fs.rm(path.join(CONTROL, "manifest.json"), { force: true }),
+    fs.rm(TELEMETRY_CACHE, { recursive: true, force: true }),
     ...[...GENERATED_ADAPTERS, ...LEGACY_GENERATED_ADAPTERS].map((relative) =>
       fs.rm(path.join(EXAMPLE, relative), { force: true }),
     ),

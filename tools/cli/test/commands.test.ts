@@ -2371,10 +2371,19 @@ function installedNextTypegen(): {
       path.dirname(resolve("next/package.json")),
       "dist/bin/next",
     );
+    // If a link above is missing, Next runs its package manager to install
+    // the package. npm, offline and with an empty cache, then fails at once
+    // instead of fetching the package from the network (nxhx-s8y.1.121).
     const result = spawnSync(process.execPath, [next, "typegen", "."], {
       cwd: root,
       encoding: "utf8",
-      env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+      env: {
+        ...process.env,
+        NEXT_TELEMETRY_DISABLED: "1",
+        npm_config_user_agent: "npm",
+        npm_config_offline: "true",
+        npm_config_cache: path.join(root, ".npm-cache"),
+      },
     });
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
     const header = readFileSync(

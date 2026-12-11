@@ -25,6 +25,11 @@ const GENERATED = [
   "node_modules",
   "next-env.d.ts",
   "tsconfig.tsbuildinfo",
+  // With CI set, as the lane runner sets it, Next's telemetry opens a
+  // preference store in `<working directory>/cache`
+  // (next/dist/telemetry/storage.js), even with telemetry disabled. The CLI
+  // starts `next build` here, so it creates next-app/cache.
+  "cache",
 ];
 
 function run(command, args, options = {}) {

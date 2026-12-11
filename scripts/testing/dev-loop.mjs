@@ -364,6 +364,9 @@ async function removeGeneratedState() {
     fs.rm(path.join(FIXTURE, ".nextjshx"), { recursive: true, force: true }),
     fs.rm(path.join(FIXTURE, "next-env.d.ts"), { force: true }),
     fs.rm(path.join(FIXTURE, "tsconfig.tsbuildinfo"), { force: true }),
+    // With CI set, Next's telemetry creates `<working directory>/cache` even
+    // when it is disabled (see clean() in scripts/testing/cache-boundaries.mjs).
+    fs.rm(path.join(FIXTURE, "cache"), { recursive: true, force: true }),
     ...GENERATED_ADAPTERS.map((relative) =>
       fs.rm(path.join(FIXTURE, relative), { force: true }),
     ),

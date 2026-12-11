@@ -73,6 +73,14 @@ function clean() {
     recursive: true,
     force: true,
   });
+  // Git tracks no file in next-app/app, so the rendered adapters create it.
+  try {
+    fs.rmdirSync(path.join(NEXT_APP, "app"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") {
+      throw error;
+    }
+  }
 }
 
 function verifyNegativeCases() {
