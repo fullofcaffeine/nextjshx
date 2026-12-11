@@ -94,6 +94,9 @@ echo "[pre-commit] Running the fast lanes that own the staged paths..."
 # sign-off until the design reviewer approves it (docs/dx-benchmark.md#freeze).
 # Pre-push and CI do not set this, so they need the verdict.
 export NEXTJSHX_FREEZE_ALLOW_PENDING=1
+# When another runner command holds the lane lock of this checkout, the runner
+# waits only 60 seconds in a hook, and then names that command.
+export NEXTJSHX_GIT_HOOK=pre-commit
 node "$ROOT_DIR/scripts/testing/test-lanes.mjs" changed --staged --hook
 
 echo "[pre-commit] OK"

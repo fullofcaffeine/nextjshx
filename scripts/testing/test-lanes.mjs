@@ -896,7 +896,7 @@ function runId() {
   return `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`;
 }
 
-async function runLane(lane, reasons, currentRunId, lockToken) {
+async function runLane(lane, reasons, currentRunId, lockToken, allRoots) {
   const resultDirectory = path.join(RESULTS_ROOT, "results", currentRunId);
   fs.mkdirSync(resultDirectory, { recursive: true });
   const identity = repositoryIdentity();
@@ -976,13 +976,13 @@ async function runLane(lane, reasons, currentRunId, lockToken) {
     );
   }
   if (outcome === "undeclared-writes") {
-    throw new TestLaneFailure(describeUndeclaredWrites(lane.id, undeclaredWrites));
+    throw new TestLaneFailure(describeUndeclaredWrites(lane.id, undeclaredWrites, allRoots));
   }
   if (outcome !== "passed") {
     // The paths can explain the failure, for example a lane that stopped
     // before it cleaned up.
     if (undeclaredWrites.length > 0) {
-      console.error(`[test-loop] ${describeUndeclaredWrites(lane.id, undeclaredWrites)}`);
+      console.error(`[test-loop] ${describeUndeclaredWrites(lane.id, undeclaredWrites, allRoots)}`);
     }
     throw new TestLaneFailure(`${lane.id} ${outcome}; reproduce with ${lane.reproduction}`);
   }
@@ -1064,10 +1064,21 @@ export function checkLockedInstall(root = ROOT) {
 // that is already there, such as tools/cli/.tmp or .next, where most lanes
 // write. With every ignored file listed, it shows names only, not changes.
 
-// Top-level folders that other programs change while a lane runs: Git's own
-// data, the Beads database (bd writes it from any session), and agent
-// settings and worktrees. The check does not read them.
-const UNCHECKED_TOP_LEVEL = new Set([".git", ".beads", ".claude"]);
+// Paths that other programs own and change while a lane runs, from any
+// session: Git's own data, the Beads database (bd and its hooks write it at
+// any time), agent settings and worktrees, the pinned bd that
+// `npm run beads:install-pinned` installs, and the clean-scan record that the
+// Beads secret scan of pre-push and `npm run beads:push` writes. No lane
+// writes them, so the check does not read them (nxhx-s8y.1.124).
+const UNCHECKED_PATHS = new Set([".git", ".beads", ".claude", ".cache/beads-bin", ".cache/beads-gitleaks"]);
+// The folders that hold an unchecked path, such as .cache. Such a folder can
+// appear together with that path, so only its entries count.
+const UNCHECKED_PARENTS = new Set(
+  [...UNCHECKED_PATHS].flatMap((file) => {
+    const parts = file.split("/");
+    return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join("/"));
+  }),
+);
 // The macOS Finder writes this file into each folder that a person opens.
 const UNCHECKED_NAMES = new Set([".DS_Store"]);
 
@@ -1112,11 +1123,8 @@ function snapshotCheckout(root, mayWrite) {
       return;
     }
     for (const name of names) {
-      if ((relative === "" && UNCHECKED_TOP_LEVEL.has(name)) || UNCHECKED_NAMES.has(name)) {
-        continue;
-      }
       const child = relative === "" ? name : `${relative}/${name}`;
-      if (mayWrite(child)) {
+      if (UNCHECKED_PATHS.has(child) || UNCHECKED_NAMES.has(name) || mayWrite(child)) {
         continue;
       }
       let stats;
@@ -1140,7 +1148,9 @@ function snapshotCheckout(root, mayWrite) {
           childMode = "scope";
         }
       }
-      snapshot.set(child, statSignature(stats, childMode !== null));
+      if (!(stats.isDirectory() && UNCHECKED_PARENTS.has(child))) {
+        snapshot.set(child, statSignature(stats, childMode !== null));
+      }
       if (childMode !== null) {
         readFolder(child, childMode);
       }
@@ -1191,17 +1201,45 @@ export function startWriteCheck(root, mutatingRoots) {
 }
 
 const LISTED_WRITES = 20;
+const UNLISTED_MARK = "[no lane lists this path]";
 
-export function describeUndeclaredWrites(laneId, writes) {
-  const lines = writes.slice(0, LISTED_WRITES).map(({ change, path: file }) => `  ${change.padEnd(7)} ${file}`);
+// The check cannot tell which program wrote a path, so a path that a person,
+// an editor, or an agent changes while a lane runs fails the lane, also in
+// pre-commit. That stays a failure, not a warning (nxhx-s8y.1.124): such a
+// path is mostly a source file that the lane reads, so the lane may have read
+// a half-changed checkout; and for a lane outside the harness group, which CI
+// runs without the runner, this check is the only one. The message marks each
+// path that no lane lists in `allRoots`: another program may have changed it,
+// or the lane writes it and its list misses it, as with the folder that the
+// D8 fixtures test made at the repository root. A second run tells them apart.
+export function describeUndeclaredWrites(laneId, writes, allRoots) {
+  const listed = writeRootMatcher(allRoots);
+  const isListed = (file) => {
+    for (let end = file.length; end > 0; end = file.lastIndexOf("/", end - 1)) {
+      if (listed(file.slice(0, end))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const lines = writes
+    .slice(0, LISTED_WRITES)
+    .map(({ change, path: file }) => `  ${change.padEnd(7)} ${file}${isListed(file) ? "" : `  ${UNLISTED_MARK}`}`);
   if (writes.length > LISTED_WRITES) {
     lines.push(`  ... and ${writes.length - LISTED_WRITES} more`);
   }
+  const unlisted = writes.filter(({ path: file }) => !isListed(file)).length;
+  const otherWriter =
+    unlisted === 0
+      ? "If another program changed a path while the lane ran, run the lane again."
+      : `No lane lists ${unlisted} of these paths. Either the lane writes them, or a person, an editor, or another ` +
+        "program changed them while the lane ran, and the lane may have read a half-changed checkout. Run the lane " +
+        "again when nothing else writes in this checkout: a path that comes back is the lane's. In CI nothing else " +
+        "writes, so there the lane wrote them.";
   return (
     `${laneId} changed ${writes.length} path(s) outside its mutatingRoots in config/test-lanes.json:\n` +
     `${lines.join("\n")}\n` +
-    "List each path, or a folder that holds it, in the lane's mutatingRoots, or stop the lane from writing it. " +
-    "If another program changed a path while the lane ran, run the lane again."
+    `List each path, or a folder that holds it, in the lane's mutatingRoots, or stop the lane from writing it. ${otherWriter}`
   );
 }
 
@@ -1234,18 +1272,85 @@ function readLockHolder(lockPath) {
   }
 }
 
-// Only a runner on this host can be checked. EPERM means that the process
-// runs, as another user.
+// A lock record holds when its runner started, so that a later process that
+// gets the same pid does not keep a dead lock for the whole wait
+// (nxhx-s8y.1.124). This is processStartTime of
+// tools/cli/src/process-identity.ts, without the CLI's process table. The
+// runner cannot import that file: it is TypeScript that only the CLI build
+// compiles, and the runner is plain JavaScript that must run right after
+// `npm ci`, also before it prepares that build for a lane. The two need not
+// give the same text, because only the runner reads its lock.
+//
+// The result is text that only the same process gives, or null when this
+// platform does not report it. Linux reads the boot ID and the start time in
+// clock ticks from /proc. macOS and other Unix systems ask the system ps, from
+// /bin or /usr/bin and never from PATH, for the start time to the second, in
+// the C locale and UTC so that each process gets the same text. A macOS
+// sandbox refuses to start ps, so there the result is null.
+let linuxBootId;
+
+function processStartTime(pid) {
+  if (process.platform === "linux") {
+    let stat;
+    try {
+      stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch {
+      return null;
+    }
+    if (linuxBootId === undefined) {
+      try {
+        linuxBootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      } catch {
+        linuxBootId = "unknown-boot";
+      }
+    }
+    // The command name in field 2 may hold spaces and parentheses, so count
+    // the fields after its closing parenthesis. Field 22 is the start time.
+    const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return ticks !== undefined && /^[0-9]+$/.test(ticks) ? `linux:${linuxBootId}:${ticks}` : null;
+  }
+  const ps = process.platform === "win32" ? undefined : ["/bin/ps", "/usr/bin/ps"].find((file) => fs.existsSync(file));
+  if (ps === undefined) {
+    return null;
+  }
+  const result = spawnSync(ps, ["-o", "lstart=", "-p", String(pid)], {
+    encoding: "utf8",
+    env: { PATH: "/bin:/usr/bin", LC_ALL: "C", TZ: "UTC0" },
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 5_000,
+  });
+  const started = result.error === undefined && result.status === 0 ? result.stdout.trim().replace(/\s+/g, " ") : "";
+  return started === "" ? null : `ps:${started}`;
+}
+
+// EPERM means that the process runs, as another user.
+function processRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+// True only when the runner of a lock provably no longer runs: no process
+// has its pid, or the process with its pid started at another time. Only a
+// runner on this host can be checked. A record without a start time, from a
+// host that refuses ps or from before nxhx-s8y.1.124, counts as live while
+// its pid runs.
 function holderIsGone(holder) {
   if (holder.unreadable || holder.host !== os.hostname() || !Number.isInteger(holder.pid)) {
     return false;
   }
-  try {
-    process.kill(holder.pid, 0);
-    return false;
-  } catch (error) {
-    return error.code === "ESRCH";
+  if (!processRuns(holder.pid)) {
+    return true;
   }
+  if (typeof holder.startTime !== "string") {
+    return false;
+  }
+  const started = processStartTime(holder.pid);
+  // With no start time, the process may have ended since the first look.
+  return started === null ? !processRuns(holder.pid) : started !== holder.startTime;
 }
 
 function describeHolder(holder) {
@@ -1262,10 +1367,13 @@ function writeAtomically(target, text) {
   fs.renameSync(staged, target);
 }
 
+// `hook` names the Git hook that runs this command, if one does; it changes
+// only the advice in the messages.
 export async function acquireCheckoutLock({
   lockPath,
   command,
   waitSeconds,
+  hook,
   pollMilliseconds = 1000,
   inheritedToken = process.env[LOCK_TOKEN_VARIABLE],
   log = (line) => console.log(line),
@@ -1274,7 +1382,14 @@ export async function acquireCheckoutLock({
     return { token: inheritedToken, reentrant: true, setLane() {}, release() {} };
   }
   const token = crypto.randomUUID();
-  const owner = { token, pid: process.pid, host: os.hostname(), command, startedAt: new Date().toISOString() };
+  const owner = {
+    token,
+    pid: process.pid,
+    startTime: processStartTime(process.pid),
+    host: os.hostname(),
+    command,
+    startedAt: new Date().toISOString(),
+  };
   const staged = `${lockPath}.${token}`;
   fs.writeFileSync(staged, `${JSON.stringify(owner)}\n`);
   try {
@@ -1299,22 +1414,29 @@ export async function acquireCheckoutLock({
         // same instant are not fully excluded; that needs a crashed runner too.
         if (readLockHolder(lockPath)?.token === holder.token) {
           fs.rmSync(lockPath, { force: true });
-          log(`[test-loop] removed the lane lock of pid ${holder.pid}, which no longer runs`);
+          log(`[test-loop] removed the lane lock of pid ${holder.pid}: that runner no longer runs`);
         }
         continue;
       }
       if (Date.now() - started >= waitSeconds * 1000) {
+        const advice =
+          hook === undefined
+            ? "Wait until it ends, stop it, or run this command in a second worktree."
+            : `The ${hook} hook waits only ${waitSeconds}s. Try again when that command has ended, or stop it.`;
         throw new TestLaneFailure(
           `another runner command still runs lanes in this checkout after ${waitSeconds}s: ${describeHolder(holder)}. ` +
-            `Wait until it ends, stop it, or run this command in a second worktree. Lock: ${lockPath}`,
+            `${advice} Lock: ${lockPath}`,
         );
       }
       if (Date.now() - noticeAt >= 60_000) {
         noticeAt = Date.now();
+        const advice =
+          hook === undefined
+            ? `Waiting up to ${waitSeconds}s; or stop that command, or use a second worktree.`
+            : `The ${hook} hook waits up to ${waitSeconds}s; or stop that command.`;
         log(
           `[test-loop] waiting: another runner command runs lanes in this checkout: ${describeHolder(holder)}. ` +
-            "Lanes of one checkout run one at a time, because each lane's write check needs the checkout to itself. " +
-            `Waiting up to ${waitSeconds}s; or stop that command, or use a second worktree.`,
+            `Lanes of one checkout run one at a time, because each lane's write check needs the checkout to itself. ${advice}`,
         );
       }
       await new Promise((resolve) => setTimeout(resolve, pollMilliseconds));
@@ -1360,32 +1482,49 @@ function stopOnSignals(lock) {
   };
 }
 
+// The hooks in scripts/hooks set this variable to their name before they run
+// lanes. Nothing else tells the runner that a hook runs it: pre-push runs
+// `npm run test:smoke` like a person, and the `--hook` of pre-commit only
+// picks the hook lanes.
+const GIT_HOOK_VARIABLE = "NEXTJSHX_GIT_HOOK";
+const HOOK_LOCK_WAIT_SECONDS = 60;
+
 // A second runner command waits as long as the longest lane may run. The
 // runner stops a lane at its timeout, so a longer wait means that the other
-// command runs many lanes, and the person had better know.
-function lockWaitSeconds(manifest) {
-  return Math.max(...manifest.lanes.map((lane) => lane.timeoutSeconds));
+// command runs many lanes, and the person had better know. In a Git hook it
+// waits only a minute: a commit or a push must not hang for half an hour
+// behind a command in another terminal (nxhx-s8y.1.124). The message then
+// names that command.
+export function lockWait(manifest, environment = process.env) {
+  const hook = environment[GIT_HOOK_VARIABLE] || undefined;
+  return {
+    hook,
+    seconds: hook === undefined ? Math.max(...manifest.lanes.map((lane) => lane.timeoutSeconds)) : HOOK_LOCK_WAIT_SECONDS,
+  };
 }
 
-async function runLanes(entries, waitSeconds) {
+async function runLanes(entries, manifest) {
   if (entries.some(({ lane }) => lane.preparation.includes("locked-npm"))) {
     checkLockedInstall();
   }
   if (entries.length === 0) {
     return;
   }
+  const wait = lockWait(manifest);
   const lock = await acquireCheckoutLock({
     // The Git folder of this checkout: each worktree has its own.
     lockPath: path.join(git(["rev-parse", "--absolute-git-dir"]), "nextjshx-test-lanes.lock"),
     command: [path.basename(process.argv[1] ?? "test-lanes.mjs"), ...process.argv.slice(2)].join(" "),
-    waitSeconds,
+    waitSeconds: wait.seconds,
+    hook: wait.hook,
   });
   const removeSignalHandlers = stopOnSignals(lock);
+  const allRoots = manifest.lanes.flatMap((lane) => lane.mutatingRoots);
   try {
     const currentRunId = runId();
     for (const entry of entries) {
       lock.setLane(entry.lane.id);
-      await runLane(entry.lane, entry.reasons, currentRunId, lock.token);
+      await runLane(entry.lane, entry.reasons, currentRunId, lock.token, allRoots);
     }
   } finally {
     removeSignalHandlers();
@@ -1504,7 +1643,7 @@ async function main() {
     }
     if (command === "changed") {
       const executable = selection.selectedLanes.filter(({ lane }) => !hookOnly || lane.hook);
-      await runLanes(executable, lockWaitSeconds(manifest));
+      await runLanes(executable, manifest);
     }
     return;
   }
@@ -1514,11 +1653,11 @@ async function main() {
     if (!lane) {
       throw new TestLaneFailure(`unknown focused lane ${JSON.stringify(id)}`);
     }
-    await runLanes([{ lane, reasons: ["explicit focused lane"] }], lockWaitSeconds(manifest));
+    await runLanes([{ lane, reasons: ["explicit focused lane"] }], manifest);
     return;
   }
   if (command === "smoke" || command === "harness") {
-    await runLanes(byGroup(manifest, command), lockWaitSeconds(manifest));
+    await runLanes(byGroup(manifest, command), manifest);
     return;
   }
   throw new TestLaneFailure(

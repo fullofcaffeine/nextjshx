@@ -35,6 +35,11 @@ it. The check does not read a path in the list. It also does not read:
 
 - `.git`, `.beads`, and `.claude`, because Git, Beads, and agent tools write
   there from other commands;
+- `.cache/beads-bin` and `.cache/beads-gitleaks`, the pinned `bd` and the
+  record of the last clean Beads secret scan. `npm run beads:install-pinned`,
+  `npm run beads:push`, and the pre-push hook write them, also from another
+  terminal while a lane runs. A new `.cache` folder that holds only these
+  two is not reported either;
 - the runner's own records in `.nextjshx/testing/results`;
 - a nested Git checkout, such as a worktree;
 - `.DS_Store` files, which the macOS Finder writes;
@@ -49,9 +54,7 @@ The check reads file metadata, not `git status --ignored`. Git status shows
 an ignored folder as one line, so it does not see a write into an ignored
 folder that is already there, such as `tools/cli/.tmp` or `.next`, where
 most lanes write. The check cannot see a file that a lane changes and then
-puts back with the same size, modification time, and inode. It also cannot
-tell which program wrote a path, so a file that you edit while a lane runs
-fails the lane. Run the lane again.
+puts back with the same size, modification time, and inode.
 
 The check runs in CI and on your machine: in the pre-commit and pre-push
 hooks, and in `test:focused`, `test:changed`, `test:smoke`, and
@@ -65,18 +68,54 @@ than a second per lane. Each result record holds the paths in
 `undeclaredWrites`, and the time of the check in `durationsMs.setup` and
 `durationsMs.cleanup`.
 
+**A file that you edit while a lane runs fails the lane.** The check cannot
+tell which program wrote a path. So when a person, an editor, or an agent
+changes a path outside the lane's list while the lane runs, the lane fails,
+also in the pre-commit hook. This is a failure, not a warning:
+
+- Such a path is mostly a source file, which the lane reads. The lane may
+  have read a half-changed checkout, and its result record names the
+  checkout as it was when the lane started. So the result proves nothing.
+- In CI only the harness lanes go through the runner. For the other lanes,
+  the check on your machine is the only one, and a warning there is easy to
+  miss.
+- It is rare now that the check leaves out the Beads files. The main
+  checkout was read once a minute for 44 minutes while agents worked. Beads
+  wrote under `.beads` in 40 of those minutes, and the only other change
+  outside every list was the scan record in `.cache/beads-gitleaks`. In the
+  168 lane results of the first day of the check, and in a pre-commit run of
+  nxhx-s8y.1.124, each `undeclared-writes` failure was a real write by the
+  lane.
+
+The error marks each path that no lane lists in its `mutatingRoots` with
+`[no lane lists this path]`. Another program may have changed such a path,
+or the lane writes it and its list misses it. Run the lane again when nothing
+else writes in the checkout: a path that comes back is the lane's. In CI
+nothing else writes, so there the lane wrote it. A path without the mark is
+in the list of another lane, so this lane probably writes it too.
+
 **One runner command at a time in each checkout.** While a runner command
 runs lanes, it holds a lock, the file `nextjshx-test-lanes.lock` in the Git
 folder of the checkout. A second runner command in the same checkout waits.
 It prints which command holds the lock and which lane that command runs. It
 stops with an error after the longest lane timeout in the manifest
-(30 minutes). Every lane takes the lock, also a lane with an empty list,
-because its write check needs the checkout to itself. Each linked worktree
-has its own Git folder and so its own lock: lanes in two worktrees run at the
-same time. A lock whose runner no longer runs on this host is removed. A
-runner command that a lane starts does not wait for its own parent. When you
-stop the runner, for example with Ctrl-C, it also stops the lane that runs
-and releases the lock.
+(30 minutes). In the pre-commit and pre-push hooks it stops after
+60 seconds, so that a commit or a push does not hang behind a command in
+another terminal. The error names the hook and the command that holds the
+lock. The hooks set `NEXTJSHX_GIT_HOOK` to their name, and only this
+variable tells the runner that a hook runs it. Every lane takes the lock,
+also a lane with an empty list, because its write check needs the checkout
+to itself. Each linked worktree has its own Git folder and so its own lock:
+lanes in two worktrees run at the same time.
+
+A lock whose runner no longer runs on this host is removed. The lock holds
+the pid of its runner and when that process started, so a lock whose pid now
+names a later process is removed too. Linux reads the start time from
+`/proc`, and macOS asks the system `ps`. Where `ps` cannot run, as in a
+macOS sandbox, the lock has no start time, and it counts as held while a
+process has its pid. A runner command that a lane starts does not wait for
+its own parent. When you stop the runner, for example with Ctrl-C, it also
+stops the lane that runs and releases the lock.
 
 So to run two lanes at the same time, use a second worktree. For example,
 `cli.dev`, the `fixture.stable.*` lanes, and `snapshots` all write into
@@ -87,6 +126,26 @@ copy in `tests/haxe/.tmp`. Its unit test
 without the compiled output, so the compiled output is gone when the lane
 ends. To read it, run `node scripts/testing/haxe-fixtures.mjs positive`
 alone.
+
+**Linux.** The lists in `mutatingRoots` were made on macOS
+(nxhx-s8y.1.121), and CI runs on Linux. The check reads only metadata that
+Linux has too: type, inode, mode, size, and modification time. The lock
+needs a hard link in the Git folder, and on Linux the start time of its
+runner comes from `/proc`, not from `ps`. But a lane can write other paths
+on Linux, a Linux file system tells `App` and `app` apart, and a container
+file system, such as overlayfs, can give a file a new inode when it copies
+the file up. So CI, not a run on macOS, shows whether a list is complete.
+In the first CI run after a change to the check or to a list, make sure
+that:
+
+- no harness lane ends with `undeclared-writes`. If one does, its error and
+  result record list the paths: add each path that the lane writes on Linux
+  to its list;
+- `durationsMs.setup` and `durationsMs.cleanup` of each harness lane stay
+  below about a second;
+- the pid-reuse test of `npm run test:loop:self` passes in the
+  security-tooling job. On Linux it never skips, so it proves the start time
+  from `/proc`.
 
 Each lane also names its groups:
 

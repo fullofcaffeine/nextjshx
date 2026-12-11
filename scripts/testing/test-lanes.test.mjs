@@ -15,6 +15,7 @@ import {
   describeUndeclaredWrites,
   installDrift,
   loadManifest,
+  lockWait,
   npmScriptReferences,
   planValue,
   printPlan,
@@ -1444,6 +1445,25 @@ test("the write check leaves out Git, Beads, agent folders, nested checkouts, an
   );
 });
 
+// The Beads scripts keep the pinned bd and the clean-scan record of the Beads
+// secret scan in .cache, and `npm run beads:push` can write them from another
+// terminal while a lane runs (nxhx-s8y.1.124).
+test("the write check leaves out the Beads files in .cache, also when .cache is new, but reads the rest of .cache", () => {
+  withCheckout({ ".cache/beads-gitleaks/clean-state-v1": "a", ".cache/beads-bin/bd": "bd", ".cache/other/x": "a" }, (root) => {
+    age(root, ".cache/beads-gitleaks/clean-state-v1", ".cache/beads-bin/bd", ".cache/other/x");
+    const check = startWriteCheck(root, []);
+    writeTree(root, { ".cache/beads-gitleaks/clean-state-v1": "b", ".cache/beads-bin/bd": "a newer bd", ".cache/other/x": "b" });
+    assert.deepEqual(check.finish(), [{ change: "changed", path: ".cache/other/x" }]);
+  });
+  withCheckout({ "src/A.hx": "class A {}" }, (root) => {
+    const check = startWriteCheck(root, []);
+    writeTree(root, { ".cache/beads-gitleaks/clean-state-v1": "a" });
+    assert.deepEqual(check.finish(), []);
+    writeTree(root, { ".cache/lane-cache/entry": "a" });
+    assert.deepEqual(check.finish(), [{ change: "added", path: ".cache/lane-cache" }]);
+  });
+});
+
 test("the write check reads node_modules caches and package folders, not every package file", () => {
   withCheckout(
     {
@@ -1478,22 +1498,54 @@ test("the write check reads node_modules caches and package folders, not every p
 });
 
 test("a write check failure names the lane, each path, and the fix", () => {
+  // Another lane lists cache and tools/cli/.tmp, so this lane probably writes them too.
   assert.equal(
-    describeUndeclaredWrites("demo.lane", [
-      { change: "added", path: "cache" },
-      { change: "removed", path: "src/b.hx" },
-    ]),
+    describeUndeclaredWrites(
+      "demo.lane",
+      [
+        { change: "added", path: "cache" },
+        { change: "changed", path: "tools/cli/.tmp/build.json" },
+      ],
+      ["cache", "tools/cli/.tmp"],
+    ),
     "demo.lane changed 2 path(s) outside its mutatingRoots in config/test-lanes.json:\n" +
       "  added   cache\n" +
-      "  removed src/b.hx\n" +
+      "  changed tools/cli/.tmp/build.json\n" +
       "List each path, or a folder that holds it, in the lane's mutatingRoots, or stop the lane " +
       "from writing it. If another program changed a path while the lane ran, run the lane again.",
   );
   const many = Array.from({ length: 23 }, (_, index) => ({ change: "added", path: `f${String(index).padStart(2, "0")}` }));
-  const lines = describeUndeclaredWrites("demo.lane", many).split("\n");
+  const lines = describeUndeclaredWrites("demo.lane", many, ["f*"]).split("\n");
   assert.equal(lines[0], "demo.lane changed 23 path(s) outside its mutatingRoots in config/test-lanes.json:");
   assert.equal(lines[20], "  added   f19");
   assert.equal(lines[21], "  ... and 3 more");
+});
+
+// The check cannot tell who wrote a path. A path that no lane lists may be an
+// edit by a person, an editor, or an agent while the lane ran, or a write
+// that the lane's list misses: the lane still fails, and the message says how
+// to tell them apart (nxhx-s8y.1.124).
+test("a write check failure marks each path that no lane lists, and says that another program may have changed it", () => {
+  assert.equal(
+    describeUndeclaredWrites(
+      "demo.lane",
+      [
+        { change: "added", path: "cache" },
+        { change: "changed", path: "docs/testing.md" },
+        { change: "removed", path: "src/b.hx" },
+      ],
+      ["cache", "src/a.hx"],
+    ),
+    "demo.lane changed 3 path(s) outside its mutatingRoots in config/test-lanes.json:\n" +
+      "  added   cache\n" +
+      "  changed docs/testing.md  [no lane lists this path]\n" +
+      "  removed src/b.hx  [no lane lists this path]\n" +
+      "List each path, or a folder that holds it, in the lane's mutatingRoots, or stop the lane " +
+      "from writing it. No lane lists 2 of these paths. Either the lane writes them, or a person, an editor, " +
+      "or another program changed them while the lane ran, and the lane may have read a half-changed checkout. " +
+      "Run the lane again when nothing else writes in this checkout: a path that comes back is the lane's. " +
+      "In CI nothing else writes, so there the lane wrote them.",
+  );
 });
 
 // While a runner command runs lanes, it holds one lock per checkout, so a
@@ -1604,7 +1656,7 @@ test("a lock whose runner no longer runs is removed, but a lock of another host 
       inheritedToken: undefined,
       log: (line) => notices.push(line),
     });
-    assert.deepEqual(notices, [`[test-loop] removed the lane lock of pid ${pid}, which no longer runs`]);
+    assert.deepEqual(notices, [`[test-loop] removed the lane lock of pid ${pid}: that runner no longer runs`]);
     lock.release();
 
     fs.writeFileSync(lockPath, JSON.stringify({ ...stale, host: "another-host.invalid" }));
@@ -1614,6 +1666,108 @@ test("a lock whose runner no longer runs is removed, but a lock of another host 
     );
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// A pid names a later process after the first one ends. The lock record holds
+// the start time of its runner, so a lock whose pid now names another process
+// is removed at once, not after the whole wait (nxhx-s8y.1.124). This test
+// writes this process's own pid with another start time: that is what a
+// stale record looks like when its pid is reused.
+test("a lock whose pid now names a later process is removed, and a lock of the same process is kept", async (t) => {
+  const folder = lockFolder();
+  const lockPath = path.join(folder, "lane.lock");
+  const waitBriefly = (log = () => {}) =>
+    acquireCheckoutLock({ lockPath, command: "demo next", waitSeconds: 0.2, pollMilliseconds: 20, inheritedToken: undefined, log });
+  try {
+    const first = await acquireCheckoutLock({ lockPath, command: "demo first", waitSeconds: 1, inheritedToken: undefined });
+    const record = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    first.release();
+    // Linux reads the start time from /proc, so CI on Linux always runs the rest.
+    if (record.startTime === null && process.platform !== "linux") {
+      t.skip("this host reports no process start time, for example in a macOS sandbox that refuses ps");
+      return;
+    }
+    assert.equal(typeof record.startTime, "string");
+    assert.notEqual(record.startTime, "");
+
+    fs.writeFileSync(lockPath, JSON.stringify(record));
+    await assert.rejects(waitBriefly(), /still runs lanes in this checkout after 0\.2s: pid \d+ /);
+
+    fs.writeFileSync(lockPath, JSON.stringify({ ...record, token: "reused", startTime: `${record.startTime} earlier` }));
+    const notices = [];
+    const next = await waitBriefly((line) => notices.push(line));
+    assert.deepEqual(notices, [`[test-loop] removed the lane lock of pid ${process.pid}: that runner no longer runs`]);
+    next.release();
+
+    // A record without a start time, from a host that refuses ps or from
+    // before start times, counts as live while its pid runs.
+    const { startTime, ...withoutStartTime } = record;
+    assert.equal(typeof startTime, "string");
+    for (const old of [withoutStartTime, { ...withoutStartTime, startTime: null }]) {
+      fs.writeFileSync(lockPath, JSON.stringify(old));
+      await assert.rejects(waitBriefly(), /still runs lanes in this checkout/);
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// A commit or a push must not hang for half an hour behind a runner command
+// in another terminal. The hooks name themselves in NEXTJSHX_GIT_HOOK, and
+// there the runner waits a minute (nxhx-s8y.1.124).
+test("in a Git hook the runner waits only a minute for the lock, and the message names the holder and the hook", async () => {
+  const longest = Math.max(...manifest.lanes.map((lane) => lane.timeoutSeconds));
+  assert.deepEqual(lockWait(manifest, {}), { hook: undefined, seconds: longest });
+  assert.deepEqual(lockWait(manifest, { NEXTJSHX_GIT_HOOK: "" }), { hook: undefined, seconds: longest });
+  assert.deepEqual(lockWait(manifest, { NEXTJSHX_GIT_HOOK: "pre-commit" }), { hook: "pre-commit", seconds: 60 });
+  assert.deepEqual(lockWait(manifest, { NEXTJSHX_GIT_HOOK: "pre-push" }), { hook: "pre-push", seconds: 60 });
+
+  const folder = lockFolder();
+  const lockPath = path.join(folder, "lane.lock");
+  try {
+    const holder = await acquireCheckoutLock({ lockPath, command: "test-lanes.mjs focused --id demo.lane", waitSeconds: 1, inheritedToken: undefined });
+    holder.setLane("demo.lane");
+    const notices = [];
+    await assert.rejects(
+      acquireCheckoutLock({
+        lockPath,
+        command: "test-lanes.mjs changed --staged --hook",
+        waitSeconds: 0.2,
+        hook: "pre-commit",
+        pollMilliseconds: 20,
+        inheritedToken: undefined,
+        log: (line) => notices.push(line),
+      }),
+      (error) => {
+        assert.match(
+          error.message,
+          new RegExp(
+            `^another runner command still runs lanes in this checkout after 0\\.2s: pid ${process.pid} on .+ ` +
+              "\\(test-lanes\\.mjs focused --id demo\\.lane\\), since \\S+, running lane demo\\.lane since \\S+\\. " +
+              "The pre-commit hook waits only 0\\.2s\\. Try again when that command has ended, or stop it\\. Lock: ",
+          ),
+        );
+        return true;
+      },
+    );
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /running lane demo\.lane since \S+\. .*The pre-commit hook waits up to 0\.2s; or stop that command\.$/);
+    holder.release();
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+
+  // Each hook names itself before it runs lanes.
+  const hookText = (name) => fs.readFileSync(path.join(ROOT, "scripts/hooks", name), "utf8");
+  for (const [name, runnerLine] of [
+    ["pre-commit", 'node "$ROOT_DIR/scripts/testing/test-lanes.mjs" changed --staged --hook'],
+    ["pre-push", 'npm --prefix "$ROOT_DIR" run test:smoke'],
+  ]) {
+    const text = hookText(name);
+    const named = text.search(new RegExp(`^export NEXTJSHX_GIT_HOOK=${name}$`, "m"));
+    assert(named !== -1, `${name} does not set NEXTJSHX_GIT_HOOK=${name}`);
+    assert(named < text.indexOf(runnerLine), `${name} sets NEXTJSHX_GIT_HOOK only after it runs lanes`);
   }
 });
 

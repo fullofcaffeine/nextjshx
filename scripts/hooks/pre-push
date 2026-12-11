@@ -27,6 +27,9 @@ echo "[pre-push] Verifying security tooling, pins, and tracked paths..."
 python3 "$ROOT_DIR/scripts/ci/check_security_tooling.py"
 
 echo "[pre-push] Running the smoke lanes..."
+# When another runner command holds the lane lock of this checkout, the runner
+# waits only 60 seconds in a hook, and then names that command.
+export NEXTJSHX_GIT_HOOK=pre-push
 npm --prefix "$ROOT_DIR" run test:smoke
 
 echo "[pre-push] OK"

@@ -863,7 +863,12 @@ test("--out must be an empty folder outside the repository", (t) => {
   assert.equal(prepareOut(fresh), fresh);
   const linked = path.join(root, "link");
   fs.symlinkSync(ROOT, linked);
-  assert.throws(() => prepareOut(path.join(linked, "x")), /resolves inside/);
+  // A link into the repository fails before any folder is made there; the
+  // lane write check found the empty folder that this made (nxhx-s8y.1.124).
+  const made = path.join(ROOT, ".tmp-d8-linked-out");
+  t.after(() => fs.rmSync(made, { recursive: true, force: true }));
+  assert.throws(() => prepareOut(path.join(linked, ".tmp-d8-linked-out", "deeper")), /resolves inside/);
+  assert.equal(fs.existsSync(made), false);
 });
 
 test("child processes get no GIT_* variables, npm run variables, or repository PATH entries, and the pinned Node first", () => {
