@@ -436,10 +436,20 @@ export function prepareOut(out, roots = repositoryRoots()) {
   }
   const lexicalHit = roots.find((root) => inside(root, absolute));
   if (lexicalHit !== undefined) fail(`--out must be outside the repository; it is inside ${lexicalHit}`);
+  // Resolve the links of the part that exists before the folder is made: a
+  // link into the repository made a folder there before it failed, and the
+  // lane write check found it (nxhx-s8y.1.124).
+  const failInside = (resolved) => {
+    const realHit = roots.find((root) => inside(root, resolved));
+    if (realHit !== undefined) fail(`--out must be outside the repository; it resolves inside ${realHit}`);
+  };
+  let existing = absolute;
+  while (!fs.existsSync(existing)) existing = path.dirname(existing);
+  failInside(path.join(fs.realpathSync(existing), path.relative(existing, absolute)));
   fs.mkdirSync(absolute, { recursive: true });
+  // Look again: a link can change between the two looks.
   const real = fs.realpathSync(absolute);
-  const realHit = roots.find((root) => inside(root, real));
-  if (realHit !== undefined) fail(`--out must be outside the repository; it resolves inside ${realHit}`);
+  failInside(real);
   return real;
 }
 
