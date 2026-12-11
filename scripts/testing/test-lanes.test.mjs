@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -8,15 +8,18 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  acquireCheckoutLock,
   checkLockedInstall,
   ciReachedScripts,
   compilePattern,
+  describeUndeclaredWrites,
   installDrift,
   loadManifest,
   npmScriptReferences,
   planValue,
   printPlan,
   selectLanes,
+  startWriteCheck,
   validateManifestValue,
   workflowRunCommands,
 } from "./test-lanes.mjs";
@@ -1333,5 +1336,303 @@ test("a checkout without node_modules gets the npm ci advice from every runner c
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Each lane lists in mutatingRoots the paths that it writes. The runner checks
+// the list: it reads the checkout before and after the lane and fails when a
+// path outside the list was added, changed, or removed (nxhx-s8y.1.122).
+
+function writeTree(root, files) {
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  }
+}
+
+// A file that a lane rewrites is older than the lane. Some file systems keep
+// a time in steps of a few milliseconds, so a test file gets an old time.
+function age(root, ...files) {
+  const past = new Date(Date.now() - 60_000);
+  for (const file of files) {
+    fs.utimesSync(path.join(root, file), past, past);
+  }
+}
+
+function withCheckout(files, body) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-writes-"));
+  try {
+    writeTree(root, files);
+    return body(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("the write check reports each path outside the lane's roots that the lane adds, changes, or removes", () => {
+  withCheckout(
+    {
+      "docs/a.md": "old",
+      "keep/file": "same",
+      "keep/mode": "same",
+      "src/b.hx": "class B {}",
+      "tests/x/.tmp/old.txt": "old",
+      "examples/showcase-blog/package.json": "{}",
+    },
+    (root) => {
+      age(root, "docs/a.md", "keep/file", "keep/mode");
+      const check = startWriteCheck(root, ["tests/x/.tmp", "examples/showcase-*/.next", "next-env.d.ts"]);
+      // Outside the roots.
+      fs.writeFileSync(path.join(root, "docs/a.md"), "new");
+      fs.writeFileSync(path.join(root, "keep/file"), "SAME");
+      fs.chmodSync(path.join(root, "keep/mode"), 0o755);
+      fs.rmSync(path.join(root, "src/b.hx"));
+      writeTree(root, { "new/deep/one.txt": "1", "new/deep/two.txt": "2" });
+      // Inside the roots: a folder made again, a glob root, and a file root.
+      fs.rmSync(path.join(root, "tests/x/.tmp"), { recursive: true });
+      writeTree(root, {
+        "tests/x/.tmp/fresh.txt": "fresh",
+        "examples/showcase-blog/.next/server/page.js": "export {}",
+        "next-env.d.ts": "/// <reference types=\"next\" />",
+      });
+      assert.deepEqual(check.finish(), [
+        { change: "changed", path: "docs/a.md" },
+        { change: "changed", path: "keep/file" },
+        { change: "changed", path: "keep/mode" },
+        { change: "added", path: "new" },
+        { change: "removed", path: "src/b.hx" },
+      ]);
+    },
+  );
+});
+
+test("a lane that writes only inside its roots passes the write check", () => {
+  withCheckout({ "tests/x/.tmp/a": "a", "src/A.hx": "class A {}" }, (root) => {
+    const check = startWriteCheck(root, ["tests/x/.tmp", "tests/x/out"]);
+    fs.rmSync(path.join(root, "tests/x/.tmp"), { recursive: true });
+    writeTree(root, { "tests/x/out/b": "b" });
+    fs.rmSync(path.join(root, "tests/x/out"), { recursive: true });
+    assert.deepEqual(check.finish(), []);
+  });
+});
+
+test("the write check leaves out Git, Beads, agent folders, nested checkouts, and Finder files", () => {
+  withCheckout(
+    {
+      ".git/HEAD": "ref: refs/heads/main\n",
+      ".beads/last-touched": "a",
+      ".claude/settings.json": "{}",
+      "vendor/other/.git": "gitdir: elsewhere\n",
+      "vendor/other/file.txt": "a",
+    },
+    (root) => {
+      const check = startWriteCheck(root, []);
+      writeTree(root, {
+        ".git/index": "changed",
+        ".beads/last-touched": "b",
+        ".beads/embeddeddolt/data": "row",
+        ".claude/worktrees/agent-1/file.txt": "a",
+        "vendor/other/file.txt": "b",
+        "vendor/other/new.txt": "c",
+        "docs/.DS_Store": "finder",
+      });
+      fs.rmSync(path.join(root, "docs/.DS_Store"));
+      writeTree(root, { ".DS_Store": "finder" });
+      // The docs folder itself is new, so it is still reported.
+      assert.deepEqual(check.finish(), [{ change: "added", path: "docs" }]);
+    },
+  );
+});
+
+test("the write check reads node_modules caches and package folders, not every package file", () => {
+  withCheckout(
+    {
+      "node_modules/.package-lock.json": "{\"packages\":{}}",
+      "node_modules/pkg/index.js": "module.exports = 1;",
+      "node_modules/@scope/pkg/index.js": "module.exports = 2;",
+      "node_modules/.cache/keep.json": "{}",
+      "examples/app/node_modules/.keep": "",
+    },
+    (root) => {
+      age(root, "node_modules/.package-lock.json");
+      const check = startWriteCheck(root, ["examples/app/node_modules"]);
+      writeTree(root, {
+        "node_modules/.package-lock.json": "{\"packages\":{\"a\":{}}}",
+        "node_modules/.cache/babel/entry.json": "{}",
+        "node_modules/new-pkg/index.js": "",
+        "node_modules/@scope/other/index.js": "",
+        // A new entry in a package folder changes that folder.
+        "node_modules/pkg/added.js": "",
+        // A lane that declares an example's node_modules may link packages there.
+        "examples/app/node_modules/react/index.js": "",
+      });
+      assert.deepEqual(check.finish(), [
+        { change: "added", path: "node_modules/.cache/babel" },
+        { change: "changed", path: "node_modules/.package-lock.json" },
+        { change: "added", path: "node_modules/@scope/other" },
+        { change: "added", path: "node_modules/new-pkg" },
+        { change: "changed", path: "node_modules/pkg" },
+      ]);
+    },
+  );
+});
+
+test("a write check failure names the lane, each path, and the fix", () => {
+  assert.equal(
+    describeUndeclaredWrites("demo.lane", [
+      { change: "added", path: "cache" },
+      { change: "removed", path: "src/b.hx" },
+    ]),
+    "demo.lane changed 2 path(s) outside its mutatingRoots in config/test-lanes.json:\n" +
+      "  added   cache\n" +
+      "  removed src/b.hx\n" +
+      "List each path, or a folder that holds it, in the lane's mutatingRoots, or stop the lane " +
+      "from writing it. If another program changed a path while the lane ran, run the lane again.",
+  );
+  const many = Array.from({ length: 23 }, (_, index) => ({ change: "added", path: `f${String(index).padStart(2, "0")}` }));
+  const lines = describeUndeclaredWrites("demo.lane", many).split("\n");
+  assert.equal(lines[0], "demo.lane changed 23 path(s) outside its mutatingRoots in config/test-lanes.json:");
+  assert.equal(lines[20], "  added   f19");
+  assert.equal(lines[21], "  ... and 3 more");
+});
+
+// While a runner command runs lanes, it holds one lock per checkout, so a
+// second command in the same checkout waits (nxhx-s8y.1.122).
+
+function lockFolder() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-lane-lock-"));
+}
+
+const RUNNER_URL = new URL("./test-lanes.mjs", import.meta.url).href;
+
+test("the checkout lock lets one runner command run lanes at a time", async () => {
+  const folder = lockFolder();
+  const lockPath = path.join(folder, "lane.lock");
+  try {
+    const first = await acquireCheckoutLock({ lockPath, command: "demo first", waitSeconds: 1, inheritedToken: undefined });
+    first.setLane("demo.lane");
+    const notices = [];
+    await assert.rejects(
+      acquireCheckoutLock({
+        lockPath,
+        command: "demo second",
+        waitSeconds: 0.3,
+        pollMilliseconds: 20,
+        inheritedToken: undefined,
+        log: (line) => notices.push(line),
+      }),
+      (error) => {
+        assert.match(
+          error.message,
+          new RegExp(
+            `^another runner command still runs lanes in this checkout after 0\\.3s: pid ${process.pid} on .+ ` +
+              `\\(demo first\\), since \\S+, running lane demo\\.lane since \\S+\\. Wait until it ends, stop it, ` +
+              "or run this command in a second worktree\\. Lock: ",
+          ),
+        );
+        return true;
+      },
+    );
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /^\[test-loop\] waiting: another runner command runs lanes in this checkout: pid /);
+    first.release();
+    assert(!fs.existsSync(lockPath), "release left the lock");
+    const second = await acquireCheckoutLock({ lockPath, command: "demo second", waitSeconds: 1, inheritedToken: undefined });
+    // A second release of the first holder must not remove the lock of the second.
+    first.release();
+    assert(fs.existsSync(lockPath), "an old holder removed the lock of the new one");
+    second.release();
+    assert.deepEqual(fs.readdirSync(folder), []);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a runner command in another process waits for the lock and gets it when it is free", async () => {
+  const folder = lockFolder();
+  const lockPath = path.join(folder, "lane.lock");
+  const holder = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { acquireCheckoutLock } from ${JSON.stringify(RUNNER_URL)};
+       const lock = await acquireCheckoutLock({ lockPath: ${JSON.stringify(lockPath)}, command: "demo holder", waitSeconds: 5, inheritedToken: undefined });
+       console.log("held");
+       setTimeout(() => { lock.release(); }, 700);`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  try {
+    await new Promise((resolve, reject) => {
+      holder.stdout.on("data", (chunk) => chunk.toString().includes("held") && resolve());
+      holder.once("exit", (code) => reject(new Error(`the holder exited with ${code} before it held the lock`)));
+    });
+    const notices = [];
+    const started = Date.now();
+    const lock = await acquireCheckoutLock({
+      lockPath,
+      command: "demo waiter",
+      waitSeconds: 20,
+      pollMilliseconds: 50,
+      inheritedToken: undefined,
+      log: (line) => notices.push(line),
+    });
+    assert(Date.now() - started >= 300, "the waiter did not wait for the holder");
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], new RegExp(`pid ${holder.pid} on .+ \\(demo holder\\)`));
+    lock.release();
+  } finally {
+    holder.kill();
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a lock whose runner no longer runs is removed, but a lock of another host is kept", async () => {
+  const folder = lockFolder();
+  const lockPath = path.join(folder, "lane.lock");
+  try {
+    const gone = spawnSync(process.execPath, ["-e", "console.log(process.pid)"], { encoding: "utf8" });
+    const pid = Number(gone.stdout.trim());
+    const stale = { token: "stale", pid, host: os.hostname(), command: "demo crashed", startedAt: new Date().toISOString() };
+    fs.writeFileSync(lockPath, JSON.stringify(stale));
+    const notices = [];
+    const lock = await acquireCheckoutLock({
+      lockPath,
+      command: "demo next",
+      waitSeconds: 1,
+      inheritedToken: undefined,
+      log: (line) => notices.push(line),
+    });
+    assert.deepEqual(notices, [`[test-loop] removed the lane lock of pid ${pid}, which no longer runs`]);
+    lock.release();
+
+    fs.writeFileSync(lockPath, JSON.stringify({ ...stale, host: "another-host.invalid" }));
+    await assert.rejects(
+      acquireCheckoutLock({ lockPath, command: "demo next", waitSeconds: 0.2, pollMilliseconds: 20, inheritedToken: undefined, log: () => {} }),
+      /still runs lanes in this checkout after 0\.2s: pid \d+ on another-host\.invalid \(demo crashed\)/,
+    );
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a runner command that a lane of the lock holder starts does not wait for the holder", async () => {
+  const folder = lockFolder();
+  const lockPath = path.join(folder, "lane.lock");
+  try {
+    const outer = await acquireCheckoutLock({ lockPath, command: "demo outer", waitSeconds: 1, inheritedToken: undefined });
+    const inner = await acquireCheckoutLock({ lockPath, command: "demo inner", waitSeconds: 0.2, inheritedToken: outer.token });
+    assert.equal(inner.reentrant, true);
+    inner.release();
+    assert(fs.existsSync(lockPath), "the nested command released the holder's lock");
+    // A token that names no current holder gives no access.
+    await assert.rejects(
+      acquireCheckoutLock({ lockPath, command: "demo other", waitSeconds: 0.2, pollMilliseconds: 20, inheritedToken: "old", log: () => {} }),
+      /still runs lanes in this checkout/,
+    );
+    outer.release();
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
   }
 });

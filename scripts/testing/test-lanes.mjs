@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const MANIFEST_PATH = path.join(ROOT, "config/test-lanes.json");
 const SCHEMA_PATH = path.join(ROOT, "schemas/test-lanes.schema.json");
 const RESULTS_ROOT = path.join(ROOT, ".nextjshx/testing");
+// The folder of the runner's result records, as a mutatingRoots pattern.
+const RUNNER_RECORDS = ".nextjshx/testing/results";
 const PACKAGE_PATH = path.join(ROOT, "package.json");
 const SUPPORT_PATH = path.join(ROOT, "support_matrix.json");
 const WORKFLOW_PATH = path.join(ROOT, ".github/workflows/governance.yml");
@@ -104,7 +107,7 @@ export function validateManifestValue(
         throw new TestLaneFailure(`${lane.id} references unknown reverse dependency ${dependent}`);
       }
     }
-    for (const pattern of [...lane.paths, ...pathEntries.flatMap((entry) => entry.paths)]) {
+    for (const pattern of [...lane.paths, ...pathEntries.flatMap((entry) => entry.paths), ...lane.mutatingRoots]) {
       compilePattern(pattern);
     }
   }
@@ -856,14 +859,18 @@ async function stopProcessGroup(child) {
   }
 }
 
+// The lane processes that run now, so that a signal can stop them.
+const runningChildren = new Set();
+
 export async function runProcess(command, args, timeoutSeconds, options = {}) {
   const started = performance.now();
   const child = spawn(command, args, {
     cwd: options.cwd ?? ROOT,
-    env: { ...process.env, CI: process.env.CI ?? "1", NO_COLOR: process.env.NO_COLOR ?? "1" },
+    env: { ...process.env, CI: process.env.CI ?? "1", NO_COLOR: process.env.NO_COLOR ?? "1", ...options.env },
     stdio: options.stdio ?? "inherit",
     detached: process.platform !== "win32",
   });
+  runningChildren.add(child);
   let timedOut = false;
   const timer = setTimeout(async () => {
     timedOut = true;
@@ -872,7 +879,7 @@ export async function runProcess(command, args, timeoutSeconds, options = {}) {
   const result = await new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code, signal) => resolve({ code, signal }));
-  });
+  }).finally(() => runningChildren.delete(child));
   clearTimeout(timer);
   return {
     ...result,
@@ -889,24 +896,37 @@ function runId() {
   return `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`;
 }
 
-async function runLane(lane, reasons, currentRunId) {
+async function runLane(lane, reasons, currentRunId, lockToken) {
   const resultDirectory = path.join(RESULTS_ROOT, "results", currentRunId);
   fs.mkdirSync(resultDirectory, { recursive: true });
   const identity = repositoryIdentity();
   const marker = path.join(ROOT, "tools/cli/.tmp/.nextjshx-cli-build.json");
   const preparedBefore = fs.existsSync(marker);
   console.log(`\n[test-loop] ${lane.id}: ${lane.reproduction}`);
-  const execution = await runProcess("npm", ["run", lane.npmScript], lane.timeoutSeconds);
-  const outcome = execution.timedOut
+  const setupStarted = performance.now();
+  // The runner writes its records between lanes, and they grow with each
+  // run, so the check does not read them.
+  const writeCheck = startWriteCheck(ROOT, [...lane.mutatingRoots, RUNNER_RECORDS]);
+  const setupMs = Math.round(performance.now() - setupStarted);
+  const execution = await runProcess("npm", ["run", lane.npmScript], lane.timeoutSeconds, {
+    env: { [LOCK_TOKEN_VARIABLE]: lockToken },
+  });
+  const cleanupStarted = performance.now();
+  const undeclaredWrites = writeCheck.finish();
+  const cleanupMs = Math.round(performance.now() - cleanupStarted);
+  const processOutcome = execution.timedOut
     ? "timeout"
     : execution.code === 0
       ? "passed"
       : execution.signal
         ? "signal"
         : "failed";
+  const outcome = processOutcome === "passed" && undeclaredWrites.length > 0 ? "undeclared-writes" : processOutcome;
   const value = {
-    // Version 2 dropped the `quarantine` field.
-    schemaVersion: 2,
+    // Version 2 dropped the `quarantine` field. Version 3 added
+    // `undeclaredWrites`, the `undeclared-writes` outcome, and the time of
+    // the write check as setup and cleanup.
+    schemaVersion: 3,
     runId: currentRunId,
     commit: identity.commit,
     dirtyPatch: identity.dirtyPatch,
@@ -922,11 +942,12 @@ async function runLane(lane, reasons, currentRunId) {
     bundler: lane.environments.flatMap((environment) => environment.bundler),
     mode: lane.mode,
     durationsMs: {
-      setup: 0,
+      setup: setupMs,
       execution: execution.durationMs,
-      cleanup: 0,
+      cleanup: cleanupMs,
     },
     outcome,
+    undeclaredWrites,
     exitCode: execution.code,
     signal: execution.signal,
     timeout: execution.timedOut,
@@ -944,14 +965,25 @@ async function runLane(lane, reasons, currentRunId) {
   };
   const resultPath = path.join(resultDirectory, `${lane.id}.json`);
   fs.writeFileSync(resultPath, `${JSON.stringify(value, null, 2)}\n`);
-  console.log(`[test-loop] ${lane.id}: ${outcome} in ${(execution.durationMs / 1000).toFixed(2)}s`);
+  console.log(
+    `[test-loop] ${lane.id}: ${outcome} in ${(execution.durationMs / 1000).toFixed(2)}s ` +
+      `(write check ${((setupMs + cleanupMs) / 1000).toFixed(2)}s)`,
+  );
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
       `- \`${lane.id}\`: **${outcome}** in ${(execution.durationMs / 1000).toFixed(2)}s — \`${lane.reproduction}\`\n`,
     );
   }
+  if (outcome === "undeclared-writes") {
+    throw new TestLaneFailure(describeUndeclaredWrites(lane.id, undeclaredWrites));
+  }
   if (outcome !== "passed") {
+    // The paths can explain the failure, for example a lane that stopped
+    // before it cleaned up.
+    if (undeclaredWrites.length > 0) {
+      console.error(`[test-loop] ${describeUndeclaredWrites(lane.id, undeclaredWrites)}`);
+    }
     throw new TestLaneFailure(`${lane.id} ${outcome}; reproduce with ${lane.reproduction}`);
   }
 }
@@ -1022,13 +1054,342 @@ export function checkLockedInstall(root = ROOT) {
   }
 }
 
-async function runLanes(entries) {
+// Each lane lists in `mutatingRoots` the paths of the checkout that it
+// writes. Nothing read that list, so it drifted (nxhx-s8y.1.120). Now the
+// runner reads the checkout before and after each lane and fails when a path
+// outside the list was added, changed, or removed (nxhx-s8y.1.122).
+//
+// It reads file metadata, not `git status --ignored`. Git status shows an
+// ignored folder as one line, so it cannot see a write into an ignored folder
+// that is already there, such as tools/cli/.tmp or .next, where most lanes
+// write. With every ignored file listed, it shows names only, not changes.
+
+// Top-level folders that other programs change while a lane runs: Git's own
+// data, the Beads database (bd writes it from any session), and agent
+// settings and worktrees. The check does not read them.
+const UNCHECKED_TOP_LEVEL = new Set([".git", ".beads", ".claude"]);
+// The macOS Finder writes this file into each folder that a person opens.
+const UNCHECKED_NAMES = new Set([".DS_Store"]);
+
+function writeRootMatcher(mutatingRoots) {
+  const patterns = mutatingRoots.map(compilePattern);
+  return (relativePath) => patterns.some((pattern) => pattern.test(relativePath));
+}
+
+// A folder whose entries the check reads changes only through its entries,
+// so its own size and times do not count.
+function statSignature(stats, entriesRead) {
+  const kind = stats.isDirectory() ? "d" : stats.isSymbolicLink() ? "l" : stats.isFile() ? "f" : "o";
+  if (kind === "d" && entriesRead) {
+    return `d:${stats.ino}:${stats.mode}`;
+  }
+  return `${kind}:${stats.ino}:${stats.mode}:${stats.size}:${stats.mtimeMs}`;
+}
+
+// Returns each checked path of the checkout with its metadata. The check does
+// not read a path that the lane may write, the folders above, or a nested Git
+// checkout, such as a worktree. In a node_modules folder it reads each
+// package folder (so a new or removed package, or a new file at the top of a
+// package, shows) and all of each dot-folder, such as .cache, but not the
+// files in the packages: they are about 30,000 entries, which takes seconds
+// per lane on a loaded host, and the lanes do not edit installed packages.
+function snapshotCheckout(root, mayWrite) {
+  const snapshot = new Map();
+  // tree: read every entry. packages: a node_modules folder. scope: an
+  // @scope folder of node_modules, which holds package folders.
+  const readFolder = (relative, mode) => {
+    let names;
+    try {
+      names = fs.readdirSync(relative === "" ? root : path.join(root, relative));
+    } catch (error) {
+      // A program removed the folder while the check read it.
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+        return;
+      }
+      throw error;
+    }
+    if (relative !== "" && names.includes(".git")) {
+      return;
+    }
+    for (const name of names) {
+      if ((relative === "" && UNCHECKED_TOP_LEVEL.has(name)) || UNCHECKED_NAMES.has(name)) {
+        continue;
+      }
+      const child = relative === "" ? name : `${relative}/${name}`;
+      if (mayWrite(child)) {
+        continue;
+      }
+      let stats;
+      try {
+        stats = fs.lstatSync(path.join(root, child));
+      } catch (error) {
+        if (error.code === "ENOENT") {
+          continue;
+        }
+        throw error;
+      }
+      let childMode = null;
+      if (stats.isDirectory()) {
+        if (name === "node_modules") {
+          childMode = "packages";
+        } else if (mode === "tree") {
+          childMode = "tree";
+        } else if (mode === "packages" && name.startsWith(".")) {
+          childMode = "tree";
+        } else if (mode === "packages" && name.startsWith("@")) {
+          childMode = "scope";
+        }
+      }
+      snapshot.set(child, statSignature(stats, childMode !== null));
+      if (childMode !== null) {
+        readFolder(child, childMode);
+      }
+    }
+  };
+  readFolder("", "tree");
+  return snapshot;
+}
+
+function hasChangedAncestor(changeKeys, change, file) {
+  for (let index = file.lastIndexOf("/"); index > 0; index = file.lastIndexOf("/", index - 1)) {
+    if (changeKeys.has(`${change}\0${file.slice(0, index)}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Lists the paths that differ between two snapshots, sorted by path. An added
+// or removed folder stands for everything in it.
+function compareSnapshots(before, after) {
+  const changes = [];
+  for (const [file, signature] of after) {
+    const previous = before.get(file);
+    if (previous === undefined) {
+      changes.push({ change: "added", path: file });
+    } else if (previous !== signature) {
+      changes.push({ change: "changed", path: file });
+    }
+  }
+  for (const file of before.keys()) {
+    if (!after.has(file)) {
+      changes.push({ change: "removed", path: file });
+    }
+  }
+  const changeKeys = new Set(changes.map(({ change, path: file }) => `${change}\0${file}`));
+  return changes
+    .filter(({ change, path: file }) => change === "changed" || !hasChangedAncestor(changeKeys, change, file))
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+}
+
+// Reads the checkout now; finish() reads it again and returns the paths
+// outside mutatingRoots that changed in between.
+export function startWriteCheck(root, mutatingRoots) {
+  const mayWrite = writeRootMatcher(mutatingRoots);
+  const before = snapshotCheckout(root, mayWrite);
+  return { finish: () => compareSnapshots(before, snapshotCheckout(root, mayWrite)) };
+}
+
+const LISTED_WRITES = 20;
+
+export function describeUndeclaredWrites(laneId, writes) {
+  const lines = writes.slice(0, LISTED_WRITES).map(({ change, path: file }) => `  ${change.padEnd(7)} ${file}`);
+  if (writes.length > LISTED_WRITES) {
+    lines.push(`  ... and ${writes.length - LISTED_WRITES} more`);
+  }
+  return (
+    `${laneId} changed ${writes.length} path(s) outside its mutatingRoots in config/test-lanes.json:\n` +
+    `${lines.join("\n")}\n` +
+    "List each path, or a folder that holds it, in the lane's mutatingRoots, or stop the lane from writing it. " +
+    "If another program changed a path while the lane ran, run the lane again."
+  );
+}
+
+// While a runner command runs lanes, it holds one lock per checkout, so a
+// second command in the same checkout waits (nxhx-s8y.1.122). Every lane
+// takes it, also a lane that writes nothing: its write check needs the
+// checkout to itself, or it would report the writes of the other command.
+// The lock is a file in the Git folder of the checkout, which is a different
+// folder for each worktree, so each worktree has its own lock. The file is
+// made complete and then linked into place, so it appears in one step.
+
+// A runner command that a lane of the lock holder starts gets the holder's
+// token in this variable and does not wait for its own parent.
+const LOCK_TOKEN_VARIABLE = "NEXTJSHX_TEST_LANE_LOCK";
+
+function readLockHolder(lockPath) {
+  let text;
+  try {
+    text = fs.readFileSync(lockPath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { unreadable: true };
+  }
+}
+
+// Only a runner on this host can be checked. EPERM means that the process
+// runs, as another user.
+function holderIsGone(holder) {
+  if (holder.unreadable || holder.host !== os.hostname() || !Number.isInteger(holder.pid)) {
+    return false;
+  }
+  try {
+    process.kill(holder.pid, 0);
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
+  }
+}
+
+function describeHolder(holder) {
+  if (holder.unreadable) {
+    return "a runner whose lock file cannot be read";
+  }
+  const lane = holder.lane === undefined ? "" : `, running lane ${holder.lane} since ${holder.laneStartedAt}`;
+  return `pid ${holder.pid} on ${holder.host} (${holder.command}), since ${holder.startedAt}${lane}`;
+}
+
+function writeAtomically(target, text) {
+  const staged = `${target}.${crypto.randomUUID()}`;
+  fs.writeFileSync(staged, text);
+  fs.renameSync(staged, target);
+}
+
+export async function acquireCheckoutLock({
+  lockPath,
+  command,
+  waitSeconds,
+  pollMilliseconds = 1000,
+  inheritedToken = process.env[LOCK_TOKEN_VARIABLE],
+  log = (line) => console.log(line),
+}) {
+  if (inheritedToken !== undefined && readLockHolder(lockPath)?.token === inheritedToken) {
+    return { token: inheritedToken, reentrant: true, setLane() {}, release() {} };
+  }
+  const token = crypto.randomUUID();
+  const owner = { token, pid: process.pid, host: os.hostname(), command, startedAt: new Date().toISOString() };
+  const staged = `${lockPath}.${token}`;
+  fs.writeFileSync(staged, `${JSON.stringify(owner)}\n`);
+  try {
+    const started = Date.now();
+    let noticeAt = -Infinity;
+    for (;;) {
+      try {
+        fs.linkSync(staged, lockPath);
+        break;
+      } catch (error) {
+        if (error.code !== "EEXIST") {
+          throw error;
+        }
+      }
+      const holder = readLockHolder(lockPath);
+      if (holder === null) {
+        continue;
+      }
+      if (holderIsGone(holder)) {
+        // Read it again first, so that a lock that another waiter has just
+        // taken stays. Two waiters that both find the same stale lock in the
+        // same instant are not fully excluded; that needs a crashed runner too.
+        if (readLockHolder(lockPath)?.token === holder.token) {
+          fs.rmSync(lockPath, { force: true });
+          log(`[test-loop] removed the lane lock of pid ${holder.pid}, which no longer runs`);
+        }
+        continue;
+      }
+      if (Date.now() - started >= waitSeconds * 1000) {
+        throw new TestLaneFailure(
+          `another runner command still runs lanes in this checkout after ${waitSeconds}s: ${describeHolder(holder)}. ` +
+            `Wait until it ends, stop it, or run this command in a second worktree. Lock: ${lockPath}`,
+        );
+      }
+      if (Date.now() - noticeAt >= 60_000) {
+        noticeAt = Date.now();
+        log(
+          `[test-loop] waiting: another runner command runs lanes in this checkout: ${describeHolder(holder)}. ` +
+            "Lanes of one checkout run one at a time, because each lane's write check needs the checkout to itself. " +
+            `Waiting up to ${waitSeconds}s; or stop that command, or use a second worktree.`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMilliseconds));
+    }
+  } finally {
+    fs.rmSync(staged, { force: true });
+  }
+  const release = () => {
+    process.removeListener("exit", release);
+    if (readLockHolder(lockPath)?.token === token) {
+      fs.rmSync(lockPath, { force: true });
+    }
+  };
+  process.on("exit", release);
+  return {
+    token,
+    reentrant: false,
+    setLane(laneId) {
+      writeAtomically(lockPath, `${JSON.stringify({ ...owner, lane: laneId, laneStartedAt: new Date().toISOString() })}\n`);
+    },
+    release,
+  };
+}
+
+// Stops the running lanes and releases the lock when the runner is told to
+// stop. Without this, Ctrl-C ended the runner but not the lane, which runs in
+// its own process group, and the lane went on writing.
+function stopOnSignals(lock) {
+  const handlers = new Map();
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const handler = async () => {
+      await Promise.all([...runningChildren].map(stopProcessGroup));
+      lock.release();
+      process.exit(128 + os.constants.signals[signal]);
+    };
+    handlers.set(signal, handler);
+    process.once(signal, handler);
+  }
+  return () => {
+    for (const [signal, handler] of handlers) {
+      process.removeListener(signal, handler);
+    }
+  };
+}
+
+// A second runner command waits as long as the longest lane may run. The
+// runner stops a lane at its timeout, so a longer wait means that the other
+// command runs many lanes, and the person had better know.
+function lockWaitSeconds(manifest) {
+  return Math.max(...manifest.lanes.map((lane) => lane.timeoutSeconds));
+}
+
+async function runLanes(entries, waitSeconds) {
   if (entries.some(({ lane }) => lane.preparation.includes("locked-npm"))) {
     checkLockedInstall();
   }
-  const currentRunId = runId();
-  for (const entry of entries) {
-    await runLane(entry.lane, entry.reasons, currentRunId);
+  if (entries.length === 0) {
+    return;
+  }
+  const lock = await acquireCheckoutLock({
+    // The Git folder of this checkout: each worktree has its own.
+    lockPath: path.join(git(["rev-parse", "--absolute-git-dir"]), "nextjshx-test-lanes.lock"),
+    command: [path.basename(process.argv[1] ?? "test-lanes.mjs"), ...process.argv.slice(2)].join(" "),
+    waitSeconds,
+  });
+  const removeSignalHandlers = stopOnSignals(lock);
+  try {
+    const currentRunId = runId();
+    for (const entry of entries) {
+      lock.setLane(entry.lane.id);
+      await runLane(entry.lane, entry.reasons, currentRunId, lock.token);
+    }
+  } finally {
+    removeSignalHandlers();
+    lock.release();
   }
 }
 
@@ -1064,7 +1425,27 @@ async function selfTest(manifest) {
   if (!timeout.timedOut || timeout.code === 0) {
     throw new TestLaneFailure("deliberate child timeout did not terminate and classify the process");
   }
-  console.log("[test-loop] self-test: selector expansion, nonzero propagation, and timeout cleanup passed");
+  // A child process that writes inside and outside its roots: the check must
+  // report exactly the write outside.
+  const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-write-check-"));
+  try {
+    const check = startWriteCheck(checkout, ["declared"]);
+    const writer = await runProcess(
+      process.execPath,
+      ["-e", "const fs = require('fs'); fs.mkdirSync('declared'); fs.writeFileSync('declared/a', ''); fs.writeFileSync('undeclared', '');"],
+      30,
+      { stdio: "ignore", cwd: checkout },
+    );
+    const writes = check.finish();
+    if (writer.code !== 0 || JSON.stringify(writes) !== JSON.stringify([{ change: "added", path: "undeclared" }])) {
+      throw new TestLaneFailure(`the write check did not report exactly the undeclared write: ${JSON.stringify(writes)}`);
+    }
+  } finally {
+    fs.rmSync(checkout, { recursive: true, force: true });
+  }
+  console.log(
+    "[test-loop] self-test: selector expansion, nonzero propagation, timeout cleanup, and the write check passed",
+  );
 }
 
 function parseOption(args, name) {
@@ -1123,7 +1504,7 @@ async function main() {
     }
     if (command === "changed") {
       const executable = selection.selectedLanes.filter(({ lane }) => !hookOnly || lane.hook);
-      await runLanes(executable);
+      await runLanes(executable, lockWaitSeconds(manifest));
     }
     return;
   }
@@ -1133,11 +1514,11 @@ async function main() {
     if (!lane) {
       throw new TestLaneFailure(`unknown focused lane ${JSON.stringify(id)}`);
     }
-    await runLanes([{ lane, reasons: ["explicit focused lane"] }]);
+    await runLanes([{ lane, reasons: ["explicit focused lane"] }], lockWaitSeconds(manifest));
     return;
   }
   if (command === "smoke" || command === "harness") {
-    await runLanes(byGroup(manifest, command));
+    await runLanes(byGroup(manifest, command), lockWaitSeconds(manifest));
     return;
   }
   throw new TestLaneFailure(
