@@ -75,7 +75,7 @@
     "test:focused": "node scripts/testing/test-lanes.mjs focused",
     "test:changed": "node scripts/testing/test-lanes.mjs changed",
     "test:smoke": "node scripts/testing/test-lanes.mjs smoke",
-    "test:haxe:positive": "node scripts/testing/haxe-fixtures.mjs positive",
+    "test:haxe:positive": "node scripts/testing/haxe-fixtures.mjs positive && node --test scripts/testing/haxe-fixtures.test.mjs",
     "test:haxe:negative": "node scripts/testing/haxe-fixtures.mjs negative",
     "test:haxe": "node scripts/testing/haxe-fixtures.mjs all",
     "test:adapter-plan": "node scripts/testing/adapter-plan.mjs",

@@ -979,6 +979,9 @@ async function verifyBuild(bundlerFlag) {
   } finally {
     await removeCliOwnedSourceState();
     await removeFixtureLinks(createdLinks);
+    // With CI set, Next's telemetry creates `<working directory>/cache` even
+    // when it is disabled (see clean() in scripts/testing/cache-boundaries.mjs).
+    await fs.rm(path.join(FIXTURE, "cache"), { recursive: true, force: true });
   }
 }
 

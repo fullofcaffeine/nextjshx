@@ -19,6 +19,18 @@ the only authority for test topology and path ownership.
 [`schemas/test-lanes.schema.json`](../schemas/test-lanes.schema.json) checks its
 shape.
 
+A lane's `mutatingRoots` list every file and folder in the repository that
+the lane creates, changes, or deletes while it runs, also when it removes or
+restores them before it ends. A folder covers everything in it. Writes to the
+system temporary folder do not count. The lane runner runs the lanes of one
+command one after another. It does not read this list, and it does not stop
+a second command in the same checkout. So do not run two lanes at the same
+time in one checkout when their lists overlap; for example, `cli.dev`, the
+`fixture.stable.*` lanes, and `snapshots` all write into
+`tests/fixtures/next-stable`. Use a second worktree instead. A lane that only
+needs to compile shared files can compile a copy: `haxe.positive` compiles
+the next-stable fixture as a copy in `tests/haxe/.tmp`.
+
 Each lane also names its groups:
 
 - `harness`: the lanes that `npm run test:harness` runs. CI runs this group.
@@ -967,17 +979,22 @@ private property (`__reactFiber$…`); if a React release renames it, the wait
 fails after 60 s and names the elements, so the lane fails instead of passing
 by mistake. The wait skips the elements that are added outside React: Next's
 scripts, the `<meta>` tags that Next writes into the stream for a
-`notFound()` or a redirect, the hosts of its dev overlay and route
-announcer, the span that Recharts adds to measure text, and the
-screen-reader instructions and live region that dnd-kit adds. Any other element without React fails the wait.
+`notFound()` (`name="robots"`, and `name="next-error"` in development) or a
+redirect (`id="__next-page-redirect"`), the hosts of its dev overlay and
+route announcer, the span that Recharts adds to measure text, and the
+screen-reader instructions and live region that dnd-kit adds. Any other
+element without React fails the wait, a `<meta>` of another kind too.
 That includes the server markup of a streamed Suspense boundary that has not
 arrived, its `<template>` placeholder and its fallback: React removes it when
 the content of the boundary arrives, or when React renders the boundary in
-the browser instead, so the wait lasts until then. The wait skips the hidden
-`<div id="S:n">` in which React streams a finished part of such a boundary:
-React moves its content into the boundary when the boundary arrives, but
-leaves the div, hidden, when it renders the boundary in the browser instead,
-as for a `notFound()` inside a streamed page.
+the browser instead, so the wait lasts until then. React streams a finished
+part of such a boundary in a hidden `<div id="S:n">`. It moves the content
+into the boundary when the boundary arrives, but leaves the div, hidden,
+when it renders the boundary in the browser instead. It does that for a
+`notFound()` inside a streamed page, and also after a server error in the
+boundary. So the wait skips the div only on a page with the
+`<meta name="robots" content="noindex">` that Next writes into `<body>` for
+a `notFound()`. On any other page the div fails the wait.
 The commerce bag lines appear only after a click, so for commerce Chrome
 then adds two products to the bag and opens it. The lane fails if React's
 missing-key or repeated-key warning appears in the server log or the browser

@@ -13,10 +13,6 @@ import { transform } from "lightningcss";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/fixtures/next-stable");
 const SOURCE_RELATIVE = "styles/haxe-page.module.css";
-const SOURCE = path.join(FIXTURE, SOURCE_RELATIVE);
-const EXPECTED = path.join(FIXTURE, "styles/haxe-page.exports.json");
-const GENERATED_CSS = path.join(FIXTURE, "src-gen/app/haxe-page.module.css");
-const GENERATED_ROOT = path.join(FIXTURE, ".nextjshx/css-modules");
 
 function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -27,11 +23,18 @@ function sha256(value) {
  *
  * Lightning CSS reports the keys. A reviewed JSON file supplies an independent
  * expected list. Next.js must later expose the same keys and apply the style.
+ *
+ * `fixture` is the fixture folder to read and write. The haxe.positive lane
+ * passes its own copy, so that it never writes into the shared fixture.
  */
-export async function prepareStableCssModule() {
+export async function prepareStableCssModule(fixture = FIXTURE) {
+  const source = path.join(fixture, SOURCE_RELATIVE);
+  const expectedFile = path.join(fixture, "styles/haxe-page.exports.json");
+  const generatedCss = path.join(fixture, "src-gen/app/haxe-page.module.css");
+  const generatedRoot = path.join(fixture, ".nextjshx/css-modules");
   const [css, expected, lock] = await Promise.all([
-    fs.readFile(SOURCE),
-    fs.readFile(EXPECTED, "utf8").then(JSON.parse),
+    fs.readFile(source),
+    fs.readFile(expectedFile, "utf8").then(JSON.parse),
     fs.readFile(path.join(ROOT, "package-lock.json"), "utf8").then(JSON.parse),
   ]);
   const processorConfig = {
@@ -40,7 +43,7 @@ export async function prepareStableCssModule() {
     },
   };
   const processed = transform({
-    filename: path.basename(SOURCE),
+    filename: path.basename(source),
     code: css,
     ...processorConfig,
   });
@@ -87,26 +90,26 @@ export async function prepareStableCssModule() {
       },
     })),
   };
-  const companion = generateCssModuleCompanion({ projectRoot: FIXTURE, manifest });
-  const companionPath = path.join(GENERATED_ROOT, "haxe", companion.relativePath);
-  const declarationPath = path.join(FIXTURE, companion.typescriptDeclarationRelativePath);
-  const manifestPath = path.join(GENERATED_ROOT, "haxe-page.exports.json");
+  const companion = generateCssModuleCompanion({ projectRoot: fixture, manifest });
+  const companionPath = path.join(generatedRoot, "haxe", companion.relativePath);
+  const declarationPath = path.join(fixture, companion.typescriptDeclarationRelativePath);
+  const manifestPath = path.join(generatedRoot, "haxe-page.exports.json");
 
   await Promise.all([
     fs.mkdir(path.dirname(companionPath), { recursive: true }),
     fs.mkdir(path.dirname(declarationPath), { recursive: true }),
-    fs.mkdir(path.dirname(GENERATED_CSS), { recursive: true }),
+    fs.mkdir(path.dirname(generatedCss), { recursive: true }),
     fs.mkdir(path.dirname(manifestPath), { recursive: true }),
   ]);
   await Promise.all([
     fs.writeFile(companionPath, companion.content),
     fs.writeFile(declarationPath, companion.typescriptDeclarationContent),
-    fs.copyFile(SOURCE, GENERATED_CSS),
+    fs.copyFile(source, generatedCss),
     fs.writeFile(manifestPath, `${JSON.stringify(companion.manifest, null, 2)}\n`),
   ]);
   const outputDigests = await Promise.all(
-    [companionPath, declarationPath, GENERATED_CSS, manifestPath].map(async (file) => ({
-      path: path.relative(FIXTURE, file).split(path.sep).join("/"),
+    [companionPath, declarationPath, generatedCss, manifestPath].map(async (file) => ({
+      path: path.relative(fixture, file).split(path.sep).join("/"),
       sha256: sha256(await fs.readFile(file)),
     })),
   );

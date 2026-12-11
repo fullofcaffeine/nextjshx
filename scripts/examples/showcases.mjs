@@ -617,6 +617,9 @@ async function cleanShowcase(showcase) {
     fs.rm(path.join(showcase.directory, "next-env.d.ts"), { force: true }),
     fs.rm(path.join(showcase.directory, "tsconfig.tsbuildinfo"), { force: true }),
     fs.rm(path.join(showcase.directory, "public/styles.css"), { force: true }),
+    // With CI set, Next's telemetry creates `<working directory>/cache` even
+    // when it is disabled (see clean() in scripts/testing/cache-boundaries.mjs).
+    fs.rm(path.join(showcase.directory, "cache"), { recursive: true, force: true }),
   ]);
 }
 
@@ -1410,10 +1413,10 @@ async function requestDevRoutes(showcase, port, read, bundler) {
  * reaches its deadline, and the pass fails (it does not pass by mistake); then
  * update the prefix here. Some elements are added outside React, so they and
  * the elements in them are skipped: Next's <script> tags, the `<meta>` tags
- * that Next writes into the stream for a `notFound()` or a redirect
- * (getServerInsertedHTML; React itself puts the `<meta>` tags that it
- * renders into <head>, except one with `itemProp`), the hosts of Next's dev
- * overlay (`nextjs-portal`)
+ * that Next writes into the stream for a `notFound()` (`name="robots"`, and
+ * in development also `name="next-error"`) or a redirect
+ * (`#__next-page-redirect`; all three in getServerInsertedHTML), the hosts
+ * of Next's dev overlay (`nextjs-portal`)
  * and route announcer (`next-route-announcer`), the span that Recharts
  * appends to <body> to measure text
  * (`#recharts_measurement_span`), and the screen-reader instructions and
@@ -1427,25 +1430,33 @@ async function requestDevRoutes(showcase, port, read, bundler) {
  * placeholder and its fallback, is not skipped: React removes it when the
  * content of the boundary arrives, or when React renders the boundary in
  * the browser instead, so the wait lasts until then. React streams a
- * finished part of such a boundary in a hidden `<div id="S:n">`, which is
- * skipped: React moves its content into the boundary when the boundary
- * arrives, but leaves the div, hidden, when it renders the boundary in the
- * browser instead, as for a `notFound()` inside a streamed page
- * (nxhx-s8y.1.117).
+ * finished part of such a boundary in a hidden `<div id="S:n">`: React
+ * moves its content into the boundary when the boundary arrives, but leaves
+ * the div, hidden, when it renders the boundary in the browser instead. It
+ * does that for a `notFound()` inside a streamed page (nxhx-s8y.1.117), and
+ * also after a server error in the boundary. So the div is skipped only on a
+ * page that has the `<meta name="robots" content="noindex">` that Next
+ * writes into <body> for a `notFound()`; React puts the robots tag of a
+ * page's own metadata into <head>. After a server error the div is named
+ * (nxhx-s8y.1.121).
  */
 function pendingHydration() {
   const outsideReact = [
     "script",
-    "meta",
+    'meta[name="robots"]',
+    'meta[name="next-error"]',
+    "meta#__next-page-redirect",
     "nextjs-portal",
     "next-route-announcer",
     "#recharts_measurement_span",
     '[id^="dnd-kit-description-"]',
     '[id^="dnd-kit-announcement-"]',
-    '[id^="S:"]',
-  ].join(", ");
+  ];
+  if (document.body.querySelector('meta[name="robots"][content="noindex"]') !== null) {
+    outsideReact.push('[id^="S:"]');
+  }
   return [...document.body.querySelectorAll("*")]
-    .filter((element) => element.closest(outsideReact) === null)
+    .filter((element) => element.closest(outsideReact.join(", ")) === null)
     .filter((element) => !Object.keys(element).some((key) => key.startsWith("__reactFiber$")))
     .map((element) => `${element.tagName.toLowerCase()}${element.id === "" ? "" : `#${element.id}`}`);
 }

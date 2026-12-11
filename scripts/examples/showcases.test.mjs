@@ -21,32 +21,43 @@ import {
 
 const never = () => new Promise(() => {});
 
+// Matches the simple selector shapes that pendingHydration uses: an optional
+// tag name, an optional `#id`, then any `[name="value"]` or `[id^="prefix"]`.
+function matchesSimple(candidate, selector) {
+  const shape = /^([a-z][a-z0-9-]*)?(?:#([^[\s]+))?((?:\[[a-z-]+\^?="[^"]*"\])*)$/.exec(selector);
+  assert(shape !== null, `the fake DOM does not support the selector ${selector}`);
+  const [, tag, id, attributes] = shape;
+  if (tag !== undefined && candidate.tagName !== tag.toUpperCase()) {
+    return false;
+  }
+  if (id !== undefined && candidate.id !== id) {
+    return false;
+  }
+  return [...attributes.matchAll(/\[([a-z-]+)(\^?)="([^"]*)"\]/g)].every(([, name, prefix, value]) => {
+    const actual = name === "id" ? candidate.id : candidate.attributes[name];
+    return actual !== undefined && (prefix === "^" ? actual.startsWith(value) : actual === value);
+  });
+}
+
+const matchesAny = (candidate, selectors) =>
+  selectors.split(",").some((selector) => matchesSimple(candidate, selector.trim()));
+
 // A fake DOM element. React DOM keeps its fiber on each node that it renders
 // or hydrates, under `__reactFiber$` and a random suffix.
-function element(tag, { id = "", hydrated = true, parent = null } = {}) {
+function element(tag, { id = "", attributes = {}, hydrated = true, parent = null } = {}) {
   const node = {
     tagName: tag.toUpperCase(),
     id,
-    // Supports the selector shapes that pendingHydration uses: tag names,
-    // `#id`, and `[id^="prefix"]`.
     closest: (selector) => {
-      const parts = selector.split(",").map((part) => part.trim());
-      const matchesPart = (candidate, part) => {
-        const prefix = /^\[id\^="([^"]+)"\]$/.exec(part);
-        if (prefix !== null) {
-          return candidate.id.startsWith(prefix[1]);
-        }
-        return part.startsWith("#") ? candidate.id === part.slice(1) : candidate.tagName === part.toUpperCase();
-      };
-      const matches = (candidate) => parts.some((part) => matchesPart(candidate, part));
       for (let current = node; current !== null; current = current.parent) {
-        if (matches(current)) {
+        if (matchesAny(current, selector)) {
           return current;
         }
       }
       return null;
     },
   };
+  Object.defineProperty(node, "attributes", { value: attributes, enumerable: false });
   Object.defineProperty(node, "parent", { value: parent, enumerable: false });
   if (hydrated) {
     node["__reactFiber$k3x9"] = {};
@@ -62,7 +73,12 @@ function fakeDevPage(documents, { pollsUntilHydrated = 2, polls = Infinity } = {
   const log = [];
   let current = null;
   let pollsLeft = 0;
-  const document = () => ({ body: { querySelectorAll: () => documents.get(current) } });
+  const document = () => ({
+    body: {
+      querySelectorAll: () => documents.get(current),
+      querySelector: (selector) => documents.get(current).find((node) => matchesAny(node, selector)) ?? null,
+    },
+  });
   const run = (expression) => new Function("document", `return ${expression}`)(document());
   return {
     log,
@@ -112,13 +128,14 @@ test("the dev key pass waits until React has hydrated each route before it moves
 });
 
 test("a route that React never hydrates fails at its deadline and names the elements", { timeout: 5_000 }, async () => {
-  // Next's scripts and streamed not-found <meta> tags, the hosts of its dev
-  // overlay and route announcer, the text measurement span of Recharts, the
-  // screen-reader elements of dnd-kit, and the hidden streamed segment that
-  // React leaves when it renders a boundary in the browser instead are not
-  // React's, so they never block the wait; every other element must be.
-  // That includes the <template> placeholder of a streamed Suspense boundary
-  // that never arrived (nxhx-s8y.1.117).
+  // Next's scripts and the <meta> tags that it streams for a notFound(), the
+  // hosts of its dev overlay and route announcer, the text measurement span
+  // of Recharts, and the screen-reader elements of dnd-kit are not React's,
+  // so they never block the wait; every other element must be, a <meta> of
+  // another kind too (nxhx-s8y.1.121). On this not-found page the hidden
+  // streamed segment that React leaves when it renders a boundary in the
+  // browser is skipped as well. The <template> placeholder of a streamed
+  // Suspense boundary that never arrived is named (nxhx-s8y.1.117).
   const portal = element("nextjs-portal", { hydrated: false });
   const segment = element("div", { id: "S:1", hydrated: false });
   const documents = new Map([
@@ -136,7 +153,9 @@ test("a route that React never hydrates fails at its deadline and names the elem
         segment,
         element("template", { id: "P:2", hydrated: false, parent: segment }),
         element("meta", { hydrated: false, parent: segment }),
-        element("meta", { hydrated: false }),
+        element("meta", { attributes: { name: "robots", content: "noindex" }, hydrated: false }),
+        element("meta", { attributes: { name: "next-error", content: "not-found" }, hydrated: false }),
+        element("meta", { attributes: { name: "description", content: "Not Next's" }, hydrated: false }),
         element("section", { id: "bag", hydrated: false }),
         element("li", { hydrated: false }),
         element("template", { id: "B:0", hydrated: false }),
@@ -151,9 +170,38 @@ test("a route that React never hydrates fails at its deadline and names the elem
   assert(failure instanceof ShowcaseFailure, String(failure));
   assert.equal(
     failure.message,
-    "commerce dev /: React did not hydrate the page within 60 s; elements without React: section#bag, li, template#B:0",
+    "commerce dev /: React did not hydrate the page within 60 s; elements without React: meta, section#bag, li, template#B:0",
   );
   assert.equal(failure.cause.name, "TimeoutError");
+});
+
+test("a hidden streamed segment fails the wait on a page that Next does not mark as not found", { timeout: 5_000 }, async () => {
+  // React also leaves the hidden `S:` segment when a server error makes it
+  // render a boundary in the browser. Without the robots tag that Next
+  // streams for a notFound(), the segment is named (nxhx-s8y.1.121). The
+  // tag that Next streams for a redirect is still skipped.
+  const segment = element("div", { id: "S:0", hydrated: false });
+  const documents = new Map([
+    [
+      "/",
+      [
+        element("main"),
+        element("meta", { id: "__next-page-redirect", attributes: { "http-equiv": "refresh" }, hydrated: false }),
+        segment,
+        element("template", { id: "P:1", hydrated: false, parent: segment }),
+      ],
+    ],
+  ]);
+  const page = fakeDevPage(documents, { polls: 3, pollsUntilHydrated: Infinity });
+  const failure = await loadHydratedRoutes(page, 4100, ["/"], "todoapp-next dev").then(
+    () => assert.fail("a boundary that fell back after a server error cannot pass"),
+    (error) => error,
+  );
+  assert(failure instanceof ShowcaseFailure, String(failure));
+  assert.equal(
+    failure.message,
+    "todoapp-next dev /: React did not hydrate the page within 60 s; elements without React: div#S:0, template#P:1",
+  );
 });
 
 test("a page.evaluate that never answers fails at its 60 s deadline and names the step and the page", { timeout: 5_000 }, async (t) => {

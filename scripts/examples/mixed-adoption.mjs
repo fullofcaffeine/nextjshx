@@ -177,6 +177,9 @@ async function clean() {
   await fs.rm(path.join(APP, "next-env.d.ts"), { force: true });
   await fs.rm(path.join(APP, "public/styles.css"), { force: true });
   await fs.rm(path.join(APP, "tsconfig.tsbuildinfo"), { force: true });
+  // With CI set, Next's telemetry creates `<working directory>/cache` even
+  // when it is disabled (see clean() in scripts/testing/cache-boundaries.mjs).
+  await fs.rm(path.join(APP, "cache"), { recursive: true, force: true });
 }
 
 async function verifyInitPreservesNative() {

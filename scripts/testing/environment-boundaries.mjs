@@ -57,9 +57,9 @@ const NEGATIVE_CASES = [
 
 class EnvironmentBoundaryFailure extends Error {}
 
-function run(command, args, expectedStatus = 0, environment = {}) {
+function run(command, args, expectedStatus = 0, environment = {}, cwd = ROOT) {
   const result = spawnSync(command, args, {
-    cwd: ROOT,
+    cwd,
     encoding: "utf8",
     env: {
       ...process.env,
@@ -127,6 +127,10 @@ function clean() {
   fs.rmSync(NEXT_OUTPUT, { recursive: true, force: true });
   fs.rmSync(path.join(NEXT_APP, "next-env.d.ts"), { force: true });
   fs.rmSync(path.join(NEXT_APP, "tsconfig.tsbuildinfo"), { force: true });
+  // With CI set, Next's telemetry creates `<working directory>/cache` even
+  // when it is disabled (see clean() in cache-boundaries.mjs). Next runs in
+  // next-app, so the folder is next-app/cache, not one in the repository root.
+  fs.rmSync(path.join(NEXT_APP, "cache"), { recursive: true, force: true });
   fs.rmSync(NATIVE_NEGATIVE_TARGET, { force: true });
   try {
     fs.rmdirSync(path.dirname(NATIVE_NEGATIVE_TARGET));
@@ -257,6 +261,7 @@ function verifyPositiveNextBuild() {
     [NEXT_BIN, "build", NEXT_APP],
     0,
     { [SECRET_KEY]: SECRET_VALUE },
+    NEXT_APP,
   );
   assert(output.includes(`Next.js ${NEXT_VERSION}`));
   assert(output.includes("Compiled successfully"));
@@ -291,7 +296,7 @@ function verifyNativeNextFailure() {
   fs.copyFileSync(NATIVE_NEGATIVE_SOURCE, NATIVE_NEGATIVE_TARGET);
   fs.rmSync(NEXT_OUTPUT, { recursive: true, force: true });
   const output = normalizeDiagnostic(
-    run(process.execPath, [NEXT_BIN, "build", NEXT_APP], 1),
+    run(process.execPath, [NEXT_BIN, "build", NEXT_APP], 1, {}, NEXT_APP),
   ).join("\n");
   assert(output.includes("server-only"));
   assert(output.includes("ServerSecrets.ts"));

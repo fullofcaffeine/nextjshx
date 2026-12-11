@@ -1233,7 +1233,10 @@ genes-ts session lock then lets only one of them start its session, and the
 other stops. If the one that stops is the second dev, it removes its record
 when it stops, so the dev that runs has no file until it restarts. Without
 hard links, no file call puts a complete file in place only when no file
-exists, so this window cannot be closed there.
+exists, so this window has no small fix there. A lease in the shape of a
+folder would close it: dev would write its record into a new folder and
+then rename that folder onto the lease path, and that rename fails when a
+folder that holds a record is already there.
 
 If a `dev` process is killed, its file stays. A later command on the same
 host ignores the file when its process has exited, and the next `dev`
