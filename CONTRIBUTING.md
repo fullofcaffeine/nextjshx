@@ -230,7 +230,9 @@ npm run beads:push
 ```
 
 That wrapper scans Git history plus decoded current and historical Beads
-records before invoking `bd dolt push`. The installer builds reviewed upstream
+records before invoking `bd dolt push`. It pushes only while the Dolt commit is
+the one that the scan checked. When Beads changes after the scan, it refuses:
+run it again. The installer builds reviewed upstream
 merge commit `7eb428cde13c6d2c4743a76533be8df2d418aff5`, which contains the
 generalized NULL-history fix from Beads PR #4912. It verifies the source
 archive's SHA-256 and the built binary's embedded identity, installs only under

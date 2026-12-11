@@ -38,9 +38,18 @@ set -euo pipefail
 # The scan refuses to run if bd reads a branch other than main, the branch
 # that `bd dolt push` publishes; if export.exclude_owners or
 # export.exclude_owner is set anywhere, because the export then leaves issues
-# out; if the export has fewer comments than its comment counts, because bd
-# export drops comment read errors; and if Beads keeps changing during
-# MAX_SCAN_ATTEMPTS scans in a row.
+# out; if the export keeps a comment count that differs from its comments,
+# because bd export drops comment read errors (a comment written during the
+# export changes Beads, so Beads is read again); and if Beads keeps changing
+# during MAX_SCAN_ATTEMPTS scans in a row. If both comment reads of an export
+# fail, the export shows no comments and a count of 0, and the scan cannot
+# tell that from an issue without comments. bd 1.1.0 has no fast read of all
+# comments that fails loudly: `bd show --include-comments` for every issue took
+# over three minutes. nxhx-s8y.1.22 reads the tables directly instead.
+#
+# The last line of a pass names the Dolt commit it checked:
+#   [beads-gitleaks] OK: scanned Dolt branch main at commit <hash>
+# scripts/beads/push-safe.sh pushes only while HEAD is still that commit.
 #
 # What is published but NOT scanned, because bd 1.1.0 cannot read it:
 #   - Earlier values of the other issue columns, for example metadata,
@@ -102,7 +111,9 @@ set -euo pipefail
 # Any difference or a malformed or unreadable cache means a full decode and
 # scan. If Beads changes while a scan runs, the new state is scanned again from
 # the start; the key is recorded only for a state that stayed the same for a
-# whole scan. A finding is never recorded.
+# whole scan. A scan reads Dolt HEAD after every HEAD_CHECK_INTERVAL issues and
+# stops early when it moved, so a stale scan does not run to its end. A
+# finding is never recorded.
 #
 # --full (npm run security:beads-history, which public:preflight runs at
 # release) ignores the recorded key and always decodes and scans everything.
@@ -133,6 +144,9 @@ readonly DEFAULT_BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"
 readonly CACHE_DIR="$ROOT_DIR/.cache/beads-gitleaks"
 readonly CACHE_FILE="$CACHE_DIR/clean-state-v1"
 readonly MAX_SCAN_ATTEMPTS=3
+# A scan reads Dolt HEAD again after this many issues and stops early when it
+# moved. One read costs about as much as decoding one issue.
+readonly HEAD_CHECK_INTERVAL=50
 BD_BIN="${NEXTJSHX_BD_BIN:-$DEFAULT_BD_BIN}"
 
 for command_name in jq gitleaks; do
@@ -203,26 +217,36 @@ history_dir="$work_dir/history"
 # takes issue IDs only from the export, so those issues, their history, and
 # their events would go unscanned. `bd config get` reports the value that the
 # export reads from config files and the environment; beads_state checks the
-# config table.
+# config table. Only one object with this key and an empty string value
+# proves the filter unset: a missing or null value, or the answer nested under
+# "data" (as with BD_JSON_ENVELOPE=1), does not.
 for key in export.exclude_owners export.exclude_owner; do
   if ! owner_setting="$(bd_read config get "$key" --json)" ||
-    ! jq -e '(.value // "") == ""' <<<"$owner_setting" >/dev/null 2>&1; then
+    ! jq -se --arg key "$key" 'length == 1 and (.[0] | .key == $key and .value == "")' \
+      <<<"$owner_setting" >/dev/null 2>&1; then
     echo "[beads-gitleaks] ERROR: $key is set (or unreadable) in a Beads config file or the environment; bd export --all would leave those owners' issues out of the scan. Unset it, then retry." >&2
     exit 1
   fi
 done
 
-# Writes the export to $1, the config table to $2, and the parts of the state
-# (branch, commit, and hashes, never content) to $3, and prints the state key.
-beads_state() {
-  # Command substitutions do not inherit set -e, so every step checks itself.
-  local export_file="$1" config_file="$2" parts_file="$3" status head export_hash config_table_hash
+# Prints the Dolt branch and HEAD commit that bd reads, as "<branch> <commit>".
+dolt_head() {
+  local status head
   status="$(bd_read vc status --json)" || return 1
   head="$(jq -er 'select((.branch | type) == "string" and (.commit | type) == "string") | .branch + " " + .commit' <<<"$status")" || return 1
   if [[ ! "$head" =~ ^[^[:space:]]+\ [0-9a-v]{32}$ ]]; then
     echo "[beads-gitleaks] ERROR: unexpected Dolt branch or commit from bd vc status." >&2
     return 1
   fi
+  echo "$head"
+}
+
+# Writes the export to $1, the config table to $2, and the parts of the state
+# (branch, commit, and hashes, never content) to $3, and prints the state key.
+beads_state() {
+  # Command substitutions do not inherit set -e, so every step checks itself.
+  local export_file="$1" config_file="$2" parts_file="$3" head export_hash config_table_hash
+  head="$(dolt_head)" || return 1
   if [[ "${head%% *}" != "$PUBLISHED_BRANCH" ]]; then
     echo "[beads-gitleaks] ERROR: bd reads Dolt branch ${head%% *}, but bd dolt push publishes $PUBLISHED_BRANCH; refusing to scan the wrong data." >&2
     return 1
@@ -253,19 +277,40 @@ what_changed() {
   echo "${changed:-unknown}"
 }
 
-# Decodes and scans the state read into $1 (export) and $2 (config table).
-# Exits on a finding or on any read error.
+# Prints the "<branch> <commit>" recorded in a parts file from beads_state.
+head_of() {
+  sed -n 's/^Dolt HEAD //p' "$1"
+}
+
+# The last line of every pass names the Dolt commit that passed.
+# scripts/beads/push-safe.sh reads it and pushes only while HEAD is that commit.
+report_clean() {
+  local head
+  head="$(head_of "$1")"
+  echo "[beads-gitleaks] OK: scanned Dolt branch ${head%% *} at commit ${head#* }"
+}
+
+# Decodes and scans the state read into $1 (export) and $2 (config table),
+# whose parts are in $3. Exits on a finding or on any read error. When it
+# stops before Gitleaks runs, it sets incomplete to the reason, and the caller
+# reads Beads again.
 scan_state() {
-  local export_file="$1" config_file="$2" lost_comments issue_ids issue_count index issue_id history_file events_file
+  local export_file="$1" config_file="$2" scanned_head current_head lost_comments issue_ids issue_count index issue_id history_file events_file
+  incomplete=""
+  scanned_head="$(head_of "$3")"
   # bd export drops comment read errors (cmd/bd/export.go), so an issue whose
-  # comment_count differs from its exported comments lost some of them.
+  # comment_count differs from its exported comments lost some of them. It
+  # also reads the comments and then the counts in two queries, so a comment
+  # written between them gives the same sign. A write changes the state that
+  # the caller reads next; a read error that stays does not, and is refused.
   lost_comments="$(
     jq -r 'select(type == "object" and ._type == "issue") | select((.comment_count // 0) != ((.comments // []) | length)) | .id' \
       <"$export_file"
   )"
   if [[ -n "$lost_comments" ]]; then
-    echo "[beads-gitleaks] ERROR: bd export --all returned a comment count that differs from the exported comments for $(printf '%s\n' "$lost_comments" | awk 'END { print NR }') issues (first: $(printf '%s\n' "$lost_comments" | head -n 1)); refusing a partial security scan." >&2
-    exit 1
+    incomplete="bd export --all returned a comment count that differs from the exported comments for $(printf '%s\n' "$lost_comments" | awk 'END { print NR }') issues (first: $(printf '%s\n' "$lost_comments" | head -n 1))"
+    echo "[beads-gitleaks] $incomplete: reading Beads again"
+    return 0
   fi
 
   issue_ids="$(
@@ -299,6 +344,16 @@ scan_state() {
     if ! bd_read history "$issue_id" --events --json >"$events_file" 2>&1; then
       echo "[beads-gitleaks] ERROR: bd failed to read the audit events of $issue_id; refusing a partial security scan." >&2
       exit 1
+    fi
+    # A scan of a state that changed cannot pass, so stop it early when Dolt
+    # HEAD moves, not after decoding every issue.
+    if ((index % HEAD_CHECK_INTERVAL == 0)); then
+      current_head="$(dolt_head)" || exit 1
+      if [[ "$current_head" != "$scanned_head" ]]; then
+        incomplete="Dolt HEAD moved during the scan"
+        echo "[beads-gitleaks] Dolt HEAD moved after $index of $issue_count issues: stopping this scan early"
+        return 0
+      fi
     fi
   done <<<"$issue_ids"
   scan_inputs+=("$config_file")
@@ -342,7 +397,7 @@ elif ! recorded_state="$(LC_ALL=C awk 'NR == 1 && length($0) == 64 && $0 !~ /[^0
   echo "[beads-gitleaks] The recorded clean state is unreadable or malformed: scanning everything"
 elif [[ "$recorded_state" == "$state_key" ]]; then
   echo "[beads-gitleaks] Beads data, scanner, config, and tools are unchanged since the last clean scan: nothing new to scan"
-  echo "[beads-gitleaks] OK"
+  report_clean "$work_dir/parts-1"
   exit 0
 else
   echo "[beads-gitleaks] Beads data, the scanner, its config, or a tool changed since the last clean scan: scanning everything"
@@ -353,11 +408,17 @@ fi
 # changes during a scan, the new state is scanned from the start, at most
 # MAX_SCAN_ATTEMPTS times in all.
 while :; do
-  scan_state "$work_dir/export-$attempt.jsonl" "$work_dir/config-$attempt.json"
+  scan_state "$work_dir/export-$attempt.jsonl" "$work_dir/config-$attempt.json" "$work_dir/parts-$attempt"
   next=$((attempt + 1))
   next_key="$(beads_state "$work_dir/export-$next.jsonl" "$work_dir/config-$next.json" "$work_dir/parts-$next")"
   if [[ "$next_key" == "$state_key" ]]; then
-    break
+    if [[ -z "$incomplete" ]]; then
+      break
+    fi
+    # Beads reads the same before and after the scan, so the stop does not
+    # come from a write that a new scan would cover.
+    echo "[beads-gitleaks] ERROR: $incomplete, and Beads did not change; refusing a partial security scan." >&2
+    exit 1
   fi
   changed="$(what_changed "$work_dir/parts-$attempt" "$work_dir/parts-$next")"
   if ((attempt >= MAX_SCAN_ATTEMPTS)); then
@@ -380,4 +441,4 @@ if ! {
   echo "[beads-gitleaks] WARNING: could not record the clean state; the next run scans everything" >&2
 fi
 
-echo "[beads-gitleaks] OK"
+report_clean "$work_dir/parts-$attempt"

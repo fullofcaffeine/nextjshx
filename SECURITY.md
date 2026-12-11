@@ -225,11 +225,27 @@ data:
 - `export.exclude_owners` or `export.exclude_owner` is set in a Beads config
   file, the environment, or the config table. `bd export --all` then leaves
   those owners' issues out, and the scan finds issues through the export;
-- an issue's comment count differs from its exported comments, because
-  `bd export` drops comment read errors; or
+- an issue's comment count differs from its exported comments, and the count
+  still differs when the scan reads Beads again. `bd export` drops comment
+  read errors. It also reads the comments and the counts in two steps. A
+  comment written between the steps also makes them differ, but only in that
+  one export; or
 - Beads changes during three scans in a row. When Beads changes during a
   scan, the scan starts again on the new state, so the state that passes is
-  the state that stayed the same for a whole scan.
+  the state that stayed the same for a whole scan. The scan reads the Dolt
+  commit again after every 50 issues and starts again at once when it moved.
+
+If both comment reads of an export fail, the export shows no comments and a
+count of 0. The scan cannot tell this from an issue without comments.
+
+The last line of a scan that passes names the Dolt commit that it checked.
+`bd dolt push` publishes the commit that `main` has when the push runs, and
+Beads 1.1.0 cannot push a named commit. So `npm run beads:push` refuses to
+push when the commit changed after the scan. `bd` reads the commit once more
+inside the push, a moment later, and a write in that moment is published.
+The script reads the commit again after the push. When it changed, the
+script scans the new state at once. If that scan finds a secret, the push
+may already have published it: rotate the secret.
 
 Beads 1.1.0 cannot read the following published data, so the scan does not
 cover it:

@@ -8,16 +8,17 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORKFLOW = fs.readFileSync(path.resolve(HERE, "../../.github/workflows/governance.yml"), "utf8");
 
-// Runs one checker function (validate_workflows by default) with `workflow`
-// in place of governance.yml and returns the checker's failure message, or
+// Runs one checker function with `content` in place of one repository file
+// (governance.yml by default) and returns the checker's failure message, or
 // "OK".
-const CHECK_WORKFLOW = `
+const CHECK_FILE = `
 import sys
 sys.path.insert(0, sys.argv[1])
 import check_security_tooling as checker
-workflow = sys.stdin.read()
+content = sys.stdin.read()
+target = checker.ROOT / sys.argv[3] if len(sys.argv) > 3 else checker.WORKFLOW
 read_text = checker.read_text
-checker.read_text = lambda path: workflow if path == checker.WORKFLOW else read_text(path)
+checker.read_text = lambda path: content if path == target else read_text(path)
 try:
     getattr(checker, sys.argv[2])()
 except checker.SecurityToolingFailure as error:
@@ -26,17 +27,21 @@ else:
     print("OK")
 `;
 
-function checkWorkflow(workflow, check = "validate_workflows") {
-  const result = spawnSync("python3", ["-I", "-B", "-c", CHECK_WORKFLOW, HERE, check], {
+function checkFile(content, check, ...target) {
+  const result = spawnSync("python3", ["-I", "-B", "-c", CHECK_FILE, HERE, check, ...target], {
     encoding: "utf8",
-    input: workflow,
+    input: content,
   });
   assert.equal(result.status, 0, `python3 did not run the checker: ${result.error?.message ?? result.stderr}`);
   return result.stdout.trim();
 }
 
+function checkWorkflow(workflow, check = "validate_workflows") {
+  return checkFile(workflow, check);
+}
+
 function replaceOnce(source, from, to) {
-  assert.equal(source.split(from).length, 2, `governance.yml must hold ${JSON.stringify(from)} once`);
+  assert.equal(source.split(from).length, 2, `the file must hold ${JSON.stringify(from)} once`);
   return source.replace(from, to);
 }
 
@@ -164,5 +169,62 @@ test("a retried download that YAML joins with the next line fails", () => {
       /^governance\.yml:\d+ must keep the retried download on its own line, in a one-line run: or a run: \| block/,
       label,
     );
+  }
+});
+
+// Review of e57b1f7 (nxhx-s8y.1.24): the rule that refuses a bd call outside
+// bd_read in the Beads scan looked for bd after a short list of separators and
+// keywords, and it skipped every line that started with echo. So each of these
+// lines passed. The rule is a lint: the tests' failing bd on PATH and the fixed
+// set of lines that may name the bd binary remain the real guard.
+const BEADS_SCAN_PATH = "scripts/security/run-beads-gitleaks.sh";
+const BEADS_SCAN = fs.readFileSync(path.resolve(HERE, "../..", BEADS_SCAN_PATH), "utf8");
+const ANCHOR = 'bd_hash="$(sha256_of "$BD_BIN")"\n';
+const INSERTED_LINE = BEADS_SCAN.slice(0, BEADS_SCAN.indexOf(ANCHOR)).split("\n").length + 1;
+
+function checkBeadsScanWith(line) {
+  return checkFile(replaceOnce(BEADS_SCAN, ANCHOR, `${ANCHOR}${line}\n`), "validate_secret_scan_wiring", BEADS_SCAN_PATH);
+}
+
+test("the real Beads scan passes the bd call rule", () => {
+  assert.equal(checkFile(BEADS_SCAN, "validate_secret_scan_wiring", BEADS_SCAN_PATH), "OK");
+});
+
+test("a bd call after if, while, an assignment, a wrapper, or echo fails", () => {
+  for (const line of [
+    "if bd list; then :; fi",
+    "if false; then :; elif bd list; then :; fi",
+    "while bd list; do :; done",
+    "until bd list; do :; done",
+    "X=1 bd list",
+    "timeout 5 bd list",
+    "nice -n 5 bd list",
+    '"$(command -v bd)" list',
+    "echo start; bd list",
+    "echo start && bd list",
+    'echo "$(timeout 5 bd list)"',
+    '"bd" list',
+    "'bd' list",
+    "/usr/local/bin/bd list",
+    'x="$(bd list | jq \'(.a)\')"',
+    "diff <(bd list) /dev/null",
+  ]) {
+    assert.equal(
+      checkBeadsScanWith(line),
+      `decoded Beads history scan calls bd outside bd_read on line ${INSERTED_LINE}; use bd_read`,
+      line,
+    );
+  }
+});
+
+test("bd in quoted prose or a comment is not a call", () => {
+  for (const line of [
+    'echo "[beads-gitleaks] note: if bd export fails; bd stops"',
+    "printf '%s\\n' 'run bd list; then bd show'",
+    "# bd list",
+    ": # bd list",
+    'echo "see cmd/bd/export.go and $(printf \'%s\' "bd_read")"',
+  ]) {
+    assert.equal(checkBeadsScanWith(line), "OK", line);
   }
 });
