@@ -720,6 +720,39 @@ def validate_haxe_format_scope() -> None:
             )
 
 
+# The innermost command or process substitution, $(...), <(...), >(...), or
+# `...`. Parentheses inside single quotes do not end it.
+SHELL_SUBSTITUTION = re.compile(r"[$<>]\(((?:[^()']|'[^']*')*)\)|`([^`]*)`")
+SHELL_QUOTED = re.compile(r"'[^']*'" + r'|"(?:[^"\\]|\\.)*"')
+# A quoted string that is only bd or a path to bd, such as "bd" or '/x/bd'.
+SHELL_QUOTED_BD = re.compile(r"""(['"])(?:[^\s'"]*/)?bd\1""")
+SHELL_BD_WORD = re.compile(r"(?<![\w.$-])bd(?![\w.-])")
+
+
+def shell_line_runs_bd(line: str) -> bool:
+    """Whether one bash line names bd as a shell word outside quoted prose.
+
+    The text of a quoted string and a trailing comment are prose, so they are
+    dropped. Code inside a substitution runs even inside double quotes, so
+    each substitution is checked as code of its own. A quoted bd or bd path
+    is kept, because "bd" runs bd too. Any bd word that is left is a call or
+    a name for one: after if, while, X=1, timeout 5, command -v, a path, a
+    separator, or at the start of the line.
+    """
+    pieces = [line]
+    while match := SHELL_SUBSTITUTION.search(pieces[0]):
+        pieces.append(match.group(1) if match.group(1) is not None else match.group(2))
+        pieces[0] = f"{pieces[0][: match.start()]}_{pieces[0][match.end() :]}"
+    for piece in pieces:
+        code = SHELL_QUOTED.sub(
+            lambda quoted: quoted[0] if SHELL_QUOTED_BD.fullmatch(quoted[0]) else '""', piece
+        )
+        code = re.sub(r"(?:^|\s)#.*", "", code)
+        if SHELL_BD_WORD.search(code):
+            return True
+    return False
+
+
 def validate_secret_scan_wiring() -> None:
     """Beads hook wrappers run the repository hooks first and propagate their
     failures; the Git scan covers all refs and the Dolt data ref; the decoded
@@ -787,12 +820,19 @@ def validate_secret_scan_wiring() -> None:
         # keeps changing while it is scanned.
         "for key in export.exclude_owners export.exclude_owner; do",
         'bd_read config get "$key" --json',
+        """jq -se --arg key "$key" 'length == 1 and (.[0] | .key == $key and .value == "")'""",
         """'(.["export.exclude_owners"] // "") == "" and (.["export.exclude_owner"] // "") == ""'""",
         "select((.comment_count // 0) != ((.comments // []) | length))",
         'if [[ -n "$lost_comments" ]]; then',
         "readonly MAX_SCAN_ATTEMPTS=3",
         'if [[ "$next_key" == "$state_key" ]]; then',
+        'if [[ -z "$incomplete" ]]; then',
         "if ((attempt >= MAX_SCAN_ATTEMPTS)); then",
+        # A stale scan stops early, and a pass names the commit it checked,
+        # which scripts/beads/push-safe.sh compares with HEAD before it pushes.
+        "if ((index % HEAD_CHECK_INTERVAL == 0)); then",
+        'if [[ "$current_head" != "$scanned_head" ]]; then',
+        'echo "[beads-gitleaks] OK: scanned Dolt branch ${head%% *} at commit ${head#* }"',
         "mktemp",
         "refusing a partial security scan",
         "gitleaks stdin",
@@ -835,24 +875,23 @@ def validate_secret_scan_wiring() -> None:
         '"$BD_BIN" --readonly -C "$ROOT_DIR" "$@"',
         'bd_hash="$(sha256_of "$BD_BIN")"',
     }
-    # A bd that names no path runs whatever bd is first on PATH. Look for bd
-    # as a command word; echo lines are prose, except for a $(bd ...) in them.
-    bare_bd_call = re.compile(
-        r"(?:^|[;&|(`!{]|\$\(|\b(?:then|do|else|exec|command|env|time|xargs)\s)\s*bd(?:\s|$|[;&|)`])"
-    )
+    # Every other bd is refused as well: a bd that names no path runs
+    # whatever bd is first on PATH, and a path skips bd_read. This is a lint
+    # for plain mistakes, not a proof, because shell can run bd in ways that
+    # no line rule sees (a variable, eval, a function). The real guards are
+    # the fixed lines above and the tests, which put a bd that always fails
+    # first on PATH and a pinned bd that refuses a call without --readonly.
     for number, line in enumerate(beads_scan.splitlines(), start=1):
         code = line.strip()
-        if not code or code.startswith("#"):
+        if not code or code.startswith("#") or code in allowed_bd_binary_lines:
             continue
-        if re.search(r"BD_BIN|beads-bin", code) and code not in allowed_bd_binary_lines:
+        if re.search(r"BD_BIN|beads-bin", code):
             raise SecurityToolingFailure(
                 f"decoded Beads history scan names the bd binary outside bd_read on line {number}; use bd_read"
             )
-        if re.search(r"\$\(\s*bd\s", code) or (
-            not code.startswith("echo ") and bare_bd_call.search(code)
-        ):
+        if shell_line_runs_bd(code):
             raise SecurityToolingFailure(
-                f"decoded Beads history scan calls bd from PATH on line {number}; use bd_read"
+                f"decoded Beads history scan calls bd outside bd_read on line {number}; use bd_read"
             )
 
     # node --test passes a file with no tests, so an emptied test file would
@@ -881,6 +920,13 @@ def validate_secret_scan_wiring() -> None:
         'test("an export owner filter from a config file or the environment is refused"',
         'test("an export owner filter in the config table is refused"',
         'test("an export with fewer comments than its comment count refuses a partial scan"',
+        'test("a comment written during bd export makes the scan read Beads again, not refuse"',
+        'test("an owner filter answer that is not one object with the key and an empty string value is refused"',
+        'test("a Dolt HEAD move during a long scan stops that scan early"',
+        'test("beads:push pushes the commit that the scan checked, on a full scan and on a recorded clean state"',
+        'test("a Beads write between the scan and the push makes beads:push refuse"',
+        'test("a Beads write as the push starts is scanned right after the push"',
+        'test("beads:push pushes nothing when the Beads scan finds a fake secret"',
         'echo "fake bd: bd was called from PATH, not through bd_read: $*" >&2',
         "test(`a secret at a Gitleaks chunk boundary is found (${label})`",
         'test("a secret in a line longer than one Gitleaks chunk is found"',
@@ -893,11 +939,17 @@ def validate_secret_scan_wiring() -> None:
                 f"Beads scan cache tests lost a required case: {fragment}"
             )
 
+    # beads:push pushes only while Dolt HEAD is the commit that the Beads scan
+    # checked, and scans again when HEAD moved during the push.
     safe_push = read_text(ROOT / "scripts/beads/push-safe.sh")
     for fragment in (
         "scripts/security/run-gitleaks.sh",
-        "scripts/security/run-beads-gitleaks.sh",
+        'bash "$ROOT_DIR/scripts/security/run-beads-gitleaks.sh" | tee "$scan_log"',
+        'scanned_head="$(tail -n 1 "$scan_log" | sed -n',
+        'if [[ "$current_head" != "$scanned_head" ]]; then',
         '"$ROOT_DIR/.cache/beads-bin/bd" -C "$ROOT_DIR" dolt push "$@"',
+        'if [[ "$head_after_push" != "$scanned_head" ]]; then',
+        'if ! bash "$ROOT_DIR/scripts/security/run-beads-gitleaks.sh"; then',
     ):
         if fragment not in safe_push:
             raise SecurityToolingFailure(

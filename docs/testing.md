@@ -329,9 +329,13 @@ and its audit events. That is two `bd` calls per issue, one or two seconds
 each. It refuses to run on a Dolt branch other than `main`, the only branch
 that `bd dolt push` publishes. It also refuses when an export owner filter
 (`export.exclude_owners` or `export.exclude_owner`) is set, and when an issue's
-comment count differs from its exported comments. If Beads changes during a
-scan, it scans the new state again, at most three times in all, and refuses if
-Beads never stays the same for a whole scan.
+comment count differs from its exported comments in two reads of the same
+state. If Beads changes during a scan, it scans the new state again, at most
+three times in all, and refuses if Beads never stays the same for a whole
+scan. It reads Dolt HEAD after every 50 issues and stops a scan early when
+HEAD moved. The last line of a pass names the Dolt commit that it checked.
+`npm run beads:push` refuses to push when HEAD moved after the scan, and it
+scans again at once when HEAD moved during the push.
 [SECURITY.md](../SECURITY.md) lists the published data that `bd` cannot read.
 `bd` prints a full snapshot of each issue for every Dolt commit, so the script
 gives Gitleaks each distinct line once, byte for byte. Gitleaks scans stdin in
