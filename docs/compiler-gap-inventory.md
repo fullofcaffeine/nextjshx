@@ -28,11 +28,11 @@ npm run test:compiler-gaps
 | `GENES-CAP-ENUM-HIGHER-ORDER-001` | — | Haxe can erase an enum-abstract leaf nested in callbacks, arrays, aliases, anonymous structures, or generic applications before TypeScript emission. | Stacked genes-ts PR #37 captures only explicitly observed pre-erasure source types, recursively restores their closed leaves, and leaves unrelated widened paths conservative. |
 | `GENES-CAP-LOCAL-CONST-001` | — | Initialized Haxe locals with no rebinding were emitted as mutable `let` declarations. | genes-ts PR #46 derives one complete typed-tree write inventory and emits canonical `const` in TypeScript, TSX, and classic ES2015 output while keeping uncertain or mutable bindings as `let`. |
 | `GENES-CAP-MODULE-VALUE-001` | — | Genuine immutable Haxe module values retained a compiler-synthetic `_Fields_` class, so hosts could not consume an ordinary direct ESM binding. | genes-ts PR #145 adds explicit framework-neutral `@:genes.moduleValue`, typed TS/JS `const` output, direct imports, declarations, source maps, DCE neutrality, collision checks, and conservative initialization rules. NextJsHx derives it for validated App Router metadata without adding Next behavior to Genes. |
-| `GENES-GAP-AWAIT-SWITCH-001` | P2 | A `switch` on an awaited enum without arguments reads `_hx_index` from the Promise, so the switch matches no case. | Open on genes-ts 2.7.1 (`nxhx-f34.2.9`). Not yet filed upstream. Workaround: store the awaited value in a named local first. |
-| `GENES-GAP-IMPORT-LOCAL-001` | P2 | A local with the same name as an inferred named import hides that import in its own initializer. | Open on genes-ts 2.7.1 (`nxhx-f34.2.10`). Not yet filed upstream. Workaround: give the local a different name. |
-| `GENES-GAP-READONLY-001` | P2 | `haxe.ds.ReadOnlyArray<T>` is emitted as the mutable TypeScript type `T[]`. | Open on genes-ts 2.7.1 (`nxhx-f34.2.6`). Not yet filed upstream. Workaround: boundary props use `Array<T>`. |
-| `GENES-GAP-HXX-NESTED-NULL-001` | P2 | HXX rejects a literal `null` inside an inline object prop, even when the expected field is nullable. | Open on genes-ts 2.7.1 (`nxhx-f34.2.12`). Not yet filed upstream. Workaround: pass an annotated local. |
-| `GENES-GAP-HXX-CSS-001` | P2 | `genes.react.CSSProperties` is a small closed set, so HXX rejects common properties such as `boxShadow`. | Open on genes-ts 2.7.1 (`nxhx-f34.2.13`). Not yet filed upstream. Workaround: use a class name and a stylesheet. |
+| `GENES-GAP-AWAIT-SWITCH-001` | P1 | A `switch` on an awaited enum without arguments reads `_hx_index` from the Promise, so the switch matches no case. | Open on genes-ts 2.7.1 (`nxhx-f34.2.9`; genes `genes-jszb`). In the classic profile the switch silently takes no case and the code after it runs, with no diagnostic: an authorization-shaped check fails open. Workaround: store the awaited value in a named local first. |
+| `GENES-GAP-IMPORT-LOCAL-001` | P1 | A local with the same name as an inferred named import hides that import in its own initializer. | Open on genes-ts 2.7.1 (`nxhx-f34.2.10`; genes `genes-pr5c`). Classic JavaScript gets no compile-time signal and throws at run time. Workaround: give the local a different name. |
+| `GENES-GAP-READONLY-001` | P2 | `haxe.ds.ReadOnlyArray<T>` is emitted as the mutable TypeScript type `T[]`. | Open on genes-ts 2.7.1 (`nxhx-f34.2.6`; genes `genes-g5nt`). Workaround: boundary props use `Array<T>`. |
+| `GENES-GAP-HXX-NESTED-NULL-001` | P3 | HXX rejects a literal `null` inside an inline object prop, even when the expected field is nullable. | Open on genes-ts 2.7.1 (`nxhx-f34.2.12`; genes `genes-zjgz`). Workaround: pass an annotated local. |
+| `GENES-GAP-HXX-CSS-001` | P2 | `genes.react.CSSProperties` is a small closed set, so HXX rejects common properties such as `boxShadow`. | Open on genes-ts 2.7.1 (`nxhx-f34.2.13`; genes `genes-7glk`). Workaround: use a class name and a stylesheet. |
 | `GENES-CAP-HXX-NO-ANY-001` | — | Typed HXX conditionals and computed intrinsic attributes once lowered to TypeScript `any`. | Resolved; re-checked on genes-ts 2.7.1 (`nxhx-f34.2.8`). |
 | `GENES-CAP-JSX-ALIAS-001` | — | A JSX component used through a Haxe import alias once lost its identity. | Resolved by genes-ts 1.50.0; re-checked on genes-ts 2.7.1 (`nxhx-f34.2.7`). |
 
@@ -95,7 +95,9 @@ Both profiles emit `import {jar} from "./store-module.js"` and then
 `const jar = await jar();`. The local hides the import in its own
 initializer. Strict TypeScript reports TS2448 and TS2349. At run time the
 call throws `ReferenceError: Cannot access 'jar' before initialization`. A
-local with the same name inside a nested closure fails in the same way.
+local with the same name inside a nested closure fails in the same way, and
+so does a plain synchronous initializer such as `final label =
+Store.label();`: the gap needs neither `await` nor a closure.
 
 The expected output gives the local or the import binding a different name,
 so that the import stays visible.
