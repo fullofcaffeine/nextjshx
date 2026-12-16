@@ -45,6 +45,7 @@
     "test:architecture": "python3 scripts/ci/check_architecture_docs.py",
     "test:support-matrix": "node scripts/compat/support-matrix.mjs check",
     "test:release-drift": "node --test scripts/compat/release-drift.test.mjs",
+    "test:beads-reader": "node --test scripts/security/beads-reader.test.mjs",
     "test:security-tooling": "python3 scripts/ci/check_security_tooling.py && node --test scripts/security/run-beads-gitleaks.test.mjs scripts/security/audit-lockfiles.test.mjs scripts/ci/retry.test.mjs scripts/ci/check_security_tooling.test.mjs",
     "test:tsconfig-strictness": "node scripts/testing/tsconfig-strictness.mjs",
     "test:next-config-offline": "node scripts/testing/next-config-offline.mjs",
@@ -154,7 +155,7 @@
     "test:showcase:field-atlas": "node scripts/examples/showcases.mjs verify field-atlas",
     "test:fixture": "npm run test:fixture:next-stable && npm run test:fixture:next-stable:smoke",
     "test": "npm run test:support-matrix && npm run test:architecture && npm run test:security-tooling && npm run test:harness && npm run test:example:mixed-adoption && npm run test:fixture && npm run test:example:todoapp && npm run test:showcases",
-    "public:preflight": "npm run format:haxe:check && npm run lint:whitespace && npm run security:gitleaks && npm run security:beads-history && npm run security:audit:full && npm test"
+    "public:preflight": "npm run format:haxe:check && npm run lint:whitespace && npm run security:gitleaks && npm run test:beads-reader && npm run security:beads-history && npm run security:audit:full && npm test"
   },
   "devDependencies": {
     "@dnd-kit/helpers": "0.5.0",

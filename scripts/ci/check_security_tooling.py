@@ -43,6 +43,14 @@ EXPECTED_BEADS_BINARY_SHA256 = (
 EXPECTED_BEADS_ARCHIVE_SHA256 = (
     "c2903ff26ca0554a1edf0551094ec4ce30ccfd1595aa746944633995f2801ec6"
 )
+# The remedy after a published Beads secret (nxhx-s8y.1.125). The pushed Dolt
+# history keeps every value, so removal from Beads unpublishes nothing.
+# scripts/beads/push-safe.sh prints this sentence after a post-push finding,
+# and SECURITY.md says it after the post-push scan and after the limits.
+BEADS_REMEDY = (
+    "Rotation is the remedy: removing a secret from Beads does not unpublish "
+    "it, because the published Dolt history keeps it."
+)
 EXPECTED_FORMATTER_VERSION = "1.18.0"
 EXPECTED_HAXE_VERSION = "4.3.7"
 EXPECTED_GENES_TOOLING_VERSION = "0.5.0"
@@ -87,7 +95,8 @@ ROOT_TEST_COMMAND = (
 )
 PUBLIC_PREFLIGHT_COMMAND = (
     "npm run format:haxe:check && npm run lint:whitespace && "
-    "npm run security:gitleaks && npm run security:beads-history && "
+    "npm run security:gitleaks && npm run test:beads-reader && "
+    "npm run security:beads-history && "
     "npm run security:audit:full && npm test"
 )
 # Exact script bodies for the commands that guard secrets and publication,
@@ -121,6 +130,10 @@ PINNED_SCRIPTS = (
     # clean-result cache that pre-push and beads:push use.
     ("security:beads-history", "bash scripts/security/run-beads-gitleaks.sh --full"),
     ("beads:push", "bash scripts/beads/push-safe.sh"),
+    # The real pinned reader against a scratch Dolt database. It needs the
+    # Go build of npm run beads:install-pinned, so public:preflight runs it,
+    # before the release scan of the real Beads data that trusts the reader.
+    ("test:beads-reader", "node --test scripts/security/beads-reader.test.mjs"),
     ("beads:install-pinned", "bash scripts/ci/install-beads.sh --install-dir .cache/beads-bin"),
     ("hooks:install", "bash scripts/hooks/install.sh"),
     ("test:harness", "node scripts/testing/test-lanes.mjs harness"),
@@ -314,6 +327,15 @@ def validate_beads_installer() -> None:
         '-trimpath',
         "-X main.Commit=$BEADS_COMMIT",
         'install -m 0755 "$binary" "$install_dir/bd"',
+        # The Beads scan's reader is built from the same verified tree, after
+        # bd, with no module that the pinned go.sum does not hold, and is
+        # stamped with the SHA-256 of its source.
+        'READER_SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/beads/reader/main.go"',
+        'cp "$READER_SOURCE" "$source_dir/cmd/nextjshx-beads-reader/main.go"',
+        'CGO_ENABLED=1 GOFLAGS="-tags=gms_pure_go -mod=readonly" go build',
+        '-ldflags="-X main.sourceSHA256=$reader_sha256"',
+        'expected_reader="nextjshx-beads-reader source-sha256 $reader_sha256"',
+        'install -m 0755 "$reader" "$install_dir/beads-reader"',
     ):
         if fragment not in source:
             raise SecurityToolingFailure(
@@ -322,6 +344,10 @@ def validate_beads_installer() -> None:
     if source.index('actual_sha256=') > source.index('tar -xzf "$archive"'):
         raise SecurityToolingFailure(
             "Beads source bytes must be verified before extraction"
+        )
+    if source.index("./cmd/bd") > source.index('cp "$READER_SOURCE"'):
+        raise SecurityToolingFailure(
+            "bd must be built before the reader is added to the Beads source tree"
         )
 
     with tempfile.TemporaryDirectory(prefix="nextjshx-beads-tooling-") as directory:
@@ -802,43 +828,29 @@ def validate_secret_scan_wiring() -> None:
         f'readonly BEADS_COMMIT="{EXPECTED_BEADS_COMMIT}"',
         'readonly DEFAULT_BD_BIN="$ROOT_DIR/.cache/beads-bin/bd"',
         "beads:install-pinned",
-        # Every database read is read-only and reads what beads:push publishes:
-        # branch main, the export (issues and memories), the whole config
-        # table, and each issue's history and audit events.
+        # bd is asked, read-only, only where the database is and which commit
+        # main has (the branch that beads:push publishes). The pinned reader,
+        # built from the reader source in this checkout, reads that commit:
+        # every table and commit message at every reachable commit
+        # (nxhx-s8y.1.22). A reader failure refuses the scan.
         '"$BD_BIN" --readonly -C "$ROOT_DIR" "$@"',
         'readonly PUBLISHED_BRANCH="main"',
         'if [[ "${head%% *}" != "$PUBLISHED_BRANCH" ]]; then',
-        "bd_read export --all",
-        'bd_read config list --json >"$config_file"',
-        'bd_read history "$issue_id" --json',
-        'bd_read history "$issue_id" --events --json',
-        'scan_inputs+=("$history_file" "$events_file")',
-        'scan_inputs+=("$config_file")',
-        # The scan refuses what it cannot see whole: an export that an owner
-        # filter (config files, the environment, or the config table) cuts
-        # down, an export that lost comments to a read error, and a state that
-        # keeps changing while it is scanned.
-        "for key in export.exclude_owners export.exclude_owner; do",
-        'bd_read config get "$key" --json',
-        """jq -se --arg key "$key" 'length == 1 and (.[0] | .key == $key and .value == "")'""",
-        """'(.["export.exclude_owners"] // "") == "" and (.["export.exclude_owner"] // "") == ""'""",
-        "select((.comment_count // 0) != ((.comments // []) | length))",
-        'if [[ -n "$lost_comments" ]]; then',
-        "readonly MAX_SCAN_ATTEMPTS=3",
-        'if [[ "$next_key" == "$state_key" ]]; then',
-        'if [[ -z "$incomplete" ]]; then',
-        "if ((attempt >= MAX_SCAN_ATTEMPTS)); then",
-        # A stale scan stops early, and a pass names the commit it checked,
-        # which scripts/beads/push-safe.sh compares with HEAD before it pushes.
-        "if ((index % HEAD_CHECK_INTERVAL == 0)); then",
-        'if [[ "$current_head" != "$scanned_head" ]]; then',
+        'readonly DEFAULT_READER_BIN="$ROOT_DIR/.cache/beads-bin/beads-reader"',
+        'readonly READER_SOURCE="$ROOT_DIR/scripts/beads/reader/main.go"',
+        'expected_reader="nextjshx-beads-reader source-sha256 $(sha256_of "$READER_SOURCE")"',
+        'if [[ "$reported_reader" != "$expected_reader" ]]; then',
+        'bd_read context --json',
+        'select(.backend == "dolt" and .dolt_mode == "embedded"',
+        'if ! DOLT_METRICS_DISABLED=1 "$READER_BIN" scan --data-dir "$data_dir" '
+        '--database "$database" --commit "$commit" >"$published"; then',
+        "refusing a partial security scan",
         'echo "[beads-gitleaks] OK: scanned Dolt branch ${head%% *} at commit ${head#* }"',
         "mktemp",
-        "refusing a partial security scan",
         "gitleaks stdin",
-        # The recorded clean state: --full ignores it, the Dolt commit, the
-        # export, and the scanner identity key it, and a malformed record is
-        # not trusted. Gitleaks sees every distinct line byte for byte, as
+        # The recorded clean state: --full ignores it, the Dolt commit and the
+        # scanner, reader, and tool identities key it, and a malformed record
+        # is not trusted. Gitleaks sees every distinct line byte for byte, as
         # units of at most 20,000 bytes that each end with a blank line, so
         # its 100,000-byte chunks (plus 25,000 bytes of look-ahead for a blank
         # line) never cut a unit; longer lines become overlapping windows.
@@ -848,7 +860,7 @@ def validate_secret_scan_wiring() -> None:
         "vc status --json",
         'readonly CACHE_DIR="$ROOT_DIR/.cache/beads-gitleaks"',
         '"$scanner_hash" "$reported_version" "$gitleaks_hash" "$config_hash"',
-        '"$reported_bd_version" "$bd_hash" "$head" "$export_hash" "$config_table_hash"',
+        '"$reported_bd_version" "$bd_hash" "$reported_reader" "$reader_hash" "$head"',
         "NR == 1 && length($0) == 64 && $0 !~ /[^0-9a-f]/ { key = $0 } "
         'END { if (NR != 1 || key == "") exit 1; print key }',
         "seen[$0]++ { next }",
@@ -856,7 +868,7 @@ def validate_secret_scan_wiring() -> None:
         "for (start = 1; ; start += 10000) {",
         "print substr($0, start, 20000)",
         "if (start + 19999 >= length($0)) break",
-        "' \"${scan_inputs[@]}\" >\"$decoded_history\"",
+        "' \"$published\" >\"$decoded_history\"",
     ):
         if fragment not in beads_scan:
             raise SecurityToolingFailure(
@@ -885,7 +897,7 @@ def validate_secret_scan_wiring() -> None:
         code = line.strip()
         if not code or code.startswith("#") or code in allowed_bd_binary_lines:
             continue
-        if re.search(r"BD_BIN|beads-bin", code):
+        if re.search(r"BD_BIN|beads-bin/bd\b", code):
             raise SecurityToolingFailure(
                 f"decoded Beads history scan names the bd binary outside bd_read on line {number}; use bd_read"
             )
@@ -899,30 +911,23 @@ def validate_secret_scan_wiring() -> None:
     # fails closed.
     beads_scan_tests = read_text(ROOT / "scripts/security/run-beads-gitleaks.test.mjs")
     for fragment in (
-        'test("an unchanged clean set skips decoding and Gitleaks"',
+        'test("the scan runs the reader once on the commit and database that bd reports"',
+        'test("an unchanged clean commit skips the reader and Gitleaks"',
         'test("a fake secret in a new record is found on the incremental path and never recorded"',
         'test("a fake secret only in the history of a changed record is found"',
-        'test("a fake secret in a memory record is found"',
-        'test("a fake secret in a bd kv value, which the export leaves out, is found"',
-        'test("a fake secret in an audit event is found"',
-        'test("an uncommitted config change with the same Dolt commit and export is scanned"',
-        'test("an audit-event read failure refuses a partial scan and records nothing"',
+        'test("a fake secret in a Dolt commit message is found"',
+        'test("a reader failure refuses a partial scan and records nothing"',
+        'test("a missing reader, or one built from other source, is refused"',
+        'test("a Beads database that is not embedded Dolt is refused"',
         'test("a scan that would read a branch other than main is refused"',
         'test("every bd database call is read-only"',
         'echo "fake bd: a database command without --readonly: $*" >&2',
+        'echo "fake reader: DOLT_METRICS_DISABLED is not set" >&2',
         'test("only repeated identical lines are dropped: a line that differs is still scanned"',
         'test("a changed Gitleaks config forces a full rescan"',
+        'test("a changed scanner script or reader binary forces a full rescan"',
         "test(`a corrupt record (${label}) forces a full rescan`",
         'test("--full ignores the recorded state, even a stale one"',
-        'test("Beads changing during the scan scans the new state and records only that stable state"',
-        'test("a fake secret that a Beads write adds during the scan is found, never passed"',
-        'test("Beads changing during every scan is refused after three attempts"',
-        'test("an export owner filter from a config file or the environment is refused"',
-        'test("an export owner filter in the config table is refused"',
-        'test("an export with fewer comments than its comment count refuses a partial scan"',
-        'test("a comment written during bd export makes the scan read Beads again, not refuse"',
-        'test("an owner filter answer that is not one object with the key and an empty string value is refused"',
-        'test("a Dolt HEAD move during a long scan stops that scan early"',
         'test("beads:push pushes the commit that the scan checked, on a full scan and on a recorded clean state"',
         'test("a Beads write between the scan and the push makes beads:push refuse"',
         'test("a Beads write as the push starts is scanned right after the push"',
@@ -939,6 +944,19 @@ def validate_secret_scan_wiring() -> None:
                 f"Beads scan cache tests lost a required case: {fragment}"
             )
 
+    reader_tests = read_text(ROOT / "scripts/security/beads-reader.test.mjs")
+    for fragment in (
+        'test("the reader reads values that only the Dolt history keeps, and the scan finds a secret there"',
+        'test("the reader reads an older commit as it was"',
+        'test("the reader fails, and prints no pass, on a commit, folder, or database that it cannot read"',
+        'test("the reader refuses to run without DOLT_METRICS_DISABLED"',
+        'assert.deepEqual(snapshot(), before, "the reader wrote nothing under .beads");',
+    ):
+        if fragment not in reader_tests:
+            raise SecurityToolingFailure(
+                f"Beads reader tests lost a required case: {fragment}"
+            )
+
     # beads:push pushes only while Dolt HEAD is the commit that the Beads scan
     # checked, and scans again when HEAD moved during the push.
     safe_push = read_text(ROOT / "scripts/beads/push-safe.sh")
@@ -950,11 +968,22 @@ def validate_secret_scan_wiring() -> None:
         '"$ROOT_DIR/.cache/beads-bin/bd" -C "$ROOT_DIR" dolt push "$@"',
         'if [[ "$head_after_push" != "$scanned_head" ]]; then',
         'if ! bash "$ROOT_DIR/scripts/security/run-beads-gitleaks.sh"; then',
+        # The pushed Dolt history keeps a published value, so the message
+        # after a finding names rotation as the remedy (nxhx-s8y.1.125).
+        BEADS_REMEDY,
+        'See \\"What the Beads scan covers\\" in SECURITY.md.',
     ):
         if fragment not in safe_push:
             raise SecurityToolingFailure(
                 f"Beads publication lost required preflight: {fragment}"
             )
+    security_policy = read_text(ROOT / "SECURITY.md")
+    beads_section = security_policy.partition("### What the Beads scan covers")[2]
+    if " ".join(beads_section.split()).count(BEADS_REMEDY) < 2:
+        raise SecurityToolingFailure(
+            "SECURITY.md must name rotation as the remedy for a published Beads "
+            "secret after the post-push scan and after the limits of the scan"
+        )
 
     installer = read_text(ROOT / "scripts/hooks/install.sh")
     for fragment in (

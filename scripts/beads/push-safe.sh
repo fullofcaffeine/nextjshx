@@ -46,7 +46,7 @@ head_after_push="$(dolt_head)"
 if [[ "$head_after_push" != "$scanned_head" ]]; then
   echo "[beads-push] WARNING: Beads moved from $scanned_head to $head_after_push while bd dolt push ran, so the push may have published a commit that no scan checked. Scanning it now..." >&2
   if ! bash "$ROOT_DIR/scripts/security/run-beads-gitleaks.sh"; then
-    echo "[beads-push] ERROR: the Beads state after the push did not pass the scan, and the push may already have published it. Rotate any secret that the scan found, then remove it from Beads." >&2
+    echo "[beads-push] ERROR: the Beads state after the push did not pass the scan, and the push may already have published it. Rotate any secret that the scan found. Rotation is the remedy: removing a secret from Beads does not unpublish it, because the published Dolt history keeps it. See \"What the Beads scan covers\" in SECURITY.md." >&2
     exit 1
   fi
 fi

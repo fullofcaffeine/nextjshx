@@ -237,5 +237,8 @@ merge commit `7eb428cde13c6d2c4743a76533be8df2d418aff5`, which contains the
 generalized NULL-history fix from Beads PR #4912. It verifies the source
 archive's SHA-256 and the built binary's embedded identity, installs only under
 this repository's ignored `.cache/`, and never replaces the user's global
-`bd`. Replace the temporary commit pin with the first stable Beads release
+`bd`. From the same verified source it also builds the read-only reader that
+the Beads secret scan uses (`scripts/beads/reader/main.go`). Run the installer
+again after that file changes: the scan refuses a reader built from other
+source. Replace the temporary commit pin with the first stable Beads release
 containing the fix.
