@@ -772,8 +772,8 @@ nextjshx doctor [--json] [--config <path>]
 plan. It reports stable `NXHX-DOCTOR-*` checks for:
 
 - the Node engine and exact Haxe 4.3.7 compiler;
-- genes-ts 1.50.0 at the exact stable-release GitHub commit and the required `genes.ts`
-  and `genes.ts.no_extension` defines;
+- genes-ts at the exact release and GitHub commit pinned in `support_matrix.json`, and
+  the required `genes.ts` and `genes.ts.no_extension` defines;
 - installed Next and React/React DOM at the versions pinned in `support_matrix.json`, and TypeScript 6.0.2;
 - the configured App Router root, Haxe build, generated root, and package
   scripts;

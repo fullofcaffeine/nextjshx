@@ -28,7 +28,7 @@ const HAXE_VERSION = "4.3.7";
 const EXPECTED_TOOLCHAIN = Object.freeze({
   nextjshx: "0.0.0-development",
   haxe: HAXE_VERSION,
-  genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+  genesTs: "2.7.1+5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50",
   next: NEXT_VERSION,
 });
 const TOOLCHAIN_HELPER = "tests/support/nextjshx_fixture/FixtureToolchain.hx";

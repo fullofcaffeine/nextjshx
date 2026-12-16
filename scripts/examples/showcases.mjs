@@ -33,7 +33,7 @@ const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 // starts with its own Next. Unset, `verify commerce` checks and builds the Haxe example. An empty
 // value fails, so a blank variable cannot test whatever build is in the current folder.
 const COMMERCE_APP_DIR = process.env.COMMERCE_APP_DIR;
-const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
+const GENES_COMMIT = "5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50";
 const VIEWPORTS = Object.freeze([
   Object.freeze({ name: "desktop", width: 1440, height: 1000 }),
   Object.freeze({ name: "mobile", width: 390, height: 844 }),
@@ -344,6 +344,23 @@ function isGenesBoundedArrayRead(node) {
   );
 }
 
+/**
+ * A genes-ts const assertion on a string literal (`"cart-line" as const`).
+ * genes-ts writes it when it lifts a literal HXX prop into a props local, so a
+ * union attribute such as `type="button"` keeps its literal type. A const
+ * assertion on a literal cannot widen or change a type.
+ */
+function isGenesLiteralConstAssertion(node) {
+  return (
+    ts.isAsExpression(node) &&
+    ts.isStringLiteral(node.expression) &&
+    ts.isTypeReferenceNode(node.type) &&
+    ts.isIdentifier(node.type.typeName) &&
+    node.type.typeName.text === "const" &&
+    node.type.typeArguments === undefined
+  );
+}
+
 function assertTypeScriptSource(file, source, options = {}) {
   assert(!/@ts-(?:ignore|nocheck)/.test(source), `${path.relative(ROOT, file)} suppresses TypeScript`);
   assert(!/from ["']next\/dist\//.test(source), `${path.relative(ROOT, file)} imports private Next runtime code`);
@@ -362,7 +379,10 @@ function assertTypeScriptSource(file, source, options = {}) {
       violation = "TypeScript unknown";
       return;
     }
-    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+    if (
+      (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+      !(options.allowGenesLiteralConstAssertions === true && isGenesLiteralConstAssertion(node))
+    ) {
       violation = "a TypeScript assertion";
       return;
     }
@@ -398,8 +418,16 @@ function verifyTypeScriptAssertionGuard() {
       consume(item);
     }
   }`;
-  const options = { allowGenesBoundedArrayReads: true };
+  const options = { allowGenesBoundedArrayReads: true, allowGenesLiteralConstAssertions: true };
   assertTypeScriptSource(internalFile, mapLoop, options);
+  assertTypeScriptSource(internalFile, 'const props = {"className": "cart-line" as const};', options);
+  for (const widened of ['const id = (value as const);', 'const id = "a" as string;', 'const id = <const>"a";']) {
+    assert.throws(() => assertTypeScriptSource(internalFile, widened, options), /TypeScript assertion/);
+  }
+  assert.throws(
+    () => assertTypeScriptSource(internalFile, 'const props = {"className": "cart-line" as const};'),
+    /TypeScript assertion/,
+  );
   assertTypeScriptSource(internalFile, iteratorLoop, options);
   assert.throws(
     () => assertTypeScriptSource(internalFile, "const first = items[0]!;", options),
@@ -562,7 +590,7 @@ async function readOwnedOutputs(showcase, options = {}) {
   if (options.allowStaleCompilerIdentity !== true) {
     assert.equal(
       manifest.genesVersion,
-      `1.50.0+${GENES_COMMIT}`,
+      `2.7.1+${GENES_COMMIT}`,
       `${showcase.name} manifest genes identity drifted`,
     );
   }
@@ -656,6 +684,7 @@ async function verifyGeneratedSource(showcase) {
         // shape here; public Next adapters remain assertion-free below.
         assertTypeScriptSource(file, await fs.readFile(file, "utf8"), {
           allowGenesBoundedArrayReads: true,
+          allowGenesLiteralConstAssertions: true,
         });
       }
     }
@@ -672,7 +701,7 @@ async function verifyGeneratedSource(showcase) {
     );
     assert(
       implementation.includes(
-        'const filter = useState<"all" | "systems" | "tools">("all");',
+        'const [filter, setFilter] = useState<"all" | "systems" | "tools">("all");',
       ),
       "commerce enum state lost its closed Haxe union",
     );
@@ -682,7 +711,7 @@ async function verifyGeneratedSource(showcase) {
     );
     assert(
       implementation.includes(
-        "const currentQuantities: CartQuantity[] = quantities[0];",
+        "const currentQuantities: CartQuantity[] = quantities;",
       ),
       "commerce memo lost its single-evaluation scalar state snapshot",
     );

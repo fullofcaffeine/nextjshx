@@ -641,7 +641,7 @@ test("the local-path check finds a path anywhere in a string", () => {
   assert.deepEqual(localPaths(relative), []);
 });
 
-test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4 of 6 controls in each", async () => {
+test("the recorded answers give 11 of 14 HXX questions and 6 of 6 controls in both modes", async () => {
   const again = "Field Ledger, genes-ts, the NextJsHx macros, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
   const text = fs.readFileSync(RECORDING, "utf8");
   const recording = JSON.parse(text);
@@ -659,52 +659,37 @@ test("the recorded answers still give 0 of 14 HXX questions in both modes, and 4
     hxml: recording.hxml,
   });
   const table = formatReport(report);
-  const counts = "\ncontrol: cold 4 of 6 work, warm 4 of 6 work\n\nhxx: cold 0 of 14 work, warm 0 of 14 work\n";
+  const counts = "\ncontrol: cold 6 of 6 work, warm 6 of 6 work\n\nhxx: cold 11 of 14 work, warm 11 of 14 work\n";
   assert.ok(table.endsWith(counts), `${again}\n${table}`);
   const failing = (mode) => report.results.filter((entry) => !entry[mode].works).map((entry) => entry.id);
-  const hxx = ids.filter((id) => id.startsWith("hxx."));
   const entry = (id) => report.results.find((result) => result.id === id);
-  // Each failing control has a known blocker, and the report shows it next to the answer.
-  const knownBlocker = (id, mode, pattern) => {
-    const verdict = entry(id)[mode];
-    assert.match(verdict.blocker ?? "", pattern, `${mode} ${id}`);
-    assert.ok(table.includes(`| fails | ${verdict.actual} (known blocker: ${verdict.blocker}) |`), `${mode} ${id}`);
-  };
 
-  // Cold: both failing controls fail because of genes-ts cause 5.
-  const cold = ["control.definition.function", "control.definition.parameter"];
-  assert.deepEqual(failing("cold"), [...cold, ...hxx], again);
-  for (const id of cold) knownBlocker(id, "cold", /^genes-ts cause 5, /);
-  assert.equal(entry("control.definition.function").cold.actual, "haxe/todoapp/persistence/TodoStore.hx:47:1-49:1", again);
+  // In both modes, only the three prop questions fail. A prop name has no Haxe expression of its own, so the
+  // compiler has nothing to complete, hover, or define there (cause 4 in docs/dx-benchmark.md). The answers are
+  // empty, not errors: no list, no hover, and no location.
+  const props = ["hxx.completion.prop", "hxx.hover.prop", "hxx.definition.prop"];
+  const empty = ["no completion items", "null (no hover)", "no location (null)"];
+  for (const mode of MODES) {
+    assert.deepEqual(failing(mode), props, `${mode}. ${again}`);
+    assert.deepEqual(props.map((id) => entry(id)[mode].actual), empty, `${mode}. ${again}`);
+  }
+
+  // The controls that genes-ts cause 5 (cold) and cause 6 (warm) blocked now answer the name of the declaration
+  // in both modes, the same as plain Haxe without the genes-ts macros.
+  for (const id of ["control.completion.toplevel", "control.definition.function", "control.definition.parameter"]) {
+    for (const mode of MODES) assert.equal(entry(id)[mode].works, true, `${mode} ${id}. ${again}`);
+  }
+  for (const mode of MODES) {
+    assert.equal(entry("control.definition.function")[mode].actual, "haxe/todoapp/persistence/TodoStore.hx:47:10-47:13", again);
+  }
   const hover = entry("control.hover.field");
   assert.equal(hover.cold.actual, `ClassField \`completed\`: Bool, declared at ${TODO}:6:2-6:22`, again);
-  assert.equal(hover.cold.actual, hover.expected, again);
-  const jsx = "error: haxe/todoapp/app/TodoDetailPage.hx:75: lines 75-89 : jsx() expects a string literal";
-  assert.equal(entry("hxx.hover.expr").cold.actual, jsx, again);
+  for (const mode of MODES) assert.equal(hover[mode].actual, hover.expected, `${mode}. ${again}`);
 
-  // Warm: the two controls in the @:async function `render` fail because of genes-ts cause 6. The parameter
-  // control works: without the Async macro, the parameter keeps its name position.
-  const warm = ["control.completion.toplevel", "control.definition.function"];
-  assert.deepEqual(failing("warm"), [...warm, ...hxx], again);
-  for (const id of warm) knownBlocker(id, "warm", /^genes-ts cause 6, /);
-  assert.equal(entry("control.completion.toplevel").warm.actual, "no completion items", again);
-  assert.equal(entry("control.definition.function").warm.actual, "no location (null)", again);
-  const parameter = entry("control.definition.parameter");
-  assert.equal(parameter.warm.actual, parameter.expected, again);
-  assert.equal(hover.warm.actual, hover.expected, again);
-  // Cause 6 decides all 14 warm HXX answers. The server types the markup without the inline-markup macro, so
-  // jsx() never runs, and 11 questions get the error of a markup literal that no macro processed. From commit
-  // 5240661 until nxhx-s8y.1.92, the marks that NextJsHx keeps on the page class for a warm server had the
-  // position of the class, and Haxe answers from a metadata entry or value whose position holds the cursor (it
-  // compares only offsets). So these 11 got answers from the marks: 4 lists of metadata names, 2 hovers
-  // `Literal null`, and 5 definitions without a location. Now the marks have no position of their own.
-  const markup = "error: Markup literals must be processed by a macro";
-  const atBuildEntry = ["hxx.completion.expr-field", "hxx.completion.expr-field-typing", "hxx.hover.expr"];
-  for (const id of hxx.filter((id) => !atBuildEntry.includes(id))) assert.equal(entry(id).warm.actual, markup, `${id}. ${again}`);
-  // The other three ask at offsets 2367 to 2369, inside offsets 2319 to 2409: the span of the @:build entry that
-  // genes-ts Async.hx adds to every type. They answer from that entry, so they change when that entry moves.
-  assert.deepEqual(atBuildEntry.map((id) => entry(id).offset), [2369, 2367, 2368], again);
-  assert.equal(entry("hxx.hover.expr").warm.actual, "Metadata `@:build`: no type", again);
-  const metadata = "195 items (Metadata); lacks ClassField `note`";
-  for (const id of atBuildEntry.slice(0, 2)) assert.equal(entry(id).warm.actual, metadata, `${id}. ${again}`);
+  // Inside markup, a hover and a definition give the declaration of the symbol at the cursor, in both modes.
+  // Before, a cold question stopped with "jsx() expects a string literal", and a warm one with "Markup literals
+  // must be processed by a macro" (causes 1 and 6).
+  for (const id of ["hxx.hover.tag", "hxx.hover.expr", "hxx.definition.tag", "hxx.definition.local-tag", "hxx.definition.expr"]) {
+    for (const mode of MODES) assert.equal(entry(id)[mode].actual, entry(id).expected, `${mode} ${id}. ${again}`);
+  }
 });

@@ -2070,7 +2070,7 @@ and declaration position. A definition works only at the expected file and
 range, which is the declared name. A compiler error is a failure. Look-alike
 answers fail: a hover on the markup string (also a `String`), the generated
 `TodoListPage.href` (also a field called `href`), and the wider definition
-ranges that genes-ts gives today for a function and a local variable. It
+ranges that genes-ts once gave for a function and a local variable. It
 checks the report, which puts the cold answers (a new compiler process per
 question) and the warm answers (a compilation server after a build) side by
 side, and the `--mode` and `--record` options. It runs the Haxe steps with
@@ -2096,18 +2096,15 @@ The server, the build, and their compilers must stop too. Last, it replays
 the recorded compiler answers of both modes in
 `benchmarks/d7-editor-answers.json` through the same code as the
 measurement, and through the report. In both modes, they
-must still give 0 of 14 HXX questions and 4 of 6 controls. The report must
-name genes-ts cause 5 as the known blocker of both failing cold controls,
-and cause 6 (a warm server types the field again without the genes-ts build
-macros) as the known blocker of both failing warm controls. Warm, 11 HXX
-questions must fail as markup that no macro processed, and the 3 at the
-offsets 2367 to 2369 must answer from the `@:build` entry of genes-ts
-`Async.hx`. From commit `5240661` until nxhx-s8y.1.92, the 11 answered from
-the marks that NextJsHx keeps on the page class instead (the 195 compiler
-metadata names, `Literal null`, or no location); now the marks have no
-position of their own, and `npm run test:compiler-server` fails when
-metadata answers a markup question. The recording must hold no machine-local path anywhere in a
-string. CI runs it in the harness job.
+must give 11 of 14 HXX questions and 6 of 6 controls. Only the three prop
+questions may fail, each with an empty answer (no list, no hover, no
+location), because a prop name has no Haxe expression of its own (cause 4
+in the DX benchmark). The controls that genes-ts causes 5 and 6 blocked must
+answer the declared name, and each hover and definition inside markup must
+give the expected declaration. The marks that NextJsHx keeps on the page
+class have no position of their own, and `npm run test:compiler-server`
+fails when metadata answers a markup question. The recording must hold no
+machine-local path anywhere in a string. CI runs it in the harness job.
 
 The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
 compiler session that `nextjshx generate` writes, and it takes several

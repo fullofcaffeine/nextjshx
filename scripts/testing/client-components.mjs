@@ -683,17 +683,17 @@ function verifyPlanAndDeterminism() {
     path.join(DIRECT_OUTPUT, "client_components/client/SemanticHooks.tsx"),
     "utf8",
   );
-  assert(semanticHooks.includes("const count: UseStateResult<number> = useState(initial)"));
+  assert(semanticHooks.includes("const [count, setCount] = useState<number>(initial)"));
   assert(
-    semanticHooks.includes('const mode = useState<"active" | "idle">("idle")'),
+    semanticHooks.includes('const [mode, setMode] = useState<"active" | "idle">("idle")'),
   );
-  assert(semanticHooks.includes("count[1](next)"));
-  assert(semanticHooks.includes("count[1](function (previous: number)"));
-  assert(semanticHooks.includes("const current: number = count[0]"));
+  assert(semanticHooks.includes("setCount(next)"));
+  assert(semanticHooks.includes("setCount(function (previous: number)"));
+  assert(semanticHooks.includes("const current: number = count;"));
   assert(semanticHooks.includes("}, [current])"));
   assert(
     semanticHooks.includes(
-      "StateRuntime_Fields_.replaceCallable(formatter[1], next)",
+      "StateRuntime_Fields_.replaceCallable<LabelFormatter>(setFormatter, next)",
     ),
   );
   assert(semanticHooks.includes('from "../../genes/react/StateRuntime"'));
@@ -748,14 +748,16 @@ function verifyPlanAndDeterminism() {
   assert(dependencyHooks.includes("}, [props.label])"));
   assert(dependencyHooks.includes("const first: number = value"));
   assert(dependencyHooks.includes("const second: number = value"));
-  assert(dependencyHooks.includes("const current: string | null = label[0]"));
+  assert(dependencyHooks.includes("const [label] = useState<string | null>(initial)"));
+  assert(dependencyHooks.includes("const current: string | null = label;"));
   assert(dependencyHooks.includes("const number: number = first()"));
   assert(dependencyHooks.includes("const label: string = second()"));
-  assert(dependencyHooks.includes("const current: number = firstState[0]"));
-  assert(dependencyHooks.includes("const current1: number = secondState[0]"));
+  assert(dependencyHooks.includes("const current: number = firstState;"));
+  assert(dependencyHooks.includes("const current1: number = secondState;"));
   assert(dependencyHooks.includes("}, [current1])"));
   assert(dependencyHooks.includes("static useNullableLabel(): string | null"));
-  assert(dependencyHooks.includes("const label = useState<string | null>(null)"));
+  assert(dependencyHooks.includes("const [label, setLabel] = useState<string | null>(null)"));
+  assert(dependencyHooks.includes('setLabel("ready")'));
   assert(
     !/\bdeps\s*\(|\sas\s|\b(?:any|unknown)\b|unsafeCast|Register\.unsafeCast/.test(
       dependencyHooks,
@@ -767,7 +769,8 @@ function verifyPlanAndDeterminism() {
     "utf8",
   );
   assert(genericHooks.includes("static useSelection<Value>(items: Value[]): Selection<Value>"));
-  assert(genericHooks.includes("index[1](next)"));
+  assert(genericHooks.includes("const [index, setIndex] = useState<number>(0)"));
+  assert(genericHooks.includes("setIndex(next)"));
 
   const queryHooks = fs.readFileSync(
     path.join(DIRECT_OUTPUT, "client_components/client/QueryHooks.tsx"),

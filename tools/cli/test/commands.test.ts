@@ -63,6 +63,7 @@ import {
 } from "../src/development-session.js";
 import { runProcess } from "../src/process.js";
 import {
+  GENES_TS_IDENTITY,
   NEXT_UPSTREAM_COMMIT,
   NEXT_UPSTREAM_VERSION,
   NEXT_VERSION,
@@ -251,7 +252,7 @@ function plan(...intents: readonly Record<string, unknown>[]): AdapterPlan {
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: sorted,

@@ -6,7 +6,8 @@ it records two targets: D1, less authored code, and
 [D4, earlier errors](#d4-earlier-errors). The other targets get their rows
 when someone measures them. The inputs of both measurements are
 [frozen](#freeze). A first spike for
-[D7, editor support](#d7-editor-support), is also recorded; D7 is not met.
+[D7, editor support](#d7-editor-support), is also recorded; D7 is not met:
+11 of its 14 HXX questions work.
 
 ## What D1 measures, and why
 
@@ -1123,10 +1124,10 @@ generated `TodoListPage.href` is also a field called `href`.
 Each expected answer is what the compiler gives for the same symbol in plain
 Haxe code: a definition points at the declared name, and a hover gives the
 whole declaration of the field or type. For fields and types, the Field
-Ledger session gives these answers today. For a function, a parameter, or a
-local variable, it does not, because genes-ts drops their name positions
-(cause 5 below). Those expectations come from plain Haxe without that
-defect: the Field Ledger session without `genes.js.Async` for the function
+Ledger session gave these answers from the start. For a function, a
+parameter, or a local variable, it did not until genes-ts PR #311, because
+genes-ts dropped their name positions (cause 5 below). Those expectations
+come from plain Haxe without that defect: the Field Ledger session without `genes.js.Async` for the function
 and the parameter, and a project without genes-ts for the local variable. A
 question that a known defect blocks names it in the report, next to the
 failing answer.
@@ -1414,6 +1415,40 @@ tests it, and in the repeated check, the build after the 20 questions
 passed. So the NextJsHx part of the shared-server failure is fixed. The
 display answers fail in both states because of the genes-ts causes above,
 not because of NextJsHx.
+
+### D7 with the genes-ts display fixes (2026-12-16)
+
+**D7 is still not met, but most questions now work.** In both modes, all 6
+controls work, and 11 of the 14 HXX questions work. Before, 4 of 6 controls
+and 0 of 14 HXX questions worked in each mode.
+
+Measured on 2026-12-16 on top of commit `f2ff907`, with Haxe 4.3.7, genes-ts
+commit `5fa1a48` (the commit that `haxe_libraries/genes-ts.hxml` pinned from
+that day), and Node 20.19.3, with
+`npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json`.
+The questions did not change. Two genes-ts changes in that release explain
+the new answers:
+
+- genes-ts PR #311 answers editor requests inside HXX markup, cold and on a
+  warm server, and keeps the name positions of parameters, local variables,
+  and functions. It removes causes 1, 2, 3, and 6, and cause 5 for a cold
+  process.
+- genes-ts PR #319 keeps the name position of each field that the Async
+  macro rebuilds. It removes cause 5 on a warm server, so the two controls in
+  the `@:async` function `render` now work warm too.
+
+The three questions that still fail ask about a prop name:
+`hxx.completion.prop`, `hxx.hover.prop`, and `hxx.definition.prop`. Each one
+gets an empty answer in both modes: no completion items, no hover, and no
+location. A prop name has no Haxe expression of its own, so the compiler has
+nothing to complete, hover, or define there (cause 4). This needs new
+genes-ts design, as the trial fix above predicted.
+
+A first recording got one other warm answer for `hxx.completion.prop`: the
+error `HTTP/1.1 505 HTTP Version Not Supported`. Another program on the host
+had answered on the port that the script had found free. A second recording
+did not get it, and its other answers were the same.
+`benchmarks/d7-editor-answers.json` holds the second recording.
 
 ## D8 fixtures
 
