@@ -1079,7 +1079,11 @@ function gitIgnoredFolders(
       error instanceof CliDiagnosticError &&
       error.diagnostic.code === "NXHX-CLI-PROCESS-0002"
     ) {
-      return "the git command did not start";
+      // runProcess starts `actual` with the error code. ETIMEDOUT: git ran
+      // past its time limit, and runProcess stopped it.
+      return error.diagnostic.actual.startsWith("ETIMEDOUT:")
+        ? "git did not answer in time"
+        : "the git command did not start";
     }
     throw error;
   }

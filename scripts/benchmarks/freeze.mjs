@@ -46,11 +46,21 @@ export class FreezeFailure extends Error {}
 const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+// A git command that reads input may run this long. On macOS a child process
+// sometimes never saw the end of input that spawnSync wrote to its pipe, and
+// waited forever (nxhx-s8y.1.127). The check takes milliseconds.
+const INPUT_TIME_LIMIT_MS = 60_000;
+
 // Git finds the repository from `root`: a hook's GIT_DIR or GIT_INDEX_FILE must
 // not point it at another repository or index.
 function runGit(args, root, input = undefined) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  return spawnSync("git", args, { cwd: root, encoding: "utf8", env, input, maxBuffer: 1 << 26 });
+  const limit = input === undefined ? {} : { timeout: INPUT_TIME_LIMIT_MS, killSignal: "SIGKILL" };
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env, input, maxBuffer: 1 << 26, ...limit });
+  if (result.error?.code === "ETIMEDOUT") {
+    throw new FreezeFailure(`git ${args[0]} did not finish within ${INPUT_TIME_LIMIT_MS / 1000} s, so the check stopped it`);
+  }
+  return result;
 }
 
 function git(args, root) {
