@@ -145,6 +145,10 @@ function runtime(
 const LINES_ONLY =
   "the app folder is not in a Git repository, so setup read only the lines that name each folder";
 
+// A Node script for a process that reads its input and never exits, like a
+// process that never sees the end of its input.
+const NEVER_EXITS = "process.stdin.resume(); setInterval(() => {}, 1000)";
+
 // The fixture's own Git commands read no user or system configuration, and
 // a hook's GIT_DIR cannot point them at another repository.
 function git(cwd: string, ...args: string[]): string {
@@ -598,8 +602,32 @@ for (const scenario of WILDCARD_CASES) {
   });
 }
 
-test("setup counts only committed .gitignore rules, and reads the lines when git does not start", () => {
-  for (const gitStarts of [true, false]) {
+test("setup counts only committed .gitignore rules, and reads the lines when git does not start or does not answer", () => {
+  // What setup runs in place of git: the real git, a command that does not
+  // exist, or a process that never answers, stopped after 500 ms.
+  const gitModes: Readonly<
+    Record<string, (request: ProcessRequest) => ProcessRequest>
+  > = {
+    answers: (request) => request,
+    "does not start": (request) => ({
+      ...request,
+      command: "nextjshx-test-missing-git",
+    }),
+    "does not answer": (request) => ({
+      ...request,
+      command: process.execPath,
+      args: ["-e", NEVER_EXITS],
+      timeoutMs: 500,
+    }),
+  };
+  const reasons: Readonly<Record<string, string>> = {
+    answers: "added .next/, .nextjshx/, src-gen/",
+    "does not start":
+      "added .next/, .nextjshx/, src-gen/; the git command did not start, so setup read only the lines that name each folder",
+    "does not answer":
+      "added .next/, .nextjshx/, src-gen/; git did not answer in time, so setup read only the lines that name each folder",
+  };
+  for (const [mode, replace] of Object.entries(gitModes)) {
     const root = fixtureRoot();
     try {
       git(root, "init", "-q");
@@ -610,24 +638,15 @@ test("setup counts only committed .gitignore rules, and reads the lines when git
       const real = runtime([], "real");
       const result = runInitCommand({
         start: root,
-        runtime: gitStarts
-          ? real
-          : {
-              ...real,
-              processRunner: (request: ProcessRequest): ProcessResult =>
-                real.processRunner(
-                  request.source === "git"
-                    ? { ...request, command: "nextjshx-test-missing-git" }
-                    : request,
-                ),
-            },
+        runtime: {
+          ...real,
+          processRunner: (request: ProcessRequest): ProcessResult =>
+            real.processRunner(
+              request.source === "git" ? replace(request) : request,
+            ),
+        },
       });
-      assert.equal(
-        gitignoreReason(result),
-        gitStarts
-          ? "added .next/, .nextjshx/, src-gen/"
-          : "added .next/, .nextjshx/, src-gen/; the git command did not start, so setup read only the lines that name each folder",
-      );
+      assert.equal(gitignoreReason(result), reasons[mode], mode);
       assert.equal(gitShows(root, ".next/"), false);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -685,8 +704,9 @@ test("setup asks the real git outside a repository and then reads the lines", ()
 });
 
 test("the process runner returns the result of a process that exits before it reads its input", () => {
-  // The process exits without reading 1 MiB of input. The process started
-  // and ran, so this is its result, not NXHX-CLI-PROCESS-0002.
+  // The process exits without reading 1 MiB of input, so writing the input
+  // fails with EPIPE every time. The process started and ran, so this is
+  // its result, not NXHX-CLI-PROCESS-0002.
   const result = runProcess({
     command: process.execPath,
     args: ["-e", "process.stderr.write('fatal: early'); process.exit(128)"],
@@ -717,51 +737,37 @@ test("the process runner returns the result of a process that exits before it re
   });
 });
 
-test("the process runner gives input in a file, never through a pipe", () => {
-  // On macOS a process sometimes never saw the end of text that spawnSync
-  // wrote to a pipe, and waited forever (nxhx-s8y.1.127). A timeout in this
-  // test could not catch that hang, because spawnSync also stops the test's
-  // timers. So the test checks what the process reads instead.
-  const report =
-    "const fs = require('node:fs');" +
-    "const stdin = fs.fstatSync(0);" +
-    "const kind = stdin.isFile() ? 'file'" +
-    "  : stdin.isSocket() || stdin.isFIFO() ? 'pipe' : 'device';" +
-    "process.stdout.write(`${kind}, ${fs.readFileSync(0).length} bytes`);";
-  // os.tmpdir() reads TMPDIR, so runProcess puts its temporary file here.
-  const temporary = mkdtempSync(path.join(os.tmpdir(), "nextjshx-tmpdir-"));
-  const previousTmpdir = process.env.TMPDIR;
-  process.env.TMPDIR = temporary;
+test("the process runner stops a process that reads its input and never exits", () => {
+  // On macOS a process sometimes never saw the end of input that spawnSync
+  // wrote to its pipe, and waited forever (nxhx-s8y.1.127). spawnSync
+  // enforces the time limit itself, so the hang cannot stop this test.
+  const started = Date.now();
+  let failure: unknown;
   try {
-    const run = (input?: string): ProcessResult =>
-      runProcess({
-        command: process.execPath,
-        args: ["-e", report],
-        cwd: temporary,
-        ...(input === undefined ? {} : { input }),
-        source: "git",
-      });
-    assert.deepEqual(run("x".repeat(1 << 20)), {
-      exitCode: 0,
-      stdout: "file, 1048576 bytes",
-      stderr: "",
+    runProcess({
+      command: process.execPath,
+      args: ["-e", NEVER_EXITS],
+      cwd: os.tmpdir(),
+      input: "probe\0",
+      source: "git",
+      timeoutMs: 500,
     });
-    // Without input, the process reads the empty null device.
-    assert.deepEqual(run(), {
-      exitCode: 0,
-      stdout: "device, 0 bytes",
-      stderr: "",
-    });
-    // runProcess removed its temporary file.
-    assert.deepEqual(readdirSync(temporary), []);
-  } finally {
-    if (previousTmpdir === undefined) {
-      delete process.env.TMPDIR;
-    } else {
-      process.env.TMPDIR = previousTmpdir;
-    }
-    rmSync(temporary, { recursive: true, force: true });
+  } catch (error) {
+    failure = error;
   }
+  assert(Date.now() - started < 10_000, "the time limit did not stop the process");
+  assert(failure instanceof CliDiagnosticError);
+  const { docs: _docs, ...diagnostic } = failure.diagnostic;
+  // The failure names the command and the limit, and no machine path.
+  assert.deepEqual(diagnostic, {
+    code: "NXHX-CLI-PROCESS-0002",
+    message: "The git process did not finish within 500 ms.",
+    subject: "git",
+    expected: "a git process that finishes within 500 ms",
+    actual: `ETIMEDOUT: ${path.basename(process.execPath)} was stopped after waiting 500 ms`,
+    resolution:
+      "Check that git runs on its own from the application package, then retry.",
+  });
 });
 
 test("setup asks Git about a folder whose name has a leading dash, a space, and a line break", () => {
