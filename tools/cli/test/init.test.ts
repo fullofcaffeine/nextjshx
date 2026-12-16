@@ -659,9 +659,9 @@ test("setup asks the real git outside a repository and then reads the lines", ()
   };
   try {
     writeFileSync(path.join(root, ".gitignore"), "/.next/\n", "utf8");
-    // Outside a repository, git exits at once without reading the probe
-    // list on its standard input, often before setup has written it. Each
-    // run must still read the answer, so the test repeats the run.
+    // Outside a repository, git exits at once with an error. Setup must
+    // read that answer on each run and in each locale, so the test repeats
+    // the run.
     for (let run = 0; run < 10; run += 1) {
       const result = runInitCommand({
         start: root,
@@ -685,9 +685,8 @@ test("setup asks the real git outside a repository and then reads the lines", ()
 });
 
 test("the process runner returns the result of a process that exits before it reads its input", () => {
-  // The process exits without reading 1 MiB of input, so writing the input
-  // fails with EPIPE every time. The process started and ran, so this is
-  // its result, not NXHX-CLI-PROCESS-0002.
+  // The process exits without reading 1 MiB of input. The process started
+  // and ran, so this is its result, not NXHX-CLI-PROCESS-0002.
   const result = runProcess({
     command: process.execPath,
     args: ["-e", "process.stderr.write('fatal: early'); process.exit(128)"],
@@ -716,6 +715,94 @@ test("the process runner returns the result of a process that exits before it re
     stdout: "one record",
     stderr: "",
   });
+});
+
+test("the process runner gives input in a file, never through a pipe", () => {
+  // On macOS a process sometimes never saw the end of text that spawnSync
+  // wrote to a pipe, and waited forever (nxhx-s8y.1.127). A timeout in this
+  // test could not catch that hang, because spawnSync also stops the test's
+  // timers. So the test checks what the process reads instead.
+  const report =
+    "const fs = require('node:fs');" +
+    "const stdin = fs.fstatSync(0);" +
+    "const kind = stdin.isFile() ? 'file'" +
+    "  : stdin.isSocket() || stdin.isFIFO() ? 'pipe' : 'device';" +
+    "process.stdout.write(`${kind}, ${fs.readFileSync(0).length} bytes`);";
+  // os.tmpdir() reads TMPDIR, so runProcess puts its temporary file here.
+  const temporary = mkdtempSync(path.join(os.tmpdir(), "nextjshx-tmpdir-"));
+  const previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = temporary;
+  try {
+    const run = (input?: string): ProcessResult =>
+      runProcess({
+        command: process.execPath,
+        args: ["-e", report],
+        cwd: temporary,
+        ...(input === undefined ? {} : { input }),
+        source: "git",
+      });
+    assert.deepEqual(run("x".repeat(1 << 20)), {
+      exitCode: 0,
+      stdout: "file, 1048576 bytes",
+      stderr: "",
+    });
+    // Without input, the process reads the empty null device.
+    assert.deepEqual(run(), {
+      exitCode: 0,
+      stdout: "device, 0 bytes",
+      stderr: "",
+    });
+    // runProcess removed its temporary file.
+    assert.deepEqual(readdirSync(temporary), []);
+  } finally {
+    if (previousTmpdir === undefined) {
+      delete process.env.TMPDIR;
+    } else {
+      process.env.TMPDIR = previousTmpdir;
+    }
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test("setup asks Git about a folder whose name has a leading dash, a space, and a line break", () => {
+  const root = fixtureRoot();
+  const requests: ProcessRequest[] = [];
+  const generatedRoot = "-gen out\nfiles";
+  try {
+    git(root, "init", "-q");
+    writeAppConfig(root, generatedRoot);
+    // Setup sends the names to Git with NUL after each one, so a dash, a
+    // space, or a line break is part of the name. Only Git applies the
+    // wildcard, so the report shows that Git read each name whole and
+    // answered for each one in order.
+    writeFileSync(
+      path.join(root, ".gitignore"),
+      ".next/\n.genes/\n-gen*/\n",
+      "utf8",
+    );
+    const first = runInitCommand({
+      start: root,
+      runtime: runtime(requests, "real"),
+    });
+    assert.equal(gitignoreReason(first), "added .nextjshx/");
+    const second = runInitCommand({
+      start: root,
+      runtime: runtime(requests, "real"),
+    });
+    assert.equal(
+      gitignoreReason(second),
+      "all generated and dev-session folders are ignored",
+    );
+    // The independent answer: Git does not list a file in that folder.
+    assert.equal(gitShows(root, `${generatedRoot}/`), false);
+    // Each run asked Git once.
+    assert.equal(
+      requests.filter((request) => request.source === "git").length,
+      2,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("setup writes new .gitignore lines with the line endings of the file", () => {

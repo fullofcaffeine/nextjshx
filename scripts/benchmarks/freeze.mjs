@@ -28,6 +28,7 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -50,7 +51,30 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 // not point it at another repository or index.
 function runGit(args, root, input = undefined) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  return spawnSync("git", args, { cwd: root, encoding: "utf8", env, input, maxBuffer: 1 << 26 });
+  return withStdin(input, (stdin) =>
+    spawnSync("git", args, { cwd: root, encoding: "utf8", env, maxBuffer: 1 << 26, stdio: [stdin, "pipe", "pipe"] }),
+  );
+}
+
+// Calls `run` with the standard input for a child process: "ignore" when there
+// is no input, or else an open temporary file that holds `input`. Never a
+// pipe: on macOS a child sometimes never saw the end of input that spawnSync
+// wrote to a pipe, and waited forever (nxhx-s8y.1.127). A file always ends.
+function withStdin(input, run) {
+  if (input === undefined) return run("ignore");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-git-input-"));
+  try {
+    const file = path.join(folder, "input");
+    fs.writeFileSync(file, input);
+    const stdin = fs.openSync(file, "r");
+    try {
+      return run(stdin);
+    } finally {
+      fs.closeSync(stdin);
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 function git(args, root) {

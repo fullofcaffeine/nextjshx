@@ -25,6 +25,7 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -63,13 +64,36 @@ export function adapterIgnoreBlock(adapters) {
 // not point it at another repository or index.
 function git(args, cwd, input = undefined) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", env, input, maxBuffer: 1 << 24 });
+  const result = withStdin(input, (stdin) =>
+    spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: 1 << 24, stdio: [stdin, "pipe", "pipe"] }),
+  );
   // check-ignore exits 1 when it matches no path; -n still prints every path.
   const allowed = args[0] === "check-ignore" ? [0, 1] : [0];
   if (result.error !== undefined || !allowed.includes(result.status)) {
     throw new AdapterIgnoreFailure(`git ${args[0]} failed in ${cwd}: ${result.error?.message ?? result.stderr.trim()}`);
   }
   return result.stdout;
+}
+
+// Calls `run` with the standard input for a child process: "ignore" when there
+// is no input, or else an open temporary file that holds `input`. Never a
+// pipe: on macOS a child sometimes never saw the end of input that spawnSync
+// wrote to a pipe, and waited forever (nxhx-s8y.1.127). A file always ends.
+function withStdin(input, run) {
+  if (input === undefined) return run("ignore");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-git-input-"));
+  try {
+    const file = path.join(folder, "input");
+    fs.writeFileSync(file, input);
+    const stdin = fs.openSync(file, "r");
+    try {
+      return run(stdin);
+    } finally {
+      fs.closeSync(stdin);
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 /**
