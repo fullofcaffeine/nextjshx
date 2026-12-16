@@ -228,3 +228,35 @@ test("bd in quoted prose or a comment is not a call", () => {
     assert.equal(checkBeadsScanWith(line), "OK", line);
   }
 });
+
+// nxhx-s8y.1.125: the pushed Dolt history keeps a published value, so the
+// message after a post-push finding and SECURITY.md name rotation as the
+// remedy. The old message told the user to remove the secret from Beads.
+const PUSH_SAFE_PATH = "scripts/beads/push-safe.sh";
+const PUSH_SAFE = fs.readFileSync(path.resolve(HERE, "../..", PUSH_SAFE_PATH), "utf8");
+const SECURITY_PATH = "SECURITY.md";
+const SECURITY = fs.readFileSync(path.resolve(HERE, "../..", SECURITY_PATH), "utf8");
+const REMEDY =
+  "Rotation is the remedy: removing a secret from Beads does not unpublish it, because the published Dolt history keeps it.";
+// SECURITY.md wraps the sentence across lines.
+const WRAPPED_REMEDY = new RegExp(REMEDY.replace(/[.]/g, "\\.").replace(/ /g, "\\s+"));
+
+test("the Beads push message and SECURITY.md name rotation as the remedy for a published secret", () => {
+  assert.equal(checkFile(PUSH_SAFE, "validate_secret_scan_wiring", PUSH_SAFE_PATH), "OK");
+  assert.equal(checkFile(SECURITY, "validate_secret_scan_wiring", SECURITY_PATH), "OK");
+  const oldMessage = replaceOnce(
+    PUSH_SAFE,
+    `Rotate any secret that the scan found. ${REMEDY} See \\"What the Beads scan covers\\" in SECURITY.md.`,
+    "Rotate any secret that the scan found, then remove it from Beads.",
+  );
+  assert.equal(
+    checkFile(oldMessage, "validate_secret_scan_wiring", PUSH_SAFE_PATH),
+    `Beads publication lost required preflight: ${REMEDY}`,
+  );
+  assert.equal(SECURITY.split(WRAPPED_REMEDY).length, 3, "SECURITY.md says the remedy twice");
+  const oneRemedy = SECURITY.replace(WRAPPED_REMEDY, "");
+  assert.equal(
+    checkFile(oneRemedy, "validate_secret_scan_wiring", SECURITY_PATH),
+    "SECURITY.md must name rotation as the remedy for a published Beads secret after the post-push scan and after the limits of the scan",
+  );
+});
