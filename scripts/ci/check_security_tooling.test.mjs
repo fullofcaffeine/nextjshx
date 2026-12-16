@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -10,13 +11,16 @@ const WORKFLOW = fs.readFileSync(path.resolve(HERE, "../../.github/workflows/gov
 
 // Runs one checker function with `content` in place of one repository file
 // (governance.yml by default) and returns the checker's failure message, or
-// "OK".
+// "OK". The content goes to Python in a temporary file, not on stdin: on
+// macOS, about one run in ten, the Python child never saw the end of the input
+// that spawnSync wrote to its stdin and waited forever (nxhx-s8y.1.126).
 const CHECK_FILE = `
+import pathlib
 import sys
 sys.path.insert(0, sys.argv[1])
 import check_security_tooling as checker
-content = sys.stdin.read()
-target = checker.ROOT / sys.argv[3] if len(sys.argv) > 3 else checker.WORKFLOW
+content = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
+target = checker.ROOT / sys.argv[4] if len(sys.argv) > 4 else checker.WORKFLOW
 read_text = checker.read_text
 checker.read_text = lambda path: content if path == target else read_text(path)
 try:
@@ -27,10 +31,20 @@ else:
     print("OK")
 `;
 
+const CONTENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-security-tooling-test-"));
+after(() => fs.rmSync(CONTENT_DIR, { recursive: true, force: true }));
+let contentFiles = 0;
+
 function checkFile(content, check, ...target) {
-  const result = spawnSync("python3", ["-I", "-B", "-c", CHECK_FILE, HERE, check, ...target], {
+  const contentFile = path.join(CONTENT_DIR, `content-${contentFiles++}`);
+  fs.writeFileSync(contentFile, content);
+  // A check takes well under a second; the timeout turns any future hang into
+  // a failure that names the cause instead of a silent lane timeout.
+  const result = spawnSync("python3", ["-I", "-B", "-c", CHECK_FILE, HERE, check, contentFile, ...target], {
     encoding: "utf8",
-    input: content,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+    killSignal: "SIGKILL",
   });
   assert.equal(result.status, 0, `python3 did not run the checker: ${result.error?.message ?? result.stderr}`);
   return result.stdout.trim();
