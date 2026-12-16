@@ -355,9 +355,9 @@ that convention file native rather than weakening the typed Haxe contract.
 
 ## Closed CSS Module class names
 
-Genes 1.50.0 supplies the framework-neutral CSS Module import. Its tooling
-creates a closed Haxe companion from class names reported by a real processor.
-Closed means that the type contains only the reported names.
+The pinned Genes release supplies the framework-neutral CSS Module import.
+Its tooling creates a closed Haxe companion from class names reported by a
+real processor. Closed means that the type contains only the reported names.
 
 ```haxe
 import app.styles.HaxePageStyles;

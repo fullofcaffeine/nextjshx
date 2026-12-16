@@ -16,7 +16,7 @@ import {
   readAdapterPlan,
   renderAdapterPlan,
 } from "../src/index.js";
-import { NEXT_VERSION } from "../src/toolchain-identities.js";
+import { GENES_TS_IDENTITY, NEXT_VERSION } from "../src/toolchain-identities.js";
 
 function position(): Record<string, unknown> {
   return {
@@ -37,7 +37,7 @@ function planValue(
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: [
@@ -100,7 +100,7 @@ function proxyPlanValue(
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: [
@@ -177,7 +177,7 @@ function clientComponentPlanValue(): Record<string, unknown> {
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: [
@@ -233,7 +233,7 @@ function reactHookPlanValue(): Record<string, unknown> {
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: [
@@ -283,7 +283,7 @@ function mdxComponentsPlanValue(): Record<string, unknown> {
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: [
@@ -333,7 +333,7 @@ function serverFunctionPlanValue(): Record<string, unknown> {
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: [
@@ -393,7 +393,7 @@ function cacheFunctionPlanValue(
     toolchain: {
       nextjshx: "0.0.0-development",
       haxe: "4.3.7",
-      genesTs: "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644",
+      genesTs: GENES_TS_IDENTITY,
       next: NEXT_VERSION,
     },
     intents: [

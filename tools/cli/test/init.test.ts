@@ -30,7 +30,11 @@ import {
   runInitCommand,
   runProcess,
 } from "../src/index.js";
-import { NEXT_VERSION, REACT_VERSION } from "../src/toolchain-identities.js";
+import {
+  GENES_TS_IDENTITY,
+  NEXT_VERSION,
+  REACT_VERSION,
+} from "../src/toolchain-identities.js";
 
 const REPOSITORY_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -1298,7 +1302,7 @@ function writeLegacyProject(root: string, customMacro = false): void {
       "import nextjshx.app.PageLayoutMacro;",
       "class AdapterPlan {",
       "public static macro function install():Expr {",
-      `AdapterPlanRegistry.install(".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "1.50.0+603ed8349775f86438a8b5be99cafa1a36544644", "${NEXT_VERSION}");`,
+      `AdapterPlanRegistry.install(".nextjshx/default-plan.json", "0.0.0-development", "4.3.7", "${GENES_TS_IDENTITY}", "${NEXT_VERSION}");`,
       "PageLayoutMacro.install();",
       "return macro null;",
       "}",

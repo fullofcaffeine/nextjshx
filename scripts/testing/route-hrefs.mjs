@@ -20,8 +20,8 @@ const NEXT_OUTPUT = path.join(NEXT_APP, ".next");
 const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
 const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 const HAXE_VERSION = "4.3.7";
-const GENES_VERSION = "1.50.0";
-const GENES_COMMIT = "603ed8349775f86438a8b5be99cafa1a36544644";
+const GENES_VERSION = "2.7.1";
+const GENES_COMMIT = "5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50";
 const RUNTIME_ASSERTIONS = 113;
 const DIAGNOSTIC_SOURCE = "tests/route-hrefs/src/route_href_fixture/NegativeDeclarations.hx";
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
@@ -39,8 +39,8 @@ const NEGATIVE_CASES = [
   {
     define: "href_extra",
     lines: [
-      "{ id : route_href_fixture.routes.TodoId, extra : String } has extra field extra",
-      "For function argument 'params'",
+      `${DIAGNOSTIC_SOURCE}:12: characters 30-35 : { id : route_href_fixture.routes.TodoId, extra : String } has extra field extra`,
+      `${DIAGNOSTIC_SOURCE}:12: characters 30-35 : ... For function argument 'params'`,
     ],
   },
   {
@@ -78,8 +78,8 @@ const NEGATIVE_CASES = [
   {
     define: "query_extra",
     lines: [
-      "{ term : String, tags : Array<String>, scope : genes.ts.Undefinable<route_href_fixture.routes.SearchScope>, page : route_href_fixture.routes.PageNu... has extra field forged",
-      "For function argument 'query'",
+      `${DIAGNOSTIC_SOURCE}:38: characters 4-10 : { term : String, tags : Array<String>, scope : genes.ts.Undefinable<route_href_fixture.routes.SearchScope>, page : route_href_fixture.routes.PageNu... has extra field forged`,
+      `${DIAGNOSTIC_SOURCE}:38: characters 4-10 : ... For function argument 'query'`,
     ],
   },
   {
