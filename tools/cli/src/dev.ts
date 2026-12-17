@@ -986,6 +986,16 @@ export async function runDevCommand(
         "Fix the reported setup or filesystem problem, then run dev again.",
       );
     }
+    // Ctrl-C reaches Next and dev at once, and Next then exits 0. When the
+    // signal and the exit of Next both wait while dev is busy, for example
+    // while it accepts a generation, Node on macOS reports the exit first and
+    // runs the signal handler of dev in a later poll phase. Then dev exited 0
+    // instead of 130 (nxhx-s8y.1.136).
+    await deliverPendingSignals();
+    const signalWithNextExit = pendingSignal();
+    if (signalWithNextExit !== null) {
+      return await stopForSignal(signalWithNextExit, false);
+    }
 
     await cleanup(false);
     friendly(

@@ -968,7 +968,10 @@ Pressing Ctrl-C stops the session. The `SIGTERM` and `SIGHUP` system signals do
 the same. A Next.js exit also starts cleanup. After a signal, dev exits with
 130 for Ctrl-C, 143 for `SIGTERM`, and 129 for `SIGHUP`. This is also true
 when the signal comes during the first publication, while its Haxe build
-runs. The command stops only the Haxe and Next.js processes that it created.
+runs, and when the same Ctrl-C stops Next.js before dev sees it. Before
+nxhx-s8y.1.136, dev on macOS then exited with 0 if the signal came while dev
+was busy, for example while it accepted a generation. The command stops
+only the Haxe and Next.js processes that it created.
 It never kills unrelated processes by name.
 
 A signal to a whole process group often reaches dev twice. For example, with

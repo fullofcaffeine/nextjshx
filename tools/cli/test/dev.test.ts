@@ -1494,6 +1494,37 @@ test("a signal after startup stops Next and the Genes session once", async () =>
   assert.deepEqual(state.leaseReleases, [1]);
 });
 
+test("Ctrl-C that Node reports after Next's exit still exits 130", async () => {
+  // nxhx-s8y.1.136: Ctrl-C reaches Next and dev at once, and Next exits 0.
+  // When both wait while dev is busy, Node on macOS reports Next's exit first
+  // and runs dev's signal handler in a later poll phase.
+  const session = new ControlledSession(async (active) => {
+    active.accept();
+  });
+  const state = fakeRuntime(session);
+  const running = runDevCommand({
+    start: "/fixture/app",
+    emit: (event) => state.events.push(event),
+    runtime: state.runtime,
+  });
+  await eventually(() => state.nextProcesses.length === 1);
+  state.nextProcesses[0]?.finish(0);
+  setImmediate(() => state.emitSignal("SIGINT"));
+  const result = await running;
+  assert.equal(result.exitCode, 130);
+  const lines = state.events.map((event) => event.line);
+  assert(
+    lines.includes("received SIGINT; stopping development processes"),
+    lines.join("\n"),
+  );
+  assert.equal(
+    lines.some((line) => line.startsWith("Next dev exited")),
+    false,
+  );
+  assert.equal(session.closeCount, 1);
+  assert.deepEqual(state.leaseReleases, [1]);
+});
+
 /**
  * A stand-in for `nextjshx dev` in its own process: runDevCommand with the
  * process's real signal handlers, a real project lease in `root`, a fake

@@ -16,6 +16,7 @@ import {
   describeUndeclaredWrites,
   installDrift,
   laneOutcome,
+  LEFTOVER_SETTLE_MS,
   loadManifest,
   lockWait,
   npmScriptReferences,
@@ -2085,9 +2086,10 @@ function withPidFile(body) {
 test("a lane that passes but leaves a process running fails, names it without a machine path, and leaves nothing", { skip: process.platform === "win32" }, async () => {
   await withPidFile(async (pidFile) => {
     // The child ignores SIGTERM, as a process that hangs in its cleanup does.
+    // The settle bound is not what this test is about, so it is short here.
     const lane = await runProcess(process.execPath, laneThatStarts(pidFile, IGNORES_SIGTERM, "demo-haxe-server"), 30, {
       stdio: "ignore",
-      leftovers: { graceMs: 500 },
+      leftovers: { settleMs: 500, graceMs: 500 },
     });
     assert.equal(lane.code, 0);
     assert.deepEqual(lane.leftovers, [`node -e ${IGNORES_SIGTERM} demo-haxe-server`]);
@@ -2102,6 +2104,7 @@ test("a lane that fails or times out keeps its outcome, and its leftover process
   await withPidFile(async (pidFile) => {
     const failed = await runProcess(process.execPath, laneThatStarts(pidFile, STAYS, "demo-after-failure", "process.exit(3);"), 30, {
       stdio: "ignore",
+      leftovers: { settleMs: 500 },
     });
     assert.equal(failed.code, 3);
     assert.deepEqual(failed.leftovers, [`node -e ${STAYS} demo-after-failure`]);
@@ -2111,6 +2114,7 @@ test("a lane that fails or times out keeps its outcome, and its leftover process
   await withPidFile(async (pidFile) => {
     const hung = await runProcess(process.execPath, laneThatStarts(pidFile, IGNORES_SIGTERM, "demo-after-timeout", `setInterval(() => {}, 1000);`), 1, {
       stdio: "ignore",
+      leftovers: { settleMs: 500 },
     });
     assert.equal(hung.timedOut, true);
     assert.equal(laneOutcome(hung, []), "timeout");
@@ -2125,6 +2129,24 @@ test("a process that ends right after its lane is not left behind, and a lane wi
     });
     assert.deepEqual(lane.leftovers, []);
     assert.equal(laneOutcome(lane, []), "passed");
+  });
+});
+
+// nxhx-s8y.1.134: on a loaded host, a correct stop can end more than a second
+// after its lane. The runner waited a fixed 1 s and failed such a lane. It now
+// reads the process table until the group is empty, up to LEFTOVER_SETTLE_MS,
+// and goes on as soon as the group is empty.
+test("a process that ends seconds after its lane is still ending, and the runner goes on when it ends", { skip: process.platform === "win32" }, async () => {
+  await withPidFile(async (pidFile) => {
+    const started = Date.now();
+    const lane = await runProcess(process.execPath, laneThatStarts(pidFile, "setTimeout(() => {}, 2000)", "demo-slow-stop"), 30, {
+      stdio: "ignore",
+    });
+    const elapsed = Date.now() - started;
+    assert.deepEqual(lane.leftovers, []);
+    assert.equal(laneOutcome(lane, []), "passed");
+    // The runner went on when the child ended, not at the bound.
+    assert(elapsed < LEFTOVER_SETTLE_MS, `the runner went on after ${elapsed} ms`);
   });
 });
 
