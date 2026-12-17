@@ -127,6 +127,38 @@ without the compiled output, so the compiled output is gone when the lane
 ends. To read it, run `node scripts/testing/haxe-fixtures.mjs positive`
 alone.
 
+**A lane that leaves a process running fails.** Each lane runs in its own
+process group. A process that a lane starts joins that group, unless it
+makes a group of its own. When the npm process of the lane exits, the
+runner reads the process table (`ps`). A process of the group that still
+runs one second later was left behind by the lane. The runner sends it
+SIGTERM, then SIGKILL after five seconds, and the lane fails with the
+outcome `leftover-processes`. The error names each command, without the
+repository folder or the home folder. The result record holds the commands
+in `leftoverProcesses`. A lane that failed or timed out keeps its own
+outcome, and the runner prints the commands and stops the processes too.
+This check runs before the write check, so a stopped process cannot write
+after it.
+
+This happened on 2026-12-17 (nxhx-s8y.1.130): twelve Haxe compiler servers
+ran for hours after their lanes, also after lanes that passed. `nextjshx dev`
+starts the shared Haxe compiler as its child, and the showcase and Field
+Ledger scripts sent SIGKILL to dev alone 5 seconds after SIGTERM. On a
+loaded host, dev needed 9 to 13 seconds to stop in order, so the SIGKILL
+ended dev before it stopped the compiler. A script that starts a server
+now stops it with `scripts/testing/process-tree.mjs`: SIGTERM, up to
+30 seconds, and then SIGKILL to the server and to every process that it
+started. While the server runs, SIGINT, SIGTERM, or SIGHUP to the script
+ends the script through its exit handler, which sends SIGKILL to the server
+and its processes. `npm run test:process-tree` tests the module, and
+`npm run test:loop:self` tests the runner check.
+
+The check sees only the lane's group. A process that makes its own group,
+such as Chrome from Playwright, the Haxe servers of `compiler.server`, or
+`nextjshx dev` in its own group in `cli.dev`, is stopped by the script that
+starts it. Where `ps` cannot run, the runner sends SIGKILL to the group and
+names nothing.
+
 **Linux.** The lists in `mutatingRoots` were made on macOS
 (nxhx-s8y.1.121), and CI runs on Linux. The check reads only metadata that
 Linux has too: type, inode, mode, size, and modification time. The lock
@@ -555,12 +587,14 @@ Focused, changed, smoke, and harness runs write ignored records under
 `.nextjshx/testing/`. Each record holds the commit and dirty-patch identity,
 the selection reason, the environment, the time taken, the outcome, timeout
 and retry state, prepared-build state, the paths that the lane wrote outside
-its `mutatingRoots`, artifacts, and the reproduction command.
+its `mutatingRoots`, the processes that it left running, artifacts, and the
+reproduction command.
 
 Failing tests are never retried into green. Playwright has zero automatic
 retries. Every lane has a timeout and its own process group with TERM/KILL
-cleanup. The runner self-test checks that a failing child and a timeout are
-reported as failures.
+cleanup. The runner self-test checks that a failing child, a timeout, and a
+lane that leaves a child running are reported as failures, and that the
+child is stopped.
 
 A cache or prepared build only saves time. A miss must still produce a correct
 run. Generated adapters, `.next`, plans, CLI output, and snapshots are never the

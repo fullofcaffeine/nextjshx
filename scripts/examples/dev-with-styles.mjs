@@ -7,6 +7,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { stopProcessTree } from "../testing/process-tree.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PROJECT = process.cwd();
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
@@ -116,17 +118,10 @@ function managed(command, args, cwd, prefix = null) {
   return Object.freeze({
     pid: child.pid,
     exit,
-    async stop() {
-      kill("SIGTERM");
-      const complete = await Promise.race([
-        exit.then(() => true),
-        new Promise((resolve) => setTimeout(() => resolve(false), 8_000)),
-      ]);
-      if (!complete) {
-        kill("SIGKILL");
-        await exit;
-      }
-    },
+    // After 8 s, SIGKILL also reaches each process that the child started:
+    // `nextjshx dev` starts the shared Haxe compiler, which a SIGKILL to dev
+    // alone left running (nxhx-s8y.1.130).
+    stop: () => stopProcessTree(child, exit, { graceMs: 8_000, label: `[dev] ${prefix ?? "NextJsHx"}` }),
     forceStop: () => kill("SIGKILL"),
   });
 }

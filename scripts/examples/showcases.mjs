@@ -14,6 +14,7 @@ import ts from "typescript";
 
 import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
+import { stopProcessTree, stopTreeOnExit } from "../testing/process-tree.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
@@ -880,15 +881,11 @@ async function waitForPage(port) {
   throw lastError;
 }
 
-async function stopServer(child, exitPromise) {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGTERM");
-    await Promise.race([exitPromise, new Promise((resolve) => setTimeout(resolve, 5_000))]);
-  }
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL");
-    await exitPromise;
-  }
+// Stops a server and every process that it started. `nextjshx dev` starts the
+// shared Haxe compiler as its child; a SIGKILL to dev alone after 5 s left
+// that compiler running for hours (nxhx-s8y.1.130). See process-tree.mjs.
+async function stopServer(child, exitPromise, label) {
+  await stopProcessTree(child, exitPromise, { label: `[showcases] ${label}` });
 }
 
 async function browserExecutable() {
@@ -1202,6 +1199,7 @@ async function browserSmoke(showcase) {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  stopTreeOnExit(child);
   let output = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
@@ -1217,7 +1215,7 @@ async function browserSmoke(showcase) {
     server: {
       exited: () => child.exitCode !== null || child.signalCode !== null,
       output: () => output,
-      stop: () => stopServer(child, exitPromise),
+      stop: () => stopServer(child, exitPromise, `${showcase.name}: next start`),
     },
     openBrowser: async () => {
       await waitForPage(port);
@@ -1358,8 +1356,9 @@ async function waitForDevOutput(read, predicate, label, timeoutMs) {
 // until Next is ready with that bundler, and runs `body`. `read()` returns the
 // server output so far and fails if the server has exited; `waitForQuiet()`
 // waits until the server has written nothing for two seconds. The server always stops after
-// `body`, and the run's leftovers are removed.
-async function withDevServer(showcase, bundlerFlag, body) {
+// `body`, together with each process that it started, such as the shared Haxe
+// compiler, and the run's leftovers are removed. A test passes another `cli`.
+export async function withDevServer(showcase, bundlerFlag, body, { cli = CLI_BIN } = {}) {
   const existedBefore = new Map(
     await Promise.all(
       DEV_LEFTOVERS.map(async (name) => [name, await pathExists(path.join(showcase.directory, name))]),
@@ -1370,13 +1369,14 @@ async function withDevServer(showcase, bundlerFlag, body) {
   const port = await reservePort();
   const child = spawn(
     process.execPath,
-    [CLI_BIN, "dev", "--", bundlerFlag, "-H", "127.0.0.1", "-p", String(port)],
+    [cli, "dev", "--", bundlerFlag, "-H", "127.0.0.1", "-p", String(port)],
     {
       cwd: showcase.directory,
       env: { ...pickDevServerEnv(), CI: "1", NO_COLOR: "1", NEXT_TELEMETRY_DISABLED: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  stopTreeOnExit(child);
   let output = "";
   let lastOutputAt = Date.now();
   const record = (chunk) => {
@@ -1405,7 +1405,7 @@ async function withDevServer(showcase, bundlerFlag, body) {
     );
     return result;
   } finally {
-    await stopServer(child, exitPromise);
+    await stopServer(child, exitPromise, `${showcase.name}: nextjshx dev -- ${bundlerFlag}`);
     for (const [name, existed] of existedBefore) {
       if (!existed) {
         await fs.rm(path.join(showcase.directory, name), { recursive: true, force: true });
