@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-overrides.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:6aea66a5b69a01207ec60d8a91e7ab7ba7ac4d9ec131706ade2ff7f15ac87313",
+  "reviewedSurfaceHash": "sha256:3f815372cd62002dcf9080affe03ead81d035d855b3984e5796d0832e3e930e6",
   "bootstrapReview": {
     "bead": "nxhx-f34.3.2",
     "reason": "Bootstrap the declaration IR and one mechanically provable literal-union binding before the broader B03-B05 binding work.",
@@ -326,6 +326,16 @@
       ],
       "bead": "nxhx-s8y.2.4",
       "reason": "Mark the reviewed Hook externs with genes.react's @:genes.reactHook instead of the retired NextJsHx @:next.hook. The marker is compile-time metadata for the Haxe Hook placement audit: it changes no runtime import, Haxe signature, or generated TypeScript. Only the bytes of the curated sources change, so the curated digests of the compat router, navigation, and Link groups change (Router.hx, Navigation.hx, Link.hx). The installed Next package, every export signature, safety override, and generator stay the same. The navigation, compat router, and Link Hooks keep their placement checks: the client-components negative fixtures assert the Hook diagnostics, and a @:next.hook that remains fails with NXHX-REACT-METADATA-0005."
+    },
+    {
+      "fromIrHash": "sha256:1909ed29609afc7492ee6561f269db707a394a918f93fee547870d02e481ac17",
+      "toIrHash": "sha256:b788f96328d1431144892537f22e9520ec724fae7d7ebf5349f5ec9cf211f112",
+      "classifications": [
+        "behavioral-review-required",
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.1.129",
+      "reason": "Adopt Next 16.5.2, a security patch of the 16.5 line (GHSA-4f2j-f7g9-g3gf, GHSA-rq6j-fh97-5944, GHSA-88fg-wmqf-r2vf, GHSA-8887-pcm3-cj28, GHSA-7v27-pfr2-q832, GHSA-v7pf-f7p7-pj9g, GHSA-v3w4-h9c5-whmh, GHSA-ccxq-p9j9-rxm5). The only declaration change that a reviewed export reaches is the ImageOptions type behind next/og ImageResponse: it gains an optional renderer of resvg | sharp, and the default renderer becomes resvg. ImageResponse is a pending P2 export with no Haxe binding, so no Haxe type changes. ServerRuntime changes only its version comment. The other declaration changes in the package (dist/lib/dist-dir, dist/shared/lib/router/utils/prepare-destination, and two new image-optimizer files) are internal and reach no reviewed export; NextConfig, the config schema, and every other reviewed signature are byte-identical. All strict fixtures remain independently verified."
     }
   ]
 }

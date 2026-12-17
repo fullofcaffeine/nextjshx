@@ -259,9 +259,9 @@
     {
       "id": "next-mdx",
       "package": "@next/mdx",
-      "version": "16.5.1",
+      "version": "16.5.2",
       "license": "MIT",
-      "integrity": "sha512-80mMw6RNq/gtKuf/ME5mML9h6zyIFn03s/s/0OTNRgGO2WTy5tkwiMvNrLvA6G/jox+dHJIZ2bbYX6Ss9s3ndQ==",
+      "integrity": "sha512-YDrJpwtf0pDSjD0GQgtUJW/OkhtCnF0wcxYOEgcC69Afmf25IXpJrVTScNgsG8AvgIMaSNf8K5SuwBxNpbWsng==",
       "repository": "https://github.com/vercel/next.js",
       "categories": [
         "content",

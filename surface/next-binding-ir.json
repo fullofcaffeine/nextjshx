@@ -15,7 +15,7 @@
   "packages": {
     "next": {
       "name": "next",
-      "version": "16.5.1"
+      "version": "16.5.2"
     },
     "typescript": {
       "importName": "typescript",
@@ -23,7 +23,7 @@
       "version": "6.0.2"
     }
   },
-  "surfaceHash": "sha256:6aea66a5b69a01207ec60d8a91e7ab7ba7ac4d9ec131706ade2ff7f15ac87313",
+  "surfaceHash": "sha256:3f815372cd62002dcf9080affe03ead81d035d855b3984e5796d0832e3e930e6",
   "exports": [
     {
       "module": "globalThis",
@@ -4338,7 +4338,7 @@
       "path": "dist/compiled/@vercel/og/types.d.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "declaredName": "ImageOptions",
-      "declarationHash": "sha256:26440f8199ab45009bfcf023ae1f5c9eff1d62577b805c5ee81e61d97d55a81e",
+      "declarationHash": "sha256:f34faf89dffded03f29e466e68f61fe94b4db7904e9966390a80397ca857e158",
       "referencedBy": [
         {
           "module": "next/og",
@@ -10525,7 +10525,7 @@
       "module": "next/types",
       "export": "ServerRuntime",
       "output": "src/nextjs/raw/ServerRuntime.hx",
-      "sha256": "sha256:ef95c0138e95c9160bbac0eb0d11df8ac79226c6090196e846a0dc4596d3fd4a"
+      "sha256": "sha256:325d06c590248a47b5d193b0636cb7918f55d7faaad82f34ca7239fb327d8f6c"
     }
   ],
   "curatedExterns": [
@@ -10984,5 +10984,5 @@
       ]
     }
   ],
-  "irHash": "sha256:1909ed29609afc7492ee6561f269db707a394a918f93fee547870d02e481ac17"
+  "irHash": "sha256:b788f96328d1431144892537f22e9520ec724fae7d7ebf5349f5ec9cf211f112"
 }
