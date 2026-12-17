@@ -161,7 +161,8 @@ sentinel. It does not replace the clean production Next build and runtime path
 that CI runs for executable changes.
 
 Affected selection chooses local work only. CI runs every lane on each
-push and pull request to `main`. See [testing](docs/testing.md).
+push and pull request to `main`, except the Beads reader lane, which needs a
+Go build and runs each night. See [testing](docs/testing.md#what-ci-runs).
 
 Follow the repository's compiler-aware testing trophy rather than targeting a
 unit/integration/E2E count ratio. Static/compiler checks are broad, cross-tool
@@ -213,8 +214,9 @@ Pre-commit formats and re-stages only fully staged repository-owned Haxe files,
 rejects whitespace and machine-local absolute paths, scans staged content, and
 runs only the fast `hook` lanes that own the staged paths. Pre-push scans
 every reachable Git revision and decoded Beads history, checks security
-tooling and tracked paths, then runs `npm run test:smoke`. Never skip the
-hooks.
+tooling and tracked paths, then runs `npm run test:smoke` and the
+`ownPathsOnly` lanes, such as the Beads reader build, that the pushed commits
+change. Never skip the hooks.
 
 CI is the push gate (owner decision of 2026-12-02). It runs every lane,
 including full Next builds, browser tests, framework matrices, and the complete

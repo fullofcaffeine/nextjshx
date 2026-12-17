@@ -95,8 +95,12 @@ export function validateManifestValue(
     throw new TestLaneFailure("test-lane IDs must be unique");
   }
   const idSet = new Set(ids);
+  const ownPathsOnly = new Set(manifest.lanes.filter((lane) => lane.ownPathsOnly).map((lane) => lane.id));
   const scripts = packageValue.scripts ?? {};
   for (const lane of manifest.lanes) {
+    if (lane.ownPathsOnly && lane.alwaysRun) {
+      throw new TestLaneFailure(`${lane.id} sets both ownPathsOnly and alwaysRun`);
+    }
     if (!(lane.npmScript in scripts)) {
       throw new TestLaneFailure(`${lane.id} references missing npm script ${lane.npmScript}`);
     }
@@ -107,6 +111,13 @@ export function validateManifestValue(
     for (const dependent of [...lane.reverseDependencies, ...pathEntries.flatMap((entry) => entry.reverseDependencies)]) {
       if (!idSet.has(dependent)) {
         throw new TestLaneFailure(`${lane.id} references unknown reverse dependency ${dependent}`);
+      }
+      // A reverse dependency would select the lane for another lane's
+      // paths, and through that lane for every full expansion.
+      if (ownPathsOnly.has(dependent)) {
+        throw new TestLaneFailure(
+          `${lane.id} names ${dependent} as a reverse dependency, but only its own paths may select ${dependent} (ownPathsOnly)`,
+        );
       }
     }
     for (const pattern of [...lane.paths, ...pathEntries.flatMap((entry) => entry.paths), ...lane.mutatingRoots]) {
@@ -299,11 +310,21 @@ function matrixValues(lines, strategy, end, strategyIndent) {
   return values;
 }
 
+// The job condition of the jobs that run only in the daily scheduled run and
+// in manual runs, such as the D8 fixture proof. Only this exact text counts.
+export const NIGHTLY_JOB_CONDITION =
+  "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
+
 // GitHub Actions treats `if: always()` like no condition for this purpose:
-// the job or step runs whenever its job runs.
-function runsUnconditionally(keys) {
+// the job or step runs whenever its job runs. With `nightly`, a job with
+// NIGHTLY_JOB_CONDITION runs too, as it does in the nightly run.
+function runsUnconditionally(keys, nightly = false) {
   const condition = keys.get("if");
-  if (condition !== undefined && !/^(?:always\(\)|\$\{\{\s*always\(\)\s*\}\})$/.test(condition.raw)) {
+  if (
+    condition !== undefined &&
+    !/^(?:always\(\)|\$\{\{\s*always\(\)\s*\}\})$/.test(condition.raw) &&
+    !(nightly && condition.raw === NIGHTLY_JOB_CONDITION)
+  ) {
     return false;
   }
   // A failure counts only when continue-on-error is absent or a literal false.
@@ -323,10 +344,12 @@ function runsUnconditionally(keys) {
 // when its `runs-on` is not a literal ubuntu runner (other runners may use
 // another shell) or when it needs a job that is left out.
 // `${{ matrix.<key>.<field> }}` expands to every value that the job's literal
-// matrix lists. Limits: the reader does not model what earlier steps change
-// (files or PATH), npm configuration such as `npm_config_*` in `env:`, or
-// trigger filters under `on:`; reviewers own those.
-export function workflowRunCommands(source) {
+// matrix lists. With `nightly: true` it lists the commands of the nightly
+// run: a job whose `if:` is exactly NIGHTLY_JOB_CONDITION counts too. Limits:
+// the reader does not model what earlier steps change (files or PATH), npm
+// configuration such as `npm_config_*` in `env:`, or trigger filters under
+// `on:`; reviewers own those.
+export function workflowRunCommands(source, { nightly = false } = {}) {
   const lines = source.split(/\r?\n/);
   const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
   if (jobsLine < 0) {
@@ -354,7 +377,7 @@ export function workflowRunCommands(source) {
     if (
       jobId === undefined ||
       unreadable ||
-      !runsUnconditionally(jobKeys) ||
+      !runsUnconditionally(jobKeys, nightly) ||
       jobKeys.has("defaults") ||
       !/^ubuntu-[A-Za-z0-9.-]+$/.test(jobKeys.get("runs-on")?.raw ?? "")
     ) {
@@ -454,10 +477,11 @@ export function npmScriptReferences(command, separator = "\n") {
 // workflow runs it, when a reached script's whole body is
 // `npm run a && npm run b ...` and names it, or when such a body names only
 // reached scripts (CI then runs everything that script would run, for example
-// in separate jobs).
-export function ciReachedScripts(scripts, workflowSource) {
+// in separate jobs). `options` goes to workflowRunCommands: with
+// `nightly: true` the result is what the nightly run reaches.
+export function ciReachedScripts(scripts, workflowSource, options = {}) {
   const reached = new Set();
-  const pending = workflowRunCommands(workflowSource).flatMap((command) => npmScriptReferences(command));
+  const pending = workflowRunCommands(workflowSource, options).flatMap((command) => npmScriptReferences(command));
   while (pending.length > 0) {
     const name = pending.pop();
     if (reached.has(name) || !Object.hasOwn(scripts, name)) {
@@ -482,15 +506,22 @@ export function ciReachedScripts(scripts, workflowSource) {
 
 // Every lane must run somewhere in CI. A lane is covered directly when it is
 // in the `harness` group (and CI runs the harness script) or when CI reaches
-// its npm script. A subset lane that CI does not run directly may name, with
-// `coveredBy`, an aggregate lane that CI runs directly and that executes the
+// its npm script on each push. A lane in the `nightly` group but not in
+// `main` is covered directly also when the nightly run reaches its npm
+// script, such as security.beads-reader, whose Go build takes minutes. A
+// subset lane that CI does not run directly may name, with `coveredBy`, an
+// aggregate lane that CI runs directly on each push and that executes the
 // same checks; reviewers keep that second claim true.
 export function validateCiCoverage(manifest, scripts, workflowSource) {
   const reached = ciReachedScripts(scripts, workflowSource);
+  const nightlyReached = ciReachedScripts(scripts, workflowSource, { nightly: true });
   const harnessRuns = reached.has(HARNESS_SCRIPT);
   const lanesById = new Map(manifest.lanes.map((lane) => [lane.id, lane]));
-  const direct = (lane) =>
+  const onPush = (lane) =>
     (harnessRuns && lane.groups.includes("harness")) || reached.has(lane.npmScript);
+  const direct = (lane) =>
+    onPush(lane) ||
+    (lane.groups.includes("nightly") && !lane.groups.includes("main") && nightlyReached.has(lane.npmScript));
   const uncovered = [];
   const problems = [];
   for (const lane of manifest.lanes) {
@@ -507,14 +538,16 @@ export function validateCiCoverage(manifest, scripts, workflowSource) {
       problems.push(
         `${lane.id} declares coveredBy ${lane.coveredBy}, but CI already runs it directly; remove coveredBy`,
       );
-    } else if (target.coveredBy !== undefined || !direct(target)) {
+    } else if (target.coveredBy !== undefined || !onPush(target)) {
       problems.push(`${lane.id} is coveredBy ${target.id}, but CI does not run ${target.id} directly`);
     }
   }
   if (uncovered.length > 0) {
     problems.unshift(
       `test lanes run nowhere in CI: ${uncovered.join(", ")}. Put each lane in the harness group, ` +
-        "run its npm script from .github/workflows/governance.yml, or set coveredBy to an aggregate lane that CI runs",
+        "run its npm script from .github/workflows/governance.yml, or set coveredBy to an aggregate lane that CI runs. " +
+        "A lane in the nightly group but not in main may instead run its npm script from a job whose if: is exactly " +
+        NIGHTLY_JOB_CONDITION,
     );
   }
   if (problems.length > 0) {
@@ -581,7 +614,8 @@ function laneMatchesPath(lane, changedPath) {
 //    changed path: an entry narrows a reverse dependency to the files that
 //    need it, for example the library files that the apps use.
 // 2. An unowned path, or a path of an `expansion: "full"` lane, selects every
-//    lane.
+//    lane, apart from the `ownPathsOnly` lanes: only their own paths select
+//    them, so a full expansion never needs their tools or time.
 // 3. The `reverseDependencies` of each selected lane are selected, repeatedly.
 // 4. A lane is left out when its `coveredBy` lane is also selected, because
 //    the manifest says that the covering lane runs every check of the covered
@@ -630,7 +664,7 @@ export function selectLanes(manifest, changedPaths) {
       unmatched.length > 0
         ? `fail-safe full expansion for unowned path(s): ${unmatched.join(", ")}`
         : "fail-safe full expansion requested by a cross-cutting owner";
-    for (const lane of manifest.lanes) {
+    for (const lane of manifest.lanes.filter((candidate) => !candidate.ownPathsOnly)) {
       const reasons = selected.get(lane.id) ?? [];
       reasons.push(reason);
       selected.set(lane.id, reasons);
@@ -675,13 +709,15 @@ export function selectLanes(manifest, changedPaths) {
       lane,
       reason: coveredBy.has(lane.id)
         ? `covered: ${coveredBy.get(lane.id)} is selected and runs every check of this lane (coveredBy)`
-        : "no changed path, always-run rule, full expansion, or reverse dependency selected this owner",
+        : lane.ownPathsOnly
+          ? "only a change to one of its own paths selects this lane (ownPathsOnly), and none changed"
+          : "no changed path, always-run rule, full expansion, or reverse dependency selected this owner",
     }));
   return { changedPaths: normalizedPaths, selectedLanes, omittedLanes, unmatched, fullExpansion };
 }
 
-function git(args) {
-  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+function git(args, { cwd = ROOT, env = process.env } = {}) {
+  const result = spawnSync("git", args, { cwd, env, encoding: "utf8" });
   if (result.error !== undefined) {
     throw result.error;
   }
@@ -742,6 +778,70 @@ function changedPathsFromArguments(args) {
       .filter(Boolean);
   }
   throw new TestLaneFailure("select changed paths with --staged, --base REV [--head REV], or --path FILE");
+}
+
+// A pushed object of only zeros means that the ref is new (remote side) or
+// deleted (local side).
+const NO_OBJECT = /^0+$/;
+
+// Returns the sorted paths that the pushed commits change. `refs` is what Git
+// gives a pre-push hook on stdin: one line per ref, `<local ref> <local
+// object> <remote ref> <remote object>`. A deleted ref changes nothing. A
+// pushed ref is compared with its remote object; a new branch, or a remote
+// object that this checkout does not have, is compared with origin/main.
+// Like --base, the diff starts at the merge base, so a merge commit counts
+// with every change that it brings in. Without any base, every file of the
+// pushed commit counts. Renames count as the old and the new path.
+export function pushedPaths(refs, { cwd = ROOT, env = process.env } = {}) {
+  const isCommit = (object) =>
+    spawnSync("git", ["rev-parse", "--verify", "--quiet", `${object}^{commit}`], { cwd, env, encoding: "utf8" })
+      .status === 0;
+  const paths = new Set();
+  for (const line of refs.split(/\r?\n/)) {
+    if (line.trim() === "") {
+      continue;
+    }
+    const fields = line.trim().split(/\s+/);
+    if (fields.length !== 4) {
+      throw new TestLaneFailure(`pre-push input line must have four fields: ${JSON.stringify(line)}`);
+    }
+    const [, local, , remote] = fields;
+    if (NO_OBJECT.test(local)) {
+      continue;
+    }
+    if (!isCommit(local)) {
+      throw new TestLaneFailure(`pushed object ${local} is not a commit in this checkout`);
+    }
+    const base = [remote, "refs/remotes/origin/main"].find((object) => !NO_OBJECT.test(object) && isCommit(object));
+    const listing =
+      base === undefined
+        ? git(["ls-tree", "-r", "--name-only", local], { cwd, env })
+        : git(["diff", "--name-only", "--no-renames", `${base}...${local}`], { cwd, env });
+    for (const changedPath of listing.split(/\r?\n/).filter(Boolean)) {
+      paths.add(changedPath);
+    }
+  }
+  return [...paths].sort();
+}
+
+// Pre-push runs each ownPathsOnly lane whose own paths the pushed commits
+// change. A full expansion never selects such a lane, and Git runs no
+// pre-commit hook for a merge commit, so without this a change that arrives
+// by a merge would run only in CI. Every other lane runs in pre-commit, in
+// the smoke lanes, or in CI on each push.
+export function prePushLanes(manifest, changedPaths) {
+  return manifest.lanes
+    .filter((lane) => lane.ownPathsOnly)
+    .map((lane) => ({
+      lane,
+      reasons: changedPaths
+        .filter((changedPath) => laneMatchesPath(lane, changedPath))
+        .map(
+          (changedPath) =>
+            `the pushed commits change ${changedPath}, which matches ${lane.paths.find((pattern) => compilePattern(pattern).test(changedPath))}`,
+        ),
+    }))
+    .filter(({ reasons }) => reasons.length > 0);
 }
 
 export function planValue(selection, hookOnly = false) {
@@ -1675,8 +1775,14 @@ async function selfTest(manifest) {
   // Full validation runs every lane, or the selected lane that covers it.
   const unknown = selectLanes(manifest, ["unowned/new-surface.bin"]);
   const ran = new Set(unknown.selectedLanes.map(({ lane }) => lane.id));
-  if (!unknown.fullExpansion || manifest.lanes.some((lane) => !ran.has(lane.id) && !ran.has(lane.coveredBy))) {
+  if (
+    !unknown.fullExpansion ||
+    manifest.lanes.some((lane) => !lane.ownPathsOnly && !ran.has(lane.id) && !ran.has(lane.coveredBy))
+  ) {
     throw new TestLaneFailure("unknown paths did not fail safe to full validation");
+  }
+  if (manifest.lanes.some((lane) => lane.ownPathsOnly && ran.has(lane.id))) {
+    throw new TestLaneFailure("a full expansion selected an ownPathsOnly lane");
   }
   const failure = await runProcess(process.execPath, ["-e", "process.exit(7)"], 5, {
     stdio: "ignore",
@@ -1838,8 +1944,20 @@ async function main() {
     await runLanes(byGroup(manifest, command), manifest);
     return;
   }
+  if (command === "pre-push") {
+    const changed = pushedPaths(fs.readFileSync(0, "utf8"));
+    const entries = prePushLanes(manifest, changed);
+    console.log(
+      `[test-loop] pre-push: the pushed commits change ${changed.length} path(s); ` +
+        (entries.length === 0
+          ? "no ownPathsOnly lane owns one"
+          : `running ${entries.map(({ lane }) => lane.id).join(", ")}`),
+    );
+    await runLanes(entries, manifest);
+    return;
+  }
   throw new TestLaneFailure(
-    `unknown command ${JSON.stringify(command)}; expected validate, self-test, check-staged, explain, focused, changed, smoke, or harness`,
+    `unknown command ${JSON.stringify(command)}; expected validate, self-test, check-staged, explain, focused, changed, smoke, harness, or pre-push`,
   );
 }
 

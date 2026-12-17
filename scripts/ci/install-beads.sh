@@ -14,13 +14,15 @@ readonly READER_SOURCE
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/ci/install-beads.sh --install-dir DIR [--archive FILE]
+Usage: scripts/ci/install-beads.sh --install-dir DIR [--archive FILE] [--archive-cache DIR]
 
 Builds the reviewed Beads commit that fixes NULL values in migrated Dolt
 history, and the read-only reader that the Beads secret scan uses
 (scripts/beads/reader/main.go) from the same source tree. --archive permits
 an already-downloaded archive, but its SHA-256 is still verified before
-extraction.
+extraction. --archive-cache keeps the verified archive in DIR and uses it on
+later runs instead of a download; its SHA-256 is verified again on each use,
+and a cached archive with another checksum fails the install.
 USAGE
 }
 
@@ -37,6 +39,7 @@ sha256_file() {
 
 install_dir=""
 archive=""
+archive_cache=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --install-dir)
@@ -53,6 +56,14 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       archive="$2"
+      shift 2
+      ;;
+    --archive-cache)
+      if [[ $# -lt 2 ]]; then
+        echo "[beads-install] ERROR: --archive-cache requires a value." >&2
+        exit 1
+      fi
+      archive_cache="$2"
       shift 2
       ;;
     --help|-h)
@@ -82,9 +93,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+cached_archive=""
+from_cache=0
+if [[ -n "$archive_cache" ]]; then
+  cached_archive="$archive_cache/beads-$BEADS_COMMIT.tar.gz"
+fi
+if [[ -z "$archive" && -n "$cached_archive" && -f "$cached_archive" ]]; then
+  # A copy, so the bytes that pass the checksum are the bytes that tar reads.
+  archive="$tmp_dir/beads.tar.gz"
+  cp "$cached_archive" "$archive"
+  from_cache=1
+fi
 if [[ -z "$archive" ]]; then
   archive="$tmp_dir/beads.tar.gz"
-  curl --fail --location --silent --show-error "$BEADS_ARCHIVE_URL" --output "$archive"
+  curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+    --connect-timeout 15 --max-time 300 \
+    --retry 5 --retry-all-errors --retry-delay 2 \
+    --output "$archive" "$BEADS_ARCHIVE_URL"
 elif [[ ! -f "$archive" ]]; then
   echo "[beads-install] ERROR: archive does not exist: $archive" >&2
   exit 1
@@ -95,7 +120,17 @@ if [[ "$actual_sha256" != "$BEADS_ARCHIVE_SHA256" ]]; then
   echo "[beads-install] ERROR: checksum mismatch for the pinned Beads source." >&2
   echo "[beads-install] expected: $BEADS_ARCHIVE_SHA256" >&2
   echo "[beads-install] actual:   $actual_sha256" >&2
+  if [[ "$from_cache" == 1 ]]; then
+    echo "[beads-install] The archive came from the cache. Remove $cached_archive to download it again." >&2
+  fi
   exit 1
+fi
+# Only verified bytes reach the cache. The move makes the cached file appear
+# complete or not at all.
+if [[ -n "$cached_archive" && ! -f "$cached_archive" ]]; then
+  mkdir -p "$archive_cache"
+  cp "$archive" "$cached_archive.partial.$$"
+  mv -f "$cached_archive.partial.$$" "$cached_archive"
 fi
 
 tar -xzf "$archive" -C "$tmp_dir"

@@ -46,6 +46,7 @@
     "test:support-matrix": "node scripts/compat/support-matrix.mjs check",
     "test:release-drift": "node --test scripts/compat/release-drift.test.mjs",
     "test:beads-reader": "node --test scripts/security/beads-reader.test.mjs",
+    "test:beads-reader:fresh-build": "bash scripts/security/beads-reader-fresh-build.sh",
     "test:security-tooling": "python3 scripts/ci/check_security_tooling.py && node --test scripts/security/run-beads-gitleaks.test.mjs scripts/security/audit-lockfiles.test.mjs scripts/ci/retry.test.mjs scripts/ci/check_security_tooling.test.mjs",
     "test:tsconfig-strictness": "node scripts/testing/tsconfig-strictness.mjs",
     "test:next-config-offline": "node scripts/testing/next-config-offline.mjs",

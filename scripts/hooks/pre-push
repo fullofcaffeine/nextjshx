@@ -12,9 +12,15 @@ fi
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 
+# Git names the pushed refs on stdin, one line per ref. Read them first. No
+# check below reads stdin, and bd's pre-push hook in .beads/hooks/pre-push
+# only starts a chained pre-push.old hook, which this repository does not have.
+PUSHED_REFS="$(cat)"
+
 # CI is the push gate. This hook keeps the checks that must pass before
-# anything leaves the machine (secrets and machine-local paths) and the quick
-# smoke suite. CI runs every lane; see .github/workflows/governance.yml.
+# anything leaves the machine (secrets and machine-local paths), the quick
+# smoke suite, and the ownPathsOnly lanes that the pushed commits change. CI
+# runs every lane; see .github/workflows/governance.yml.
 
 echo "[pre-push] Scanning every reachable Git revision for secrets..."
 bash "$ROOT_DIR/scripts/security/run-gitleaks.sh"
@@ -31,5 +37,12 @@ echo "[pre-push] Running the smoke lanes..."
 # waits only 60 seconds in a hook, and then names that command.
 export NEXTJSHX_GIT_HOOK=pre-push
 npm --prefix "$ROOT_DIR" run test:smoke
+
+# A full expansion never selects an ownPathsOnly lane, such as the Go build
+# of security.beads-reader, and Git runs no pre-commit hook for a merge
+# commit. So pre-push runs each such lane whose paths the pushed commits
+# change. An unrelated push runs no lane.
+echo "[pre-push] Running the ownPathsOnly lanes that the pushed commits change..."
+printf '%s\n' "$PUSHED_REFS" | node "$ROOT_DIR/scripts/testing/test-lanes.mjs" pre-push
 
 echo "[pre-push] OK"

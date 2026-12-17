@@ -6,10 +6,14 @@
 // They need the pinned toolchain that `npm run beads:install-pinned` builds:
 // .cache/beads-bin/bd and .cache/beads-bin/beads-reader (or the paths in
 // NEXTJSHX_BD_BIN and NEXTJSHX_BEADS_READER_BIN). They fail, and do not skip,
-// when it is missing. CI runners have no Go build of Beads, so CI runs only
-// scripts/security/run-beads-gitleaks.test.mjs, with a fake bd and reader;
-// `npm run test:beads-reader` runs this file, and public:preflight runs it at
-// release.
+// when it is missing. `npm run test:beads-reader` runs this file, and
+// public:preflight runs it at release. The security.beads-reader lane
+// (`npm run test:beads-reader:fresh-build`) runs it against a fresh build in a
+// temporary folder: pre-commit runs that lane when the reader, this file, or
+// the installer change, pre-push when the pushed commits change them, and CI
+// runs it in the nightly run only. The CI jobs of
+// a push have no Go build of Beads, so they run only
+// scripts/security/run-beads-gitleaks.test.mjs, with a fake bd and reader.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
