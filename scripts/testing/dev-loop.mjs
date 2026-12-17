@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, watch as watchFolder } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -125,6 +125,116 @@ function describeLoad(load = hostLoad()) {
     `host load average ${load.average.toFixed(1)} on ${load.cores} cores, ` +
     `load factor ${load.factor.toFixed(2)}${STRICT_LIMITS ? " (CI: always 1)" : ""}`
   );
+}
+
+// How long dev may take to stop in order after SIGTERM: Next stops, and the
+// Genes session closes its folder watchers and the shared Haxe compiler. On
+// Linux the limit is 8 s. On macOS, the pinned genes-ts tooling closes one
+// fs.watch for each watched folder, about 80 for this fixture, and each
+// close waits for fseventsd (see FILE_EVENT_LIMIT_MS): 75 to 200 ms
+// (genes-dlsh), and about 350 ms while fseventsd lagged. So on a 12-core
+// macOS host at a load factor of 1, dev's ordered stop took 7 to 19 s, and
+// 29 s once while fseventsd lagged (nxhx-s8y.1.136). Until genes-dlsh lands,
+// macOS gets 32 s more, 400 ms for each of those folders; then this can go
+// back to 8 s. Like the other CPU-bound limits, it grows with the host load.
+const DEV_STOP_BASE_MS = process.platform === "darwin" ? 40_000 : 8_000;
+// dev exits about 10 ms after it prints that its cleanup is done. Before
+// nxhx-s8y.1.133, a 2 s timer of the pinned genes-ts tooling kept it running.
+// The limit grows with the host load like the others, but stays below that
+// 2 s, so that a loaded host still catches the old tail.
+const EXIT_AFTER_CLEANUP_BASE_MS = 1_000;
+const EXIT_AFTER_CLEANUP_CEILING_MS = 1_500;
+
+// How long the host may take to report a file write (nxhx-s8y.1.136). Next
+// learns of an edit only from the file events of the host, and Linux reports
+// a write through inotify at once. macOS reports it through fseventsd, one
+// daemon for the whole host. On a busy 12-core macOS host, fseventsd used up
+// to a full CPU. A plain fs.watch, with no Next running, heard of a write
+// 1.6 s later in the median and up to 17.5 s later, at a load factor of 1,
+// and once heard of no write for 3 minutes. Turbopack then rebuilt an edit as
+// late, and the browser waits, which counted that delay, failed now and then
+// on the CSS edit, its restoration, or the last Haxe edit; after one such
+// failure, Next still served the old CSS. So after a write that Next must
+// see, the test writes a probe file in a folder that it watches itself, again
+// each second in case fseventsd drops an event, and the browser wait starts
+// when the host reports a probe. In 15 edits with a record of the Next update
+// messages, Turbopack started to rebuild at most 0.2 s after that, or before
+// it; one run without that record still failed 30 s after the probe, for a
+// reason not known (see docs/testing.md). A write that Next misses still
+// fails the browser wait, which keeps its limit.
+const FILE_EVENT_LIMIT_MS = 300_000;
+const FILE_EVENT_PROBE_INTERVAL_MS = 1_000;
+// The longest time that the host took to report a probe, for the OK line.
+let peakFileEventMs = 0;
+// The folder of the probes, and what the test's watcher heard there.
+let fileEvents = null;
+
+async function watchFileEvents() {
+  const folder = await fs.mkdtemp(
+    path.join(os.tmpdir(), "nextjshx-dev-loop-events-"),
+  );
+  const heard = new Map();
+  const watcher = watchFolder(folder, { persistent: false }, (_event, name) => {
+    if (name !== null && !heard.has(name)) {
+      heard.set(name, Date.now());
+    }
+  });
+  fileEvents = { folder, watcher, heard, probes: 0, error: null };
+  // Without a listener, a watcher error would end the test before its
+  // cleanup. The next probe reports it.
+  watcher.on("error", (error) => {
+    fileEvents.error = error;
+  });
+}
+
+// Write a probe, again each FILE_EVENT_PROBE_INTERVAL_MS, until the host
+// reports it. Returns how long that took.
+async function hostReportedWrites(label) {
+  fileEvents.probes += 1;
+  const name = `probe-${fileEvents.probes}`;
+  const probe = path.join(fileEvents.folder, name);
+  const startedAt = Date.now();
+  let writtenAt = 0;
+  while (!fileEvents.heard.has(name)) {
+    if (fileEvents.error !== null) {
+      throw new Error(
+        `${label}: the watcher of the file-event probes failed: ${fileEvents.error.message}`,
+      );
+    }
+    if (Date.now() - startedAt > FILE_EVENT_LIMIT_MS) {
+      throw new Error(
+        `${label}: the host reported no file write within ` +
+          `${FILE_EVENT_LIMIT_MS} ms, so Next could not see the edit either. ` +
+          "This is a fault of the host, not of NextJsHx or Next" +
+          (process.platform === "darwin"
+            ? ": macOS reports file writes through fseventsd, so see whether it uses a full CPU."
+            : "."),
+      );
+    }
+    if (Date.now() - writtenAt >= FILE_EVENT_PROBE_INTERVAL_MS) {
+      writtenAt = Date.now();
+      await fs.writeFile(probe, String(writtenAt));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const delay = fileEvents.heard.get(name) - startedAt;
+  peakFileEventMs = Math.max(peakFileEventMs, delay);
+  return delay;
+}
+
+// Wait until Next shows a write that it must see: first until the host has
+// reported the write (see FILE_EVENT_LIMIT_MS), then up to baseMs at the host
+// load until `condition` holds.
+async function waitForNextUpdate(label, condition, baseMs = 30_000) {
+  const fileEventMs = await hostReportedWrites(label);
+  try {
+    await eventually(label, condition, loadScaled(baseMs));
+  } catch (error) {
+    throw new Error(
+      `${error.message}. The wait started when the host reported the write, ` +
+        `${fileEventMs} ms after it (${describeLoad()}).`,
+    );
+  }
 }
 
 async function run(command, args, cwd = ROOT) {
@@ -661,9 +771,13 @@ async function assertExitAfterCleanup(label, exited) {
     `${label}: dev did not print the end of its cleanup:\n${output}`,
   );
   const tail = exited.at - cleanupPrintedAt;
+  const limit = Math.min(
+    loadScaled(EXIT_AFTER_CLEANUP_BASE_MS),
+    EXIT_AFTER_CLEANUP_CEILING_MS,
+  );
   assert(
-    tail < 1_000,
-    `${label}: dev exited ${tail} ms after its cleanup was done`,
+    tail < limit,
+    `${label}: dev exited ${tail} ms after its cleanup was done (limit ${limit} ms, ${describeLoad()})`,
   );
 }
 
@@ -829,20 +943,36 @@ async function adaptersPresent() {
   return present;
 }
 
+// Send SIGTERM to dev and wait for its exit, up to DEV_STOP_BASE_MS at the
+// host load.
 async function stopDev(child, exitPromise) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return await exitPromise;
   }
+  const load = hostLoad();
+  const limit = Math.round(DEV_STOP_BASE_MS * load.factor);
+  const from = output.length;
   child.kill("SIGTERM");
   let cleanupTimer = null;
   try {
     return await Promise.race([
       exitPromise,
       new Promise((_, reject) => {
-        cleanupTimer = setTimeout(
-          () => reject(new Error("dev cleanup exceeded 8 seconds")),
-          8_000,
-        );
+        cleanupTimer = setTimeout(() => {
+          const events = sessionEvents(output.slice(from));
+          reject(
+            new Error(
+              [
+                `dev did not stop within ${limit} ms after SIGTERM ` +
+                  `(${DEV_STOP_BASE_MS} ms on ${process.platform} at load factor 1, ${describeLoad(load)}).`,
+                events.length === 0
+                  ? "Genes reported no session event after SIGTERM."
+                  : "Genes session events after SIGTERM:",
+                ...events.slice(-8).map((event) => `  ${event.line}`),
+              ].join("\n"),
+            ),
+          );
+        }, limit);
       }),
     ]);
   } finally {
@@ -904,6 +1034,7 @@ try {
       path.join(ROOT, "tools/cli/.tmp/test/support/legacy-manifest.js"),
     ).href
   );
+  await watchFileEvents();
   const port = await reservePort();
   startDev(port);
   // This one bound includes both the initial Haxe generation and Next's lazy
@@ -961,16 +1092,14 @@ try {
     originalCss.replace(ORIGINAL_CSS_COLOR, EDITED_CSS_COLOR),
     "utf8",
   );
-  await eventually(
+  await waitForNextUpdate(
     "browser CSS update through Next dev",
     async () => (await headerColor()) === EDITED_CSS_COLOR,
-    loadScaled(30_000),
   );
   await fs.writeFile(GLOBAL_CSS, originalCss, "utf8");
-  await eventually(
+  await waitForNextUpdate(
     "browser CSS restoration through Next dev",
     async () => (await headerColor()) === ORIGINAL_CSS_COLOR,
-    loadScaled(30_000),
   );
 
   const initialAdapters = await adapterDigests();
@@ -992,10 +1121,9 @@ try {
     ["app/haxe/page.tsx"],
     "one Haxe page edit should invalidate only its reachable Next adapter",
   );
-  await eventually(
+  await waitForNextUpdate(
     "browser Fast Refresh after a valid Haxe edit",
     async () => (await copy.textContent()) === SECOND_MARKER,
-    loadScaled(30_000),
   );
   const lastGood = await lastGoodDigest();
 
@@ -1073,10 +1201,9 @@ try {
     ["app/haxe/page.tsx"],
     "Haxe recovery should invalidate only its reachable Next adapter",
   );
-  await eventually(
+  await waitForNextUpdate(
     "browser Fast Refresh after Haxe recovery",
     async () => (await copy.textContent()) === THIRD_MARKER,
-    loadScaled(30_000),
   );
 
   // nxhx-s8y.1.73: many editors, and fs.writeFile, empty a file before they
@@ -1135,10 +1262,9 @@ try {
     ["app/haxe/page.tsx"],
     "fixture restoration should invalidate only its reachable Next adapter",
   );
-  await eventually(
+  await waitForNextUpdate(
     "fixture restoration rebuild",
     async () => (await copy.textContent()) === ORIGINAL_MARKER,
-    loadScaled(30_000),
   );
   // That was the last use of Chrome. Close it now, not at the end, so the
   // bounded close (see bounded-browser.mjs) runs before the later sessions
@@ -1206,7 +1332,7 @@ try {
     beforeWebpackEdit,
     webpackWrittenAt,
   );
-  await eventually(
+  await waitForNextUpdate(
     "webpack next dev serves the Haxe edit",
     async () => {
       const response = await fetch(`http://127.0.0.1:${webpackPort}/haxe`, {
@@ -1214,7 +1340,7 @@ try {
       });
       return response.ok && (await response.text()).includes(WEBPACK_MARKER);
     },
-    loadScaled(60_000),
+    60_000,
   );
   assert.equal(
     [...output.matchAll(/\[nextjshx\] Next dev started with pid \d+/g)].length,
@@ -1548,7 +1674,8 @@ try {
       `the largest load factor of its time limits was ${peakLoadFactor.toFixed(2)} ` +
       (STRICT_LIMITS
         ? "(CI: always 1, the strict base limits)"
-        : `(1 keeps the base limits; at most ${LOAD_FACTOR_CAP})`),
+        : `(1 keeps the base limits; at most ${LOAD_FACTOR_CAP})`) +
+      `, and the host reported a file write after at most ${peakFileEventMs} ms`,
   );
 } catch (error) {
   console.error(`[dev-loop] ERROR: ${error.message}\n${output}`);
@@ -1583,6 +1710,10 @@ try {
   }
   if (originalConfig !== null) {
     await fs.writeFile(CONFIG, originalConfig, "utf8");
+  }
+  if (fileEvents !== null) {
+    fileEvents.watcher.close();
+    await fs.rm(fileEvents.folder, { recursive: true, force: true });
   }
   await removeGeneratedState();
   await removeCreatedLinks(createdLinks);

@@ -130,8 +130,11 @@ alone.
 **A lane that leaves a process running fails.** Each lane runs in its own
 process group. A process that a lane starts joins that group, unless it
 makes a group of its own. When the npm process of the lane exits, the
-runner reads the process table (`ps`). A process of the group that still
-runs one second later was left behind by the lane. The runner sends it
+runner reads the process table (`ps`) every 100 ms until the group is empty,
+for up to 10 seconds. A process of the group that still runs then was left
+behind by the lane. A lane whose processes end sooner goes on at once.
+Before nxhx-s8y.1.134 the limit was one second, and on a loaded host a
+correct stop can take longer. The runner sends it
 SIGTERM, then SIGKILL after five seconds, and the lane fails with the
 outcome `leftover-processes`. The error names each command, without the
 repository folder or the home folder. The result record holds the commands
@@ -1845,6 +1848,39 @@ not arrive, for example `the Haxe output of the build
 (candidate-generated)`, gives the time of each earlier step, the host load
 and the factor, and shows the last session events. A wait for Next to serve
 the page names the first missing step of the dev start in the same way.
+
+Next learns of an edit only from the file events of the host. Linux reports
+a write through inotify at once. macOS reports it through `fseventsd`, one
+daemon for the whole host. On a busy 12-core macOS host, `fseventsd` used up
+to a full CPU. A plain `fs.watch`, with no Next running, heard of a write
+1.6 s later in the median and up to 17.5 s later, at a load factor of 1
+(nxhx-s8y.1.136). Once it heard of no write for 3 minutes. Turbopack heard
+of an edit as late. The browser waits counted that delay, and they failed
+now and then on that host: at the CSS edit, at its restoration, and at the
+last Haxe edit. After one such failure, Next still served the old CSS,
+also after a reload. So after each write that Next must see, the test
+writes a probe file in a temporary folder that it watches itself. It writes
+the probe again each second, in case `fseventsd` drops an event. The
+browser wait starts when the host reports the probe, and it keeps its
+limit. In 15 edits with a record of the Next update messages, Turbopack
+started to rebuild at most 0.2 s after the host reported the probe, or
+before it. In one run without that record, the host reported the probe of
+the CSS edit after 10 s, and the browser still had the old color 30 s later.
+The cause of that failure is not known. A write that Next misses still
+fails the browser wait. The host gets 5 minutes to report a probe. A
+timeout there says that the host is slow, not Next. The OK line gives the
+longest time that the host took to report a probe.
+
+After SIGTERM, dev must stop within 8 s on Linux and within 40 s on macOS.
+The pinned genes-ts tooling closes one `fs.watch` for each watched folder,
+about 80 for this fixture. On macOS each close waits for `fseventsd`: 75 to
+200 ms (genes-dlsh), and about 350 ms while `fseventsd` lagged. So dev
+needed 7 to 19 s to stop on the macOS host, and 29 s once while
+`fseventsd` lagged. The macOS limit allows 400 ms for each folder. When
+genes-dlsh lands, it can go back to 8 s. dev must then exit
+within 1 s after it prints that its cleanup is done. Both limits also grow
+with the load factor. The exit limit stays at most 1.5 s, under the 2 s
+timer that kept dev running before nxhx-s8y.1.133.
 
 Measured latency on a 12-core macOS host (nxhx-s8y.1.70), from the write of
 the Haxe page to each step. Each write was in place (`fs.writeFile`) and came

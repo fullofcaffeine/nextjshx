@@ -974,9 +974,13 @@ async function stopProcessGroup(child) {
 // starts a Haxe compiler server, and an example script that sent SIGKILL to
 // dev alone left that server behind, also after a run that passed
 // (nxhx-s8y.1.130). A process that ends within LEFTOVER_SETTLE_MS of the lane
-// is still ending, not left behind. The runner stops the rest: SIGTERM, up to
+// is still ending, not left behind. The runner reads the process table every
+// 100 ms and goes on as soon as the group is empty, so this bound costs a
+// lane time only when it leaves a process. On a loaded host, a correct stop
+// can take more than a second, so the bound is 10 s, not the 1 s that it was
+// (nxhx-s8y.1.134). The runner stops the rest: SIGTERM, up to
 // LEFTOVER_GRACE_MS, then SIGKILL.
-const LEFTOVER_SETTLE_MS = 1_000;
+export const LEFTOVER_SETTLE_MS = 10_000;
 const LEFTOVER_GRACE_MS = 5_000;
 
 /**
@@ -1826,25 +1830,43 @@ async function selfTest(manifest) {
 // A lane that passes but leaves a child running, as an example script that
 // sent SIGKILL to `nextjshx dev` alone left its Haxe server (nxhx-s8y.1.130).
 // The child ignores SIGTERM. The lane must fail, name the child without a
-// machine path, and leave nothing running.
+// machine path, and leave nothing running. A child that ends 1.5 s after its
+// lane, as a slow but correct stop on a loaded host does, is still ending:
+// that lane passes (nxhx-s8y.1.134; the runner waited only 1 s before).
 async function leftoverSelfTest() {
   if (process.platform === "win32") {
     return;
   }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-leftover-"));
   const pidFile = path.join(folder, "pid");
+  const laneThatStarts = (child, tag) => [
+    "-e",
+    `const { spawn } = require("node:child_process");
+     const child = spawn(process.execPath, ["-e", ${JSON.stringify(child)}, ${JSON.stringify(tag)}], { stdio: "ignore" });
+     require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+     child.unref();`,
+  ];
   try {
+    const slowStop = await runProcess(
+      process.execPath,
+      laneThatStarts("setTimeout(() => {}, 1500)", "nextjshx-slow-stop-self-test"),
+      30,
+      { stdio: "ignore" },
+    );
+    if (laneOutcome(slowStop, []) !== "passed" || slowStop.leftovers.length !== 0) {
+      throw new TestLaneFailure(
+        `a lane whose child ended 1.5 s after it did not pass: ${JSON.stringify(slowStop)}`,
+      );
+    }
+    // The settle bound is not what this check is about, so it is short here.
     const lane = await runProcess(
       process.execPath,
-      [
-        "-e",
-        `const { spawn } = require("node:child_process");
-         const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)", "nextjshx-leftover-self-test"], { stdio: "ignore" });
-         require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
-         child.unref();`,
-      ],
+      laneThatStarts(
+        "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
+        "nextjshx-leftover-self-test",
+      ),
       30,
-      { stdio: "ignore", leftovers: { graceMs: 1_000 } },
+      { stdio: "ignore", leftovers: { settleMs: 1_000, graceMs: 1_000 } },
     );
     const pid = Number(fs.readFileSync(pidFile, "utf8"));
     const message = describeLeftoverProcesses("demo.lane", lane.leftovers);
