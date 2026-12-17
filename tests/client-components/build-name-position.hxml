@@ -1,0 +1,5 @@
+-lib genes-ts
+-cp src
+-cp tests/client-components/name-position
+--no-output
+--macro NamePositionCheck.run()

@@ -840,6 +840,95 @@ function verifyPlanAndDeterminism() {
   assert(!/\sas\s|unsafeCast<null>|\b(?:any|unknown)\b/.test(queryStateResult));
 }
 
+/** The code-point offset of a UTF-16 index, as Haxe display requests and positions count it. */
+function codePoints(text, index) {
+  return [...text.slice(0, index)].length;
+}
+
+/** The 0-based line and code-point character of a UTF-16 index, as in a Haxe display range. */
+function linePoint(text, index) {
+  const lines = text.slice(0, index).split("\n");
+  return { line: lines.length - 1, character: [...lines[lines.length - 1]].length };
+}
+
+/** The span of `part` inside `text`, which occurs exactly once in `source`: its offsets and its range. */
+function sourceSpan(source, text, part = text) {
+  const at = source.indexOf(text);
+  assert(at >= 0 && source.indexOf(text, at + 1) < 0, `expected one ${JSON.stringify(text)}`);
+  const start = at + text.indexOf(part);
+  const end = start + part.length;
+  return {
+    min: codePoints(source, start),
+    max: codePoints(source, end),
+    range: { start: linePoint(source, start), end: linePoint(source, end) },
+  };
+}
+
+/** Asks the compiler one editor question about an editor buffer of `file`, as the Haxe extension does. */
+function displayAnswer(method, file, contents, offset) {
+  const request = { jsonrpc: "2.0", id: 1, method, params: { file, offset, contents, wasAutoTriggered: false } };
+  const output = run("haxe", ["tests/client-components/build-positive.hxml", "--no-output", "--display", JSON.stringify(request)]);
+  const line = output.split("\n").find((entry) => entry.startsWith('{"jsonrpc"'));
+  assert(line !== undefined, `${method} gave no answer:\n${output}`);
+  const response = JSON.parse(line);
+  assert.equal(response.error, undefined, `${method} failed: ${JSON.stringify(response.error)}`);
+  return response.result.result;
+}
+
+/**
+ * Editor answers on a prop of a referenced Client Component, in plain Haxe.
+ *
+ * Why: `InteractiveCounter.client()` types the component with a generated
+ * props class, which copies each authored props field
+ * (`ClientComponentMacro.boundaryPropsFields`). The compiler answers
+ * go-to-definition on a prop with the name position of the copied field. Once,
+ * the copy had no name position, so Haxe used the position of the whole field:
+ * definition on `label` selected `final label:String;`, not `label`
+ * (nxhx-s8y.2.22). HXX asks the same question about a prop name.
+ * What: in an editor buffer of HomePage.hx (the request's `contents`, so no
+ * file changes), `propsOf(Counter).label` reads the prop through the generated
+ * props class. Definition must point at the name in InteractiveCounterProps,
+ * and hover must give the copied field with the whole authored declaration,
+ * as plain Haxe answers for the authored field itself. The copy reads the name
+ * position from a field that Haxe's `ClassField` typedef does not declare, so
+ * build-name-position.hxml also gives it a typed field without one: the copy
+ * must then get the position of the whole field.
+ */
+function verifyEditorAnswers() {
+  run("haxe", ["tests/client-components/build-name-position.hxml"]);
+  const file = "tests/client-components/next-app/haxe/client_components/app/HomePage.hx";
+  const propsFile = "tests/client-components/next-app/haxe/client_components/client/InteractiveCounter.hx";
+  const reference = "\t\tfinal Counter = InteractiveCounter.client();\n";
+  const helper =
+    "\tstatic function propsOf<P>(component:nextjs.raw.react.ComponentType<P>):P {\n\t\treturn null;\n\t}\n\n";
+  const page = fs.readFileSync(path.join(ROOT, file), "utf8");
+  const contents = page
+    .replace("class HomePage {\n", `class HomePage {\n${helper}`)
+    .replace(reference, `${reference}\t\tfinal counterLabel = propsOf(Counter).label;\n`);
+  assert(contents.includes(helper) && contents.includes("propsOf(Counter).label"), "HomePage.hx changed shape");
+  const offset = codePoints(contents, contents.indexOf("propsOf(Counter).label") + "propsOf(Counter).l".length);
+  const props = fs.readFileSync(path.join(ROOT, propsFile), "utf8");
+  const name = sourceSpan(props, "final label:String;", "label");
+  const declaration = sourceSpan(props, "final label:String;");
+
+  const definition = displayAnswer("display/definition", file, contents, offset);
+  assert.deepEqual(
+    definition.map((location) => ({ file: path.relative(ROOT, path.resolve(ROOT, location.file)), range: location.range })),
+    [{ file: propsFile, range: name.range }],
+    "go-to-definition on a Client Component prop must select the authored prop name",
+  );
+
+  const hover = displayAnswer("display/hover", file, contents, offset);
+  assert.equal(hover.item.kind, "ClassField");
+  assert.match(hover.item.args.origin.args.name, /^NextJsHxClientProps_[0-9a-f]{12}$/, "hover missed the generated props class");
+  const field = hover.item.args.field;
+  assert.deepEqual(
+    { name: field.name, file: path.relative(ROOT, path.resolve(ROOT, field.pos.file)), min: field.pos.min, max: field.pos.max },
+    { name: "label", file: propsFile, min: declaration.min, max: declaration.max },
+    "hover on a Client Component prop must give the authored declaration",
+  );
+}
+
 function verifyMemoSnapshotRuntime() {
   fs.rmSync(MEMO_RUNTIME_OUTPUT, { recursive: true, force: true });
   run("tsc6", [
@@ -1458,6 +1547,7 @@ try {
   clean();
   verifyToolchainAndSources();
   verifyPlanAndDeterminism();
+  verifyEditorAnswers();
   verifyMemoSnapshotRuntime();
   verifyNegativeControls();
   verifyProductionBuild();
@@ -1465,7 +1555,7 @@ try {
   await verifyHydration({ width: 1280, height: 800 }, true);
   await verifyHydration({ width: 390, height: 844 }, false);
   console.log(
-    `client-components: OK: deterministic Hook-aware output, ${NEGATIVE_CASES.size + 2} exact Haxe failures, generated/native official React lint, scalar snapshot runtime, strict Next production build, streamed Flight replacement, and desktop/mobile hydrated Haxe interaction`,
+    `client-components: OK: deterministic Hook-aware output, editor answers on a referenced prop, ${NEGATIVE_CASES.size + 2} exact Haxe failures, generated/native official React lint, scalar snapshot runtime, strict Next production build, streamed Flight replacement, and desktop/mobile hydrated Haxe interaction`,
   );
 } catch (error) {
   console.error(`[client-components] ERROR: ${error.stack ?? error.message}`);
