@@ -1915,6 +1915,12 @@ async function devProof() {
     console.log(
       "[todoapp-next] dev: OK: next dev and Chrome rendered every page, the form issues, the Board lanes, and the command desk without a React key warning",
     );
+    // nxhx-s8y.1.133: dev stops in order after SIGTERM, and its Next and
+    // shared Haxe compiler processes stop with it.
+    const stopped = await stopProcessTree(child, exitPromise, { label: "[todoapp-next] nextjshx dev" });
+    assert(stopped.graceful, `nextjshx dev did not stop in order after SIGTERM:\n${output}`);
+    assert.deepEqual(stopped.leftovers, [], "nextjshx dev left processes after it stopped");
+    console.log("[todoapp-next] dev: OK: nextjshx dev stopped in order and left no process");
   } finally {
     await stopServer(child, exitPromise, "nextjshx dev");
     await removeGeneratedState();

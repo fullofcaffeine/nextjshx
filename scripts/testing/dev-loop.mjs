@@ -551,15 +551,32 @@ async function portIsFree(port) {
 
 // The processes of a running dev session: dev, Next dev and its server, the
 // shared Haxe compiler, and anything else they started.
-function devProcesses(child, devOutput) {
-  const match = /\[nextjshx\] Next dev started with pid (\d+)/.exec(devOutput);
+async function devProcesses(child) {
+  const match = /\[nextjshx\] Next dev started with pid (\d+)/.exec(output);
   assert(match !== null, "dev did not report the pid of Next dev");
-  const tree = processTree(child.pid);
+  // Genes starts the compiler with its first build, which can still run
+  // when Next serves a page from the existing generation.
+  await eventually(
+    "the shared Haxe compiler is ready",
+    async () => output.includes("[nextjshx] shared Haxe compiler is ready"),
+    loadScaled(60_000),
+  );
+  const table = processTable();
+  const tree = processTree(child.pid, table);
   const nextPid = Number(match[1]);
   assert(tree.includes(nextPid), "Next dev is not a child of dev");
   assert(
-    processTree(nextPid).length > 1,
+    processTree(nextPid, table).length > 1,
     "Next dev has no server process, so this check would prove less",
+  );
+  // nxhx-s8y.1.133: the Genes session starts the shared Haxe compiler as a
+  // child of dev, and a stop must end it too.
+  assert(
+    table.some(
+      (entry) =>
+        entry.ppid === child.pid && / --server-listen 127\.0\.0\.1:\d+$/.test(entry.args),
+    ),
+    "dev runs no shared Haxe compiler, so this check would prove less",
   );
   sessionProcesses = tree;
   return tree;
@@ -604,18 +621,50 @@ function startDev(port, { ownGroup = false, bundlerFlag = null } = {}) {
     },
   );
   devGroup = ownGroup ? dev.pid : null;
+  cleanupPrintedAt = null;
   const child = dev;
   devExit = new Promise((resolve, reject) => {
     child.once("error", reject);
-    child.once("exit", (code, signal) => resolve({ code, signal }));
+    child.once("exit", (code, signal) =>
+      resolve({ code, signal, at: Date.now() }),
+    );
   });
+  devOutputEnded = Promise.all(
+    [dev.stdout, dev.stderr].map(
+      (stream) => new Promise((resolve) => stream.once("close", resolve)),
+    ),
+  );
   for (const stream of [dev.stdout, dev.stderr]) {
     stream.setEncoding("utf8");
     stream.on("data", (chunk) => {
       output += chunk;
+      if (
+        cleanupPrintedAt === null &&
+        output.includes("[nextjshx] development processes stopped")
+      ) {
+        cleanupPrintedAt = Date.now();
+      }
       process.stdout.write(chunk);
     });
   }
+}
+
+// dev ends at once after it prints that its cleanup is done. Before
+// nxhx-s8y.1.133, a timer of the pinned genes-ts tooling kept it running
+// for 2 more seconds.
+async function assertExitAfterCleanup(label, exited) {
+  // The exit can come before dev's last output.
+  await devOutputEnded;
+  assert.notEqual(
+    cleanupPrintedAt,
+    null,
+    `${label}: dev did not print the end of its cleanup:\n${output}`,
+  );
+  const tail = exited.at - cleanupPrintedAt;
+  assert(
+    tail < 1_000,
+    `${label}: dev exited ${tail} ms after its cleanup was done`,
+  );
 }
 
 // The steps of a dev start up to the first page, as dev output shows them.
@@ -702,6 +751,7 @@ async function stopStartedDev(label, port) {
     143,
     `${label}: SIGTERM should produce exit 143, received ${stopped.code ?? stopped.signal}`,
   );
+  await assertExitAfterCleanup(label, stopped);
   assert.equal(
     await devSessionLeaseExists(),
     false,
@@ -811,6 +861,10 @@ let dev = null;
 let devExit = null;
 let devGroup = null;
 let output = "";
+// When dev printed that its cleanup is done, and when its output ended; see
+// assertExitAfterCleanup.
+let cleanupPrintedAt = null;
+let devOutputEnded = null;
 // The processes of the current dev session, so that a failed run still kills
 // them. Empty once a check has seen them stop.
 let sessionProcesses = [];
@@ -1097,13 +1151,14 @@ try {
     1,
     "the integration fixture should start one shared Haxe compiler",
   );
-  const firstProcesses = devProcesses(dev, output);
+  const firstProcesses = await devProcesses(dev);
   const stopped = await stopDev(dev, devExit);
   assert.equal(
     stopped.code,
     143,
     `SIGTERM should produce exit 143, received ${stopped.code ?? stopped.signal}`,
   );
+  await assertExitAfterCleanup("SIGTERM to dev", stopped);
   assert.equal(
     await devSessionLeaseExists(),
     false,
@@ -1182,7 +1237,7 @@ try {
     beforeRestart,
     "starting from an accepted generation must not rewrite generated files",
   );
-  const restartProcesses = devProcesses(dev, output);
+  const restartProcesses = await devProcesses(dev);
   process.kill(-devGroup, "SIGINT");
   const interrupted = await devExit;
   assert.equal(
@@ -1206,7 +1261,7 @@ try {
   startDev(killPort, { ownGroup: true });
   await waitForDev("Next dev readiness before a group kill", killPort, 90_000);
   const killedPid = dev.pid;
-  const killedProcesses = devProcesses(dev, output);
+  const killedProcesses = await devProcesses(dev);
   process.kill(-devGroup, "SIGKILL");
   const killed = await devExit;
   assert.equal(killed.signal, "SIGKILL", "the group kill did not end dev");
@@ -1218,6 +1273,23 @@ try {
   dev = null;
   devExit = null;
   devGroup = null;
+
+  // A SIGKILL to dev alone, as a test harness, `kill -9`, or the
+  // out-of-memory killer sends, runs no handler either, and Next and the
+  // shared Haxe compiler keep running. dev's watchdogs then stop them; the
+  // compiler ran on for hours before nxhx-s8y.1.133.
+  const lonePort = await reservePort();
+  startDev(lonePort);
+  await waitForDev("Next dev readiness before a SIGKILL to dev alone", lonePort, 90_000);
+  const lonePid = dev.pid;
+  const loneProcesses = await devProcesses(dev);
+  dev.kill("SIGKILL");
+  const lone = await devExit;
+  assert.equal(lone.signal, "SIGKILL", "the SIGKILL did not end dev");
+  await assertDevProcessesGone("SIGKILL to dev alone", loneProcesses, lonePort);
+  assert.equal((await devSessionLease()).pid, lonePid);
+  dev = null;
+  devExit = null;
 
   // `clean` removes every adapter but keeps src-gen, and its empty manifest
   // records none of it. dev then publishes the plan first, as typecheck
@@ -1254,7 +1326,7 @@ try {
     "dev after clean did not hand the published tree to Genes",
   );
   assert.equal((await adapterDigests()).size, GENERATED_ADAPTERS.length);
-  const cleanProcesses = devProcesses(dev, output);
+  const cleanProcesses = await devProcesses(dev);
   const cleanStopped = await stopDev(dev, devExit);
   assert.equal(
     cleanStopped.code,

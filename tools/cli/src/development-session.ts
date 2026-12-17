@@ -51,7 +51,8 @@ import {
   TYPESCRIPT_VERSION,
 } from "./toolchain-identities.js";
 
-const SESSION_STATE_DIRECTORY = ".nextjshx/development-session";
+/** The project-relative state directory of the Genes development session. */
+export const SESSION_STATE_DIRECTORY = ".nextjshx/development-session";
 const COMPILER_DATA_LIMIT = 8 * 1024 * 1024;
 
 /** Decide whether an extra input currently names one path or a full tree. */
