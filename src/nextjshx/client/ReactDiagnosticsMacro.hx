@@ -43,12 +43,23 @@ private typedef ReturnFlow = {
  *
  * Calls are classified from typed field identity and reviewed metadata. Names
  * alone never turn an ordinary Haxe function into a Hook.
+ *
+ * The Hook and React use roles are the genes.react contracts
+ * `@:genes.reactHook` and `@:genes.reactUse`. This pass still owns the walk,
+ * because genes.react's own audit (`genes.react.ReactDiagnosticsMacro`) knows
+ * a component only as an uppercase `@:genes.reactComponent` function, and a
+ * NextJsHx Client Component renders from the static `render` of its
+ * `@:next.clientComponent` class. With that audit installed, every Hook call
+ * in a `render` would fail as a call from an ordinary function.
  */
 class ReactDiagnosticsMacro {
 	#if macro
-	static inline final HOOK_METADATA = ":next.hook";
-	static inline final GENES_HOOK_METADATA = ":genes.reactHook";
-	static inline final REACT_USE_METADATA = ":next.reactUse";
+	static inline final HOOK_METADATA = ":genes.reactHook";
+	static inline final REACT_USE_METADATA = ":genes.reactUse";
+
+	/** The NextJsHx markers that the genes.react markers replaced, each with its replacement. */
+	static final RETIRED_METADATA = [":next.hook" => HOOK_METADATA, ":next.reactUse" => REACT_USE_METADATA];
+
 	static final NO_RETURN:ReturnFlow = {mayReturn: false, alwaysReturns: false};
 	static var installed:Bool = false;
 
@@ -181,7 +192,7 @@ class ReactDiagnosticsMacro {
 					null;
 				} else if (resolved.field.meta.has(REACT_USE_METADATA)) {
 					ReactUse(resolved.owner, resolved.field);
-				} else if (resolved.field.meta.has(HOOK_METADATA) || resolved.field.meta.has(GENES_HOOK_METADATA)) {
+				} else if (resolved.field.meta.has(HOOK_METADATA)) {
 					ReviewedHook(resolved.owner, resolved.field);
 				} else if (resolved.owner.module == "Math" && resolved.field.name == "random") {
 					KnownImpure("Math.random");
@@ -225,7 +236,7 @@ class ReactDiagnosticsMacro {
 		final label = fieldLabel(owner, field);
 		if (!isReactFunction(value)) {
 			fail("NXHX-REACT-HOOK-0001",
-				'Reviewed React Hook $label may only be called from a @:next.clientComponent render or an @:next.hook function. Mark a genuine custom Hook with @:next.hook; keep ordinary helpers Hook-free.',
+				'Reviewed React Hook $label may only be called from a @:next.clientComponent render or a @:genes.reactHook function. Mark a genuine custom Hook with @:genes.reactHook; keep ordinary helpers Hook-free.',
 				position);
 		}
 		final reason = hookPlacementReason(value);
@@ -239,7 +250,7 @@ class ReactDiagnosticsMacro {
 	static function validateReactUse(owner:ClassType, field:ClassField, value:ReactPlacement, position:Position):Void {
 		final label = fieldLabel(owner, field);
 		if (!isReactFunction(value)) {
-			fail("NXHX-REACT-USE-0003", 'React use binding $label may only be called from a @:next.clientComponent render or an @:next.hook function.',
+			fail("NXHX-REACT-USE-0003", 'React use binding $label may only be called from a @:next.clientComponent render or a @:genes.reactHook function.',
 				position);
 		}
 		if (value.nestedFunction) {
@@ -311,7 +322,7 @@ class ReactDiagnosticsMacro {
 			return;
 		}
 		fail("NXHX-REACT-NAME-0006",
-			'Ordinary function ${fieldLabel(resolved.owner, resolved.field)} uses React\'s reserved use-prefixed spelling inside a Client Component or custom Hook. Haxe does not classify it as a Hook, but official React lint must treat that emitted name as one. Rename the ordinary helper without the use prefix, or mark and structure a genuine Hook with @:next.hook.',
+			'Ordinary function ${fieldLabel(resolved.owner, resolved.field)} uses React\'s reserved use-prefixed spelling inside a Client Component or custom Hook. Haxe does not classify it as a Hook, but official React lint must treat that emitted name as one. Rename the ordinary helper without the use prefix, or mark and structure a genuine Hook with @:genes.reactHook.',
 			position);
 	}
 
@@ -466,6 +477,14 @@ class ReactDiagnosticsMacro {
 	}
 
 	static function validateMetadata(type:ClassType, field:ClassField, isStatic:Bool):Void {
+		for (retired => replacement in RETIRED_METADATA) {
+			final entries = metadataEntries(field, retired);
+			if (entries.length != 0) {
+				fail("NXHX-REACT-METADATA-0005",
+					'@$retired on ${fieldLabel(type, field)} was replaced by genes.react\'s @$replacement, which has the same contract. Write @$replacement instead.',
+					entries[0].pos);
+			}
+		}
 		final hooks = metadataEntries(field, HOOK_METADATA);
 		final reactUses = metadataEntries(field, REACT_USE_METADATA);
 		if (hooks.length > 1 || reactUses.length > 1 || (hooks.length == 1 && reactUses.length == 1)) {
@@ -477,24 +496,24 @@ class ReactDiagnosticsMacro {
 			return;
 		}
 		if (entry.params.length != 0) {
-			fail("NXHX-REACT-METADATA-0005", '@${entry.name.substr(1)} on ${fieldLabel(type, field)} does not accept arguments.', entry.pos);
+			fail("NXHX-REACT-METADATA-0005", '@${entry.name} on ${fieldLabel(type, field)} does not accept arguments.', entry.pos);
 		}
 		if (!isStatic) {
-			fail("NXHX-REACT-METADATA-0005",
-				'@${entry.name.substr(1)} requires a static or module-level function; ${fieldLabel(type, field)} is an instance field.', entry.pos);
+			fail("NXHX-REACT-METADATA-0005", '@${entry.name} requires a static or module-level function; ${fieldLabel(type, field)} is an instance field.',
+				entry.pos);
 		}
 		switch field.type.follow() {
 			case TFun(_, _):
 			case _:
-				fail("NXHX-REACT-METADATA-0005", '@${entry.name.substr(1)} may annotate only a function; found ${field.type.toString()}.', entry.pos);
+				fail("NXHX-REACT-METADATA-0005", '@${entry.name} may annotate only a function; found ${field.type.toString()}.', entry.pos);
 		}
 		if (hooks.length == 1 && !~/^use(?:$|[A-Z0-9])/.match(field.name)) {
 			fail("NXHX-REACT-METADATA-0005",
-				'Custom Hook ${fieldLabel(type, field)} must retain React\'s Haxe-visible use-prefixed naming convention as well as declaring @:next.hook.',
+				'Custom Hook ${fieldLabel(type, field)} must retain React\'s Haxe-visible use-prefixed naming convention as well as declaring @:genes.reactHook.',
 				entry.pos);
 		}
 		if (reactUses.length == 1 && field.expr() != null) {
-			fail("NXHX-REACT-METADATA-0005", '@:next.reactUse is reserved for an extern binding to React use; ${fieldLabel(type, field)} has a Haxe body.',
+			fail("NXHX-REACT-METADATA-0005", '@:genes.reactUse is reserved for an extern binding to React use; ${fieldLabel(type, field)} has a Haxe body.',
 				entry.pos);
 		}
 	}

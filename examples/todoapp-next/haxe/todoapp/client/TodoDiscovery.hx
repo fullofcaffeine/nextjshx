@@ -66,7 +66,7 @@ class TodoDiscovery {
 	 * Invalid URL strings never enter the model: each literal parser resolves
 	 * them to its declared default before this function receives the value.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	public static function useTodoDiscovery():TodoDiscoveryModel {
 		final status = Nuqs.useQueryState("status",
 			Parsers.stringLiteral([TodoStatusFilter.All, TodoStatusFilter.Open, TodoStatusFilter.Done], TodoStatusFilter.All));

@@ -89,8 +89,8 @@ npm run build --workspace @nextjshx/showcase-commerce
 - Use `useStateLazy` for function-valued state so React does not mistake the
   stored function for an initializer.
 - `ProductCatalog` is a module. `CartHook` retains a documented static shell
-  only because the current NextJsHx `@:next.hook`/`@:next.exportHook` owner
-  contract requires one public static field; its state, memo, dependency, and
+  only because the current NextJsHx `@:genes.reactHook` lowering and `@:next.exportHook`
+  require one public static field; its state, memo, dependency, and
   analyzer-visible function machinery already comes from `genes.react`.
 - Cart state is intentionally client-local; this example does not pretend to
   provide checkout, inventory, authentication, or server persistence.

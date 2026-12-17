@@ -3,6 +3,10 @@
 - Status: Accepted
 - Date: 2026-07-19
 - Amended: 2026-07-27 — generic React authoring moved to `genes.react`
+- Amended: 2026-12-16 — Hooks and React `use` bindings carry the genes.react
+  markers `@:genes.reactHook` and `@:genes.reactUse`; the NextJsHx markers
+  `@:next.hook` and `@:next.reactUse` are retired and fail with
+  `NXHX-REACT-METADATA-0005` (`nxhx-s8y.2.4`)
 - Decision owners: project owner and NextJsHx maintainers
 - Related Beads: `nxhx-f34.5.8.9`, `nxhx-ble.3.4`
 - Related ADRs: 0001, 0003, 0004
@@ -231,12 +235,12 @@ null and does not add a runtime type witness solely to force inference.
 ### Export Haxe Hooks through native-style client modules
 
 A Haxe-authored Hook remains a public static, use-prefixed function marked with
-`@:next.hook`. `@:next.exportHook` separately requests publication for native
-TypeScript consumers:
+`@:genes.reactHook`. `@:next.exportHook` separately requests publication for
+native TypeScript consumers:
 
 ```haxe
 class CatalogHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useSelection<T>(items:Array<T>):Selection<T> {
 		// Haxe implementation
@@ -266,7 +270,7 @@ per-call wrapper. The build roots the implementation for Haxe DCE, validates
 the use-prefixed name and reviewed Hook identity, and publishes the adapter
 through the same collision-safe manifest transaction as other generated
 modules. A native TypeScript Hook remains consumable in the other direction
-through an exact `@:jsRequire` extern carrying `@:next.hook`.
+through an exact `@:jsRequire` extern carrying `@:genes.reactHook`.
 
 Internal genes-ts modules may retain compiler implementation artifacts. They
 remain private behind the canonical adapter. Public generated TypeScript/TSX

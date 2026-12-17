@@ -84,7 +84,7 @@ class MutationHook {
 	 * "Retry safely" sends the saved submission again with its original id,
 	 * so the server applies one change at most once.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	public static function useTodoMutation(action:TodoServerMutation, operation:TodoMutationOperation, readyMessage:String,
 			optimistic:WebFormData->Void):TodoMutationModel {
 		final router = Navigation.useRouter();

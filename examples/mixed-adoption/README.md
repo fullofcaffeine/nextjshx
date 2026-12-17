@@ -52,7 +52,7 @@ Haxe consumes that exact export through a declaration-only extern:
 
 ```haxe
 extern class NativeSignalHook {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("@nextjshx/mixed-adoption/native-hook", "useNativeSignal")
 	static function use(initialValue:Int):NativeSignalReading;
 }
@@ -61,7 +61,7 @@ final reading = NativeSignalHook.use(props.initialLevel);
 ```
 
 There is no wrapper or copied Hook. `@:jsRequire` preserves the canonical ESM
-identity, while the closed result type and `@:next.hook` let Haxe check member
+identity, while the closed result type and `@:genes.reactHook` let Haxe check member
 access and Hook placement before emitting the ordinary import/call.
 
 The reverse direction is also executable today: native

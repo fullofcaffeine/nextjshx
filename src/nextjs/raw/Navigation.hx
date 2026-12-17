@@ -26,17 +26,17 @@ extern class Navigation {
 	 * when one is supplied. Next's own generic constraint remains the TypeScript
 	 * oracle for the emitted call.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	static function useParams<T>():T;
 
-	@:next.hook
+	@:genes.reactHook
 	static function usePathname():String;
-	@:next.hook
+	@:genes.reactHook
 	static function useRouter():AppRouterInstance;
-	@:next.hook
+	@:genes.reactHook
 	static function useSearchParams():ReadonlyURLSearchParams;
-	@:next.hook
+	@:genes.reactHook
 	static function useSelectedLayoutSegment(?parallelRouteKey:String):Null<String>;
-	@:next.hook
+	@:genes.reactHook
 	static function useSelectedLayoutSegments(?parallelRouteKey:String):Array<String>;
 }

@@ -37,7 +37,7 @@ typedef OptimisticCount = {
 /** Positive evidence for allocation-free Haxe-authored React state Hooks. */
 @:keep
 class SemanticHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useSemanticCounter(initial:Int):SemanticCounter {
 		final count = useState(initial);
@@ -53,7 +53,7 @@ class SemanticHooks {
 		};
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useFormatter(initial:LabelFormatter):SemanticFormatter {
 		final formatter = useStateLazy(() -> initial);
 		return {
@@ -62,12 +62,12 @@ class SemanticHooks {
 		};
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useLabeler(suffix:String):String->String {
 		return useCallback((label:String) -> label + suffix, deps(suffix));
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useOptimisticCount(passthrough:Int):OptimisticCount {
 		final count = useOptimistic(passthrough, (current:Int, amount:Int) -> current + amount);
 		return {

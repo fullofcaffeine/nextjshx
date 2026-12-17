@@ -29,7 +29,7 @@ typedef UseSortableResult = {
 
 /** Faithful raw binding to dnd-kit's current sortable Hook. */
 extern class Sortable {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("@dnd-kit/react/sortable", "useSortable")
 	static function useSortable(input:UseSortableInput):UseSortableResult;
 }

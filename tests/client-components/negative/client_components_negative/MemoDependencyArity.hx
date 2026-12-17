@@ -5,7 +5,7 @@ import genes.react.React.deps;
 
 @:keep
 class MemoDependencyArity {
-	@:next.hook
+	@:genes.reactHook
 	public static function useDoubled(value:Int):Int {
 		return useMemo((current, extra) -> current + extra, deps(value));
 	}

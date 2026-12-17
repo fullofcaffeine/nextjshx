@@ -43,7 +43,7 @@ Next build independently enforces that boundary.
 ## Semantic query state
 
 Use the inference-friendly parser helpers from a Client Component or a
-`@:next.hook` function:
+`@:genes.reactHook` function:
 
 ```haxe
 import nextjs.integrations.nuqs.Nuqs;
@@ -202,7 +202,7 @@ the package's exact `LimitUrlUpdates` value.
 ## Bidirectional Hook interop
 
 A native TypeScript Hook is consumed from Haxe through a precise extern marked
-with `@:next.hook`:
+with `@:genes.reactHook`:
 
 ```haxe
 typedef NativeQueryLabel = {
@@ -212,7 +212,7 @@ typedef NativeQueryLabel = {
 }
 
 extern class NativeQueryHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("@nextjshx/client-fixture-hook", "useNativeQueryLabel")
 	static function useNativeQueryLabel(key:String):NativeQueryLabel;
 }
@@ -233,7 +233,7 @@ typedef TodoQueryModel = {
 
 @:keep
 class QueryHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useTodoQuery():TodoQueryModel {
 		final view = Nuqs.useQueryState("view",

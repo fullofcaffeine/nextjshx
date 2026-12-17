@@ -5,7 +5,7 @@ import nextjs.integrations.nuqs.Parsers;
 
 /** Replacement intent remains checked against the selected parser value. */
 class WrongQueryValue {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid():Void {
 		final page = Nuqs.useQueryState("page", Parsers.integer(1));
 		page.set("two");

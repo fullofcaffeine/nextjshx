@@ -186,7 +186,7 @@ The raw coverage is:
 | `next/compat/router.useRouter` | nullable migration-only router | require the readiness/null check that mixed Pages/App Router applications need |
 
 Every reviewed Hook in these bindings—including `next/link.useLinkStatus`—also
-carries `@:next.hook`. That metadata changes no runtime import or public
+carries genes.react's `@:genes.reactHook`. That metadata changes no runtime import or public
 TypeScript signature; it lets the Client Component pass identify the resolved
 field through Haxe import aliases and report invalid React control flow without
 treating arbitrary `use*` methods as Hooks. The exact curated-source digest

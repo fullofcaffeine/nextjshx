@@ -13,7 +13,7 @@ typedef LinkStatus = {
 @:jsRequire("next/link", "default")
 @:genes.jsxComponentProps("nextjs.raw.components.Link.LinkComponentProps")
 extern class Link {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("next/link", "useLinkStatus")
 	static function useLinkStatus():LinkStatus;
 }

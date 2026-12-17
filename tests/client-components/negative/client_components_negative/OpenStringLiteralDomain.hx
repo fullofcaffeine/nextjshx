@@ -5,7 +5,7 @@ import nextjs.integrations.nuqs.Parsers;
 
 /** Plain String is open-ended and cannot prove a closed URL-state model. */
 class OpenStringLiteralDomain {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid():Void {
 		Nuqs.useQueryState("view", Parsers.stringLiteral(["all", "done"], "all"));
 	}

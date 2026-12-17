@@ -17,7 +17,7 @@ class DndKit {
 	 * This custom Hook erases to the direct package call. dnd-kit's default
 	 * pointer, keyboard, sorting, and accessibility plugins remain in control.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	public static inline function useSortable(id:String, index:Int):UseSortableResult {
 		return DndKitHookBindings.useSortable({id: id, index: index});
 	}

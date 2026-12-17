@@ -23,11 +23,22 @@ private typedef AnalyzerRequest = {
 }
 #end
 
-/** Adds framework-neutral compiler metadata to reviewed Haxe React bodies. */
+/**
+ * Adds framework-neutral compiler metadata to reviewed Haxe React bodies.
+ *
+ * A Hook is marked with genes.react's `@:genes.reactHook`. This macro, not
+ * `genes.react.ReactAnalyzerFunctionMacro`, turns its body into a module
+ * function, for two reasons. genes.react names a component only from an
+ * uppercase `@:genes.reactComponent` function, but a Client Component renders
+ * from `render` and needs the name `<Type>Component`. And genes.react gives its
+ * request the position of the field, which answers editor questions inside the
+ * function; this macro gives it the empty position of MarkPosition.hx and
+ * checks the name first (`moduleBindings`).
+ */
 class ReactAnalyzerFunctionMacro {
 	#if macro
 	static inline final CLIENT_COMPONENT_METADATA = ":next.clientComponent";
-	static inline final HOOK_METADATA = ":next.hook";
+	static inline final HOOK_METADATA = ":genes.reactHook";
 	static inline final MODULE_FUNCTION_METADATA = ":genes.moduleFunction";
 	static inline final MODULE_VALUE_METADATA = ":genes.moduleValue";
 	static var installed:Bool = false;
@@ -190,7 +201,8 @@ class ReactAnalyzerFunctionMacro {
 	 * The marker is compiler plumbing, not application-facing ceremony:
 	 * genes-ts moves the typed body to one genuine module function while keeping
 	 * the static Haxe method as the same callable value. NextJsHx supplies the
-	 * React-significant name because it owns Hook and component semantics.
+	 * React-significant name: the Hook's own name, or `<Type>Component` for the
+	 * render function of a Client Component.
 	 */
 	static function markModuleFunction(type:ClassType, field:Field, request:AnalyzerRequest):Void {
 		final metadata = field.meta == null ? [] : field.meta;
@@ -218,6 +230,12 @@ class ReactAnalyzerFunctionMacro {
 			}
 			switch field.kind {
 				case FFun(method) if (method.expr != null):
+					// genes.react also accepts a module-level Hook. NextJsHx does not emit one yet (nxhx-s8y.3.3), so it says so here.
+					if (isModuleFields(type)) {
+						fail("NXHX-REACT-ANALYZER-0006",
+							'Haxe-authored Hook ${type.module}.${field.name} is a module-level function. NextJsHx does not emit a module-level Hook yet; declare it as a public static method of a class.',
+							field.pos);
+					}
 					if (!hasAccess(field, APublic) || !hasAccess(field, AStatic)) {
 						fail("NXHX-REACT-ANALYZER-0006",
 							'Haxe-authored Hook ${fullTypeName(type)}.${field.name} must be public static so its checked body can be emitted as an analyzer-visible module function.',

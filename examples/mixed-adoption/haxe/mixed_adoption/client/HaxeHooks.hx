@@ -19,12 +19,13 @@ typedef BridgeChannel<Value> = {
 @:keep
 class HaxeHooks {
 	/**
-	 * `@:next.hook` lets NextJsHx apply React's Hook-placement rules to this
-	 * Haxe body. `@:next.exportHook` additionally publishes a directive-first
+	 * genes.react's `@:genes.reactHook` lets NextJsHx apply React's
+	 * Hook-placement rules to this Haxe body. The NextJsHx marker
+	 * `@:next.exportHook` additionally publishes a directive-first
 	 * `useBridgeChannel` TypeScript export as a typed const alias: native TSX
 	 * can consume it without a wrapper call or lost generic inference.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useBridgeChannel<Value>(items:Array<Value>):BridgeChannel<Value> {
 		final index = useState(0);

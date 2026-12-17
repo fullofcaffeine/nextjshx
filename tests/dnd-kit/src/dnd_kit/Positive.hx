@@ -19,12 +19,12 @@ typedef FixtureItem = {
 class Positive {
 	static function main():Void {}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useSemantic(id:String, index:Int):UseSortableResult {
 		return DndKit.useSortable(id, index);
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawNumeric(index:Int):UseSortableResult {
 		return Sortable.useSortable({id: 42.0, index: index});
 	}

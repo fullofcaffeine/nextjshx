@@ -5,7 +5,7 @@ import nextjs.integrations.nuqs.Parsers;
 
 /** URL delimiters are not valid semantic query-key characters. */
 class InvalidQueryKey {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid():Void {
 		Nuqs.useQueryState("view=active", Parsers.string("all"));
 	}

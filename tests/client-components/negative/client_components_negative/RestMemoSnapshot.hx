@@ -5,7 +5,7 @@ import genes.react.React.deps;
 
 @:keep
 class RestMemoSnapshot {
-	@:next.hook
+	@:genes.reactHook
 	public static function useValue(value:Int):Int {
 		return useMemo(function(...current:Int):Int {
 			return value;

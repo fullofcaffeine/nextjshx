@@ -17,7 +17,7 @@ extern class ReactHookBindings {
 	@:jsRequire("react", "startTransition")
 	static function startTransition(scope:Void->Void):Void;
 
-	@:next.reactUse
+	@:genes.reactUse
 	@:jsRequire("react", "use")
 	@:overload(function<T>(resource:Context<T>):T {})
 	@:overload(function<T>(resource:FlightPromise<T>):T {})

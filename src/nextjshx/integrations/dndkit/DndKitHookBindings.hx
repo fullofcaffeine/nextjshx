@@ -11,7 +11,7 @@ typedef SemanticSortableInput = {
 /** Internal direct package binding used by the allocation-free semantic Hook. */
 @:noCompletion
 extern class DndKitHookBindings {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("@dnd-kit/react/sortable", "useSortable")
 	static function useSortable(input:SemanticSortableInput):UseSortableResult;
 }

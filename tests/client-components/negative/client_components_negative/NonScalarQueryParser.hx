@@ -14,7 +14,7 @@ private extern class QueryRecordParser {
 
 /** Arbitrary object parsers stay available only through the faithful raw API. */
 class NonScalarQueryParser {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid():Void {
 		Nuqs.useQueryState("record", QueryRecordParser.parser);
 	}

@@ -48,7 +48,7 @@ and does not take ownership of `native/signal-card.tsx`.
 
 ## Scenario 3: call a native Hook and ordinary module from Haxe
 
-The Hook extern carries `@:next.hook`, so Haxe's Hook placement diagnostics
+The Hook extern carries `@:genes.reactHook`, so Haxe's Hook placement diagnostics
 recognize its identity through aliases. Its result is one closed immutable
 record. The ordinary module uses enum abstracts for its units and result band:
 

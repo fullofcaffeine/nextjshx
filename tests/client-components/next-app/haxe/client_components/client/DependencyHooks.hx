@@ -11,43 +11,43 @@ typedef DependencyProps = {
 /** Positive controls for closed, heterogeneous, inline dependency packaging. */
 @:keep
 class DependencyHooks {
-	@:next.hook
+	@:genes.reactHook
 	public static function useConstant():Int {
 		return useMemo(() -> 42, deps());
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useSummary(value:Int, label:String, enabled:Bool):String {
 		return useMemo((value, label, enabled) -> enabled ? '$label:$value' : label, deps(value, label, enabled));
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRange(first:Int, second:Int):Int {
 		return useMemo((first, second) -> second - first, deps(first, second));
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useProperty(props:DependencyProps):String {
 		return useMemo(() -> props.label.toUpperCase(), deps(props.label));
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useDuplicate(value:Int):Int {
 		return useMemo((first, second) -> first + second, deps(value, value));
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useNullableSnapshot(initial:Null<String>):Null<String> {
 		final label = useState(initial);
 		return useMemo((current) -> current, deps(label.value));
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useObserved(first:Void->Int, second:Void->String):String {
 		return useMemo((number, label) -> '$number:$label', deps(first(), second()));
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRepeatedSnapshots(first:Int, second:Int):Int {
 		final firstState = useState(first);
 		final firstMemo = useMemo((current) -> current * 2, deps(firstState.value));
@@ -56,7 +56,7 @@ class DependencyHooks {
 		return firstMemo + secondMemo;
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useNullableLabel():Null<String> {
 		final label = useState((null : Null<String>));
 		label.set("ready");

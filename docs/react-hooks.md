@@ -23,22 +23,30 @@ import genes.react.React.deps;
 import genes.react.React.useMemo;
 import genes.react.React.useState;
 
-@:next.hook
-function useCounter(initial:Int):CounterModel {
-	final count = useState(initial);
-	final doubled = useMemo(
-		(current) -> current * 2,
-		deps(count.value)
-	);
+class CounterHooks {
+	@:genes.reactHook
+	public static function useCounter(initial:Int):CounterModel {
+		final count = useState(initial);
+		final doubled = useMemo(
+			(current) -> current * 2,
+			deps(count.value)
+		);
 
-	return {
-		value: count.value,
-		doubled: doubled,
-		set: next -> count.set(next),
-		increment: () -> count.update(previous -> previous + 1)
-	};
+		return {
+			value: count.value,
+			doubled: doubled,
+			set: next -> count.set(next),
+			increment: () -> count.update(previous -> previous + 1)
+		};
+	}
 }
 ```
+
+`@:genes.reactHook` is the Hook marker of `genes.react`. NextJsHx uses it
+unchanged; the earlier NextJsHx marker `@:next.hook` is retired and fails with
+`NXHX-REACT-METADATA-0005`. `genes.react` also accepts a module-level Hook
+function, but NextJsHx does not emit one yet (`nxhx-s8y.3.3`), so it reports
+`NXHX-REACT-ANALYZER-0006` and asks for a public static method.
 
 `genes.react.State<S>` has three deliberately distinct operations. The
 `nextjs.client.State<S>` name remains a source-compatible typedef, not a
@@ -327,7 +335,7 @@ zero-argument overload is deliberately exact.
 
 ## Author and export a Haxe Hook
 
-`@:next.hook` establishes reviewed Hook identity for Haxe placement checks.
+`@:genes.reactHook` establishes reviewed Hook identity for Haxe placement checks.
 The name must retain React's `use...` convention, but the marker—not the name
 alone—is the Haxe identity proof:
 
@@ -339,7 +347,7 @@ typedef Selection<T> = {
 }
 
 class CatalogHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useSelection<T>(items:Array<T>):Selection<T> {
 		final index = useState(0);
@@ -414,7 +422,7 @@ typedef CounterState = {
 }
 
 extern class CounterHook {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("counter-state", "useCounter")
 	static function use(initialCount:Int):CounterState;
 }
@@ -455,6 +463,16 @@ typed Haxe APIs.
 | `NXHX-REACT-HOOK-0001/0002` | a reviewed Hook is outside a React function or in invalid local control flow | move it to the unconditional top level of a Client Component or custom Hook |
 | `NXHX-REACT-NAME-0006` | an ordinary use-prefixed helper is called from analyzer-visible React code | rename the helper without `use`, or make it a genuine reviewed Hook |
 | `NXHX-REACT-ANALYZER-COLLISION-0007` | a Hook's analyzer-visible module function has the name of another module-level field or Hook in the same module | rename one of them, or move one of them to another module |
+| `NXHX-REACT-ANALYZER-0006` | a Haxe-authored Hook is not a public static method, for example a module-level function | declare it as a public static method of a class |
+| `NXHX-REACT-METADATA-0005` | Hook or React `use` metadata is malformed, or is a retired NextJsHx marker (`@:next.hook`, `@:next.reactUse`) | keep one zero-argument `@:genes.reactHook` or `@:genes.reactUse` |
+
+The placement audit behind `NXHX-REACT-HOOK-*`, `-USE-0003`, `-PURITY-0004`,
+and `-NAME-0006` follows the same rules as the `GTS-REACT-*` audit of
+`genes.react`, and reads the same markers. NextJsHx keeps its own copy because
+the `genes.react` audit knows a component only as an uppercase
+`@:genes.reactComponent` function, while a Client Component renders from the
+static `render` of its class. Its messages also name `@:next.clientComponent`,
+the marker that a NextJsHx author writes.
 
 Haxe is the primary typechecker for Haxe Hook bodies. Strict TypeScript and
 Next remain independent parity and graph checks, not a substitute for Haxe
@@ -463,9 +481,10 @@ native TSX consumers, generated adapters, and the analyzer-visible module
 functions generated from reviewed Haxe Hooks and Client Components. Its
 positive and negative controls prove that rules-of-hooks remains active.
 
-Application authors only write `@:next.hook` or `@:next.clientComponent`.
-NextJsHx derives the React-significant module-function name and adds the
-framework-neutral genes-ts marker during typed compilation. The generated
+Application authors only write `@:genes.reactHook` or
+`@:next.clientComponent`. NextJsHx derives the React-significant
+module-function name and adds the framework-neutral genes-ts marker during
+typed compilation. The generated
 shape is ordinary handwritten-style TypeScript:
 
 ```ts

@@ -59,20 +59,21 @@ private typedef CartQuantity = {
  * small showcase catalogue makes the linear lookup cost immaterial.
  *
  * The Hook has no application-level class identity. This static shell remains
- * only because the NextJsHx `@:next.hook`/`@:next.exportHook` owner contract
- * currently requires one public static field. Generic state, dependency
+ * only because NextJsHx's `@:genes.reactHook` lowering and `@:next.exportHook`
+ * currently require one public static field. Generic state, dependency
  * snapshots, Hook typing, and analyzer-visible module-function lowering are
  * already provided by `genes.react`; removing the remaining Next owner shell
  * is tracked as a separate API migration.
  */
 class CartHook {
 	/**
-	 * `@:next.hook` enables Haxe-side React Hook placement checks.
+	 * genes.react's `@:genes.reactHook` enables Haxe-side React Hook placement
+	 * checks.
 	 * `@:next.exportHook` also publishes an ordinary directive-first
 	 * `useShopCart` TypeScript const alias, preserving types and identity
 	 * without a delegating wrapper.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useShopCart(products:Array<CartProduct>):CartModel {
 		// Semantic state names intent: `.set(value)` replaces while
