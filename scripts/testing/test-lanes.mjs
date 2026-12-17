@@ -9,6 +9,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { describeCommand } from "./process-tree.mjs";
+
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const MANIFEST_PATH = path.join(ROOT, "config/test-lanes.json");
@@ -836,32 +838,121 @@ function repositoryIdentity() {
   };
 }
 
+/** Signal a whole process group; a group that is gone, or no longer ours, is no error. */
+function signalGroup(pgid, signal) {
+  try {
+    process.kill(-pgid, signal);
+  } catch {}
+}
+
 async function stopProcessGroup(child) {
-  if (child.exitCode !== null || child.signalCode !== null) {
+  if (process.platform === "win32") {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
+    try {
+      child.kill("SIGTERM");
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+    }
     return;
   }
-  try {
-    if (process.platform === "win32") {
-      child.kill("SIGTERM");
-    } else {
-      process.kill(-child.pid, "SIGTERM");
-    }
-  } catch {}
+  signalGroup(child.pid, "SIGTERM");
   await new Promise((resolve) => setTimeout(resolve, 250));
-  if (child.exitCode === null && child.signalCode === null) {
-    try {
-      if (process.platform === "win32") {
-        child.kill("SIGKILL");
-      } else {
-        process.kill(-child.pid, "SIGKILL");
-      }
-    } catch {}
+  // Also after npm has exited: another process of the lane would run on.
+  signalGroup(child.pid, "SIGKILL");
+}
+
+// Each lane runs as the leader of its own process group, and every process
+// that it starts joins that group unless it makes a group of its own. So a
+// process of the group that still runs after the lane's npm process exited
+// was left behind by the lane. Such a process ran for hours: `nextjshx dev`
+// starts a Haxe compiler server, and an example script that sent SIGKILL to
+// dev alone left that server behind, also after a run that passed
+// (nxhx-s8y.1.130). A process that ends within LEFTOVER_SETTLE_MS of the lane
+// is still ending, not left behind. The runner stops the rest: SIGTERM, up to
+// LEFTOVER_GRACE_MS, then SIGKILL.
+const LEFTOVER_SETTLE_MS = 1_000;
+const LEFTOVER_GRACE_MS = 5_000;
+
+/**
+ * The live processes of process group `pgid`, from `ps`, or null when `ps`
+ * cannot run. A zombie has ended and only waits for its parent, so it does
+ * not count.
+ */
+function groupMembers(pgid) {
+  const listed = spawnSync("ps", ["-ww", "-A", "-o", "pid=,pgid=,stat=,args="], {
+    encoding: "utf8",
+    timeout: 10_000,
+    killSignal: "SIGKILL",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (listed.status !== 0) {
+    return null;
   }
+  const members = [];
+  for (const line of listed.stdout.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    if (match !== null && Number(match[2]) === pgid && !match[3].startsWith("Z")) {
+      members.push({ pid: Number(match[1]), args: match[4] });
+    }
+  }
+  return members;
+}
+
+/** Waits up to `waitMs` for the group to have no live process, and returns the processes that are left. */
+async function membersAfter(pgid, waitMs) {
+  const deadline = Date.now() + waitMs;
+  let members = groupMembers(pgid);
+  while (members !== null && members.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    members = groupMembers(pgid);
+  }
+  return members;
+}
+
+/**
+ * Stops each process that the lane in process group `pgid` left running, and
+ * returns their commands, with the repository folder and the home folder left
+ * out (see describeCommand). When `ps` cannot run, it sends SIGKILL to the
+ * group and names nothing.
+ */
+async function stopLeftoverProcesses(
+  pgid,
+  { settleMs = LEFTOVER_SETTLE_MS, graceMs = LEFTOVER_GRACE_MS } = {},
+) {
+  if (process.platform === "win32") {
+    return [];
+  }
+  const left = await membersAfter(pgid, settleMs);
+  if (left === null) {
+    signalGroup(pgid, "SIGKILL");
+    return [];
+  }
+  if (left.length === 0) {
+    return [];
+  }
+  signalGroup(pgid, "SIGTERM");
+  const stubborn = await membersAfter(pgid, graceMs);
+  if (stubborn === null || stubborn.length > 0) {
+    signalGroup(pgid, "SIGKILL");
+    await membersAfter(pgid, graceMs);
+  }
+  return left.map((entry) => describeCommand(entry.args, ROOT));
 }
 
 // The lane processes that run now, so that a signal can stop them.
 const runningChildren = new Set();
 
+/**
+ * Runs `command` as the leader of a new process group, stops the group at
+ * `timeoutSeconds`, and then stops each process of the group that is left
+ * (see stopLeftoverProcesses). `leftovers` names those processes.
+ */
 export async function runProcess(command, args, timeoutSeconds, options = {}) {
   const started = performance.now();
   const child = spawn(command, args, {
@@ -876,16 +967,48 @@ export async function runProcess(command, args, timeoutSeconds, options = {}) {
     timedOut = true;
     await stopProcessGroup(child);
   }, timeoutSeconds * 1000);
-  const result = await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code, signal) => resolve({ code, signal }));
-  }).finally(() => runningChildren.delete(child));
-  clearTimeout(timer);
+  let result;
+  try {
+    result = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => resolve({ code, signal }));
+    });
+  } finally {
+    clearTimeout(timer);
+    runningChildren.delete(child);
+  }
+  const durationMs = Math.round(performance.now() - started);
+  const leftovers = child.pid === undefined ? [] : await stopLeftoverProcesses(child.pid, options.leftovers);
   return {
     ...result,
     timedOut,
-    durationMs: Math.round(performance.now() - started),
+    leftovers,
+    durationMs,
   };
+}
+
+/** The outcome of a lane from its process result, its leftover processes, and its undeclared writes. */
+export function laneOutcome(execution, undeclaredWrites) {
+  if (execution.timedOut) {
+    return "timeout";
+  }
+  if (execution.code !== 0) {
+    return execution.signal ? "signal" : "failed";
+  }
+  if (execution.leftovers.length > 0) {
+    return "leftover-processes";
+  }
+  return undeclaredWrites.length > 0 ? "undeclared-writes" : "passed";
+}
+
+/** The error for a lane that left processes running: the lane, each command, and the fix. */
+export function describeLeftoverProcesses(laneId, leftovers) {
+  return (
+    `${laneId} left ${leftovers.length} process(es) running after it ended. The runner stopped them:\n` +
+    `${leftovers.map((command) => `  ${command}`).join("\n")}\n` +
+    "Stop each process that the lane starts, with every process that it starts in turn, on success, on failure, " +
+    "and on a signal: in a finally block, and in an exit handler (see scripts/testing/process-tree.mjs)."
+  );
 }
 
 function runId() {
@@ -911,22 +1034,18 @@ async function runLane(lane, reasons, currentRunId, lockToken, allRoots) {
   const execution = await runProcess("npm", ["run", lane.npmScript], lane.timeoutSeconds, {
     env: { [LOCK_TOKEN_VARIABLE]: lockToken },
   });
+  // runProcess has stopped every process that the lane left, so none of
+  // them writes after this check.
   const cleanupStarted = performance.now();
   const undeclaredWrites = writeCheck.finish();
   const cleanupMs = Math.round(performance.now() - cleanupStarted);
-  const processOutcome = execution.timedOut
-    ? "timeout"
-    : execution.code === 0
-      ? "passed"
-      : execution.signal
-        ? "signal"
-        : "failed";
-  const outcome = processOutcome === "passed" && undeclaredWrites.length > 0 ? "undeclared-writes" : processOutcome;
+  const outcome = laneOutcome(execution, undeclaredWrites);
   const value = {
     // Version 2 dropped the `quarantine` field. Version 3 added
     // `undeclaredWrites`, the `undeclared-writes` outcome, and the time of
-    // the write check as setup and cleanup.
-    schemaVersion: 3,
+    // the write check as setup and cleanup. Version 4 added
+    // `leftoverProcesses` and the `leftover-processes` outcome.
+    schemaVersion: 4,
     runId: currentRunId,
     commit: identity.commit,
     dirtyPatch: identity.dirtyPatch,
@@ -948,6 +1067,7 @@ async function runLane(lane, reasons, currentRunId, lockToken, allRoots) {
     },
     outcome,
     undeclaredWrites,
+    leftoverProcesses: execution.leftovers,
     exitCode: execution.code,
     signal: execution.signal,
     timeout: execution.timedOut,
@@ -975,14 +1095,23 @@ async function runLane(lane, reasons, currentRunId, lockToken, allRoots) {
       `- \`${lane.id}\`: **${outcome}** in ${(execution.durationMs / 1000).toFixed(2)}s — \`${lane.reproduction}\`\n`,
     );
   }
+  if (outcome === "leftover-processes" && undeclaredWrites.length > 0) {
+    console.error(`[test-loop] ${describeUndeclaredWrites(lane.id, undeclaredWrites, allRoots)}`);
+  }
+  if (outcome === "leftover-processes") {
+    throw new TestLaneFailure(describeLeftoverProcesses(lane.id, execution.leftovers));
+  }
   if (outcome === "undeclared-writes") {
     throw new TestLaneFailure(describeUndeclaredWrites(lane.id, undeclaredWrites, allRoots));
   }
   if (outcome !== "passed") {
-    // The paths can explain the failure, for example a lane that stopped
-    // before it cleaned up.
+    // The paths and processes can explain the failure, for example a lane
+    // that stopped before it cleaned up.
     if (undeclaredWrites.length > 0) {
       console.error(`[test-loop] ${describeUndeclaredWrites(lane.id, undeclaredWrites, allRoots)}`);
+    }
+    if (execution.leftovers.length > 0) {
+      console.error(`[test-loop] ${describeLeftoverProcesses(lane.id, execution.leftovers)}`);
     }
     throw new TestLaneFailure(`${lane.id} ${outcome}; reproduce with ${lane.reproduction}`);
   }
@@ -1564,6 +1693,7 @@ async function selfTest(manifest) {
   if (!timeout.timedOut || timeout.code === 0) {
     throw new TestLaneFailure("deliberate child timeout did not terminate and classify the process");
   }
+  await leftoverSelfTest();
   // A child process that writes inside and outside its roots: the check must
   // report exactly the write outside.
   const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-write-check-"));
@@ -1583,8 +1713,56 @@ async function selfTest(manifest) {
     fs.rmSync(checkout, { recursive: true, force: true });
   }
   console.log(
-    "[test-loop] self-test: selector expansion, nonzero propagation, timeout cleanup, and the write check passed",
+    "[test-loop] self-test: selector expansion, nonzero propagation, timeout cleanup, leftover processes, and the write check passed",
   );
+}
+
+// A lane that passes but leaves a child running, as an example script that
+// sent SIGKILL to `nextjshx dev` alone left its Haxe server (nxhx-s8y.1.130).
+// The child ignores SIGTERM. The lane must fail, name the child without a
+// machine path, and leave nothing running.
+async function leftoverSelfTest() {
+  if (process.platform === "win32") {
+    return;
+  }
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-leftover-"));
+  const pidFile = path.join(folder, "pid");
+  try {
+    const lane = await runProcess(
+      process.execPath,
+      [
+        "-e",
+        `const { spawn } = require("node:child_process");
+         const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)", "nextjshx-leftover-self-test"], { stdio: "ignore" });
+         require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+         child.unref();`,
+      ],
+      30,
+      { stdio: "ignore", leftovers: { graceMs: 1_000 } },
+    );
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    const message = describeLeftoverProcesses("demo.lane", lane.leftovers);
+    if (
+      laneOutcome(lane, []) !== "leftover-processes" ||
+      lane.leftovers.length !== 1 ||
+      !lane.leftovers[0].startsWith("node -e ") ||
+      !lane.leftovers[0].endsWith(" nextjshx-leftover-self-test") ||
+      message.includes(ROOT) ||
+      message.includes(os.homedir())
+    ) {
+      throw new TestLaneFailure(`a lane that left a child running did not fail with its command: ${JSON.stringify(lane)}`);
+    }
+    // A killed child is gone once init has reaped it.
+    const deadline = Date.now() + 5_000;
+    while (processRuns(pid)) {
+      if (Date.now() > deadline) {
+        throw new TestLaneFailure("the child that a lane left running still runs after the lane");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 function parseOption(args, name) {

@@ -1,13 +1,18 @@
 // Unit tests for failure paths of the showcase browser smoke in
 // showcases.mjs (nxhx-s8y.1.15) and for the hydration wait of its next dev
-// key pass (nxhx-s8y.1.52). Fakes stand in for Chrome and for the
-// production server, so no browser or Next process starts. Each test has its
+// key pass (nxhx-s8y.1.52), and for the stop of `nextjshx dev` and the Haxe
+// compiler that it starts (nxhx-s8y.1.130). Fakes stand in for Chrome, for
+// the production server, and for dev, so no browser, Next, or Haxe process
+// starts. Each test has its
 // own timeout, so a call that is not bounded fails here instead of hanging.
 // The deadline error is made in a timer, so it has no stack that points at
 // the call; the step name in its message must say which call stalled
 // (nxhx-s8y.1.110).
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { BrowserStepTimeout, launchBoundedBrowser } from "../testing/bounded-browser.mjs";
@@ -16,6 +21,7 @@ import {
   assertNoOverflow,
   loadHydratedRoutes,
   ShowcaseFailure,
+  withDevServer,
   withServerAndBrowser,
 } from "./showcases.mjs";
 
@@ -339,4 +345,70 @@ test("while the server runs, a browser error is reported unchanged", { timeout: 
     (error) => error,
   );
   assert.equal(failure, pageError);
+});
+
+// `nextjshx dev` starts the shared Haxe compiler as its child. The dev pass
+// sent SIGKILL to dev alone after 5 s, which left that compiler running for
+// hours, also after passing runs (nxhx-s8y.1.130). A fake dev here starts a
+// fake compiler and exits on SIGTERM without stopping it: the dev pass must
+// stop the compiler too, when its body passes and when it fails.
+const FAKE_DEV = `const { spawn } = require("node:child_process");
+const path = require("node:path");
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "demo-haxe-server"], { stdio: "ignore" });
+require("node:fs").writeFileSync(path.join(__dirname, "compiler.pid"), String(child.pid));
+process.on("SIGTERM", () => process.exit(143));
+console.log("▲ Next.js 0.0.0 (Turbopack)");
+console.log("✓ Ready in 1ms");
+setInterval(() => {}, 1000);
+`;
+
+async function assertProcessGone(pid, label) {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") {
+        return;
+      }
+      throw error;
+    }
+    if (Date.now() > deadline) {
+      process.kill(pid, "SIGKILL");
+      assert.fail(`${label} still runs after the dev pass`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+async function devPassWithFakeCompiler(body) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-dev-pass-"));
+  const cli = path.join(directory, "fake-nextjshx.cjs");
+  fs.writeFileSync(cli, FAKE_DEV);
+  try {
+    const outcome = await withDevServer({ name: "demo", directory }, "--turbopack", body, { cli }).then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    await assertProcessGone(Number(fs.readFileSync(path.join(directory, "compiler.pid"), "utf8")), "the fake Haxe compiler");
+    return outcome;
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test("a dev pass stops the compiler that dev started when its body passes", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+  const outcome = await devPassWithFakeCompiler(async ({ read }) => {
+    assert.match(read(), /Ready in/);
+    return "passed";
+  });
+  assert.deepEqual(outcome, { value: "passed" });
+});
+
+test("a dev pass stops the compiler that dev started when its body fails", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+  const failure = new Error("a route did not render");
+  const outcome = await devPassWithFakeCompiler(async () => {
+    throw failure;
+  });
+  assert.equal(outcome.error, failure);
 });

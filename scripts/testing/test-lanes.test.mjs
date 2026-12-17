@@ -12,13 +12,16 @@ import {
   checkLockedInstall,
   ciReachedScripts,
   compilePattern,
+  describeLeftoverProcesses,
   describeUndeclaredWrites,
   installDrift,
+  laneOutcome,
   loadManifest,
   lockWait,
   npmScriptReferences,
   planValue,
   printPlan,
+  runProcess,
   selectLanes,
   startWriteCheck,
   validateManifestValue,
@@ -683,6 +686,33 @@ test("the shared hydration wait selects every pass that uses it", () => {
   requireIds("scripts/examples/showcases.mjs", ["showcases.unit", "showcases.all", "todo.dev"]);
 });
 
+// The runner names leftover processes with describeCommand, and the example
+// scripts stop their servers with stopProcessTree (nxhx-s8y.1.130).
+test("the shared process stop selects the runner and every script that stops a server with it", () => {
+  requireIds("scripts/testing/process-tree.mjs", [
+    "process.tree",
+    "loop.self",
+    "showcases.unit",
+    "showcases.all",
+    "todo.build",
+    "todo.smoke",
+    "todo.dev",
+    "twin.commerce",
+  ]);
+  // Every script that imports it, so that a new user gets a lane here too.
+  const users = trackedFiles("scripts").filter(
+    (file) =>
+      file.endsWith(".mjs") && /from "(?:\.\/|\.\.\/testing\/)process-tree\.mjs"/.test(fs.readFileSync(path.join(ROOT, file), "utf8")),
+  );
+  assert.deepEqual(users.sort(), [
+    "scripts/examples/dev-with-styles.mjs",
+    "scripts/examples/showcases.mjs",
+    "scripts/examples/todoapp-next.mjs",
+    "scripts/testing/process-tree.test.mjs",
+    "scripts/testing/test-lanes.mjs",
+  ]);
+});
+
 test("the shared dev-server environment allowlist selects every consumer", () => {
   requireIds("scripts/testing/dev-server-env.mjs", [
     "benchmark.d8-fixtures",
@@ -1308,6 +1338,9 @@ test("a checkout without node_modules gets the npm ci advice from every runner c
   try {
     for (const file of [
       "scripts/testing/test-lanes.mjs",
+      // The runner's own modules, which load no npm package.
+      "scripts/testing/process-tree.mjs",
+      "scripts/testing/bounded-browser.mjs",
       "config/test-lanes.json",
       "schemas/test-lanes.schema.json",
       "package.json",
@@ -1789,4 +1822,106 @@ test("a runner command that a lane of the lock holder starts does not wait for t
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
+});
+
+// A lane leaves a process behind when a process of its process group still
+// runs after the lane's npm process exited. An example script that sent
+// SIGKILL to `nextjshx dev` alone left its Haxe compiler server running for
+// hours, also after runs that passed (nxhx-s8y.1.130).
+
+/** A lane script that starts `node -e <child> <tag>`, writes its pid to `pidFile`, and then runs `after`. */
+function laneThatStarts(pidFile, child, tag, after = "") {
+  return [
+    "-e",
+    `const { spawn } = require("node:child_process");
+     const child = spawn(process.execPath, ["-e", ${JSON.stringify(child)}, ${JSON.stringify(tag)}], { stdio: "ignore" });
+     require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+     child.unref();
+     ${after}`,
+  ];
+}
+
+const STAYS = "setInterval(() => {}, 1000)";
+const IGNORES_SIGTERM = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+
+/** Waits until no process has `pid`: a killed process is gone once init has reaped it. */
+async function assertGone(pid, label) {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") {
+        return;
+      }
+      throw error;
+    }
+    if (Date.now() > deadline) {
+      process.kill(pid, "SIGKILL");
+      assert.fail(`${label} still runs after the lane`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+function withPidFile(body) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-leftover-"));
+  return Promise.resolve(body(path.join(folder, "pid"))).finally(() => fs.rmSync(folder, { recursive: true, force: true }));
+}
+
+test("a lane that passes but leaves a process running fails, names it without a machine path, and leaves nothing", { skip: process.platform === "win32" }, async () => {
+  await withPidFile(async (pidFile) => {
+    // The child ignores SIGTERM, as a process that hangs in its cleanup does.
+    const lane = await runProcess(process.execPath, laneThatStarts(pidFile, IGNORES_SIGTERM, "demo-haxe-server"), 30, {
+      stdio: "ignore",
+      leftovers: { graceMs: 500 },
+    });
+    assert.equal(lane.code, 0);
+    assert.deepEqual(lane.leftovers, [`node -e ${IGNORES_SIGTERM} demo-haxe-server`]);
+    assert.equal(laneOutcome(lane, []), "leftover-processes");
+    // A lane that also wrote outside its roots fails for its processes first; runLane prints both.
+    assert.equal(laneOutcome(lane, [{ change: "added", path: "x" }]), "leftover-processes");
+    await assertGone(Number(fs.readFileSync(pidFile, "utf8")), "the child that ignores SIGTERM");
+  });
+});
+
+test("a lane that fails or times out keeps its outcome, and its leftover processes are stopped too", { skip: process.platform === "win32" }, async () => {
+  await withPidFile(async (pidFile) => {
+    const failed = await runProcess(process.execPath, laneThatStarts(pidFile, STAYS, "demo-after-failure", "process.exit(3);"), 30, {
+      stdio: "ignore",
+    });
+    assert.equal(failed.code, 3);
+    assert.deepEqual(failed.leftovers, [`node -e ${STAYS} demo-after-failure`]);
+    assert.equal(laneOutcome(failed, []), "failed");
+    await assertGone(Number(fs.readFileSync(pidFile, "utf8")), "the child of a failed lane");
+  });
+  await withPidFile(async (pidFile) => {
+    const hung = await runProcess(process.execPath, laneThatStarts(pidFile, IGNORES_SIGTERM, "demo-after-timeout", `setInterval(() => {}, 1000);`), 1, {
+      stdio: "ignore",
+    });
+    assert.equal(hung.timedOut, true);
+    assert.equal(laneOutcome(hung, []), "timeout");
+    await assertGone(Number(fs.readFileSync(pidFile, "utf8")), "the child of a lane that timed out");
+  });
+});
+
+test("a process that ends right after its lane is not left behind, and a lane without one passes", { skip: process.platform === "win32" }, async () => {
+  await withPidFile(async (pidFile) => {
+    const lane = await runProcess(process.execPath, laneThatStarts(pidFile, "setTimeout(() => {}, 300)", "demo-short"), 30, {
+      stdio: "ignore",
+    });
+    assert.deepEqual(lane.leftovers, []);
+    assert.equal(laneOutcome(lane, []), "passed");
+  });
+});
+
+test("a leftover failure names the lane, each command, and the fix", () => {
+  assert.equal(
+    describeLeftoverProcesses("demo.lane", ["haxe --server-listen 127.0.0.1:5000", "node tools/cli/.tmp/src/cli.js dev"]),
+    "demo.lane left 2 process(es) running after it ended. The runner stopped them:\n" +
+      "  haxe --server-listen 127.0.0.1:5000\n" +
+      "  node tools/cli/.tmp/src/cli.js dev\n" +
+      "Stop each process that the lane starts, with every process that it starts in turn, on success, on failure, " +
+      "and on a signal: in a finally block, and in an exit handler (see scripts/testing/process-tree.mjs).",
+  );
 });

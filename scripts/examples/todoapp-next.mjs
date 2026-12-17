@@ -18,6 +18,7 @@ import ts from "typescript";
 
 import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
+import { stopProcessTree, stopTreeOnExit } from "../testing/process-tree.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
@@ -1119,15 +1120,11 @@ async function reservePort() {
   return port;
 }
 
-async function stopServer(child, exitPromise) {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGTERM");
-    await Promise.race([exitPromise, new Promise((resolve) => setTimeout(resolve, 5_000))]);
-  }
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL");
-    await exitPromise;
-  }
+// Stops a server and every process that it started. `nextjshx dev` starts the
+// shared Haxe compiler as its child; a SIGKILL to dev alone after 5 s left
+// that compiler running for hours (nxhx-s8y.1.130). See process-tree.mjs.
+async function stopServer(child, exitPromise, label) {
+  await stopProcessTree(child, exitPromise, { label: `[todoapp-next] ${label}` });
 }
 
 async function waitForPage(port, route) {
@@ -1632,6 +1629,7 @@ async function smoke() {
     env: { ...COMMAND_ENV, NEXTJSHX_TODO_RUN_ID: runId },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  stopTreeOnExit(child);
   let output = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
@@ -1695,7 +1693,7 @@ async function smoke() {
     }
     throw error;
   } finally {
-    await stopServer(child, exitPromise);
+    await stopServer(child, exitPromise, "next start");
     await fs.rm(runRoot, { recursive: true, force: true });
     await removeFixtureLinks(createdLinks);
   }
@@ -1845,6 +1843,7 @@ async function devProof() {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  stopTreeOnExit(child);
   let output = "";
   let lastOutputAt = Date.now();
   const record = (chunk) => {
@@ -1917,7 +1916,7 @@ async function devProof() {
       "[todoapp-next] dev: OK: next dev and Chrome rendered every page, the form issues, the Board lanes, and the command desk without a React key warning",
     );
   } finally {
-    await stopServer(child, exitPromise);
+    await stopServer(child, exitPromise, "nextjshx dev");
     await removeGeneratedState();
     for (const [name, existed] of existedBefore) {
       if (!existed) {

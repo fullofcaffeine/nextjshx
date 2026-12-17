@@ -54,6 +54,7 @@
     "test:loop:self": "node scripts/testing/test-lanes.mjs self-test && node --test scripts/testing/test-lanes.test.mjs",
     "test:cli-preparation": "node --test scripts/testing/cli-build-preparation.test.mjs",
     "test:bounded-browser": "node --test scripts/testing/bounded-browser.test.mjs",
+    "test:process-tree": "node --test scripts/testing/process-tree.test.mjs",
     "test:dx-tokens": "node --test scripts/benchmarks/dx-tokens.test.mjs",
     "benchmark:dx-tokens": "node scripts/benchmarks/dx-tokens.mjs",
     "test:dx-mistakes": "node --test scripts/benchmarks/dx-mistakes.test.mjs",
