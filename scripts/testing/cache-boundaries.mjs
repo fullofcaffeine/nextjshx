@@ -532,6 +532,10 @@ function verifyProductionBuild() {
     cwd: NEXT_APP,
   });
   assert(output.includes("Cache Components enabled"));
+  // next.config.mjs sets partialPrefetching, as docs/cache-components.md
+  // asks, so Next enables it and gives no warning (nxhx-s8y.1.47).
+  assert(output.includes("Partial Prefetching enabled"), output);
+  assert(!output.includes("without a corresponding `partialPrefetching` option"), output);
   assert(output.includes("Compiled successfully"));
   assert(output.includes("build: passed"));
   for (const [file, expected] of authoredConfig) {

@@ -74,6 +74,12 @@
           },
           {
             "code": "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
+            "module": "next/og",
+            "export": "ImageResponse",
+            "issue": "nxhx-s8y.1.132"
+          },
+          {
+            "code": "NXHX-DRIFT-REFERENCED-TYPE-CHANGED",
             "module": "next/server",
             "export": "NextFetchEvent",
             "issue": "nxhx-s8y.1.91"

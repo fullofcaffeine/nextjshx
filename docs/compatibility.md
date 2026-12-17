@@ -83,6 +83,7 @@ Pinned upstream drift follow-ups:
 - `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` for `next.NextConfig` → `nxhx-s8y.1.89`
 - `NXHX-DRIFT-SIGNATURE-CHANGED` for `next/dynamic.default` → `nxhx-s8y.1.90`
 - `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` for `next/dynamic.default` → `nxhx-s8y.1.90`
+- `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` for `next/og.ImageResponse` → `nxhx-s8y.1.132`
 - `NXHX-DRIFT-REFERENCED-TYPE-CHANGED` for `next/server.NextFetchEvent` → `nxhx-s8y.1.91`
 
 ## Runtime and bundler scope

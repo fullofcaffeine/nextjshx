@@ -311,6 +311,16 @@ record below.
   the app's Next release. Only area 9 moves: Field Ledger twin config 434 →
   447 (1.30), all areas 20,752 → 20,765; commerce twin config 390 → 403
   (1.38). Code is unchanged.
+- nxhx-s8y.1.47: Field Ledger's `next.config.mjs` gained
+  `partialPrefetching: true` (4 tokens and 1 line). With Cache Components on
+  and this option unset, the pinned `next dev` warns at each start (see
+  [Partial Prefetching](cache-components.md#partial-prefetching)). The
+  twin's `next.config.ts` gained the same line with the app's comment, in a
+  signed freeze update, so both D8 fixtures run the same Next settings and
+  neither prints the warning. Only area 9 moves: Field Ledger config
+  581 → 585, twin config 447 → 451 (1.30, as before), all areas
+  30,118 → 30,122 for Haxe and 20,765 → 20,769 for the twin. Commerce is
+  unchanged. Code is unchanged.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -323,10 +333,10 @@ record below.
 | 7a App-owned externs and bindings | 1,683 | 0 | - | counts in Code | 303 | 0 | 16 | 0 |
 | 7b shadcn primitives | 1,838 | 1,411 | 1.30 | counts in Code | 405 | 311 | 20 | 20 |
 | 8 Styles (CSS) | 8,143 | 7,896 | 1.03 | none | 258 | 250 | 0 | 0 |
-| 9 Config | 581 | 447 | 1.30 | none | 183 | 112 | 1 | 4 |
+| 9 Config | 585 | 451 | 1.30 | none | 184 | 113 | 1 | 4 |
 | **Code: areas 1 to 7b** | **21,394** | **12,422** | **1.72** | **at most 0.90** | 2,914 | 1,964 | 294 | 123 |
 | **Boundary: areas 2, 3, 6** | **3,124** | **1,274** | **2.45** | **at most 0.75** | 444 | 169 | 53 | 15 |
-| All: areas 1 to 9 | 30,118 | 20,765 | 1.45 | none | 3,355 | 2,326 | 295 | 127 |
+| All: areas 1 to 9 | 30,122 | 20,769 | 1.45 | none | 3,356 | 2,327 | 295 | 127 |
 
 The file with the most imports is `client/SortableTodoList.hx` in Haxe (38)
 and `components/todo-workbench.tsx` in the twin (15).
@@ -467,10 +477,10 @@ measure. It shows the size of both pairs together.
 | 7a App-owned externs and bindings | 3,294 | 0 | - | 607 | 0 | 25 | 0 |
 | 7b shadcn primitives | 3,245 | 2,756 | 1.18 | 720 | 606 | 36 | 36 |
 | 8 Styles (CSS) | 12,261 | 12,005 | 1.02 | 410 | 399 | 0 | 0 |
-| 9 Config | 1,136 | 850 | 1.34 | 358 | 213 | 2 | 8 |
+| 9 Config | 1,140 | 854 | 1.33 | 359 | 214 | 2 | 8 |
 | **Code: areas 1 to 7b** | **29,220** | **16,837** | **1.74** | 4,052 | 2,751 | 410 | 172 |
 | **Boundary: areas 2, 3, 6** | **3,305** | **1,368** | **2.42** | 475 | 188 | 53 | 15 |
-| All: areas 1 to 9 | 42,617 | 29,692 | 1.44 | 4,820 | 3,363 | 412 | 180 |
+| All: areas 1 to 9 | 42,621 | 29,696 | 1.44 | 4,821 | 3,364 | 412 | 180 |
 
 Together, the Haxe apps need 1.74 times the twins' code tokens, and 2.42
 times in the boundary areas.
@@ -1030,6 +1040,7 @@ says more.
 | 2026-12-09 | `734554f982dd9e7fa4f48bf5ef060eeecca3a13d340251d5b6161bcb62beb29d` | `f016ae5` | The comments on the two `AGENTS.md` settings, as the review of 3915299 ruled (nxhx-s8y.6.32). In `benchmarks/field-ledger-ts/next.config.ts` and `benchmarks/commerce-ts/next.config.ts`, the one-line comments above `agentRules: false` and `experimental.agentUpgrade: false` said that `next dev` writes to `AGENTS.md` when an AI agent runs it. That is wrong for the pinned Next release, which writes to it on every start. Each comment is now the two-line comment that its Haxe app has had since 3915299, so the twin and the D8 Field Ledger fixture have the same lines. Only these two files changed: no setting, source file, or lockfile. D1 does not change, because the counter does not count comments: `node scripts/benchmarks/dx-tokens.mjs` prints the same output before and after (area 9: Field Ledger 581 Haxe and 447 twin tokens, commerce 555 and 403). A new test in `scripts/benchmarks/d8-fixtures.test.mjs`, which is not frozen, requires both twins and both Haxe apps to have the fixture's lines. The spec, `playwright.config.mjs`, the D4 files, and the `AGENTS.md` copies did not change. 166 files. | Verdict: approved ca4a7a0a95c35da3ac240d2c4c842e6ab03f6a70 by claude-fable-5-2 |
 | 2026-12-10 | `2367bb4cd72b2c83ff766c4b0c85ddf8d1a6cc103a1f7b1b4afe4660bb224cb8` | `f3fc39b` | Adopt the current stable React release; same change as the app, twins kept on the same React (nxhx-s8y.1.104). `benchmarks/field-ledger-ts/package.json` and `benchmarks/commerce-ts/package.json` set `react`, `react-dom`, `@types/react`, and `@types/react-dom` to the releases that their Haxe apps and the workspace now pin, and the Field Ledger twin also sets `react-is`. So the D8 Field Ledger fixture and its twin get the same React and the same React types. `npm install` rewrote each twin's `package-lock.json`: only `react`, `react-dom`, `react-is` (Field Ledger only), `@types/react`, `@types/react-dom`, and `scheduler`, which `react-dom` depends on, changed in version, each with its registry integrity. The commerce twin's indirect `react-is` did not change. No twin source or config file changed: with the new release, both twins type-check, lint with no warning, build, and pass their browser tests. D1 does not change: `node scripts/benchmarks/dx-tokens.mjs` prints the same output before and after (area 9: Field Ledger 581 Haxe and 447 twin tokens, commerce 555 and 403). The D4 result is still the pre-pin baseline and no counting run exists, so catalogue ruling 7 measures no row again. The spec, `playwright.config.mjs`, the D4 files, and the `AGENTS.md` copies did not change. 166 files. | Verdict: approved 8f4bd68398a1c604673a07cc2b021690ec82fe8d by claude-fable-5-2 |
 | 2026-12-17 | `2684844cead917ba20595d125c93f67eaedea9c40d74c749c1f8450d7385dc74` | `5d53168` | Adopt the Next.js security release that the support matrix now pins: next and eslint-config-next in both twins, with their Haxe apps (nxhx-s8y.1.129). `benchmarks/field-ledger-ts/package.json` and `benchmarks/commerce-ts/package.json` set `next` and `eslint-config-next` to the Next release that their Haxe apps now pin; the React pins did not change. `npm install` rewrote each twin's `package-lock.json`: only `next`, `@next/env`, `@next/eslint-plugin-next`, `eslint-config-next`, and the `@next/swc-*` binaries changed in version, each with its registry integrity. npm also moved the indirect `fastq` from 1.20.3 to 1.20.5 in both twins; that entry is back at 1.20.3, and `npm ci` and a second `npm install` keep the lockfile byte for byte. No twin source or config file changed: with the new release, both twins type-check, lint with no warning, build, and pass their browser tests (Field Ledger 14 of 14 spec tests, commerce smoke). D1 does not change: `node scripts/benchmarks/dx-tokens.mjs` still prints area 9 as Field Ledger 581 Haxe and 447 twin tokens, commerce 555 and 403. The D4 result is still the pre-pin baseline and no counting run exists, so catalogue ruling 7 measures no row again. The spec, `playwright.config.mjs`, the D4 files, and the `AGENTS.md` copies did not change. 166 files. | Verdict: approved 3b72b6b9abeb984da6ce534585faffeb8f17a1cb by claude-fable-5-2 |
+| 2026-12-17 | `e257a7c7b2525c461f53b4f5d756e0dd52ecad0fd25d11cbed9da3d10c47be0d` | `4228be6` | Partial Prefetching on in the Field Ledger twin, as in its Haxe app (the pinned Next release recommends it for Cache Components) (nxhx-s8y.1.47). `benchmarks/field-ledger-ts/next.config.ts` gains `partialPrefetching: true` with the two-line comment that `examples/todoapp-next/next.config.mjs` got in 4228be6. Both apps enable Cache Components, and the pinned `next dev` and `next build` warn at each start when this option is not set. Without the line, only the twin's D8 fixture printed that warning, and the two fixtures ran with different prefetch settings. Only this file changed: no other setting, no source file, and no lockfile. With the new line, the twin type-checks, lints with no warning, builds, and passes its browser tests (14 of 14 spec tests), and neither its `next dev` nor its `next build` prints the warning; both print `Partial Prefetching enabled`. D1: the twin's area 9 grows 4 tokens and 1 line (447 → 451), and all twin areas go from 20,765 to 20,769; Code is unchanged. A test in `scripts/benchmarks/d8-fixtures.test.mjs`, which is not frozen, now requires the app and the twin to have the same `partialPrefetching` lines. The twin is also a D4 file, but the D4 result is still the pre-pin baseline and no counting run exists, so catalogue ruling 7 measures no row again. The spec, `playwright.config.mjs`, the D4 mistake files, and the `AGENTS.md` copies did not change. 166 files. | Verdict: approved b6729d8377876900ee02bd0abefa57c1f5770b7a by claude-fable-5-2 |
 
 ## D7 editor support
 

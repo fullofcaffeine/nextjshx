@@ -106,7 +106,8 @@ being estimated. See
 `next.cacheComponents` defaults to `false`. When true, it authorizes semantic
 cache declarations and causes the CLI to supply the private compiler capability
 define; the application must separately set `cacheComponents: true` in its
-native `next.config.*`. The optional `experimentalCacheDirectives` array may
+native `next.config.*`, with `partialPrefetching` beside it (see
+[Partial Prefetching](cache-components.md#partial-prefetching)). The optional `experimentalCacheDirectives` array may
 contain the unique literals `"private"` and `"remote"` only when Cache
 Components are enabled. Each is a deliberate capability, not a fallback chosen
 automatically by the compiler. See the
