@@ -11,7 +11,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { describeCommand, processDescendants, stopProcessTree } from "./process-tree.mjs";
+import { describeCommand, processDescendants, startServer, stopProcessTree } from "./process-tree.mjs";
 
 const PROCESS_TREE_URL = new URL("./process-tree.mjs", import.meta.url).href;
 const posixOnly = { skip: process.platform === "win32", timeout: 60_000 };
@@ -62,8 +62,18 @@ async function readPid(pidFile) {
   return Number(fs.readFileSync(pidFile, "utf8"));
 }
 
+/** Waits for `pidFile` and reads the pids that it holds as JSON. */
+async function readPids(pidFile) {
+  const deadline = Date.now() + 30_000;
+  while (!fs.existsSync(pidFile) || fs.readFileSync(pidFile, "utf8") === "") {
+    assert(Date.now() < deadline, "the processes did not start");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return JSON.parse(fs.readFileSync(pidFile, "utf8"));
+}
+
 /** Starts a server from `serverSource` and waits until its child runs. */
-async function startServer(folder, tag, onTerm) {
+async function startDemoServer(folder, tag, onTerm) {
   const pidFile = path.join(folder, `${tag}.pid`);
   const server = spawn(process.execPath, ["-e", serverSource(pidFile, tag, onTerm)], { stdio: "ignore" });
   const exited = new Promise((resolve) => server.once("exit", resolve));
@@ -81,7 +91,7 @@ async function withFolder(body) {
 
 test("a server that does not stop within the grace time gets SIGKILL, and so does each process that it started", posixOnly, async () => {
   await withFolder(async (folder) => {
-    const { server, exited, childPid } = await startServer(folder, "demo-slow-stop", IGNORE);
+    const { server, exited, childPid } = await startDemoServer(folder, "demo-slow-stop", IGNORE);
     const lines = [];
     const result = await stopProcessTree(server, exited, { graceMs: 300, label: "demo", log: (line) => lines.push(line) });
     assert.equal(result.graceful, false);
@@ -93,7 +103,7 @@ test("a server that does not stop within the grace time gets SIGKILL, and so doe
 
 test("a server that exits but leaves its child behind has the child stopped and named", posixOnly, async () => {
   await withFolder(async (folder) => {
-    const { server, exited, childPid } = await startServer(folder, "demo-left-child", EXIT_ALONE);
+    const { server, exited, childPid } = await startDemoServer(folder, "demo-left-child", EXIT_ALONE);
     const lines = [];
     const result = await stopProcessTree(server, exited, { graceMs: 10_000, label: "demo", log: (line) => lines.push(line) });
     assert.deepEqual(result, { graceful: true, leftovers: ["node -e setInterval(() => {}, 1000) demo-left-child"] });
@@ -105,7 +115,7 @@ test("a server that exits but leaves its child behind has the child stopped and 
 
 test("a server that stops its own child in order leaves nothing to stop", posixOnly, async () => {
   await withFolder(async (folder) => {
-    const { server, exited, childPid } = await startServer(folder, "demo-orderly", STOP_CHILD);
+    const { server, exited, childPid } = await startDemoServer(folder, "demo-orderly", STOP_CHILD);
     const lines = [];
     const result = await stopProcessTree(server, exited, { graceMs: 10_000, log: (line) => lines.push(line) });
     assert.deepEqual(result, { graceful: true, leftovers: [] });
@@ -152,6 +162,116 @@ test("a signal to the script alone stops its registered server and the server's 
     await assertGone(serverPid, "the registered server");
     await assertGone(childPid, "the child of the registered server");
   });
+});
+
+// nxhx-s8y.1.134: a lane of the test runner leads its own process group, and
+// cli.dev starts `nextjshx dev` in a group of its own. When the lane timed
+// out, the runner signalled only the lane's group, so dev and its Haxe
+// compiler ran on. With `group`, the SIGTERM goes to the whole group, and the
+// SIGKILL also reaches each process that the leader started in another group.
+test("with group, the SIGTERM goes to the whole group, and a process in a group of its own is stopped too", posixOnly, async () => {
+  await withFolder(async (folder) => {
+    const termFile = path.join(folder, "member-got-sigterm");
+    const readyFile = path.join(folder, "member-ready");
+    const ownPidFile = path.join(folder, "own.pid");
+    const pidFile = path.join(folder, "pids");
+    // The leader ignores SIGTERM and does not pass it on. Its child in the
+    // same group records the SIGTERM. Its child in a group of its own, a
+    // stand-in for `nextjshx dev`, ignores SIGTERM and has a child of its own.
+    // The leader writes the pids when both children are ready.
+    const memberSource =
+      `const fs = require("node:fs"); process.on("SIGTERM", () => { fs.writeFileSync(${JSON.stringify(termFile)}, ""); process.exit(0); }); ` +
+      `fs.writeFileSync(${JSON.stringify(readyFile)}, ""); setInterval(() => {}, 1000);`;
+    const leader = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const { spawn } = require("node:child_process");
+         const fs = require("node:fs");
+         const member = spawn(process.execPath, ["-e", ${JSON.stringify(memberSource)}, "demo-group-member"], { stdio: "ignore" });
+         const own = spawn(process.execPath, ["-e", ${JSON.stringify(serverSource(ownPidFile, "demo-own-group-haxe", IGNORE))}, "demo-own-group-dev"], { stdio: "ignore", detached: true });
+         process.on("SIGTERM", () => {});
+         setInterval(() => {}, 1000);
+         const wait = setInterval(() => {
+           if (fs.existsSync(${JSON.stringify(ownPidFile)}) && fs.existsSync(${JSON.stringify(readyFile)})) {
+             clearInterval(wait);
+             fs.writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify({ member: member.pid, own: own.pid }));
+           }
+         }, 20);`,
+      ],
+      { stdio: "ignore", detached: true },
+    );
+    const exited = new Promise((resolve) => leader.once("exit", resolve));
+    const { member, own } = await readPids(pidFile);
+    const ownChild = await readPid(ownPidFile);
+    try {
+      const lines = [];
+      const result = await stopProcessTree(leader, exited, { graceMs: 300, group: true, label: "demo", log: (line) => lines.push(line) });
+      assert.equal(result.graceful, false);
+      assert.equal(leader.signalCode, "SIGKILL");
+      assert(fs.existsSync(termFile), "the member of the leader's group got no SIGTERM");
+      await assertGone(member, "the member of the leader's group");
+      await assertGone(own, "the process in a group of its own");
+      await assertGone(ownChild, "the child of the process in a group of its own");
+      assert.deepEqual(lines, ["demo did not stop within 0.3 s; sent SIGKILL to it and the processes that it started"]);
+    } finally {
+      // A failed check must not leave the stand-ins running.
+      for (const pid of [leader.pid, member, own, ownChild]) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
+  });
+});
+
+// nxhx-s8y.1.134: a script registers each server when it starts it, so that a
+// signal to the script stops the server from its first moment, before any
+// other step of the script runs.
+test("a server that startServer started is registered at once: a signal to the script stops it and its child", posixOnly, async () => {
+  await withFolder(async (folder) => {
+    const pidFile = path.join(folder, "demo-started-server.pid");
+    const script = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { startServer } from ${JSON.stringify(PROCESS_TREE_URL)};
+         const { child } = startServer(process.execPath, ["-e", ${JSON.stringify(serverSource(pidFile, "demo-started-server", IGNORE))}], { stdio: "ignore" });
+         console.log(JSON.stringify({ server: child.pid, handlers: process.listenerCount("SIGTERM") }));
+         setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const exited = new Promise((resolve) => script.once("exit", (code, signal) => resolve({ code, signal })));
+    let output = "";
+    script.stdout.on("data", (chunk) => (output += chunk));
+    const childPid = await readPid(pidFile);
+    while (!output.includes("\n")) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const { server: serverPid, handlers } = JSON.parse(output);
+    try {
+      assert.equal(handlers, 1, "startServer did not register the server");
+      script.kill("SIGTERM");
+      assert.deepEqual(await exited, { code: 143, signal: null });
+      await assertGone(serverPid, "the server that startServer started");
+      await assertGone(childPid, "the child of that server");
+    } finally {
+      // A failed check must not leave the stand-ins running.
+      for (const pid of [script.pid, serverPid, childPid]) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
+  });
+});
+
+test("startServer gives the exit of the server", posixOnly, async () => {
+  const { child, exited } = startServer(process.execPath, ["-e", "process.exit(3)"], { stdio: "ignore" });
+  assert.equal(await exited, 3);
+  assert.equal(child.exitCode, 3);
 });
 
 test("the handlers are removed when the last registered server exits, so a signal ends the script as before", posixOnly, async () => {

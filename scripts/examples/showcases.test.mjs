@@ -1,7 +1,8 @@
 // Unit tests for failure paths of the showcase browser smoke in
 // showcases.mjs (nxhx-s8y.1.15) and for the hydration wait of its next dev
 // key pass (nxhx-s8y.1.52), and for the stop of `nextjshx dev` and the Haxe
-// compiler that it starts (nxhx-s8y.1.130). Fakes stand in for Chrome, for
+// compiler that it starts (nxhx-s8y.1.130), also of `next start` when a
+// signal ends the script (nxhx-s8y.1.134). Fakes stand in for Chrome, for
 // the production server, and for dev, so no browser, Next, or Haxe process
 // starts. Each test has its
 // own timeout, so a call that is not bounded fails here instead of hanging.
@@ -10,6 +11,7 @@
 // (nxhx-s8y.1.110).
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -411,4 +413,54 @@ test("a dev pass stops the compiler that dev started when its body fails", { ski
     throw failure;
   });
   assert.equal(outcome.error, failure);
+});
+
+// nxhx-s8y.1.134: each server is registered with the exit handler of
+// process-tree.mjs when it starts, so a signal to the script stops it at any
+// step, here while the smoke waits for `next start` to answer. A fake Next
+// ignores SIGTERM and starts a child, as a Next worker; it writes both pids
+// to its folder.
+const FAKE_NEXT_START = `const { spawn } = require("node:child_process");
+const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "demo-next-worker"], { stdio: "ignore" });
+require("node:fs").writeFileSync("pids", JSON.stringify({ next: process.pid, worker: worker.pid }));
+process.on("SIGTERM", () => {});
+setInterval(() => {}, 1000);
+`;
+
+test("a signal to the showcase script while next start runs stops next start and its child", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-next-start-"));
+  const nextBin = path.join(directory, "fake-next.cjs");
+  fs.writeFileSync(nextBin, FAKE_NEXT_START);
+  const pidFile = path.join(directory, "pids");
+  let pids = null;
+  try {
+    const script = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { browserSmoke } from ${JSON.stringify(new URL("./showcases.mjs", import.meta.url).href)};
+         await browserSmoke({ name: "demo", directory: ${JSON.stringify(directory)}, nextBin: ${JSON.stringify(nextBin)} });`,
+      ],
+      { stdio: "ignore" },
+    );
+    const exited = new Promise((resolve) => script.once("exit", (code, signal) => resolve({ code, signal })));
+    const deadline = Date.now() + 30_000;
+    while (!fs.existsSync(pidFile) || fs.readFileSync(pidFile, "utf8") === "") {
+      assert(Date.now() < deadline, "the fake next start did not start");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    pids = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+    script.kill("SIGTERM");
+    assert.deepEqual(await exited, { code: 143, signal: null });
+    await assertProcessGone(pids.next, "the fake next start");
+    await assertProcessGone(pids.worker, "the child of the fake next start");
+  } finally {
+    for (const pid of pids === null ? [] : [pids.next, pids.worker]) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

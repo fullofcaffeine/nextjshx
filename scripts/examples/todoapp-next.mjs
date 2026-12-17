@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import net from "node:net";
@@ -18,7 +18,7 @@ import ts from "typescript";
 
 import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
-import { stopProcessTree, stopTreeOnExit } from "../testing/process-tree.mjs";
+import { startServer, stopProcessTree } from "../testing/process-tree.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
@@ -1624,12 +1624,16 @@ async function smoke() {
 
   const createdLinks = await linkWorkspaceDependencies();
   const port = await reservePort();
-  const child = spawn(process.execPath, [NEXT_BIN, "start", ".", "-H", "127.0.0.1", "-p", String(port)], {
-    cwd: EXAMPLE,
-    env: { ...COMMAND_ENV, NEXTJSHX_TODO_RUN_ID: runId },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  stopTreeOnExit(child);
+  // Registered with the exit handler at its start (see process-tree.mjs).
+  const { child, exited: exitPromise } = startServer(
+    process.execPath,
+    [NEXT_BIN, "start", ".", "-H", "127.0.0.1", "-p", String(port)],
+    {
+      cwd: EXAMPLE,
+      env: { ...COMMAND_ENV, NEXTJSHX_TODO_RUN_ID: runId },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   let output = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
@@ -1639,7 +1643,6 @@ async function smoke() {
     output += chunk;
     process.stderr.write(chunk);
   });
-  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
 
   try {
     const root = await waitForPage(port, "/");
@@ -1832,7 +1835,7 @@ async function devProof() {
   const port = await reservePort();
   // No bundler flag, as a user runs it: Next's default, Turbopack, applies.
   const args = [CLI_BIN, "dev", "--", "-H", "127.0.0.1", "-p", String(port)];
-  const child = spawn(process.execPath, args, {
+  const { child, exited: exitPromise } = startServer(process.execPath, args, {
     cwd: EXAMPLE,
     env: {
       ...pickDevServerEnv(),
@@ -1843,7 +1846,6 @@ async function devProof() {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  stopTreeOnExit(child);
   let output = "";
   let lastOutputAt = Date.now();
   const record = (chunk) => {
@@ -1852,7 +1854,6 @@ async function devProof() {
   };
   child.stdout.on("data", record);
   child.stderr.on("data", record);
-  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
   const read = () => {
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new TodoAppFailure(`nextjshx dev exited early:\n${output}`);

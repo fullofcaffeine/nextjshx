@@ -151,16 +151,28 @@ loaded host, dev needed 9 to 13 seconds to stop in order, so the SIGKILL
 ended dev before it stopped the compiler. A script that starts a server
 now stops it with `scripts/testing/process-tree.mjs`: SIGTERM, up to
 30 seconds, and then SIGKILL to the server and to every process that it
-started. While the server runs, SIGINT, SIGTERM, or SIGHUP to the script
-ends the script through its exit handler, which sends SIGKILL to the server
-and its processes. `npm run test:process-tree` tests the module, and
-`npm run test:loop:self` tests the runner check.
+started. The script starts the server with `startServer` of the same module,
+which registers the server with the exit handler at once. While the server
+runs, SIGINT, SIGTERM, or SIGHUP to the script ends the script through its
+exit handler, which sends SIGKILL to the server and its processes.
+`npm run test:process-tree` tests the module, and `npm run test:loop:self`
+tests the runner check.
 
 The check sees only the lane's group. A process that makes its own group,
 such as Chrome from Playwright, the Haxe servers of `compiler.server`, or
 `nextjshx dev` in its own group in `cli.dev`, is stopped by the script that
 starts it. Where `ps` cannot run, the runner sends SIGKILL to the group and
 names nothing.
+
+**A lane that times out is stopped with every process that it started.**
+At the timeout, or when you stop the runner, the runner sends SIGTERM to the
+lane's group. It gives the lane up to five seconds to exit. Then it sends
+SIGKILL to the group and to each process that the lane started, also to a
+process in a group of its own, and names each such process that still ran.
+It finds these processes through their parent, before the SIGTERM. Before
+nxhx-s8y.1.134, only the group got SIGKILL, 250 ms after the SIGTERM. So
+when `cli.dev` timed out while `nextjshx dev` ran in its own group, dev and
+its Haxe compiler ran on.
 
 **Linux.** The lists in `mutatingRoots` were made on macOS
 (nxhx-s8y.1.121), and CI runs on Linux. The check reads only metadata that
@@ -1870,6 +1882,25 @@ The cause of that failure is not known. A write that Next misses still
 fails the browser wait. The host gets 5 minutes to report a probe. A
 timeout there says that the host is slow, not Next. The OK line gives the
 longest time that the host took to report a probe.
+
+Next watches the files through its own event stream, in another process,
+so an event that the probe already showed can still reach Next late, or not
+at all. So when a wait for Next fails, the test writes the file that Next
+must see once more, with the same bytes. For a CSS edit, this is the stylesheet. For
+a Haxe edit, it is the generated TSX module. The test waits until the host
+reports that write, and then waits for Next again, with the same limit.
+The run still fails, and the failure message adds one line of evidence
+(nxhx-s8y.1.138). When Next then shows the update, the event of the first
+write most likely did not reach Next, or came late. This points at the file
+events of the host. When Next still does not show it, a lost event does not
+explain the failure: look at Next or NextJsHx. The `[next]` lines of the dev
+output, below the message, show when Next compiled. In two local runs on a
+loaded macOS host, with `fseventsd` at 82% of a CPU, Next showed the update
+120 ms and 225 ms after the second write. In the second run, Next had
+compiled once after the first write and printed nothing after the second,
+so the update can also have been late rather than lost.
+`node --test scripts/testing/next-update-wait.test.mjs`, the first step of
+`npm run test:dev`, tests this with a stub for the browser.
 
 After SIGTERM, dev must stop within 8 s on Linux and within 40 s on macOS.
 The pinned genes-ts tooling closes one `fs.watch` for each watched folder,
