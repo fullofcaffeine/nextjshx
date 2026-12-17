@@ -181,20 +181,26 @@ test("the Field Ledger rewrites still match the example, and its copied sources 
   );
 });
 
+// The one line of a next.config that is exactly `setting` once trimmed, such
+// as `agentRules: false,`, with all the comment lines right above it.
+function settingBlock(config, setting) {
+  const lines = config.split("\n");
+  const found = lines.flatMap((line, index) => (line.trim() === setting ? [index] : []));
+  assert.equal(found.length, 1, `exactly one "${setting}"`);
+  let start = found[0];
+  while (start > 0 && lines[start - 1].trim().startsWith("//")) start -= 1;
+  return `${lines.slice(start, found[0] + 1).join("\n")}\n`;
+}
+
 // Each of the two AGENTS.md settings of a next.config, `agentRules: false` and
 // `agentUpgrade: false`, with all the comment lines right above it.
 function agentSettingBlocks(config) {
-  const lines = config.split("\n");
-  return ["agentRules", "agentUpgrade"].map((name) => {
-    const found = lines.flatMap((line, index) => (line.trim() === `${name}: false,` ? [index] : []));
-    assert.equal(found.length, 1, `exactly one "${name}: false,"`);
-    let start = found[0];
-    while (start > 0 && lines[start - 1].trim().startsWith("//")) start -= 1;
-    return `${lines.slice(start, found[0] + 1).join("\n")}\n`;
-  });
+  return ["agentRules", "agentUpgrade"].map((name) => settingBlock(config, `${name}: false,`));
 }
 
-test("both twins and both Haxe apps have the same AGENTS.md comment-and-setting lines as the fixture", () => {
+const PARTIAL_PREFETCHING = "partialPrefetching: true,";
+
+test("both twins and both Haxe apps have the same AGENTS.md comment-and-setting lines as the fixture, and the Field Ledger pair the same partialPrefetching lines", () => {
   // One D8 fixture is the Field Ledger app and one is its frozen twin, so the
   // two configs must not differ in a comment either (nxhx-s8y.6.32). The
   // commerce pair is not a D8 fixture, but it has the same two settings, so it
@@ -213,6 +219,17 @@ test("both twins and both Haxe apps have the same AGENTS.md comment-and-setting 
   assert.notDeepEqual(agentSettingBlocks(twin.replace("for a person,", "for a human,")), [...AGENT_SETTING_LINES]);
   assert.notDeepEqual(agentSettingBlocks(twin.replace("  agentRules", "  // More.\n  agentRules")), [...AGENT_SETTING_LINES]);
   assert.throws(() => agentSettingBlocks(twin.replace("  agentRules: false,\n", "")), /exactly one "agentRules: false,"/);
+
+  // Both Field Ledger fixtures enable Cache Components. The pinned Next warns
+  // at each start unless partialPrefetching is set, and an agent reads that
+  // warning, so the app and its twin set it with the same comment
+  // (nxhx-s8y.1.47). The commerce pair does not enable Cache Components.
+  const app = fs.readFileSync(path.join(ROOT, "examples/todoapp-next/next.config.mjs"), "utf8");
+  const appBlock = settingBlock(app, PARTIAL_PREFETCHING);
+  assert.match(appBlock, /^(?: {2}\/\/ .+\n)+ {2}partialPrefetching: true,\n$/, "the app's partialPrefetching line lost its comment");
+  assert.equal(settingBlock(twin, PARTIAL_PREFETCHING), appBlock);
+  assert.notEqual(settingBlock(twin.replace("shared App Shell", "App Shell"), PARTIAL_PREFETCHING), appBlock);
+  assert.throws(() => settingBlock(twin.replace(`  ${PARTIAL_PREFETCHING}\n`, ""), PARTIAL_PREFETCHING), /exactly one "partialPrefetching: true,"/);
 });
 
 // The app's manifest as the fixture writes it, with the packed CLI at vendor/cli.tgz.

@@ -10,6 +10,9 @@ const nextConfig: NextConfig = {
     // instructions that `next dev` writes into AGENTS.md each time it starts.
     agentUpgrade: false,
   },
+  // Prefetch one shared App Shell per route, as Next recommends for a new
+  // Cache Components app. Next warns at each start when this is not set.
+  partialPrefetching: true,
   reactCompiler: true,
   typedRoutes: true,
 };
