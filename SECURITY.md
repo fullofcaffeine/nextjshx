@@ -57,8 +57,9 @@ tracked npm lockfile.
 
 The pre-push hook scans every reachable Git revision and decoded Beads
 history before a push leaves the machine. When a push reaches `main`, or a
-pull request targets it, CI runs every lane on that commit. Before a release
-or a repository visibility change, run the full gate:
+pull request targets it, CI runs every lane on that commit, except the Beads
+reader lane, which CI runs each night. Before a release or a repository
+visibility change, run the full gate:
 
 ```sh
 npm run public:preflight
@@ -223,7 +224,11 @@ Before the push, `scripts/security/run-beads-gitleaks.sh` asks
 `npm run beads:install-pinned` builds the reader from the checksum-verified
 Beads source, next to `bd`. The build can use only the dependencies that the
 pinned Beads `go.sum` lists. The scan refuses a reader that was not built from
-the reader source in the checkout.
+the reader source in the checkout. The `security.beads-reader` test lane
+builds `bd` and the reader the same way in a temporary folder, and tests the
+reader on a scratch Dolt database. Pre-commit runs it when the reader, its
+tests, or the installer change. CI runs it in the nightly run, with the exact
+Go of the pinned Beads `go.mod`.
 
 The scan refuses to pass when it cannot read all of that data. The reader
 stops with an error on a read error, on a first commit that holds data, on a

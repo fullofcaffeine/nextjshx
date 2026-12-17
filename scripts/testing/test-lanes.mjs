@@ -299,11 +299,21 @@ function matrixValues(lines, strategy, end, strategyIndent) {
   return values;
 }
 
+// The job condition of the jobs that run only in the daily scheduled run and
+// in manual runs, such as the D8 fixture proof. Only this exact text counts.
+export const NIGHTLY_JOB_CONDITION =
+  "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
+
 // GitHub Actions treats `if: always()` like no condition for this purpose:
-// the job or step runs whenever its job runs.
-function runsUnconditionally(keys) {
+// the job or step runs whenever its job runs. With `nightly`, a job with
+// NIGHTLY_JOB_CONDITION runs too, as it does in the nightly run.
+function runsUnconditionally(keys, nightly = false) {
   const condition = keys.get("if");
-  if (condition !== undefined && !/^(?:always\(\)|\$\{\{\s*always\(\)\s*\}\})$/.test(condition.raw)) {
+  if (
+    condition !== undefined &&
+    !/^(?:always\(\)|\$\{\{\s*always\(\)\s*\}\})$/.test(condition.raw) &&
+    !(nightly && condition.raw === NIGHTLY_JOB_CONDITION)
+  ) {
     return false;
   }
   // A failure counts only when continue-on-error is absent or a literal false.
@@ -323,10 +333,12 @@ function runsUnconditionally(keys) {
 // when its `runs-on` is not a literal ubuntu runner (other runners may use
 // another shell) or when it needs a job that is left out.
 // `${{ matrix.<key>.<field> }}` expands to every value that the job's literal
-// matrix lists. Limits: the reader does not model what earlier steps change
-// (files or PATH), npm configuration such as `npm_config_*` in `env:`, or
-// trigger filters under `on:`; reviewers own those.
-export function workflowRunCommands(source) {
+// matrix lists. With `nightly: true` it lists the commands of the nightly
+// run: a job whose `if:` is exactly NIGHTLY_JOB_CONDITION counts too. Limits:
+// the reader does not model what earlier steps change (files or PATH), npm
+// configuration such as `npm_config_*` in `env:`, or trigger filters under
+// `on:`; reviewers own those.
+export function workflowRunCommands(source, { nightly = false } = {}) {
   const lines = source.split(/\r?\n/);
   const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
   if (jobsLine < 0) {
@@ -354,7 +366,7 @@ export function workflowRunCommands(source) {
     if (
       jobId === undefined ||
       unreadable ||
-      !runsUnconditionally(jobKeys) ||
+      !runsUnconditionally(jobKeys, nightly) ||
       jobKeys.has("defaults") ||
       !/^ubuntu-[A-Za-z0-9.-]+$/.test(jobKeys.get("runs-on")?.raw ?? "")
     ) {
@@ -454,10 +466,11 @@ export function npmScriptReferences(command, separator = "\n") {
 // workflow runs it, when a reached script's whole body is
 // `npm run a && npm run b ...` and names it, or when such a body names only
 // reached scripts (CI then runs everything that script would run, for example
-// in separate jobs).
-export function ciReachedScripts(scripts, workflowSource) {
+// in separate jobs). `options` goes to workflowRunCommands: with
+// `nightly: true` the result is what the nightly run reaches.
+export function ciReachedScripts(scripts, workflowSource, options = {}) {
   const reached = new Set();
-  const pending = workflowRunCommands(workflowSource).flatMap((command) => npmScriptReferences(command));
+  const pending = workflowRunCommands(workflowSource, options).flatMap((command) => npmScriptReferences(command));
   while (pending.length > 0) {
     const name = pending.pop();
     if (reached.has(name) || !Object.hasOwn(scripts, name)) {
@@ -482,15 +495,22 @@ export function ciReachedScripts(scripts, workflowSource) {
 
 // Every lane must run somewhere in CI. A lane is covered directly when it is
 // in the `harness` group (and CI runs the harness script) or when CI reaches
-// its npm script. A subset lane that CI does not run directly may name, with
-// `coveredBy`, an aggregate lane that CI runs directly and that executes the
+// its npm script on each push. A lane in the `nightly` group but not in
+// `main` is covered directly also when the nightly run reaches its npm
+// script, such as security.beads-reader, whose Go build takes minutes. A
+// subset lane that CI does not run directly may name, with `coveredBy`, an
+// aggregate lane that CI runs directly on each push and that executes the
 // same checks; reviewers keep that second claim true.
 export function validateCiCoverage(manifest, scripts, workflowSource) {
   const reached = ciReachedScripts(scripts, workflowSource);
+  const nightlyReached = ciReachedScripts(scripts, workflowSource, { nightly: true });
   const harnessRuns = reached.has(HARNESS_SCRIPT);
   const lanesById = new Map(manifest.lanes.map((lane) => [lane.id, lane]));
-  const direct = (lane) =>
+  const onPush = (lane) =>
     (harnessRuns && lane.groups.includes("harness")) || reached.has(lane.npmScript);
+  const direct = (lane) =>
+    onPush(lane) ||
+    (lane.groups.includes("nightly") && !lane.groups.includes("main") && nightlyReached.has(lane.npmScript));
   const uncovered = [];
   const problems = [];
   for (const lane of manifest.lanes) {
@@ -507,14 +527,16 @@ export function validateCiCoverage(manifest, scripts, workflowSource) {
       problems.push(
         `${lane.id} declares coveredBy ${lane.coveredBy}, but CI already runs it directly; remove coveredBy`,
       );
-    } else if (target.coveredBy !== undefined || !direct(target)) {
+    } else if (target.coveredBy !== undefined || !onPush(target)) {
       problems.push(`${lane.id} is coveredBy ${target.id}, but CI does not run ${target.id} directly`);
     }
   }
   if (uncovered.length > 0) {
     problems.unshift(
       `test lanes run nowhere in CI: ${uncovered.join(", ")}. Put each lane in the harness group, ` +
-        "run its npm script from .github/workflows/governance.yml, or set coveredBy to an aggregate lane that CI runs",
+        "run its npm script from .github/workflows/governance.yml, or set coveredBy to an aggregate lane that CI runs. " +
+        "A lane in the nightly group but not in main may instead run its npm script from a job whose if: is exactly " +
+        NIGHTLY_JOB_CONDITION,
     );
   }
   if (problems.length > 0) {

@@ -184,7 +184,9 @@ Each lane also names its groups:
 - `harness`: the lanes that `npm run test:harness` runs. CI runs this group.
 - `smoke`: the quick lanes that `npm run test:smoke` runs.
 - `main`, `nightly`, `release`: labels for evidence that the full runs on
-  `main`, the daily run, and a release need.
+  `main`, the daily run, and a release need. A lane in `nightly` but not in
+  `main` may run in CI only in the daily run (see
+  [What CI runs](#what-ci-runs)).
 - `pr-primary`: a label for the stable fixture build that every pull request
   needs.
 
@@ -279,16 +281,25 @@ to library code selects `todo.smoke` or `todo.e2e` without `todo.build`.
 
 ### What CI runs
 
-CI runs every lane on each push and pull request to `main`.
+CI runs every lane on each push and pull request to `main`, except
+`security.beads-reader`, which runs in the daily run (below).
 `npm run test:loop:validate` fails when a
 lane runs nowhere in CI. A lane counts as covered when one of these is true:
 
 - it is in the `harness` group;
 - `.github/workflows/governance.yml` runs its npm script, directly or through
   `package.json` scripts whose whole body is `npm run a && npm run b`;
-- it sets `coveredBy` to an aggregate lane that CI runs and that runs every
-  check of this lane. For example, one showcase sets `coveredBy` to
-  `showcases.all`. The selector also relies on this claim (step 4 above).
+- it is in the `nightly` group but not in `main`, and a job whose `if:` is
+  exactly
+  `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'`
+  runs its npm script. Only `security.beads-reader` uses this: it builds `bd`
+  and the Beads reader with Go, which takes minutes and downloads the Go
+  modules of the pinned Beads source. Pre-commit runs it when the reader, its
+  tests, or `scripts/ci/install-beads.sh` change, and the `beads-reader` job
+  runs it each night. A lane in `main` must run on each push;
+- it sets `coveredBy` to an aggregate lane that CI runs on each push and
+  that runs every check of this lane. For example, one showcase sets
+  `coveredBy` to `showcases.all`. The selector also relies on this claim (step 4 above).
   For each pair that the selector can leave out, a test in
   `scripts/testing/test-lanes.test.mjs` reads the two commands and fails
   unless they show the claim. A new pair needs a new case there.
@@ -381,13 +392,22 @@ record means a full scan, and a finding is never recorded.
 reader, are in `scripts/security/run-beads-gitleaks.test.mjs` and run in
 `npm run test:security-tooling`. The tests of the real reader, on a scratch
 Dolt database that the pinned `bd` builds, are in
-`scripts/security/beads-reader.test.mjs`. They need the pinned build, which CI
-runners do not have, so `npm run test:beads-reader` runs them, and
-`public:preflight` runs that script before the release scan.
+`scripts/security/beads-reader.test.mjs`. `npm run test:beads-reader` runs
+them against the pinned build in `.cache/beads-bin`, and `public:preflight`
+runs that script before the release scan. The `security.beads-reader` lane
+(`npm run test:beads-reader:fresh-build`) builds `bd` and the reader with
+`scripts/ci/install-beads.sh` in a temporary folder and runs the same tests
+against that build. It needs Go and takes about 95 seconds when the Go caches
+are warm. The installer keeps the verified source archive in
+`.cache/beads-source` (`--archive-cache`) and checks its SHA-256 again on each
+use: an archive with another checksum fails the install. So a later run needs
+no network. The lane is a hook lane, so pre-commit runs it when one of its
+paths is staged, and on each full expansion. Pre-push runs only the smoke
+lanes, so it does not run this lane again.
 
 **CI is the push gate** (owner decision of 2026-12-02). Work is pushed to
 `main` after the pre-push hook passes, and CI then runs every lane on that
-commit. CI finds a problem after the push; it does not prevent the push. A red
+commit (`security.beads-reader` only in the daily run, see above). CI finds a problem after the push; it does not prevent the push. A red
 CI run on `main` stops new work until it is fixed.
 
 CI runs separate jobs for full-history secrets, Haxe formatting, the
@@ -399,8 +419,12 @@ dependency audit, lane validation, and pins). Canary declaration drift is
 reported but does not block. A daily scheduled run is a cold full backstop.
 It also reports a newer stable Next or React release on the npm registry
 (see [New stable release evidence](#new-stable-release-evidence)), and that
-job does not block either. The final job fails unless every declared job
-succeeded.
+job does not block either. The daily run also runs the
+`security.beads-reader` lane in the `beads-reader` job. That job sets up the
+exact Go of the pinned Beads `go.mod` with `actions/setup-go`, sets
+`GOTOOLCHAIN=local` so that no other Go runs, and caches no Go modules or
+build output. A push or pull request skips the job. The final job fails
+unless every declared job succeeded.
 
 **CI tries a Haxe download again when it fails.** Each job that needs Haxe
 runs `npx --no-install lix download`. It fetches the pinned Haxe compiler from

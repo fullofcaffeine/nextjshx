@@ -31,6 +31,7 @@ HELDER_LOCK = ROOT / "haxe_libraries/helder.set.hxml"
 EXPECTED_ACTIONS = {
     "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
     "actions/setup-node": "820762786026740c76f36085b0efc47a31fe5020",
+    "actions/setup-go": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 }
 EXPECTED_GITLEAKS_VERSION = "8.30.0"
 EXPECTED_BEADS_VERSION = "1.1.0"
@@ -43,6 +44,9 @@ EXPECTED_BEADS_BINARY_SHA256 = (
 EXPECTED_BEADS_ARCHIVE_SHA256 = (
     "c2903ff26ca0554a1edf0551094ec4ce30ccfd1595aa746944633995f2801ec6"
 )
+# The go line of go.mod at EXPECTED_BEADS_COMMIT. The nightly beads-reader
+# job sets up exactly this Go, and GOTOOLCHAIN=local refuses any other.
+EXPECTED_BEADS_GO_VERSION = "1.26.5"
 # The remedy after a published Beads secret (nxhx-s8y.1.125). The pushed Dolt
 # history keeps every value, so removal from Beads unpublishes nothing.
 # scripts/beads/push-safe.sh prints this sentence after a post-push finding,
@@ -134,6 +138,10 @@ PINNED_SCRIPTS = (
     # Go build of npm run beads:install-pinned, so public:preflight runs it,
     # before the release scan of the real Beads data that trusts the reader.
     ("test:beads-reader", "node --test scripts/security/beads-reader.test.mjs"),
+    # The security.beads-reader lane: a fresh build with install-beads.sh in a
+    # temporary folder, then test:beads-reader against it. The nightly
+    # beads-reader job runs it (nxhx-s8y.1.128).
+    ("test:beads-reader:fresh-build", "bash scripts/security/beads-reader-fresh-build.sh"),
     ("beads:install-pinned", "bash scripts/ci/install-beads.sh --install-dir .cache/beads-bin"),
     ("hooks:install", "bash scripts/hooks/install.sh"),
     ("test:harness", "node scripts/testing/test-lanes.mjs harness"),
@@ -377,6 +385,36 @@ def validate_beads_installer() -> None:
                 "tampered Beads source unexpectedly produced a binary"
             )
 
+        # A cached archive is verified again on each use; another checksum
+        # fails the install instead of falling back to a download.
+        cache = temp_root / "cache"
+        cache.mkdir()
+        cached = cache / f"beads-{EXPECTED_BEADS_COMMIT}.tar.gz"
+        cached.write_bytes(b"not the reviewed Beads source archive")
+        result = subprocess.run(
+            [
+                "bash",
+                str(BEADS_INSTALLER),
+                "--archive-cache",
+                str(cache),
+                "--install-dir",
+                str(destination),
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if result.returncode == 0 or "checksum mismatch" not in result.stderr:
+            raise SecurityToolingFailure(
+                "tampered cached Beads source archive was not rejected"
+            )
+        if (destination / "bd").exists():
+            raise SecurityToolingFailure(
+                "tampered cached Beads source unexpectedly produced a binary"
+            )
+
 
 def validate_beads_toolchain_pin() -> None:
     entries: dict[str, str] = {}
@@ -528,6 +566,17 @@ def validate_workflows() -> int:
         ),
         ("baseline-test-harness", ("          fetch-depth: 0", "        run: npm run test:harness")),
         ("stable-release-watch", ("    continue-on-error: true",)),
+        # The fresh Beads build uses the exact Go of the pinned go.mod, and no
+        # Go cache: nothing would check cached build output again.
+        (
+            "beads-reader",
+            (
+                "      GOTOOLCHAIN: local",
+                f'          go-version: "{EXPECTED_BEADS_GO_VERSION}"',
+                "          cache: false",
+                "        run: npm run test:beads-reader:fresh-build",
+            ),
+        ),
     ):
         job = re.search(
             rf"(?ms)^  {re.escape(job_id)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow

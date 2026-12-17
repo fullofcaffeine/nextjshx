@@ -424,6 +424,51 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
+  beads-reader:
+    # The security.beads-reader lane builds bd and the Beads reader of the
+    # secret scan from the checksum-verified pinned Beads source, with Go,
+    # and tests the reader on a scratch Dolt database. The build downloads
+    # the Go modules of the pinned go.sum and takes minutes, so it runs on the
+    # nightly schedule and on manual runs only; pre-commit runs the lane when
+    # the reader, its tests, or the installer change. On a push or pull
+    # request it is skipped, so governance-result does not need it. The Go
+    # version is the go line of the pinned Beads go.mod. GOTOOLCHAIN=local
+    # refuses another Go, and the job caches no Go modules or build output:
+    # nothing would check a cached build output again.
+    name: Beads reader on a fresh pinned build (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The reader tests use only Node built-ins, so the job installs no npm
+      # packages.
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 20.19.3
+
+      - name: Set up the Go release that the pinned Beads go.mod names
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.5"
+          cache: false
+
+      # The reader tests run the real Beads scan, which needs Gitleaks.
+      - name: Install checksum-verified Gitleaks
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/gitleaks-bin"
+          bash scripts/ci/install-gitleaks.sh --install-dir "$install_dir"
+          echo "$install_dir" >> "$GITHUB_PATH"
+
+      - name: Build bd and the reader from the verified Beads source, and test the reader
+        run: npm run test:beads-reader:fresh-build
+
   governance-result:
     name: Governance final result
     if: always()

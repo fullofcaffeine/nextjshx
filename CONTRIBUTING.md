@@ -161,7 +161,8 @@ sentinel. It does not replace the clean production Next build and runtime path
 that CI runs for executable changes.
 
 Affected selection chooses local work only. CI runs every lane on each
-push and pull request to `main`. See [testing](docs/testing.md).
+push and pull request to `main`, except the Beads reader lane, which needs a
+Go build and runs each night. See [testing](docs/testing.md#what-ci-runs).
 
 Follow the repository's compiler-aware testing trophy rather than targeting a
 unit/integration/E2E count ratio. Static/compiler checks are broad, cross-tool

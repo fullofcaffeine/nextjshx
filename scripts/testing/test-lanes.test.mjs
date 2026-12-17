@@ -813,8 +813,11 @@ test("every root script that CI reaches has an exact pin in the security checker
     `cannot list the security checker's pins: ${result.error?.message ?? result.stderr}`,
   );
   const pinned = new Set(JSON.parse(result.stdout));
-  const reached = [...ciReachedScripts(packageValue.scripts, workflow)];
+  // The nightly run reaches every script of a push run, and the scripts of
+  // the nightly-only jobs.
+  const reached = [...ciReachedScripts(packageValue.scripts, workflow, { nightly: true })];
   assert(reached.length > 0, "the workflow reader found no CI-reached scripts");
+  assert(reached.includes("test:beads-reader:fresh-build"), "the nightly run does not reach the Beads reader lane");
   assert.deepEqual(
     reached.filter((name) => !pinned.has(name)).sort(),
     [],
@@ -832,6 +835,71 @@ test("a harness lane that leaves the harness without other CI coverage fails", (
     assert.throws(
       () => validateManifestValue(invalid, packageValue, workflow),
       new RegExp(`test lanes run nowhere in CI: ${laneId.replaceAll(".", "\\.")}\\.`),
+    );
+  }
+});
+
+// nxhx-s8y.1.128: security.beads-reader builds Beads with Go for minutes, so
+// only the nightly run of CI runs it. A lane may run only there when it is in
+// the nightly group but not in main, and only from a job whose if: is exactly
+// the nightly condition.
+const NIGHTLY_IF = "    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'\n";
+const BEADS_READER_RUN = "        run: npm run test:beads-reader:fresh-build\n";
+const BEADS_READER_UNCOVERED = /test lanes run nowhere in CI: (?:[\w.-]+, )*security\.beads-reader\b/;
+
+// Replaces the first `from` after the start of the beads-reader job.
+function inBeadsReaderJob(from, to) {
+  const start = workflow.indexOf("\n  beads-reader:\n");
+  assert.notEqual(start, -1, "governance.yml has no beads-reader job");
+  const at = workflow.indexOf(from, start);
+  assert.notEqual(at, -1, `the beads-reader job has no ${JSON.stringify(from)}`);
+  return workflow.slice(0, at) + to + workflow.slice(at + from.length);
+}
+
+test("a nightly-only lane is covered by a job with the exact nightly condition, and nothing else", () => {
+  assert(!workflowRunCommands(workflow).includes(BEADS_READER_RUN.trim().slice("run: ".length)));
+  assert(workflowRunCommands(workflow, { nightly: true }).includes("npm run test:beads-reader:fresh-build"));
+  assert.doesNotThrow(() => validateManifestValue(manifest, packageValue, workflow));
+
+  const workflows = {
+    "schedule only": inBeadsReaderJob(NIGHTLY_IF, "    if: github.event_name == 'schedule'\n"),
+    "job continue-on-error": inBeadsReaderJob(NIGHTLY_IF, `${NIGHTLY_IF}    continue-on-error: true\n`),
+    "step-level nightly condition": inBeadsReaderJob(NIGHTLY_IF, "    if: false\n").replace(
+      BEADS_READER_RUN,
+      `        ${NIGHTLY_IF.trim()}\n${BEADS_READER_RUN}`,
+    ),
+    "command with || true": inBeadsReaderJob(BEADS_READER_RUN, BEADS_READER_RUN.replace("\n", " || true\n")),
+  };
+  for (const [label, source] of Object.entries(workflows)) {
+    requireUncovered(label, source, BEADS_READER_UNCOVERED);
+  }
+
+  // A lane in main needs a job that runs on each push; a lane outside the
+  // nightly group cannot use the nightly run either.
+  for (const groups of [["main", "nightly", "release"], ["release"]]) {
+    const changed = structuredClone(manifest);
+    changed.lanes.find((lane) => lane.id === "security.beads-reader").groups = groups;
+    assert.throws(
+      () => validateManifestValue(changed, packageValue, workflow),
+      BEADS_READER_UNCOVERED,
+      groups.join(", "),
+    );
+  }
+});
+
+test("a change to the Beads reader, its tests, or its installer runs the fresh-build lane in pre-commit", () => {
+  for (const changedPath of [
+    "scripts/beads/reader/main.go",
+    "scripts/ci/install-beads.sh",
+    "scripts/security/beads-reader.test.mjs",
+    "scripts/security/beads-reader-fresh-build.sh",
+  ]) {
+    const plan = planValue(selectLanes(manifest, [changedPath]), true);
+    const lane = plan.selected.find((selected) => selected.id === "security.beads-reader");
+    assert(lane?.executeNow, `${changedPath} does not run security.beads-reader in pre-commit`);
+    assert(
+      lane.reasons.some((reason) => reason.startsWith(`${changedPath} matches `)),
+      `${changedPath} selects security.beads-reader only through full expansion: ${lane.reasons.join("; ")}`,
     );
   }
 });

@@ -120,6 +120,42 @@ test("the nightly release watch must continue on error as a whole job", () => {
   );
 });
 
+// nxhx-s8y.1.128: the nightly beads-reader job builds Beads with the exact Go
+// of the pinned go.mod, refuses another Go, and caches no Go output.
+test("the nightly Beads reader job keeps its exact Go, no Go cache, and its command", () => {
+  const cases = [
+    [
+      inJob("beads-reader", '          go-version: "1.26.5"\n', '          go-version: "1.26"\n'),
+      'governance job beads-reader lost required line: go-version: "1.26.5"',
+    ],
+    [
+      inJob("beads-reader", "          cache: false\n", ""),
+      "governance job beads-reader lost required line: cache: false",
+    ],
+    [
+      inJob("beads-reader", "      GOTOOLCHAIN: local\n", "      GOTOOLCHAIN: auto\n"),
+      "governance job beads-reader lost required line: GOTOOLCHAIN: local",
+    ],
+    [
+      inJob(
+        "beads-reader",
+        "        run: npm run test:beads-reader:fresh-build\n",
+        "        run: npm run test:beads-reader:fresh-build || true\n",
+      ),
+      "governance job beads-reader lost required line: run: npm run test:beads-reader:fresh-build",
+    ],
+  ];
+  for (const [workflow, message] of cases) {
+    assert.equal(checkWorkflow(workflow), message);
+  }
+  const drifted = inJob(
+    "beads-reader",
+    "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+    `actions/setup-go@${"0".repeat(40)}`,
+  );
+  assert.match(checkWorkflow(drifted), /^governance\.yml:\d+ actions\/setup-go drifted from its reviewed commit$/);
+});
+
 // Review of 594a614 (nxhx-s8y.1.58, nxhx-s8y.1.59): only the top-level
 // concurrency block may exist. A job's own block with cancel-in-progress: true
 // could cancel a started run of main.
