@@ -997,7 +997,9 @@ process ID, it cannot stop its server. Then `nextjshx dev` stops the
 processes that it last saw below `next dev`, and then it exits.
 
 dev exits as soon as its cleanup is done. Before nxhx-s8y.1.133, a timer of
-the pinned genes-ts tooling kept it running for 2 more seconds. On macOS,
+the pinned genes-ts tooling kept it running for 2 more seconds. Until
+nxhx-s8y.1.134, the `nextjshx` command that npm installs still waited for
+that timer; only `npm run nextjshx` in this repository exited at once. On macOS,
 most of the cleanup time is the step in which the Genes session stops
 watching its inputs. The pinned genes-ts tooling watches each folder of the
 Haxe class paths separately, and macOS stops these watches one at a time.

@@ -845,9 +845,10 @@ function packCli(staging, destination) {
   fs.cpSync(path.join(CLI_DIR, ".tmp/src"), path.join(directory, "dist"), { recursive: true });
   fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(directory, "LICENSE"));
   const launcher = path.join(directory, "bin/nextjshx.js");
+  // As tools/cli/bin/nextjshx.js: runCliProcess exits at once after dev (nxhx-s8y.1.134).
   fs.writeFileSync(
     launcher,
-    '#!/usr/bin/env node\n\nimport process from "node:process";\n\nimport { runCli } from "../dist/cli.js";\n\nprocess.exitCode = await runCli(process.argv.slice(2));\n',
+    '#!/usr/bin/env node\n\nimport process from "node:process";\n\nimport { runCliProcess } from "../dist/cli.js";\n\nawait runCliProcess(process.argv.slice(2));\n',
   );
   fs.chmodSync(launcher, 0o755);
   const manifest = packedCliManifest();

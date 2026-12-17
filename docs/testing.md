@@ -1886,19 +1886,19 @@ longest time that the host took to report a probe.
 Next watches the files through its own event stream, in another process,
 so an event that the probe already showed can still reach Next late, or not
 at all. So when a wait for Next fails, the test writes the file that Next
-must see once more, with the same bytes. For a CSS edit, this is the stylesheet. For
-a Haxe edit, it is the generated TSX module. The test waits until the host
-reports that write, and then waits for Next again, with the same limit.
-The run still fails, and the failure message adds one line of evidence
-(nxhx-s8y.1.138). When Next then shows the update, the event of the first
-write most likely did not reach Next, or came late. This points at the file
-events of the host. When Next still does not show it, a lost event does not
-explain the failure: look at Next or NextJsHx. The `[next]` lines of the dev
-output, below the message, show when Next compiled. In two local runs on a
-loaded macOS host, with `fseventsd` at 82% of a CPU, Next showed the update
-120 ms and 225 ms after the second write. In the second run, Next had
-compiled once after the first write and printed nothing after the second,
-so the update can also have been late rather than lost.
+must see once more, with the same bytes. For a CSS edit, this is the
+stylesheet. For a Haxe edit, it is the generated TSX module. The test waits
+until the host reports that write, and then waits for the page again, with
+the same limit. The run still fails, and the failure message adds facts
+(nxhx-s8y.1.138): how many compile lines Next printed after the edit and
+before the second write, whether the page showed the update after the
+second write and how many milliseconds later, and how many compile lines
+Next printed after it. The message draws no conclusion. A second write
+cannot tell a lost file event from a late one, or from an update that Next
+lost after it saw the first write. In two local runs on a loaded macOS
+host, with `fseventsd` at 82% of a CPU, the page showed the update 120 ms
+and 225 ms after the second write. In the second run, Next had printed a
+compile line after the first write and none after the second.
 `node --test scripts/testing/next-update-wait.test.mjs`, the first step of
 `npm run test:dev`, tests this with a stub for the browser.
 

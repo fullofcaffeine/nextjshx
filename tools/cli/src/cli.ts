@@ -966,13 +966,12 @@ function written(stream: NodeJS.WriteStream): Promise<void> {
   });
 }
 
-const invokedPath = process.argv[1];
-if (
-  invokedPath !== undefined &&
-  executableIdentity(invokedPath) ===
-    executableIdentity(fileURLToPath(import.meta.url))
-) {
-  const args = process.argv.slice(2);
+/**
+ * Runs the CLI as the `nextjshx` program with `args`, and sets the exit code
+ * of this process. The npm bin (bin/nextjshx.js) and this module, when Node
+ * runs it, both come here, so both exit at once after dev (nxhx-s8y.1.134).
+ */
+export async function runCliProcess(args: readonly string[]): Promise<void> {
   process.exitCode = await runCli(args);
   // The parser decides whether runCli ran dev; a test of `args[0]` can
   // differ from it (nxhx-s8y.1.134).
@@ -985,4 +984,13 @@ if (
     await Promise.all([written(process.stdout), written(process.stderr)]);
     process.exit();
   }
+}
+
+const invokedPath = process.argv[1];
+if (
+  invokedPath !== undefined &&
+  executableIdentity(invokedPath) ===
+    executableIdentity(fileURLToPath(import.meta.url))
+) {
+  await runCliProcess(process.argv.slice(2));
 }

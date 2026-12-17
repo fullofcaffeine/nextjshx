@@ -9,13 +9,13 @@
 // host reported the probe after 10 s, and the browser still showed the old
 // CSS 30 s later. So when the wait fails, the test writes the watched file
 // once more, with the same bytes, waits until the host reports that write,
-// and waits for Next again, with the same limit. When Next then shows the
-// update, the event of the first write most likely did not reach Next, or
-// came late: this points at the file events of the host. When Next still
-// does not show it, a lost event does not explain the failure: look at Next
-// or NextJsHx. The run fails in both cases; the evidence only goes into the
-// failure message, before the dev output, whose Next lines show when Next
-// compiled.
+// and waits for the page again, with the same limit. The failure message then
+// records facts only: how many compile lines Next printed after the edit and
+// before the second write, whether the page showed the update after the second
+// write and when, and how many compile lines Next printed after it. A second
+// write cannot tell a lost file event from a late one, or from an update that
+// Next lost after it saw the first write, so the message draws no conclusion.
+// The run fails in each case.
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -39,27 +39,38 @@ export async function eventually(label, condition, timeoutMs = 30_000) {
   );
 }
 
+// A line in which Next reports a build, such as `[next] ✓ Compiled in 26ms`.
+const COMPILE_LINE = /^\[next\].*\bCompil(?:ed|ing)\b.*$/gm;
+
+/** How many compile lines `text` holds, and the last one, without its source prefix. */
+export function compileLines(text) {
+  const found = text.match(COMPILE_LINE) ?? [];
+  const count = found.length === 0 ? "no compile line" : `${found.length} compile line${found.length === 1 ? "" : "s"}`;
+  return found.length === 0 ? count : `${count}, the last "${found.at(-1).replace(/^\[next\]\s*/, "").trim()}"`;
+}
+
 /**
- * Returns `waitForNextUpdate(label, watchedFile, condition, baseMs)`. It
- * waits until the host has reported a write (`hostReportedWrites(label)`
- * resolves with how long that took), then up to `loadScaled(baseMs)` until
- * `condition` holds. `watchedFile` is the file whose write Next must see.
- * `root` is the folder that messages name files from, so that they hold no
- * machine path.
+ * Returns `waitForNextUpdate(label, edit, condition, baseMs)`. It waits until
+ * the host has reported a write (`hostReportedWrites(label)` resolves with how
+ * long that took), then up to `loadScaled(baseMs)` until `condition` holds.
+ * `edit.file` is the file whose write Next must see, and `edit.since` is the
+ * length of the dev output (`devOutput()`) before the edit. `root` is the
+ * folder that messages name files from, so that they hold no machine path.
  */
-export function nextUpdateWait({ root, hostReportedWrites, loadScaled, describeLoad }) {
-  return async function waitForNextUpdate(label, watchedFile, condition, baseMs = 30_000) {
+export function nextUpdateWait({ root, hostReportedWrites, loadScaled, describeLoad, devOutput }) {
+  return async function waitForNextUpdate(label, edit, condition, baseMs = 30_000) {
     const fileEventMs = await hostReportedWrites(label);
     try {
       await eventually(label, condition, loadScaled(baseMs));
     } catch (error) {
       const evidence = await secondWriteEvidence({
         label,
-        name: path.relative(root, watchedFile).split(path.sep).join("/"),
-        watchedFile,
+        name: path.relative(root, edit.file).split(path.sep).join("/"),
+        edit,
         condition,
         limitMs: loadScaled(baseMs),
         hostReportedWrites,
+        devOutput,
       });
       throw new Error(
         `${error.message}. The wait started when the host reported the write, ` +
@@ -69,24 +80,33 @@ export function nextUpdateWait({ root, hostReportedWrites, loadScaled, describeL
   };
 }
 
-// Writes `watchedFile` once more with its bytes, and says whether Next then
-// shows the update (see the top of this file).
-async function secondWriteEvidence({ label, name, watchedFile, condition, limitMs, hostReportedWrites }) {
+// Writes the watched file once more with its bytes, and records what Next and
+// the page did (see the top of this file).
+async function secondWriteEvidence({ label, name, edit, condition, limitMs, hostReportedWrites, devOutput }) {
+  const atSecondWrite = devOutput().length;
+  const before =
+    "Evidence: after the edit and before a second write, " +
+    `Next printed ${compileLines(devOutput().slice(edit.since, atSecondWrite))}.`;
+  const verdict =
+    "Inconclusive: a second write cannot tell a lost file event from a late one, " +
+    "or from an update that Next lost after it saw the first write.";
+  let second;
   try {
-    await fs.writeFile(watchedFile, await fs.readFile(watchedFile));
+    await fs.writeFile(edit.file, await fs.readFile(edit.file));
     const reportedMs = await hostReportedWrites(`${label}, second write`);
     const started = Date.now();
     const shown = await eventually(`${label} after a second write`, condition, limitMs).then(
       () => true,
       () => false,
     );
-    const second = `Evidence: the test then wrote ${name} again with the same bytes. The host reported that write after ${reportedMs} ms`;
-    return shown
-      ? `${second}, and Next showed the update ${Date.now() - started} ms later. So the event of the first write most ` +
-          "likely did not reach Next, or came late: this points at the file events of the host, not at Next or NextJsHx."
-      : `${second}, but Next still did not show the update within ${limitMs} ms. So a lost host event does not ` +
-          "explain the failure: look at Next or NextJsHx.";
+    const page = shown
+      ? `the page showed the update ${Date.now() - started} ms later`
+      : `the page still did not show the update within ${limitMs} ms`;
+    second =
+      `The test then wrote ${name} again with the same bytes. The host reported that write after ${reportedMs} ms, ` +
+      `and ${page}. After the second write, Next printed ${compileLines(devOutput().slice(atSecondWrite))}.`;
   } catch (error) {
-    return `Evidence: none. The test could not write ${name} again and wait for Next: ${error.message}`;
+    second = `The test could not write ${name} again and wait for the page: ${error.message}`;
   }
+  return `${before}\n${second}\n${verdict}`;
 }

@@ -1094,7 +1094,11 @@ export async function runProcess(command, args, timeoutSeconds, options = {}) {
   let stopping = null;
   const timer = setTimeout(() => {
     timedOut = true;
-    stopping = stopLane(child, exited);
+    // Handled at once: a failed stop must not end the runner before the
+    // lane's exit, and the leftover check below still runs.
+    stopping = stopLane(child, exited).catch((error) => {
+      console.error(`[test-loop] the stop of the lane at its timeout failed: ${error.message}`);
+    });
   }, timeoutSeconds * 1000);
   let result;
   try {
