@@ -1081,15 +1081,34 @@ file is missing, the script runs `nextjshx generate` once.
   After a build, the server keeps the typed modules. For a display request,
   it types again only the field under the cursor, from the current text, and
   it does not run the `@:build` macros again. For each question, the script
-  starts a new server on a free port, builds once through it with the same
-  build file, asks the question, and stops the server, also when a step
-  fails:
+  starts a new server on a free port and checks that this server answers on
+  the port. Then it builds once through the server with the same build file,
+  asks the question, checks the server again, and stops the server, also
+  when a step fails:
 
   ```sh
-  haxe --wait <port>
+  haxe --wait <port>    # with a new random NXHX_D7_SERVER_ID in its environment
+  haxe --connect <port> -cp <temporary folder> --macro 'D7ServerId.print()'
   haxe --connect <port> .nextjshx/toolchain/nextjshx.hxml --no-output
   haxe --connect <port> .nextjshx/toolchain/nextjshx.hxml --display '<request>'
+  haxe --connect <port> -cp <temporary folder> --macro 'D7ServerId.print()'
   ```
+
+  The check makes sure that no other program gives a warm answer. Another
+  program can start to listen on the port after the script finds the port
+  free and before the server listens on it. Then that program answers the
+  build and the question (see
+  [the 2026-12-16 run](#d7-with-the-genes-ts-display-fixes-2026-12-16)). The
+  script starts each server with a new random id in the environment variable
+  `NXHX_D7_SERVER_ID`. The check asks the program on the port, through
+  `haxe --connect` as the build and the question do, to run an init macro.
+  The macro prints that variable from the environment of the program that
+  runs it, so only the server that the script started can print the id. The
+  server listens on the port from the first check to the second one, so the
+  build and the question also go to it. When an answer to a check does not
+  hold the id, the run stops with an error that names the port and that
+  answer, and the script records nothing. The macro is in a temporary folder,
+  which the script deletes after each check.
 
   The build uses `--no-output`, so it writes no file. A build with output
   gave the same kind of answer to all 20 questions: the same errors, the same
@@ -1106,9 +1125,10 @@ while the user types; the request then carries the changed text in
 builds the project once for each question.
 
 Each Haxe step has a limit of two minutes: the start of a server until it
-accepts connections, a build, or a question. A step that takes longer stops
-the run with an error, so a hung compiler or server cannot block it. Each
-Haxe process runs in its own process group, under a small guard program.
+accepts connections, a check, a build, or a question. A step that takes
+longer stops the run with an error, so a hung compiler or server cannot
+block it. Each Haxe process runs in its own process group, under a small
+guard program.
 When the script ends in any way, also by a SIGKILL, which no handler can
 catch, the guard stops its group. When its command exits, the guard also
 stops its group, so a process that the command left does not keep running.
@@ -1443,13 +1463,22 @@ The three questions that still fail ask about a prop name:
 gets an empty answer in both modes: no completion items, no hover, and no
 location. A prop name has no Haxe expression of its own, so the compiler has
 nothing to complete, hover, or define there (cause 4). This needs new
-genes-ts design, as the trial fix above predicted.
+genes-ts design (genes `genes-bq8a`), as the trial fix above predicted. The
+report names cause 4 as the known blocker of these three questions in both
+modes. Until nxhx-s8y.2.18, the report named no blocker for them, and the
+script kept the labels of causes 5 and 6 on three controls that now work.
+`npm run test:d7-editor` now fails when a question names a blocker for a
+mode in which its recorded answer works, or names none for a mode in which
+its answer fails.
 
 A first recording got one other warm answer for `hxx.completion.prop`: the
 error `HTTP/1.1 505 HTTP Version Not Supported`. Another program on the host
 had answered on the port that the script had found free. A second recording
 did not get it, and its other answers were the same.
-`benchmarks/d7-editor-answers.json` holds the second recording.
+`benchmarks/d7-editor-answers.json` holds the second recording. From
+nxhx-s8y.2.18, the script checks that the server it started answers on the
+port (see [Ask the questions](#ask-the-questions)). So such an answer now
+stops the run with an error, and the script records nothing.
 
 ## D8 fixtures
 

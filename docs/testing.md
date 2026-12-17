@@ -2189,11 +2189,16 @@ side, and the `--mode` and `--record` options. It runs the Haxe steps with
 a stand-in for the `haxe` command, which starts a second process as the lix
 command does. It checks that both processes are stopped after a warm
 question, also after a failed build. It checks that a stop sends SIGKILL to
-a process that ignores SIGTERM, after the grace period. It makes each step
-hang in turn (the start of a server, a build, a warm question, and a cold
-question), and checks that the step fails after its time limit and leaves no
-process. The start of a server has its own limit, so a slow start cannot use
-up the limit of a later step. The check needs the process ids that the
+a process that ignores SIGTERM, after the grace period. It checks that a warm
+question fails with a message that names the port, and gives no answer, when
+the program on the port is not the server that the script started. The test
+uses two cases: another program that took the port before the server
+listened on it, and no server after the question. The other program gets
+only the check, not the build or the question. It makes each step hang in
+turn (the start of a server, the check of a server, a build, a warm
+question, and a cold question), and checks that the step fails after its
+time limit and leaves no process. The start of a server has its own limit,
+so a slow start cannot use up the limit of a later step. The check needs the process ids that the
 stand-in writes. When a step times out before the stand-in has written them,
 which a slow start under load can cause, the step runs again with twice the
 limit, from 2 s. All tries share half of the lane's limit, which the test
@@ -2211,7 +2216,9 @@ measurement, and through the report. In both modes, they
 must give 11 of 14 HXX questions and 6 of 6 controls. Only the three prop
 questions may fail, each with an empty answer (no list, no hover, no
 location), because a prop name has no Haxe expression of its own (cause 4
-in the DX benchmark). The controls that genes-ts causes 5 and 6 blocked must
+in the DX benchmark). In each mode, a question must name a known blocker
+exactly when its recorded answer fails, and the three prop questions must
+name cause 4. The controls that genes-ts causes 5 and 6 blocked must
 answer the declared name, and each hover and definition inside markup must
 give the expected declaration. The marks that NextJsHx keeps on the page
 class have no position of their own, and `npm run test:compiler-server`
