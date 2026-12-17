@@ -384,6 +384,26 @@ function parseArguments(
   });
 }
 
+/**
+ * The command that `runCli` runs for `args`, found by the argument parser of
+ * the CLI, or undefined when the CLI prints its help or version or rejects
+ * the arguments. Only the first argument names the command, so a flag
+ * before it, as in `nextjshx --verbose dev`, is a usage error.
+ */
+export function cliCommand(
+  args: readonly string[],
+): CommandName | undefined {
+  try {
+    const parsed = parseArguments(args);
+    return parsed === "help" || parsed === "version"
+      ? undefined
+      : parsed.command;
+  } catch {
+    // runCli reports the same failure; it runs no command.
+    return undefined;
+  }
+}
+
 function linesForChanges(
   changes: Readonly<
     Record<"create" | "update" | "unchanged" | "remove", readonly string[]>
@@ -946,15 +966,16 @@ function written(stream: NodeJS.WriteStream): Promise<void> {
   });
 }
 
-const invokedPath = process.argv[1];
-if (
-  invokedPath !== undefined &&
-  executableIdentity(invokedPath) ===
-    executableIdentity(fileURLToPath(import.meta.url))
-) {
-  const args = process.argv.slice(2);
+/**
+ * Runs the CLI as the `nextjshx` program with `args`, and sets the exit code
+ * of this process. The npm bin (bin/nextjshx.js) and this module, when Node
+ * runs it, both come here, so both exit at once after dev (nxhx-s8y.1.134).
+ */
+export async function runCliProcess(args: readonly string[]): Promise<void> {
   process.exitCode = await runCli(args);
-  if (args[0] === "dev") {
+  // The parser decides whether runCli ran dev; a test of `args[0]` can
+  // differ from it (nxhx-s8y.1.134).
+  if (cliCommand(args) === "dev") {
     // dev has stopped Next and closed its Genes session, and that session
     // has stopped its Haxe compiler. The pinned genes-ts tooling still keeps
     // a timer of its shutdown bound (2 s) after the compiler has exited,
@@ -963,4 +984,13 @@ if (
     await Promise.all([written(process.stdout), written(process.stderr)]);
     process.exit();
   }
+}
+
+const invokedPath = process.argv[1];
+if (
+  invokedPath !== undefined &&
+  executableIdentity(invokedPath) ===
+    executableIdentity(fileURLToPath(import.meta.url))
+) {
+  await runCliProcess(process.argv.slice(2));
 }

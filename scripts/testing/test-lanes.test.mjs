@@ -2058,6 +2058,25 @@ function laneThatStarts(pidFile, child, tag, after = "") {
 const STAYS = "setInterval(() => {}, 1000)";
 const IGNORES_SIGTERM = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
 
+/**
+ * A lane script that starts a stand-in for `nextjshx dev` in a process group
+ * of its own. The stand-in ignores SIGTERM and starts a stand-in for the Haxe
+ * compiler; it writes both pids, as `{ dev, haxe }`, to the file that the
+ * environment variable DEMO_PIDS names, so that the commands that the runner
+ * prints hold no machine path. The lane then runs until its timeout.
+ */
+const LANE_WITH_OWN_GROUP_DEV = (() => {
+  const dev =
+    `const haxe = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(STAYS)}, "demo-haxe-server"], { stdio: "ignore" }); ` +
+    'require("node:fs").writeFileSync(process.env.DEMO_PIDS, JSON.stringify({ dev: process.pid, haxe: haxe.pid })); ' +
+    IGNORES_SIGTERM;
+  return [
+    "-e",
+    `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(dev)}, "demo-own-group-dev"], { stdio: "ignore", detached: true }).unref();
+     setInterval(() => {}, 1000);`,
+  ];
+})();
+
 /** Waits until no process has `pid`: a killed process is gone once init has reaped it. */
 async function assertGone(pid, label) {
   const deadline = Date.now() + 5_000;
@@ -2119,6 +2138,34 @@ test("a lane that fails or times out keeps its outcome, and its leftover process
     assert.equal(hung.timedOut, true);
     assert.equal(laneOutcome(hung, []), "timeout");
     await assertGone(Number(fs.readFileSync(pidFile, "utf8")), "the child of a lane that timed out");
+  });
+});
+
+// nxhx-s8y.1.134: cli.dev starts `nextjshx dev` in a process group of its
+// own, and dev starts the shared Haxe compiler. When the lane timed out, the
+// runner sent SIGTERM and, 250 ms later, SIGKILL to the lane's group only, so
+// dev and its compiler ran on. Here a stand-in for dev ignores SIGTERM in a
+// group of its own, and its child stands in for the compiler.
+test("a lane that times out has a process that it started in a group of its own stopped, with that process's child", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+  await withPidFile(async (pidFile) => {
+    const lane = await runProcess(process.execPath, LANE_WITH_OWN_GROUP_DEV, 3, {
+      stdio: "ignore",
+      env: { DEMO_PIDS: pidFile },
+      leftovers: { settleMs: 500 },
+    });
+    const { dev, haxe } = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+    try {
+      assert.equal(lane.timedOut, true);
+      assert.equal(laneOutcome(lane, []), "timeout");
+      await assertGone(dev, "the stand-in for dev in its own group");
+      await assertGone(haxe, "the child of the stand-in for dev");
+    } finally {
+      for (const pid of [dev, haxe]) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
   });
 });
 

@@ -26,7 +26,7 @@
     },
     {
       "id": "loop.self",
-      "description": "Prove unknown-path expansion, nonzero propagation, timeout classification, child cleanup, and that a lane that leaves a process running fails and leaves nothing running.",
+      "description": "Prove unknown-path expansion, nonzero propagation, timeout classification, child cleanup, that a lane that leaves a process running fails and leaves nothing running, and that a lane that times out has every process that it started stopped, also one in a group of its own.",
       "npmScript": "test:loop:self",
       "owners": ["test harness failure propagation"],
       "paths": ["scripts/testing/test-lanes.mjs", "scripts/testing/test-lanes.test.mjs", "config/test-lanes.json", "schemas/test-lanes.schema.json"],
@@ -70,7 +70,7 @@
     },
     {
       "id": "process.tree",
-      "description": "Prove that a test script stops a server together with every process that the server started, such as the Haxe compiler server of nextjshx dev: after a server misses its stop deadline and gets SIGKILL, after a server exits but leaves its child, and when a signal ends the script. Prove that lane errors name such a process without a machine path.",
+      "description": "Prove that a test script stops a server together with every process that the server started, such as the Haxe compiler server of nextjshx dev: after a server misses its stop deadline and gets SIGKILL, after a server exits but leaves its child, when a signal ends the script, also right after startServer, and with a group stop that reaches a process in a group of its own. Prove that lane errors name such a process without a machine path.",
       "npmScript": "test:process-tree",
       "owners": ["test harness process cleanup"],
       "paths": ["scripts/testing/process-tree.mjs", "scripts/testing/process-tree.test.mjs"],
@@ -1273,7 +1273,7 @@
       "description": "Own serialized rebuilds, compiler-server lifecycle, last-good output, recovery, HMR, and process cleanup, under a bare nextjshx dev that must start Next's default bundler, Turbopack; then serve one Haxe edit under nextjshx dev -- --webpack.",
       "npmScript": "test:dev",
       "owners": ["development loop"],
-      "paths": ["tools/cli/src/dev*.ts", "tools/cli/src/watch*.ts", "tools/cli/test/dev*.test.ts", "tools/cli/test/watch*.test.ts", "tools/cli/test/support/**", "scripts/testing/dev-loop.mjs", "scripts/examples/dev-with-styles.mjs"],
+      "paths": ["tools/cli/src/dev*.ts", "tools/cli/src/watch*.ts", "tools/cli/test/dev*.test.ts", "tools/cli/test/watch*.test.ts", "tools/cli/test/support/**", "scripts/testing/dev-loop.mjs", "scripts/testing/next-update-wait.mjs", "scripts/testing/next-update-wait.test.mjs", "scripts/examples/dev-with-styles.mjs"],
       "reverseDependencies": [],
       "ring": "R3",
       "costClass": "xlarge",

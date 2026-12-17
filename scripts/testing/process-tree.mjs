@@ -20,13 +20,21 @@
 // blocks. `stopTreeOnExit` makes SIGINT, SIGTERM, and SIGHUP end the script
 // through `process.exit` while a registered server runs, and the `exit`
 // handler then sends SIGKILL to each such server and its descendants.
+// `startServer` starts a server and registers it in one step, so a signal
+// stops the server from its start (nxhx-s8y.1.134).
+//
+// The lane runner (scripts/testing/test-lanes.mjs) stops a lane at its
+// timeout with `stopProcessTree` and `group`: the SIGTERM and the SIGKILL go
+// to the lane's whole process group, and the SIGKILL also reaches each
+// process that the lane started in a group of its own, such as
+// `nextjshx dev` in cli.dev (nxhx-s8y.1.134).
 //
 // What it does not do: it finds descendants through their parent, so it
 // cannot find a process whose parent exited before the first look. The lane
 // runner kills the process group of each lane when the lane ends, and fails
 // the lane when a process of the group still runs (scripts/testing/test-lanes.mjs).
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 import process from "node:process";
 
@@ -107,12 +115,13 @@ export function describeCommand(args, root = process.cwd(), home = os.homedir())
  * to every process that it started (see the top of this file). Resolves when
  * `child` has exited. Returns whether it exited within the grace time, and
  * the commands of the processes that it started and that still ran after it
- * exited; they got SIGKILL then.
+ * exited; they got SIGKILL then. With `group`, `child` leads its own process
+ * group, and the SIGTERM and the SIGKILL to `child` go to that whole group.
  */
 export async function stopProcessTree(
   child,
   exited,
-  { graceMs = STOP_GRACE_MS, label = "server", log = console.error, processList = listProcesses } = {},
+  { graceMs = STOP_GRACE_MS, group = false, label = "server", log = console.error, processList = listProcesses } = {},
 ) {
   if (!running(child)) {
     await exited;
@@ -127,8 +136,10 @@ export async function stopProcessTree(
     await exited;
     return { graceful, leftovers: [] };
   }
+  // A negative pid signals the process group that `child` leads.
+  const target = group ? -child.pid : child.pid;
   const before = processDescendants(child.pid, await readTable(processList));
-  child.kill("SIGTERM");
+  signalQuietly(target, "SIGTERM");
   const graceful = await Promise.race([exited.then(() => true), delay(graceMs, false)]);
   let tree = before;
   if (!graceful && running(child)) {
@@ -136,7 +147,7 @@ export async function stopProcessTree(
     const now = processDescendants(child.pid, await readTable(processList));
     const known = new Set(now.map((entry) => entry.pid));
     tree = [...now, ...before.filter((entry) => !known.has(entry.pid))];
-    signalQuietly(child.pid, "SIGKILL");
+    signalQuietly(target, "SIGKILL");
     for (const entry of now) {
       signalQuietly(entry.pid, "SIGKILL");
     }
@@ -225,4 +236,16 @@ export function stopTreeOnExit(child) {
       setHandlers(false);
     }
   });
+}
+
+/**
+ * Start a server with `spawn` and register it with `stopTreeOnExit` at once,
+ * so that a signal to this script stops it and its descendants from its
+ * start (nxhx-s8y.1.134). Returns the child and a promise of its exit code.
+ * Call `stopProcessTree` for the orderly stop.
+ */
+export function startServer(command, args, options) {
+  const child = spawn(command, args, options);
+  stopTreeOnExit(child);
+  return { child, exited: new Promise((resolve) => child.once("exit", resolve)) };
 }

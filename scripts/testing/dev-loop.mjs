@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
 import { launchBoundedBrowser, parseProcessTable, withStepDeadline } from "./bounded-browser.mjs";
+import { eventually, nextUpdateWait } from "./next-update-wait.mjs";
 
 // Playwright gives some calls no timeout, such as the evaluation step of
 // locator.evaluate, so each one goes through the shared step deadline
@@ -161,7 +162,9 @@ const EXIT_AFTER_CLEANUP_CEILING_MS = 1_500;
 // messages, Turbopack started to rebuild at most 0.2 s after that, or before
 // it; one run without that record still failed 30 s after the probe, for a
 // reason not known (see docs/testing.md). A write that Next misses still
-// fails the browser wait, which keeps its limit.
+// fails the browser wait, which keeps its limit. The failure then records
+// Next's compile lines and whether the page updated after a second write of
+// the same bytes (nxhx-s8y.1.138, see next-update-wait.mjs).
 const FILE_EVENT_LIMIT_MS = 300_000;
 const FILE_EVENT_PROBE_INTERVAL_MS = 1_000;
 // The longest time that the host took to report a probe, for the OK line.
@@ -222,20 +225,20 @@ async function hostReportedWrites(label) {
   return delay;
 }
 
-// Wait until Next shows a write that it must see: first until the host has
+// waitForNextUpdate(label, { file, since }, condition, baseMs): wait until
+// Next shows a write of `file` that it must see: first until the host has
 // reported the write (see FILE_EVENT_LIMIT_MS), then up to baseMs at the host
-// load until `condition` holds.
-async function waitForNextUpdate(label, condition, baseMs = 30_000) {
-  const fileEventMs = await hostReportedWrites(label);
-  try {
-    await eventually(label, condition, loadScaled(baseMs));
-  } catch (error) {
-    throw new Error(
-      `${error.message}. The wait started when the host reported the write, ` +
-        `${fileEventMs} ms after it (${describeLoad()}).`,
-    );
-  }
-}
+// load until `condition` holds. `since` is the length of the dev output
+// before the edit. When the wait fails, the file is written once more, and
+// the failure records Next's compile lines and whether the page then updated
+// (nxhx-s8y.1.138; see next-update-wait.mjs).
+const waitForNextUpdate = nextUpdateWait({
+  root: ROOT,
+  hostReportedWrites,
+  loadScaled,
+  describeLoad,
+  devOutput: () => output,
+});
 
 async function run(command, args, cwd = ROOT) {
   await new Promise((resolve, reject) => {
@@ -594,24 +597,6 @@ async function adapterDigests() {
 function changedAdapters(before, after) {
   return GENERATED_ADAPTERS.filter(
     (relative) => before.get(relative) !== after.get(relative),
-  );
-}
-
-async function eventually(label, condition, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError = null;
-  while (Date.now() < deadline) {
-    try {
-      if (await condition()) {
-        return;
-      }
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(
-    `${label} did not complete within ${timeoutMs}ms${lastError === null ? "" : `: ${lastError.message}`}`,
   );
 }
 
@@ -1087,6 +1072,7 @@ try {
   // Next—not the Haxe compiler—owns this stylesheet edit. Seeing the browser
   // update proves the annotation produced an ordinary Next CSS import rather
   // than a copied file or a second style watcher.
+  const beforeCssEdit = output.length;
   await fs.writeFile(
     GLOBAL_CSS,
     originalCss.replace(ORIGINAL_CSS_COLOR, EDITED_CSS_COLOR),
@@ -1094,11 +1080,14 @@ try {
   );
   await waitForNextUpdate(
     "browser CSS update through Next dev",
+    { file: GLOBAL_CSS, since: beforeCssEdit },
     async () => (await headerColor()) === EDITED_CSS_COLOR,
   );
+  const beforeCssRestoration = output.length;
   await fs.writeFile(GLOBAL_CSS, originalCss, "utf8");
   await waitForNextUpdate(
     "browser CSS restoration through Next dev",
+    { file: GLOBAL_CSS, since: beforeCssRestoration },
     async () => (await headerColor()) === ORIGINAL_CSS_COLOR,
   );
 
@@ -1123,6 +1112,7 @@ try {
   );
   await waitForNextUpdate(
     "browser Fast Refresh after a valid Haxe edit",
+    { file: GENERATED_SOURCE, since: beforeSecond },
     async () => (await copy.textContent()) === SECOND_MARKER,
   );
   const lastGood = await lastGoodDigest();
@@ -1203,6 +1193,7 @@ try {
   );
   await waitForNextUpdate(
     "browser Fast Refresh after Haxe recovery",
+    { file: GENERATED_SOURCE, since: beforeRecovery },
     async () => (await copy.textContent()) === THIRD_MARKER,
   );
 
@@ -1264,6 +1255,7 @@ try {
   );
   await waitForNextUpdate(
     "fixture restoration rebuild",
+    { file: GENERATED_SOURCE, since: beforeRestoration },
     async () => (await copy.textContent()) === ORIGINAL_MARKER,
   );
   // That was the last use of Chrome. Close it now, not at the end, so the
@@ -1334,6 +1326,7 @@ try {
   );
   await waitForNextUpdate(
     "webpack next dev serves the Haxe edit",
+    { file: GENERATED_SOURCE, since: beforeWebpackEdit },
     async () => {
       const response = await fetch(`http://127.0.0.1:${webpackPort}/haxe`, {
         signal: AbortSignal.timeout(20_000),

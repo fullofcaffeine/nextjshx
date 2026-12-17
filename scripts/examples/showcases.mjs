@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promises as fs, realpathSync } from "node:fs";
 import net from "node:net";
@@ -14,7 +14,7 @@ import ts from "typescript";
 
 import { launchBoundedBrowser, withStepDeadline } from "../testing/bounded-browser.mjs";
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
-import { stopProcessTree, stopTreeOnExit } from "../testing/process-tree.mjs";
+import { startServer, stopProcessTree } from "../testing/process-tree.mjs";
 import { NEXT_VERSION, REACT_VERSION } from "../compat/next-version.mjs";
 import { assertSupportedNode } from "../compat/node-version.mjs";
 import { checkAdapterIgnores } from "./adapter-ignores.mjs";
@@ -1188,9 +1188,12 @@ async function smokeFieldAtlas(page, port, viewport) {
   assertBrowserHealth(observed, `field atlas ${viewport.name}`);
 }
 
-async function browserSmoke(showcase) {
+// The production smoke of one showcase. `next start` is registered with the
+// exit handler of process-tree.mjs when it starts, so a signal to this script
+// stops it at any step (nxhx-s8y.1.134). A test passes a fake `nextBin`.
+export async function browserSmoke(showcase) {
   const port = await reservePort();
-  const child = spawn(
+  const { child, exited: exitPromise } = startServer(
     process.execPath,
     [showcase.nextBin ?? NEXT_BIN, "start", ".", "-H", "127.0.0.1", "-p", String(port)],
     {
@@ -1199,7 +1202,6 @@ async function browserSmoke(showcase) {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  stopTreeOnExit(child);
   let output = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
@@ -1209,7 +1211,6 @@ async function browserSmoke(showcase) {
     output += chunk;
     process.stderr.write(chunk);
   });
-  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
   await withServerAndBrowser({
     name: showcase.name,
     server: {
@@ -1367,7 +1368,7 @@ export async function withDevServer(showcase, bundlerFlag, body, { cli = CLI_BIN
   const agentsFile = path.join(showcase.directory, "AGENTS.md");
   const agentsBefore = await readOptionalText(agentsFile);
   const port = await reservePort();
-  const child = spawn(
+  const { child, exited: exitPromise } = startServer(
     process.execPath,
     [cli, "dev", "--", bundlerFlag, "-H", "127.0.0.1", "-p", String(port)],
     {
@@ -1376,7 +1377,6 @@ export async function withDevServer(showcase, bundlerFlag, body, { cli = CLI_BIN
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  stopTreeOnExit(child);
   let output = "";
   let lastOutputAt = Date.now();
   const record = (chunk) => {
@@ -1385,7 +1385,6 @@ export async function withDevServer(showcase, bundlerFlag, body, { cli = CLI_BIN
   };
   child.stdout.on("data", record);
   child.stderr.on("data", record);
-  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
   const read = () => {
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new ShowcaseFailure(`${showcase.name}: nextjshx dev exited early:\n${output}`);

@@ -98,7 +98,7 @@
     "test:client-components": "node scripts/testing/client-components.mjs",
     "test:mdx-components": "node scripts/testing/mdx-components.mjs",
     "test:content-blocks": "node scripts/testing/content-blocks.mjs",
-    "test:dev": "node scripts/testing/dev-loop.mjs",
+    "test:dev": "node --test scripts/testing/next-update-wait.test.mjs && node scripts/testing/dev-loop.mjs",
     "test:server-functions": "node scripts/testing/server-functions.mjs",
     "test:cache-boundaries": "node scripts/testing/cache-boundaries.mjs",
     "test:compiler-server": "node scripts/testing/compiler-server.mjs && node --test scripts/testing/compiler-server.test.mjs",

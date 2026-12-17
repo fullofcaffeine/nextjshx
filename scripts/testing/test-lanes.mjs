@@ -9,7 +9,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { describeCommand } from "./process-tree.mjs";
+import { describeCommand, stopProcessTree } from "./process-tree.mjs";
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -945,7 +945,17 @@ function signalGroup(pgid, signal) {
   } catch {}
 }
 
-async function stopProcessGroup(child) {
+/**
+ * Stops a lane at its timeout, or when the runner is told to stop. `exited`
+ * resolves when the lane's process has exited. The runner sends SIGTERM to
+ * the lane's process group and gives the lane up to LEFTOVER_GRACE_MS to
+ * exit. Then it sends SIGKILL to the group and to every process that the
+ * lane started, also to one in a group of its own (see process-tree.mjs).
+ * Before nxhx-s8y.1.134 only the group got SIGKILL, 250 ms after the
+ * SIGTERM: when cli.dev timed out while `nextjshx dev` ran in its own group,
+ * dev and its Haxe compiler ran on.
+ */
+async function stopLane(child, exited) {
   if (process.platform === "win32") {
     if (child.exitCode !== null || child.signalCode !== null) {
       return;
@@ -961,8 +971,15 @@ async function stopProcessGroup(child) {
     }
     return;
   }
-  signalGroup(child.pid, "SIGTERM");
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  if (child.pid === undefined) {
+    // The lane did not start.
+    return;
+  }
+  await stopProcessTree(child, exited, {
+    graceMs: LEFTOVER_GRACE_MS,
+    group: true,
+    label: "[test-loop] the lane",
+  });
   // Also after npm has exited: another process of the lane would run on.
   signalGroup(child.pid, "SIGKILL");
 }
@@ -1049,13 +1066,14 @@ async function stopLeftoverProcesses(
   return left.map((entry) => describeCommand(entry.args, ROOT));
 }
 
-// The lane processes that run now, so that a signal can stop them.
-const runningChildren = new Set();
+// The lane processes that run now, each with a promise of its exit, so that
+// a signal can stop them.
+const runningChildren = new Map();
 
 /**
- * Runs `command` as the leader of a new process group, stops the group at
- * `timeoutSeconds`, and then stops each process of the group that is left
- * (see stopLeftoverProcesses). `leftovers` names those processes.
+ * Runs `command` as the leader of a new process group, stops the lane at
+ * `timeoutSeconds` (see stopLane), and then stops each process of the group
+ * that is left (see stopLeftoverProcesses). `leftovers` names those processes.
  */
 export async function runProcess(command, args, timeoutSeconds, options = {}) {
   const started = performance.now();
@@ -1065,22 +1083,33 @@ export async function runProcess(command, args, timeoutSeconds, options = {}) {
     stdio: options.stdio ?? "inherit",
     detached: process.platform !== "win32",
   });
-  runningChildren.add(child);
+  const exit = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  // A stop waits for the exit only; the caller gets a spawn error below.
+  const exited = exit.catch(() => undefined);
+  runningChildren.set(child, exited);
   let timedOut = false;
-  const timer = setTimeout(async () => {
+  let stopping = null;
+  const timer = setTimeout(() => {
     timedOut = true;
-    await stopProcessGroup(child);
+    // Handled at once: a failed stop must not end the runner before the
+    // lane's exit, and the leftover check below still runs.
+    stopping = stopLane(child, exited).catch((error) => {
+      console.error(`[test-loop] the stop of the lane at its timeout failed: ${error.message}`);
+    });
   }, timeoutSeconds * 1000);
   let result;
   try {
-    result = await new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", (code, signal) => resolve({ code, signal }));
-    });
+    result = await exit;
   } finally {
     clearTimeout(timer);
     runningChildren.delete(child);
   }
+  // The stop at the timeout goes on after the lane's exit: it stops the
+  // processes that the lane started.
+  await stopping;
   const durationMs = Math.round(performance.now() - started);
   const leftovers = child.pid === undefined ? [] : await stopLeftoverProcesses(child.pid, options.leftovers);
   return {
@@ -1701,7 +1730,7 @@ function stopOnSignals(lock) {
   const handlers = new Map();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     const handler = async () => {
-      await Promise.all([...runningChildren].map(stopProcessGroup));
+      await Promise.all([...runningChildren].map(([child, exited]) => stopLane(child, exited)));
       lock.release();
       process.exit(128 + os.constants.signals[signal]);
     };
@@ -1804,6 +1833,7 @@ async function selfTest(manifest) {
     throw new TestLaneFailure("deliberate child timeout did not terminate and classify the process");
   }
   await leftoverSelfTest();
+  await ownGroupTimeoutSelfTest();
   // A child process that writes inside and outside its roots: the check must
   // report exactly the write outside.
   const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-write-check-"));
@@ -1889,6 +1919,61 @@ async function leftoverSelfTest() {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// A lane that times out while a process that it started in a group of its
+// own runs, as cli.dev starts `nextjshx dev`, which starts the shared Haxe
+// compiler. The stand-in for dev ignores SIGTERM. Before nxhx-s8y.1.134, the
+// runner signalled only the lane's group, so both ran on.
+async function ownGroupTimeoutSelfTest() {
+  if (process.platform === "win32") {
+    return;
+  }
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-own-group-"));
+  const pidFile = path.join(folder, "pids");
+  // The pid file comes through the environment, so the commands that the
+  // runner prints hold no machine path.
+  const dev =
+    'const haxe = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "nextjshx-own-group-haxe-self-test"], { stdio: "ignore" }); ' +
+    'require("node:fs").writeFileSync(process.env.NEXTJSHX_SELF_TEST_PIDS, JSON.stringify([process.pid, haxe.pid])); ' +
+    'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);';
+  let pids = [];
+  try {
+    const lane = await runProcess(
+      process.execPath,
+      [
+        "-e",
+        `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(dev)}, "nextjshx-own-group-dev-self-test"], { stdio: "ignore", detached: true }).unref();
+         setInterval(() => {}, 1000);`,
+      ],
+      3,
+      { stdio: "ignore", env: { NEXTJSHX_SELF_TEST_PIDS: pidFile }, leftovers: { settleMs: 500 } },
+    );
+    if (!fs.existsSync(pidFile)) {
+      throw new TestLaneFailure("the own-group self-test lane did not start its processes before its timeout");
+    }
+    pids = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+    if (laneOutcome(lane, []) !== "timeout") {
+      throw new TestLaneFailure(`the own-group self-test lane did not time out: ${JSON.stringify(lane)}`);
+    }
+    // A killed process is gone once init has reaped it.
+    const deadline = Date.now() + 5_000;
+    while (pids.some(processRuns)) {
+      if (Date.now() > deadline) {
+        throw new TestLaneFailure(
+          "a process that a lane started in a group of its own, or its child, still runs after the lane timed out",
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } finally {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
     fs.rmSync(folder, { recursive: true, force: true });
   }
 }
