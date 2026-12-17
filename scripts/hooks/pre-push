@@ -20,7 +20,13 @@ PUSHED_REFS="$(cat)"
 # CI is the push gate. This hook keeps the checks that must pass before
 # anything leaves the machine (secrets and machine-local paths), the quick
 # smoke suite, and the ownPathsOnly lanes that the pushed commits change. CI
-# runs every lane; see .github/workflows/governance.yml.
+# runs every lane on each push, except the nightly-only lanes that the manifest
+# marks; see .github/workflows/governance.yml and docs/testing.md.
+#
+# The lanes below test the checked-out tree, with its changes that are not
+# committed, and not the pushed commits. The pushed refs only select the
+# ownPathsOnly lanes. So a push of a ref that is not checked out does not test
+# that ref here.
 
 echo "[pre-push] Scanning every reachable Git revision for secrets..."
 bash "$ROOT_DIR/scripts/security/run-gitleaks.sh"

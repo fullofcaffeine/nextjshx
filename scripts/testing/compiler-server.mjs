@@ -125,7 +125,9 @@
  * sequences prints its total. On exit, also after SIGTERM or SIGINT, the
  * script removes every fixture file that it wrote (see `cleanUp`), and each
  * run first removes what a run that got SIGKILL left (see `removeLeftovers`).
- * compiler-server.test.mjs checks both.
+ * compiler-server.test.mjs checks both. The npm script passes `--lane`: then
+ * the run fails unless every sequence passed, also when the direct-run guard
+ * at the end of this file is false and no sequence runs (see LANE_FLAG).
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -995,12 +997,18 @@ const SEQUENCE_GROUPS = Object.freeze([
   { name: "route-hrefs", sequences: [routeHrefs] },
 ]);
 
+const SEQUENCE_COUNT = SEQUENCE_GROUPS.reduce((count, group) => count + group.sequences.length, 0);
+let passedSequences = 0;
+
 const elapsed = (started) => `${((Date.now() - started) / 1000).toFixed(1)} s`;
 
 async function runGroup({ name, sequences }) {
   const started = Date.now();
   try {
-    for (const sequence of sequences) await sequence();
+    for (const sequence of sequences) {
+      await sequence();
+      passedSequences += 1;
+    }
   } catch (error) {
     console.error(`[compiler-server] ${name}: failed after ${elapsed(started)}`);
     throw error;
@@ -1023,7 +1031,30 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  console.log(`[compiler-server] every build through a shared server gave the verdict and the plans of a fresh build (${elapsed(started)})`);
+  console.log(
+    `[compiler-server] every build through a shared server gave the verdict and the plans of a fresh build ` +
+      `(${passedSequences} of ${SEQUENCE_COUNT} sequences, ${elapsed(started)})`,
+  );
+}
+
+/**
+ * The npm script of the lane passes this flag. With it, the run fails unless every sequence passed
+ * (nxhx-s8y.1.140). The direct-run guard below can be false, for example after a change of the entry path, under
+ * a wrapper, or through a symlink. Then no sequence runs, and without this check the script exits 0, so the lane
+ * passes with no build. The check is outside the guard, so a false guard cannot skip it.
+ * compiler-server.test.mjs runs the lane's command with the guard false and requires this failure.
+ */
+const LANE_FLAG = "--lane";
+if (process.argv.slice(2).includes(LANE_FLAG)) {
+  process.on("exit", (code) => {
+    if (code !== 0 || passedSequences === SEQUENCE_COUNT) return;
+    console.error(
+      `[compiler-server] ERROR: ${passedSequences} of ${SEQUENCE_COUNT} sequences passed, and no failure was reported. ` +
+        `With ${LANE_FLAG}, every sequence must pass. When none ran, the direct-run guard at the end of the script ` +
+        `was false: process.argv[1] is ${shown(process.argv[1] ?? "(none)")}.`,
+    );
+    process.exitCode = 1;
+  });
 }
 
 // compiler-server.test.mjs imports `withServer`, so the lane runs only when this file is the script.

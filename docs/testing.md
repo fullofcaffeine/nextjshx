@@ -306,8 +306,9 @@ to library code selects `todo.smoke` or `todo.e2e` without `todo.build`.
 
 ### What CI runs
 
-CI runs every lane on each push and pull request to `main`, except
-`security.beads-reader`, which runs in the daily run (below).
+CI runs every lane on each push and pull request to `main`, except the
+nightly-only lanes that the manifest marks, which run in the daily run
+(below).
 `npm run test:loop:validate` fails when a
 lane runs nowhere in CI. A lane counts as covered when one of these is true:
 
@@ -396,7 +397,10 @@ or a remote commit that the checkout does not have, with `origin/main`. Like
 `--base`, the diff starts at the merge base, so a merge commit counts with the
 changes that it brings in. Git runs no pre-commit hook for a merge commit, so
 this is where a merged change to the Beads reader runs before the push. An
-unrelated push runs no lane and takes about a second.
+unrelated push runs no lane and takes about a second. The pushed refs only
+select these lanes. The smoke lanes and these lanes test the checked-out tree,
+with its changes that are not committed, and not the pushed commits. So a
+push of a ref that is not checked out does not test that ref before the push.
 
 The Beads scan (`scripts/security/run-beads-gitleaks.sh`, also run by
 `npm run beads:push`) asks `bd --readonly` which Dolt commit `main` has, the
@@ -441,8 +445,10 @@ pushed commits change one of them.
 
 **CI is the push gate** (owner decision of 2026-12-02). Work is pushed to
 `main` after the pre-push hook passes, and CI then runs every lane on that
-commit (`security.beads-reader` only in the daily run, see above). CI finds a problem after the push; it does not prevent the push. A red
-CI run on `main` stops new work until it is fixed.
+commit, except the nightly-only lanes that the manifest marks, which run in
+the daily run (see [What CI runs](#what-ci-runs)). CI finds a problem after
+the push; it does not prevent the push. A red CI run on `main` stops new work
+until it is fixed.
 
 CI runs separate jobs for full-history secrets, Haxe formatting, the
 compatibility contract, stable Next declarations, the Turbopack and webpack
@@ -2132,6 +2138,18 @@ before and that no process still uses the port of any server that the lane
 started. The lane prints each port before the server starts, so this also
 covers a server that the stop interrupted. It also checks both leftover
 cases.
+
+The test imports `withServer` from the lane's script, so the script runs its
+sequences only when Node starts it as the script. That check can be false,
+for example after a change of the entry path or under a wrapper. Then the
+script only loads and exits 0, and the lane passes with no build. So the npm
+script passes `--lane`, and with it the script fails at exit unless every
+sequence passed (nxhx-s8y.1.140). The check is outside the direct-run guard,
+and the last line of a pass gives the number of sequences.
+`compiler-server.test.mjs` runs the step of the npm script that starts the
+lane, with a preload that makes `process.argv[1]` name another file, as a
+wrapper does. That run must fail with a message that names the guard, and it
+must start no server. The same run without `--lane` must pass.
 
 ### Generated snapshots
 
