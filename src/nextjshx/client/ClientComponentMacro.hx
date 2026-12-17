@@ -31,6 +31,18 @@ private typedef ClientRender = {
 	final field:Field;
 	final props:Type;
 }
+
+/**
+ * A macro field with the position of its name.
+ *
+ * Haxe reads the name position of a macro field from `name_pos`
+ * (`decode_field` in Haxe 4.3's `macroApi.ml`), which the `Field` typedef
+ * does not declare. Without it, Haxe gives the field the position of the
+ * whole field as its name position.
+ */
+private typedef PlacedField = Field & {
+	final name_pos:Position;
+}
 #end
 
 /** Validates Haxe-owned Client Components and records directive-first adapters. */
@@ -250,6 +262,42 @@ class ClientComponentMacro {
 	}
 
 	/**
+	 * The position of the name of an authored props field.
+	 *
+	 * Haxe gives each typed field the position of its name as `namePos`
+	 * (`encode_cfield` in Haxe 4.3's `macroApi.ml`), but the `ClassField`
+	 * typedef does not declare it, so no typed read exists. A field without
+	 * it gets the position of the whole field, as Haxe gives a macro field
+	 * without a name position.
+	 */
+	static function namePosition(field:ClassField):Position {
+		// Decoded boundary: Haxe 4.3's ClassField typedef omits the `namePos` that the compiler sets on every typed field.
+		final value:Null<Position> = Reflect.field(field, "namePos");
+		return value == null ? field.pos : value;
+	}
+
+	/**
+	 * A public copy of an authored props field with the type `type`. The copy
+	 * keeps the positions, documentation, and metadata of the authored field,
+	 * also the position of its name: an editor asks the compiler for the
+	 * definition of a prop, for example in HXX, and Haxe answers with the name
+	 * position of the copy. Without it, go-to-definition selected the whole
+	 * authored field instead of its name (nxhx-s8y.2.22).
+	 */
+	static function propsField(field:ClassField, type:ComplexType):Field {
+		final copy:PlacedField = {
+			name: field.name,
+			name_pos: namePosition(field),
+			doc: field.doc,
+			access: [APublic],
+			kind: FVar(type),
+			pos: field.pos,
+			meta: field.meta.get()
+		};
+		return copy;
+	}
+
+	/**
 	 * Copies the validated plain props record onto a checker-visible extern.
 	 *
 	 * Haxe needs these exact fields when Genes validates `<ClientRef ... />`, but
@@ -268,14 +316,7 @@ class ClientComponentMacro {
 							return fail("NXHX-CLIENT-REF-0006",
 								'Client Component property "${field.name}" cannot be represented at the generated client boundary.', field.pos);
 						}
-						{
-							name: field.name,
-							doc: field.doc,
-							access: [APublic],
-							kind: FVar(fieldType),
-							pos: field.pos,
-							meta: field.meta.get()
-						};
+						propsField(field, fieldType);
 					}
 				];
 			case _:

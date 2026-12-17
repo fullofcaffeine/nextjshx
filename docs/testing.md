@@ -847,6 +847,19 @@ first-position `"use client"`, retain a precise
 `ComponentType<Parameters<typeof Implementation.render>[0]>` signature, and
 keep the implementation reachable under full Haxe DCE.
 
+The runner also asks the compiler two editor questions about a prop of the
+referenced component, in an editor buffer of the server page (no file
+changes): go-to-definition and hover on `label` in
+`propsOf(Counter).label`. The server page types the component with a
+generated props class that copies each authored props field. Definition must
+select the authored name `label`, and hover must give the whole authored
+declaration, as plain Haxe answers for the authored field. Before
+nxhx-s8y.2.22, the copy had no name position of its own, so definition
+selected the whole field. The copy reads the name position from a field that
+the Haxe `ClassField` typedef does not declare, so
+`tests/client-components/build-name-position.hxml` also gives it a field
+without one: the copy must then get the position of the whole field.
+
 The positive fixture exercises strings, booleans, integers, floats, a string
 enum abstract, nested immutable records, arrays, nullability,
 undefined-capable values, ReactNode child composition, a reviewed Next Hook, a
