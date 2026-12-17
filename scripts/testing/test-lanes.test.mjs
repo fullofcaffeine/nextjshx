@@ -20,7 +20,9 @@ import {
   lockWait,
   npmScriptReferences,
   planValue,
+  prePushLanes,
   printPlan,
+  pushedPaths,
   runProcess,
   selectLanes,
   startWriteCheck,
@@ -555,7 +557,12 @@ test("a cross-cutting change still expands, but pre-commit runs only the cheap h
   const plan = planValue(selection, true);
   const executed = plan.selected.filter((lane) => lane.executeNow).map((lane) => lane.id);
   // The coveredBy rule never drops a hook lane for a lane that pre-commit skips.
-  assert.deepEqual(executed, manifest.lanes.filter((lane) => lane.hook).map((lane) => lane.id));
+  // A full expansion never selects an ownPathsOnly lane.
+  assert.deepEqual(
+    executed,
+    manifest.lanes.filter((lane) => lane.hook && !lane.ownPathsOnly).map((lane) => lane.id),
+  );
+  assert(!executed.includes("security.beads-reader"), "a package.json change builds Beads in pre-commit");
   // These lanes take several seconds each; CI's harness runs all of them.
   const slow = [
     "haxe.positive",
@@ -722,14 +729,23 @@ test("the shared dev-server environment allowlist selects every consumer", () =>
   ]);
 });
 
-// Full validation runs every lane, or the selected lane that covers it.
+// Full validation runs every lane, or the selected lane that covers it, apart
+// from the ownPathsOnly lanes, which only their own paths select.
 function assertRunsEveryLane(selection, label) {
   assert.equal(selection.fullExpansion, true, `${label} did not expand fully`);
   const ran = new Set(selection.selectedLanes.map(({ lane }) => lane.id));
-  const skipped = manifest.lanes.filter((lane) => !ran.has(lane.id) && !ran.has(lane.coveredBy)).map((lane) => lane.id);
+  const skipped = manifest.lanes
+    .filter((lane) => !lane.ownPathsOnly && !ran.has(lane.id) && !ran.has(lane.coveredBy))
+    .map((lane) => lane.id);
   assert.deepEqual(skipped, [], `${label} omitted a lane during full expansion`);
   for (const { lane, reason } of selection.omittedLanes) {
-    assert.equal(reason, `covered: ${lane.coveredBy} is selected and runs every check of this lane (coveredBy)`, lane.id);
+    assert.equal(
+      reason,
+      lane.ownPathsOnly
+        ? "only a change to one of its own paths selects this lane (ownPathsOnly), and none changed"
+        : `covered: ${lane.coveredBy} is selected and runs every check of this lane (coveredBy)`,
+      lane.id,
+    );
   }
 }
 
@@ -902,6 +918,135 @@ test("a change to the Beads reader, its tests, or its installer runs the fresh-b
       `${changedPath} selects security.beads-reader only through full expansion: ${lane.reasons.join("; ")}`,
     );
   }
+});
+
+// Review of 1c86dc9 (nxhx-s8y.1.128): a full expansion selected
+// security.beads-reader, so each cross-cutting commit built Beads with Go in
+// pre-commit. An ownPathsOnly lane is selected only by its own paths.
+test("only its own paths select an ownPathsOnly lane, never a full expansion", () => {
+  for (const changedPath of [
+    "package.json",
+    ".github/workflows/governance.yml",
+    "scripts/ci/check_security_tooling.py",
+    "AGENTS.md",
+    "unowned/new-surface.bin",
+  ]) {
+    const selection = selectLanes(manifest, [changedPath]);
+    assert.equal(selection.fullExpansion, true, changedPath);
+    assert(!idsFor(changedPath).has("security.beads-reader"), `${changedPath} selected security.beads-reader`);
+  }
+  // Its own path still selects it, also together with a full expansion, and
+  // only for that path.
+  const selection = selectLanes(manifest, ["package.json", "scripts/beads/reader/main.go"]);
+  const lane = selection.selectedLanes.find(({ lane: candidate }) => candidate.id === "security.beads-reader");
+  assert.deepEqual(lane?.reasons, ["scripts/beads/reader/main.go matches scripts/beads/reader/**"]);
+});
+
+test("manifest validation rejects an ownPathsOnly lane that runs always or that a reverse dependency selects", () => {
+  const always = structuredClone(manifest);
+  always.lanes.find((lane) => lane.id === "security.beads-reader").alwaysRun = true;
+  assert.throws(() => validateManifestValue(always, packageValue, workflow), /security\.beads-reader sets both ownPathsOnly and alwaysRun/);
+
+  const reverse = structuredClone(manifest);
+  reverse.lanes.find((lane) => lane.id === "security.tooling").reverseDependencies.push("security.beads-reader");
+  assert.throws(
+    () => validateManifestValue(reverse, packageValue, workflow),
+    /security\.tooling names security\.beads-reader as a reverse dependency, but only its own paths may select security\.beads-reader \(ownPathsOnly\)/,
+  );
+
+  const pathReverse = structuredClone(manifest);
+  pathReverse.lanes.find((lane) => lane.id === "loop.validate").pathReverseDependencies = [
+    { paths: ["package.json"], reverseDependencies: ["security.beads-reader"] },
+  ];
+  assert.throws(() => validateManifestValue(pathReverse, packageValue, workflow), /only its own paths may select security\.beads-reader/);
+});
+
+// Review of 1c86dc9 (nxhx-s8y.1.128): Git runs no pre-commit hook for a merge
+// commit, so a reader change that arrives by a merge ran only in the nightly
+// CI run. Pre-push runs the ownPathsOnly lanes that the pushed commits change.
+const NO_OBJECT = "0".repeat(40);
+// No Git setting of the caller, such as the GIT_INDEX_FILE of a pre-commit
+// hook that runs this test, and no user configuration reaches the scratch
+// repository.
+const scratchGitEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  GIT_CONFIG_GLOBAL: os.devNull,
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+
+test("pre-push runs an ownPathsOnly lane when the pushed commits, a merge commit too, change its paths", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-pre-push-test-"));
+  try {
+    const run = (...args) => {
+      const result = spawnSync("git", args, { cwd: repo, env: scratchGitEnv, encoding: "utf8" });
+      assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+      return result.stdout.trim();
+    };
+    const commit = (file, message) => {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), `${message}\n`);
+      run("add", file);
+      run("commit", "-q", "-m", message);
+      return run("rev-parse", "HEAD");
+    };
+    run("init", "-q");
+    run("config", "user.email", "test@example.invalid");
+    run("config", "user.name", "test");
+    run("checkout", "-q", "-b", "main");
+    const base = commit("docs/first.md", "base");
+    run("checkout", "-q", "-b", "worker");
+    commit("scripts/beads/reader/main.go", "reader change");
+    run("checkout", "-q", "main");
+    const unrelated = commit("docs/second.md", "unrelated");
+    run("merge", "-q", "--no-ff", "-m", "merge the reader change", "worker");
+    const merge = run("rev-parse", "HEAD");
+    assert.equal(run("rev-list", "--parents", "-n", "1", merge).split(" ").length, 3, "the push holds a merge commit");
+
+    const lanes = (refs) =>
+      prePushLanes(manifest, pushedPaths(refs, { cwd: repo, env: scratchGitEnv })).map(({ lane }) => lane.id);
+    const push = (local, remote, ref = "refs/heads/main") => `${ref} ${local} ${ref} ${remote}\n`;
+
+    // Only the merge commit is pushed: its first parent is already remote.
+    assert.deepEqual(pushedPaths(push(merge, unrelated), { cwd: repo, env: scratchGitEnv }), ["scripts/beads/reader/main.go"]);
+    assert.deepEqual(lanes(push(merge, unrelated)), ["security.beads-reader"]);
+    const [entry] = prePushLanes(manifest, ["scripts/beads/reader/main.go"]);
+    assert.deepEqual(entry.reasons, [
+      "the pushed commits change scripts/beads/reader/main.go, which matches scripts/beads/reader/**",
+    ]);
+    // An unrelated push runs no lane.
+    assert.deepEqual(lanes(push(unrelated, base)), []);
+    assert.deepEqual(lanes(push(merge, merge)), []);
+    // A new branch is compared with origin/main.
+    run("update-ref", "refs/remotes/origin/main", unrelated);
+    assert.deepEqual(lanes(push(merge, NO_OBJECT, "refs/heads/topic")), ["security.beads-reader"]);
+    run("update-ref", "refs/remotes/origin/main", merge);
+    assert.deepEqual(lanes(push(merge, NO_OBJECT, "refs/heads/topic")), []);
+    // So is a remote object that this checkout does not have.
+    assert.deepEqual(lanes(push(merge, "f".repeat(40))), []);
+    // A deleted ref changes nothing; several refs add up.
+    assert.deepEqual(lanes(`(delete) ${NO_OBJECT} refs/heads/old ${merge}\n`), []);
+    assert.deepEqual(lanes(push(unrelated, base) + push(merge, unrelated, "refs/heads/other")), ["security.beads-reader"]);
+    // Without origin/main a new branch counts every file of its commit.
+    run("update-ref", "-d", "refs/remotes/origin/main");
+    assert.deepEqual(lanes(push(merge, NO_OBJECT, "refs/heads/topic")), ["security.beads-reader"]);
+    assert.throws(() => pushedPaths("refs/heads/main only-three fields\n", { cwd: repo, env: scratchGitEnv }), /four fields/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("the pre-push command runs no lane for an unrelated push", () => {
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, env: scratchGitEnv, encoding: "utf8" }).stdout.trim();
+  const started = Date.now();
+  const result = spawnSync(process.execPath, [path.join(ROOT, "scripts/testing/test-lanes.mjs"), "pre-push"], {
+    cwd: ROOT,
+    env: scratchGitEnv,
+    input: `refs/heads/main ${head} refs/heads/main ${head}\n`,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /\[test-loop\] pre-push: the pushed commits change 0 path\(s\); no ownPathsOnly lane owns one/);
+  assert(Date.now() - started < 20_000, "an unrelated push must keep pre-push fast");
 });
 
 test("harness lanes are covered only while CI runs the harness script", () => {

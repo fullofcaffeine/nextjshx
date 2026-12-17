@@ -95,8 +95,12 @@ export function validateManifestValue(
     throw new TestLaneFailure("test-lane IDs must be unique");
   }
   const idSet = new Set(ids);
+  const ownPathsOnly = new Set(manifest.lanes.filter((lane) => lane.ownPathsOnly).map((lane) => lane.id));
   const scripts = packageValue.scripts ?? {};
   for (const lane of manifest.lanes) {
+    if (lane.ownPathsOnly && lane.alwaysRun) {
+      throw new TestLaneFailure(`${lane.id} sets both ownPathsOnly and alwaysRun`);
+    }
     if (!(lane.npmScript in scripts)) {
       throw new TestLaneFailure(`${lane.id} references missing npm script ${lane.npmScript}`);
     }
@@ -107,6 +111,13 @@ export function validateManifestValue(
     for (const dependent of [...lane.reverseDependencies, ...pathEntries.flatMap((entry) => entry.reverseDependencies)]) {
       if (!idSet.has(dependent)) {
         throw new TestLaneFailure(`${lane.id} references unknown reverse dependency ${dependent}`);
+      }
+      // A reverse dependency would select the lane for another lane's
+      // paths, and through that lane for every full expansion.
+      if (ownPathsOnly.has(dependent)) {
+        throw new TestLaneFailure(
+          `${lane.id} names ${dependent} as a reverse dependency, but only its own paths may select ${dependent} (ownPathsOnly)`,
+        );
       }
     }
     for (const pattern of [...lane.paths, ...pathEntries.flatMap((entry) => entry.paths), ...lane.mutatingRoots]) {
@@ -603,7 +614,8 @@ function laneMatchesPath(lane, changedPath) {
 //    changed path: an entry narrows a reverse dependency to the files that
 //    need it, for example the library files that the apps use.
 // 2. An unowned path, or a path of an `expansion: "full"` lane, selects every
-//    lane.
+//    lane, apart from the `ownPathsOnly` lanes: only their own paths select
+//    them, so a full expansion never needs their tools or time.
 // 3. The `reverseDependencies` of each selected lane are selected, repeatedly.
 // 4. A lane is left out when its `coveredBy` lane is also selected, because
 //    the manifest says that the covering lane runs every check of the covered
@@ -652,7 +664,7 @@ export function selectLanes(manifest, changedPaths) {
       unmatched.length > 0
         ? `fail-safe full expansion for unowned path(s): ${unmatched.join(", ")}`
         : "fail-safe full expansion requested by a cross-cutting owner";
-    for (const lane of manifest.lanes) {
+    for (const lane of manifest.lanes.filter((candidate) => !candidate.ownPathsOnly)) {
       const reasons = selected.get(lane.id) ?? [];
       reasons.push(reason);
       selected.set(lane.id, reasons);
@@ -697,13 +709,15 @@ export function selectLanes(manifest, changedPaths) {
       lane,
       reason: coveredBy.has(lane.id)
         ? `covered: ${coveredBy.get(lane.id)} is selected and runs every check of this lane (coveredBy)`
-        : "no changed path, always-run rule, full expansion, or reverse dependency selected this owner",
+        : lane.ownPathsOnly
+          ? "only a change to one of its own paths selects this lane (ownPathsOnly), and none changed"
+          : "no changed path, always-run rule, full expansion, or reverse dependency selected this owner",
     }));
   return { changedPaths: normalizedPaths, selectedLanes, omittedLanes, unmatched, fullExpansion };
 }
 
-function git(args) {
-  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+function git(args, { cwd = ROOT, env = process.env } = {}) {
+  const result = spawnSync("git", args, { cwd, env, encoding: "utf8" });
   if (result.error !== undefined) {
     throw result.error;
   }
@@ -764,6 +778,70 @@ function changedPathsFromArguments(args) {
       .filter(Boolean);
   }
   throw new TestLaneFailure("select changed paths with --staged, --base REV [--head REV], or --path FILE");
+}
+
+// A pushed object of only zeros means that the ref is new (remote side) or
+// deleted (local side).
+const NO_OBJECT = /^0+$/;
+
+// Returns the sorted paths that the pushed commits change. `refs` is what Git
+// gives a pre-push hook on stdin: one line per ref, `<local ref> <local
+// object> <remote ref> <remote object>`. A deleted ref changes nothing. A
+// pushed ref is compared with its remote object; a new branch, or a remote
+// object that this checkout does not have, is compared with origin/main.
+// Like --base, the diff starts at the merge base, so a merge commit counts
+// with every change that it brings in. Without any base, every file of the
+// pushed commit counts. Renames count as the old and the new path.
+export function pushedPaths(refs, { cwd = ROOT, env = process.env } = {}) {
+  const isCommit = (object) =>
+    spawnSync("git", ["rev-parse", "--verify", "--quiet", `${object}^{commit}`], { cwd, env, encoding: "utf8" })
+      .status === 0;
+  const paths = new Set();
+  for (const line of refs.split(/\r?\n/)) {
+    if (line.trim() === "") {
+      continue;
+    }
+    const fields = line.trim().split(/\s+/);
+    if (fields.length !== 4) {
+      throw new TestLaneFailure(`pre-push input line must have four fields: ${JSON.stringify(line)}`);
+    }
+    const [, local, , remote] = fields;
+    if (NO_OBJECT.test(local)) {
+      continue;
+    }
+    if (!isCommit(local)) {
+      throw new TestLaneFailure(`pushed object ${local} is not a commit in this checkout`);
+    }
+    const base = [remote, "refs/remotes/origin/main"].find((object) => !NO_OBJECT.test(object) && isCommit(object));
+    const listing =
+      base === undefined
+        ? git(["ls-tree", "-r", "--name-only", local], { cwd, env })
+        : git(["diff", "--name-only", "--no-renames", `${base}...${local}`], { cwd, env });
+    for (const changedPath of listing.split(/\r?\n/).filter(Boolean)) {
+      paths.add(changedPath);
+    }
+  }
+  return [...paths].sort();
+}
+
+// Pre-push runs each ownPathsOnly lane whose own paths the pushed commits
+// change. A full expansion never selects such a lane, and Git runs no
+// pre-commit hook for a merge commit, so without this a change that arrives
+// by a merge would run only in CI. Every other lane runs in pre-commit, in
+// the smoke lanes, or in CI on each push.
+export function prePushLanes(manifest, changedPaths) {
+  return manifest.lanes
+    .filter((lane) => lane.ownPathsOnly)
+    .map((lane) => ({
+      lane,
+      reasons: changedPaths
+        .filter((changedPath) => laneMatchesPath(lane, changedPath))
+        .map(
+          (changedPath) =>
+            `the pushed commits change ${changedPath}, which matches ${lane.paths.find((pattern) => compilePattern(pattern).test(changedPath))}`,
+        ),
+    }))
+    .filter(({ reasons }) => reasons.length > 0);
 }
 
 export function planValue(selection, hookOnly = false) {
@@ -1697,8 +1775,14 @@ async function selfTest(manifest) {
   // Full validation runs every lane, or the selected lane that covers it.
   const unknown = selectLanes(manifest, ["unowned/new-surface.bin"]);
   const ran = new Set(unknown.selectedLanes.map(({ lane }) => lane.id));
-  if (!unknown.fullExpansion || manifest.lanes.some((lane) => !ran.has(lane.id) && !ran.has(lane.coveredBy))) {
+  if (
+    !unknown.fullExpansion ||
+    manifest.lanes.some((lane) => !lane.ownPathsOnly && !ran.has(lane.id) && !ran.has(lane.coveredBy))
+  ) {
     throw new TestLaneFailure("unknown paths did not fail safe to full validation");
+  }
+  if (manifest.lanes.some((lane) => lane.ownPathsOnly && ran.has(lane.id))) {
+    throw new TestLaneFailure("a full expansion selected an ownPathsOnly lane");
   }
   const failure = await runProcess(process.execPath, ["-e", "process.exit(7)"], 5, {
     stdio: "ignore",
@@ -1860,8 +1944,20 @@ async function main() {
     await runLanes(byGroup(manifest, command), manifest);
     return;
   }
+  if (command === "pre-push") {
+    const changed = pushedPaths(fs.readFileSync(0, "utf8"));
+    const entries = prePushLanes(manifest, changed);
+    console.log(
+      `[test-loop] pre-push: the pushed commits change ${changed.length} path(s); ` +
+        (entries.length === 0
+          ? "no ownPathsOnly lane owns one"
+          : `running ${entries.map(({ lane }) => lane.id).join(", ")}`),
+    );
+    await runLanes(entries, manifest);
+    return;
+  }
   throw new TestLaneFailure(
-    `unknown command ${JSON.stringify(command)}; expected validate, self-test, check-staged, explain, focused, changed, smoke, or harness`,
+    `unknown command ${JSON.stringify(command)}; expected validate, self-test, check-staged, explain, focused, changed, smoke, harness, or pre-push`,
   );
 }
 

@@ -739,6 +739,10 @@ def validate_hook_wiring() -> None:
                 'bash "$ROOT_DIR/scripts/security/run-beads-gitleaks.sh"',
                 'python3 "$ROOT_DIR/scripts/ci/check_security_tooling.py"',
                 'npm --prefix "$ROOT_DIR" run test:smoke',
+                # The ownPathsOnly lanes, such as security.beads-reader, whose
+                # paths the pushed commits change (nxhx-s8y.1.128).
+                'PUSHED_REFS="$(cat)"',
+                'printf \'%s\\n\' "$PUSHED_REFS" | node "$ROOT_DIR/scripts/testing/test-lanes.mjs" pre-push',
             ),
         ),
     ):

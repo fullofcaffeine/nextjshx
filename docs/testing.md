@@ -192,6 +192,15 @@ Each lane also names its groups:
 
 A lane with `"hook": true` is fast enough for the pre-commit hook.
 
+A lane with `"ownPathsOnly": true` is selected only by its own paths: never
+by a full expansion (step 2 below), and no lane may name it as a reverse
+dependency. Use it for a lane that is too slow, or needs tools, that a
+cross-cutting change must not require. Pre-commit runs it when one of its
+paths is staged (if it is a hook lane), and pre-push runs it when the pushed
+commits change one of its paths. Only `security.beads-reader` sets it: it
+builds Beads with Go, which takes about two minutes and needs Go and, the
+first time, the network.
+
 A lane's declared Node cell is the exact release that CI runs it on. Locally,
 a lane that checks Node accepts any patch of the majors in
 `toolchain.node.ciVersions` of
@@ -241,7 +250,8 @@ The selector only chooses local work. It picks lanes in four steps:
    lanes of that entry are selected too.
 2. Changes to the selector, the manifest, its schema, package or lock files,
    toolchain files, the support matrix, workflows, hooks, security policy,
-   core publication code, or any unknown path select every lane.
+   core publication code, or any unknown path select every lane, apart from
+   the `ownPathsOnly` lanes.
 3. The `reverseDependencies` of each selected lane are selected, and then
    theirs, until no lane is added.
 4. A lane is left out when its `coveredBy` lane is also selected, because the
@@ -295,8 +305,9 @@ lane runs nowhere in CI. A lane counts as covered when one of these is true:
   runs its npm script. Only `security.beads-reader` uses this: it builds `bd`
   and the Beads reader with Go, which takes minutes and downloads the Go
   modules of the pinned Beads source. Pre-commit runs it when the reader, its
-  tests, or `scripts/ci/install-beads.sh` change, and the `beads-reader` job
-  runs it each night. A lane in `main` must run on each push;
+  tests, or `scripts/ci/install-beads.sh` change, pre-push when the pushed
+  commits change them, and the `beads-reader` job each night. A lane in
+  `main` must run on each push;
 - it sets `coveredBy` to an aggregate lane that CI runs on each push and
   that runs every check of this lane. For example, one showcase sets
   `coveredBy` to `showcases.all`. The selector also relies on this claim (step 4 above).
@@ -363,6 +374,14 @@ file. Control 7 of `npm run test:support-matrix` proves the check.
 **Pre-push** scans every reachable Git revision and the decoded Beads history
 for secrets, runs `scripts/ci/check_security_tooling.py` (pins, hook wiring,
 and machine-local paths in tracked files), and runs `npm run test:smoke`.
+Then it runs each `ownPathsOnly` lane whose paths the pushed commits change:
+`node scripts/testing/test-lanes.mjs pre-push` reads the pushed refs that Git
+gives the hook. Each ref is compared with its remote commit, and a new branch,
+or a remote commit that the checkout does not have, with `origin/main`. Like
+`--base`, the diff starts at the merge base, so a merge commit counts with the
+changes that it brings in. Git runs no pre-commit hook for a merge commit, so
+this is where a merged change to the Beads reader runs before the push. An
+unrelated push runs no lane and takes about a second.
 
 The Beads scan (`scripts/security/run-beads-gitleaks.sh`, also run by
 `npm run beads:push`) asks `bd --readonly` which Dolt commit `main` has, the
@@ -401,9 +420,9 @@ against that build. It needs Go and takes about 95 seconds when the Go caches
 are warm. The installer keeps the verified source archive in
 `.cache/beads-source` (`--archive-cache`) and checks its SHA-256 again on each
 use: an archive with another checksum fails the install. So a later run needs
-no network. The lane is a hook lane, so pre-commit runs it when one of its
-paths is staged, and on each full expansion. Pre-push runs only the smoke
-lanes, so it does not run this lane again.
+no network. The lane sets `ownPathsOnly`, so a full expansion never selects
+it. Pre-commit runs it when one of its paths is staged, and pre-push when the
+pushed commits change one of them.
 
 **CI is the push gate** (owner decision of 2026-12-02). Work is pushed to
 `main` after the pre-push hook passes, and CI then runs every lane on that

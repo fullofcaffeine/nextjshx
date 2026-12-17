@@ -266,6 +266,10 @@
             "full"
           ]
         },
+        "ownPathsOnly": {
+          "description": "Select this lane only for a changed path that matches its own paths: never through fail-safe or cross-cutting full expansion, and no lane may name it as a reverse dependency. Use it for a lane that is too slow, or needs tools, that a full expansion must not require, such as the Go build of security.beads-reader. Pre-push runs each such lane whose paths the pushed commits change, because Git runs no pre-commit hook for a merge commit.",
+          "type": "boolean"
+        },
         "coveredBy": {
           "description": "An aggregate lane whose command CI runs and which executes every check of this lane. Use it only for a subset lane that CI does not run directly. When both lanes are selected, the selector leaves this lane out, unless this lane is a hook lane and the aggregate is not.",
           "type": "string",

@@ -227,8 +227,9 @@ pinned Beads `go.sum` lists. The scan refuses a reader that was not built from
 the reader source in the checkout. The `security.beads-reader` test lane
 builds `bd` and the reader the same way in a temporary folder, and tests the
 reader on a scratch Dolt database. Pre-commit runs it when the reader, its
-tests, or the installer change. CI runs it in the nightly run, with the exact
-Go of the pinned Beads `go.mod`.
+tests, or the installer change, and pre-push when the pushed commits, a merge
+commit too, change them. CI runs it in the nightly run, with the exact Go of
+the pinned Beads `go.mod`.
 
 The scan refuses to pass when it cannot read all of that data. The reader
 stops with an error on a read error, on a first commit that holds data, on a
