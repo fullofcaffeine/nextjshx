@@ -20,6 +20,12 @@
  *   SIGKILL leaves it, the lane must remove the file before its first build.
  * - With a missing.css that has other content, the lane must stop with a
  *   message that names the file, and leave the file as it is.
+ * - Another program can listen on the free port of a server before the
+ *   server does (nxhx-s8y.1.139). With a program on the port that answers
+ *   the identity check with the id of another server, a sequence must fail
+ *   with a message that names the port before its first request, and when
+ *   such a program takes the port after the last request, after that one.
+ *   These use the real Haxe server through `withServer`.
  * How: `npm run test:compiler-server` runs this after the lane.
  */
 import assert from "node:assert/strict";
@@ -31,6 +37,9 @@ import path from "node:path";
 import process from "node:process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { withServer } from "./compiler-server.mjs";
+import { SERVER_ID_VARIABLE } from "./haxe-server-identity.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const LANE = path.join(ROOT, "scripts/testing/compiler-server.mjs");
@@ -169,6 +178,76 @@ test("a missing.css that a run stopped by SIGKILL left is removed before the fir
     if (lane.child.exitCode === null && lane.child.signalCode === null) lane.child.kill("SIGKILL");
     removeMissingCss();
   }
+});
+
+/**
+ * Another program on the host that listens on `port` (by default a free one)
+ * and answers each Haxe client call with `reply`, after the whole call (the
+ * client ends it with a zero byte). `received` holds each call.
+ */
+async function otherProgram(reply, port = 0) {
+  const received = [];
+  const program = net.createServer((socket) => {
+    socket.on("error", () => {});
+    let call = "";
+    socket.setEncoding("utf8").on("data", (chunk) => {
+      call += chunk;
+      if (!call.includes("\0")) return;
+      received.push(call);
+      socket.end(reply);
+    });
+  });
+  await new Promise((resolve, reject) => {
+    program.once("error", reject);
+    program.listen(port, "127.0.0.1", resolve);
+  });
+  return { port: program.address().port, received, close: () => new Promise((resolve) => program.close(resolve)) };
+}
+
+const PURPOSE = "the identity test";
+const identityFailure = (port, answer) =>
+  `The server for ${PURPOSE}: the program that answers on port ${port} is not the haxe --wait ${port} that this script ` +
+  `started, so the script uses none of its answers; it answered the identity check with: ${answer}`;
+
+test("a server whose port another program answers with another id fails before the first request", async () => {
+  const otherId = `${SERVER_ID_VARIABLE}=${crypto.randomUUID()}`;
+  const other = await otherProgram(`${otherId}\n`);
+  let requests = 0;
+  try {
+    const sequence = withServer(ROOT, PURPOSE, async () => (requests += 1), { port: other.port });
+    await assert.rejects(sequence, (error) => {
+      assert.equal(error.message, identityFailure(other.port, otherId));
+      return true;
+    });
+  } finally {
+    await other.close();
+  }
+  assert.equal(requests, 0, "the sequence sent no request");
+  // The other program got only the identity check.
+  assert.equal(other.received.length, 1, other.received.join("\n---\n"));
+  assert.match(other.received[0], /\n--macro\nHaxeServerId\.print\(\)\n/);
+  assert.deepEqual(processesOfPort(other.port), [], `processes of port ${other.port} are still running`);
+});
+
+test("a server whose port another program answers after the last request fails after it", async () => {
+  const otherId = `${SERVER_ID_VARIABLE}=${crypto.randomUUID()}`;
+  let other = null;
+  try {
+    // The server passes the first check. Then it stops, and another program starts to listen on its port.
+    const sequence = withServer(ROOT, PURPOSE, async (server) => {
+      await server.stop();
+      other = await otherProgram(`${otherId}\n`, server.port);
+    });
+    await assert.rejects(sequence, (error) => {
+      assert.ok(other !== null, error.message);
+      assert.equal(error.message, identityFailure(other.port, otherId));
+      return true;
+    });
+  } finally {
+    await other?.close();
+  }
+  assert.equal(other.received.length, 1, other.received.join("\n---\n"));
+  assert.deepEqual(processesOfPort(other.port), [], `processes of port ${other.port} are still running`);
 });
 
 test("a missing.css with other content stops the lane, which names the file and keeps it", async () => {

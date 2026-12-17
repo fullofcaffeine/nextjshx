@@ -2067,6 +2067,25 @@ test) and 45, 52, and 61 s after it (43 to 55 s for the script, 2 to 6 s for
 the test). The Field Ledger group is now the longest, at 42 to 54 s. A server
 start took 0.1 to 0.3 s, so one shared server would save little.
 
+Each server must also prove that it is the program that answers on its
+port, once before the first request of its sequence and once after the last
+one. The script finds a free port and then starts the server on it, and
+another program can start to listen on that port between these two steps.
+Then that program answers each build, and a build that it answers can look
+like a build that passed. D7 once recorded such an answer (nxhx-s8y.2.18).
+The lane uses the check of the D7 warm mode,
+`scripts/testing/haxe-server-identity.mjs` (nxhx-s8y.1.139). The script
+gives each server a new random id in the environment variable
+`NXHX_HAXE_SERVER_ID`, and an init macro that runs through
+`haxe --connect <port>` prints that variable from the environment of the
+program that runs it. When the answer does not hold the id, the sequence
+fails with a message that names the port and the answer.
+`compiler-server.test.mjs` puts another program on the port that answers
+with the id of another server, before the first request and after the last
+one. Each sequence must fail with that message, and the first one must send
+no request to the other program. The check adds two short Haxe calls to
+each of the seven servers.
+
 The lane writes fixture files beside real fixtures, so it also removes them
 when it stops early. A SIGTERM or SIGINT, which a lane runner sends at its time
 limit, ends the script before its `finally` blocks run, so the exit handler
@@ -2192,9 +2211,16 @@ question, also after a failed build. It checks that a stop sends SIGKILL to
 a process that ignores SIGTERM, after the grace period. It checks that a warm
 question fails with a message that names the port, and gives no answer, when
 the program on the port is not the server that the script started. The test
-uses two cases: another program that took the port before the server
-listened on it, and no server after the question. The other program gets
-only the check, not the build or the question. It makes each step hang in
+uses three cases: another program that took the port before the server
+listened on it and answers as an HTTP server, the same with a program that
+answers with the id of another server, and no server after the question.
+The other program gets only the check, not the build or the question. It
+checks the identity check itself
+(`scripts/testing/haxe-server-identity.mjs`): only a line with the whole id
+of the server passes, and the check deletes the temporary folder of its
+macro, also after a failed call. It checks that a recorded completion list
+has its items sorted by kind and then by name, for any order of the
+compiler, and that the verdict and the report read a list as a set. It makes each step hang in
 turn (the start of a server, the check of a server, a build, a warm
 question, and a cold question), and checks that the step fails after its
 time limit and leaves no process. The start of a server has its own limit,
@@ -2223,7 +2249,8 @@ answer the declared name, and each hover and definition inside markup must
 give the expected declaration. The marks that NextJsHx keeps on the page
 class have no position of their own, and `npm run test:compiler-server`
 fails when metadata answers a markup question. The recording must hold no
-machine-local path anywhere in a string. CI runs it in the harness job.
+machine-local path anywhere in a string, and each of its completion lists
+must be sorted as `--record` sorts it. CI runs it in the harness job.
 
 The measurement, `npm run benchmark:d7-editor`, needs the pinned Haxe and the
 compiler session that `nextjshx generate` writes, and it takes several
