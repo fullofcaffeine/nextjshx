@@ -53,13 +53,14 @@
  * (`pos.min`, `pos.max`) also count code points.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+
+import { checkServerIdentity, newServerIdentity } from "../testing/haxe-server-identity.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SELF = fileURLToPath(import.meta.url);
@@ -505,9 +506,32 @@ export function parseAnswer(output, example = EXAMPLE) {
   return { result: response.result?.result ?? null };
 }
 
-/** A completion works when the list holds an item with the expected kind and name. */
+/**
+ * The items of a completion list in a fixed order: by kind, then by name, then
+ * by the whole item, each in code-unit order. The compiler does not always
+ * list the items of a warm completion in the same order (nxhx-s8y.2.21), and
+ * D7 compares a completion list as a set: no verdict and no report depends on
+ * the order. So a recording keeps the items in this order, and two recordings
+ * of the same answers have the same bytes. Items that compare equal here are
+ * the same, so their order does not matter.
+ */
+export function sortCompletionItems(items) {
+  const keyed = items.map((item) => ({ item, key: [String(item?.kind ?? ""), itemName(item) ?? "", JSON.stringify(item)] }));
+  const compare = (left, right) => {
+    const index = left.key.findIndex((part, at) => part !== right.key[at]);
+    if (index < 0) return 0;
+    return left.key[index] < right.key[index] ? -1 : 1;
+  };
+  return keyed.sort(compare).map(({ item }) => item);
+}
+
+/**
+ * A completion works when the list holds an item with the expected kind and
+ * name. It reads the list as a set: it sorts the items first, so the order of
+ * the compiler changes neither `works` nor `actual`.
+ */
 export function judgeCompletion(expect, result) {
-  const items = Array.isArray(result?.items) ? result.items : [];
+  const items = Array.isArray(result?.items) ? sortCompletionItems(result.items) : [];
   if (items.length === 0) return { works: false, actual: "no completion items" };
   const kinds = [...new Set(items.map((item) => item.kind))];
   const shown = kinds.length > 3 ? `${kinds.slice(0, 3).join(", ")}, …` : kinds.join(", ");
@@ -582,7 +606,8 @@ export function classify(query, output, { target = null, example = EXAMPLE, read
 
 /**
  * The recorded form of one answer: only the parts that the verdicts read, with
- * every file relative to the example, so a recording holds no local path.
+ * every file relative to the example, so a recording holds no local path, and
+ * the items of a completion list in the order of `sortCompletionItems`.
  * `answerOutput` turns it back into compiler output.
  */
 export function recordAnswer(output, example = EXAMPLE) {
@@ -606,7 +631,7 @@ export function recordAnswer(output, example = EXAMPLE) {
     const location = (entry) => ({ file: relativeFile(entry.file, example), range: entry.range });
     return { result: result.map((entry) => (entry === null ? null : location(entry))) };
   }
-  if (Array.isArray(result?.items)) return { result: { items: result.items.map((entry) => item(entry, false)) } };
+  if (Array.isArray(result?.items)) return { result: { items: sortCompletionItems(result.items.map((entry) => item(entry, false))) } };
   if (result?.item !== undefined) return { result: { range: result.range, item: item(result.item, true) } };
   return { result };
 }
@@ -618,7 +643,7 @@ export function answerOutput(recorded) {
 }
 
 const RECORDING_DESCRIPTION =
-  "Compiler answers to the D7 editor questions (docs/dx-benchmark.md#d7-editor-support), written by npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json. answers.cold holds the answers of a new compiler process per question; answers.warm holds the answers of a new compilation server per question, after one build through it. Each answer keeps only the parts that the verdicts read, with files relative to examples/todoapp-next. npm run test:d7-editor judges these answers again without Haxe. Two recordings of the same sources differ only in recorded, the date. Record again when genes-ts, the HXX macros, the NextJsHx macros in src/nextjshx (once, their marks on a class decided warm answers; nxhx-s8y.1.92 removed that), or the questions change, or when a Field Ledger file that an answer points at changes, such as Todo.hx, TodoStore.hx, or TodoDetailPage.hx.";
+  "Compiler answers to the D7 editor questions (docs/dx-benchmark.md#d7-editor-support), written by npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json. answers.cold holds the answers of a new compiler process per question; answers.warm holds the answers of a new compilation server per question, after one build through it. Each answer keeps only the parts that the verdicts read, with files relative to examples/todoapp-next, and the items of a completion list sorted by kind and then by name: the verdicts read a completion list as a set, and the compiler does not always list the items in the same order. npm run test:d7-editor judges these answers again without Haxe. Two recordings of the same sources differ only in recorded, the date. Record again when genes-ts, the HXX macros, the NextJsHx macros in src/nextjshx (once, their marks on a class decided warm answers; nxhx-s8y.1.92 removed that), or the questions change, or when a Field Ledger file that an answer points at changes, such as Todo.hx, TodoStore.hx, or TodoDetailPage.hx.";
 
 /**
  * The text of a recording file: the answers of each mode, one answer per
@@ -909,30 +934,16 @@ function unwatchGroups() {
 }
 
 /**
- * The environment variable that holds the id of a server that this script
- * starts, and the Haxe module whose init macro prints the id in the
- * environment of the server that runs it (see checkServer).
- */
-const SERVER_ID = "NXHX_D7_SERVER_ID";
-const SERVER_ID_MODULE = [
-  "// Written by scripts/benchmarks/d7-editor.mjs for the identity check of a compilation server.",
-  "function print():Void {",
-  `\tSys.println("${SERVER_ID}=" + Sys.getEnv("${SERVER_ID}"));`,
-  "}",
-  "",
-].join("\n");
-
-/**
  * Starts `haxe --wait <port>` on a free port, or on `port` when given, with a
- * new random id in its environment, and resolves when a process accepts
- * connections on the port within `startTimeout` ms.
+ * new random id in its environment (see checkServer), and resolves when a
+ * process accepts connections on the port within `startTimeout` ms.
  */
 async function startServer({ command, startTimeout, grace, port: chosen }) {
   const port = chosen ?? (await freePort());
-  const id = randomUUID();
-  const server = startGroup(command, ["--wait", String(port)], { env: { [SERVER_ID]: id } });
+  const identity = newServerIdentity();
+  const server = startGroup(command, ["--wait", String(port)], { env: identity.env });
   server.port = port;
-  server.id = id;
+  server.id = identity.id;
   const deadline = Date.now() + startTimeout;
   while (!server.exited && Date.now() < deadline) {
     if (await accepts(port)) return server;
@@ -951,28 +962,21 @@ async function startServer({ command, startTimeout, grace, port: chosen }) {
  * HTTP server on the host answered a warm question with "HTTP/1.1 505 HTTP
  * Version Not Supported", and that answer went into a first recording. So the
  * check asks through `haxe --connect`, as the build and the question do, for
- * the id in the environment of the program that answers: an init macro in
- * SERVER_ID_MODULE prints it. Only the server that startServer started has
- * that id. askWarm checks before the build and again after the question. The
- * server listens on the port from the first check to the second one, and a
- * connection goes to the process that listens on its exact address, so the
- * build and the question went to that server too.
+ * the id in the environment of the program that answers
+ * (scripts/testing/haxe-server-identity.mjs). Only the server that
+ * startServer started has that id. askWarm checks before the build and again
+ * after the question. The server listens on the port from the first check to
+ * the second one, and a connection goes to the process that listens on its
+ * exact address, so the build and the question went to that server too.
  */
 async function checkServer(server, settings) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-d7-"));
-  try {
-    fs.writeFileSync(path.join(folder, "D7ServerId.hx"), SERVER_ID_MODULE);
-    const args = ["--connect", String(server.port), "-cp", folder, "--macro", "D7ServerId.print()"];
-    const check = await haxeOutput(args, settings, "the identity check through haxe --connect");
-    if (!check.output.split("\n").some((line) => line.trim() === `${SERVER_ID}=${server.id}`)) {
-      throw new D7EditorFailure(
-        `the program that answers on port ${server.port} is not the haxe --wait ${server.port} that this script ` +
-          `started, so the script uses none of its answers; it answered the identity check with: ${shortError(check.output, EXAMPLE)}`,
-      );
-    }
-  } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
-  }
+  const problem = await checkServerIdentity({
+    port: server.port,
+    id: server.id,
+    run: (args) => haxeOutput(args, settings, "the identity check through haxe --connect"),
+    show: (output) => shortError(output, EXAMPLE),
+  });
+  if (problem !== null) throw new D7EditorFailure(problem);
 }
 
 /**

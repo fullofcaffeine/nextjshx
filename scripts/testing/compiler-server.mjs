@@ -112,6 +112,9 @@
  * The builds use `--no-output`: the checks run after typing, and no
  * generated code is written. A passing build still writes the plans that its
  * defines or its compiler file name, in ignored folders.
+ * Each server must prove before the first request of its sequence, and
+ * again after the last one, that it is the program that answers on its port
+ * (see `withServer`), so no other program on the host answers a build.
  * The sequences that use different fixture folders run at the same time (see
  * SEQUENCE_GROUPS). Each sequence keeps its own server and its own order, so
  * this changes no check; it only makes the lane shorter.
@@ -133,6 +136,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { EXAMPLE, QUERIES, codePointOffset, parseAnswer, prepareQuery, resolveSpan, uniqueIndex } from "../benchmarks/d7-editor.mjs";
+import { checkServerIdentity, newServerIdentity } from "./haxe-server-identity.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const HAXE = path.join(ROOT, "node_modules/.bin/haxe");
@@ -387,22 +391,30 @@ function canConnect(port) {
 let serverStarts = Promise.resolve();
 
 /**
- * Starts `haxe --wait` in its own process group, for `purpose`. The lix `haxe`
+ * Starts `haxe --wait` in its own process group, for `purpose`, on a free
+ * port, or on `port` when given (for compiler-server.test.mjs). The lix `haxe`
  * command is a Node shim that starts the compiler as its child, so stopping
- * the group stops both processes.
+ * the group stops both processes. The server gets a new random id in its
+ * environment; see `withServer`.
  */
-function startServer(cwd, purpose) {
-  const started = serverStarts.then(() => launchServer(cwd, purpose));
+function startServer(cwd, purpose, options) {
+  const started = serverStarts.then(() => launchServer(cwd, purpose, options));
   serverStarts = started.catch(() => {});
   return started;
 }
 
-async function launchServer(cwd, purpose) {
-  const port = await freePort();
+async function launchServer(cwd, purpose, { port: chosen } = {}) {
+  const port = chosen ?? (await freePort());
+  const identity = newServerIdentity();
   const where = `haxe --wait ${port} (in ${path.relative(ROOT, cwd) || "."}) for ${purpose}`;
   // Printed before the wait, so that compiler-server.test.mjs knows every port, also of a server that a stop interrupts.
   console.log(`[compiler-server] ${where}: starting`);
-  const child = spawn(HAXE, ["--wait", String(port)], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(HAXE, ["--wait", String(port)], {
+    cwd,
+    detached: true,
+    env: { ...process.env, ...identity.env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   runningGroups.add(child.pid);
   let log = "";
   child.stdout.on("data", (chunk) => (log += chunk));
@@ -429,7 +441,37 @@ async function launchServer(cwd, purpose) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   console.log(`[compiler-server] ${where}: ready in ${Date.now() - started} ms`);
-  return { port, stop };
+  return { port, id: identity.id, cwd, purpose, stop };
+}
+
+/** Fails unless the program that answers on the port of `server` is that server (scripts/testing/haxe-server-identity.mjs). */
+async function checkIdentity(server, when) {
+  const problem = await checkServerIdentity({
+    port: server.port,
+    id: server.id,
+    run: (args) => timedHaxe(server.cwd, args, `The identity check of haxe --wait ${server.port} ${when}`),
+  });
+  if (problem !== null) throw new CompilerServerFailure(`The server for ${server.purpose}: ${problem}`);
+}
+
+/**
+ * Starts a server for `purpose` and runs `body(server)`, which sends the
+ * requests of one sequence, then stops the server, also after a failure.
+ * Another program can listen on the free port before the server does, and
+ * then it answers every request, so a build that it answers can look like a
+ * build that passed. So the server must answer its identity check before the
+ * first request and again after the last one; the program on the port between
+ * the two checks is that server. `options.port` as in `startServer`.
+ */
+export async function withServer(cwd, purpose, body, options = {}) {
+  const server = await startServer(cwd, purpose, options);
+  try {
+    await checkIdentity(server, "before the first request");
+    await body(server);
+    await checkIdentity(server, "after the last request");
+  } finally {
+    await server.stop();
+  }
 }
 
 /**
@@ -567,39 +609,40 @@ async function fieldLedger() {
   for (const { plan, entries } of freshPlans) {
     assert(entries > 0, `The ${plan.name} of a fresh Field Ledger build must not be empty`);
   }
-  const server = await startServer(EXAMPLE, "Field Ledger");
-  const serverBuild = async (label) => {
-    removePlans();
-    assertBuildPasses(await compile(server, EXAMPLE, build, label), label);
-    assertPlansMatch(label, freshPlans);
-  };
-  const ask = (question, label) => compile(server, EXAMPLE, [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--display", JSON.stringify(question)], label);
-  const display = async (question, label) => assertAnswered(await ask(question, label), label);
   try {
-    await serverBuild("The first Field Ledger build");
-    await display(request, `The completion request ${COMPLETION}`);
-    await serverBuild("The Field Ledger build after the completion request");
-    await display(invalidate, `The server/invalidate notice for ${DETAIL}`);
-    await serverBuild(`The Field Ledger build after ${DETAIL} changed`);
-    await serverBuild("The Field Ledger build of the unchanged source");
-    // After the sequences above, so that these questions change none of them. Each one is the first request
-    // after a build: an answer can depend on the questions before it (see scripts/benchmarks/d7-editor.mjs).
-    const [hover, completion] = MARKUP_QUESTIONS;
-    await markupQuestion(ask, hover, readFile);
-    await serverBuild(`The Field Ledger build after ${hover}`);
-    await markupQuestion(ask, completion, readFile);
-    // The special-file function in LOADING: first on the module that the server kept, then after an edit.
-    const markup = resolveSpan({ file: LOADING, at: LOADING_MARKUP }, readFile, `${LOADING} markup`).start;
-    const reload = { jsonrpc: "2.0", id: 2, method: "server/invalidate", params: { file: LOADING } };
-    for (const question of LOADING_QUESTIONS.filter((entry) => entry.warm)) {
-      await loadingQuestion(ask, question, "warm", markup, readFile);
-    }
-    for (const question of LOADING_QUESTIONS) {
-      await display(reload, `The server/invalidate notice for ${LOADING}`);
-      await loadingQuestion(ask, question, "cold", markup, readFile);
-    }
+    await withServer(EXAMPLE, "Field Ledger", async (server) => {
+      const serverBuild = async (label) => {
+        removePlans();
+        assertBuildPasses(await compile(server, EXAMPLE, build, label), label);
+        assertPlansMatch(label, freshPlans);
+      };
+      const ask = (question, label) =>
+        compile(server, EXAMPLE, [TOOLCHAIN_HXML, ...PLAN_DEFINES, "--display", JSON.stringify(question)], label);
+      const display = async (question, label) => assertAnswered(await ask(question, label), label);
+      await serverBuild("The first Field Ledger build");
+      await display(request, `The completion request ${COMPLETION}`);
+      await serverBuild("The Field Ledger build after the completion request");
+      await display(invalidate, `The server/invalidate notice for ${DETAIL}`);
+      await serverBuild(`The Field Ledger build after ${DETAIL} changed`);
+      await serverBuild("The Field Ledger build of the unchanged source");
+      // After the sequences above, so that these questions change none of them. Each one is the first request
+      // after a build: an answer can depend on the questions before it (see scripts/benchmarks/d7-editor.mjs).
+      const [hover, completion] = MARKUP_QUESTIONS;
+      await markupQuestion(ask, hover, readFile);
+      await serverBuild(`The Field Ledger build after ${hover}`);
+      await markupQuestion(ask, completion, readFile);
+      // The special-file function in LOADING: first on the module that the server kept, then after an edit.
+      const markup = resolveSpan({ file: LOADING, at: LOADING_MARKUP }, readFile, `${LOADING} markup`).start;
+      const reload = { jsonrpc: "2.0", id: 2, method: "server/invalidate", params: { file: LOADING } };
+      for (const question of LOADING_QUESTIONS.filter((entry) => entry.warm)) {
+        await loadingQuestion(ask, question, "warm", markup, readFile);
+      }
+      for (const question of LOADING_QUESTIONS) {
+        await display(reload, `The server/invalidate notice for ${LOADING}`);
+        await loadingQuestion(ask, question, "cold", markup, readFile);
+      }
+    });
   } finally {
-    await server.stop();
     removePlans();
   }
 }
@@ -690,8 +733,7 @@ async function fixturePlans() {
   // The oracle: a fresh build of each fixture without a server.
   const fresh = [];
   for (const fixture of FIXTURE_PLANS) fresh.push(await buildFixturePlan(null, fixture, `A fresh build of ${fixture.build}`));
-  const server = await startServer(ROOT, "the fixture plans");
-  try {
+  await withServer(ROOT, "the fixture plans", async (server) => {
     for (const round of ["first", "unchanged"]) {
       for (const [index, fixture] of FIXTURE_PLANS.entries()) {
         const label = `The ${round} build of ${fixture.build}`;
@@ -700,9 +742,7 @@ async function fixturePlans() {
         }
       }
     }
-  } finally {
-    await server.stop();
-  }
+  });
 }
 
 /** Writes a fixture file that the test owns, with its folders; `cleanUp` removes it if the test stops early. */
@@ -757,37 +797,34 @@ async function fileControl({ name, build, root, file, content, code, names }) {
   const expected = codeLine(fresh.output, code);
   assert.equal(fresh.status, 1, `A fresh ${name} build without ${relative} must fail`);
   assert(expected?.includes(names), `unexpected fresh failure:\n${shown(fresh.output)}`);
-  const server = await startServer(ROOT, `the ${name} control`);
   try {
-    writeFixtureFile(root, file, content);
-    assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file`), `The ${name} build with ${relative}`);
-    removeFixtureFile(root, file);
-    const missing = await compile(server, ROOT, build, `${name} build without the file`);
-    if (missing.status !== 1 || codeLine(missing.output, code) !== expected) {
-      throw new CompilerServerFailure(
-        `The ${name} build without ${relative} must fail as a fresh build does:\n${shown(expected)}\nIt exited ${missing.status}:\n${shown(missing.output)}`,
-      );
-    }
-    writeFixtureFile(root, file, content);
-    assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file again`), `The ${name} build with ${relative} again`);
+    await withServer(ROOT, `the ${name} control`, async (server) => {
+      writeFixtureFile(root, file, content);
+      assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file`), `The ${name} build with ${relative}`);
+      removeFixtureFile(root, file);
+      const missing = await compile(server, ROOT, build, `${name} build without the file`);
+      if (missing.status !== 1 || codeLine(missing.output, code) !== expected) {
+        throw new CompilerServerFailure(
+          `The ${name} build without ${relative} must fail as a fresh build does:\n${shown(expected)}\nIt exited ${missing.status}:\n${shown(missing.output)}`,
+        );
+      }
+      writeFixtureFile(root, file, content);
+      assertBuildPasses(await compile(server, ROOT, build, `${name} build with the file again`), `The ${name} build with ${relative} again`);
+    });
   } finally {
     removeFixtureFile(root, file);
-    await server.stop();
   }
 }
 
 /** A page that a fresh build accepts must also pass in a first and an unchanged build through a server. */
 async function closureCall() {
   assertBuildPasses(await freshBuild(ROOT, CLOSURE_CALL_BUILD, "A fresh ClosureCallPage build"), "A fresh ClosureCallPage build");
-  const server = await startServer(ROOT, "ClosureCallPage");
-  try {
+  await withServer(ROOT, "ClosureCallPage", async (server) => {
     for (const round of ["first", "unchanged"]) {
       const label = `The ${round} ClosureCallPage build`;
       assertBuildPasses(await compile(server, ROOT, CLOSURE_CALL_BUILD, label), label);
     }
-  } finally {
-    await server.stop();
-  }
+  });
 }
 
 /** Two modules share one route query marker type; the server types either one again alone. */
@@ -846,13 +883,10 @@ async function literalControl(server) {
 
 /** The route-hrefs sequences share one server, so the literal control reuses the fixture modules that it keeps. */
 async function routeHrefs() {
-  const server = await startServer(ROOT, "route-hrefs");
-  try {
+  await withServer(ROOT, "route-hrefs", async (server) => {
     await routeQuery(server);
     await literalControl(server);
-  } finally {
-    await server.stop();
-  }
+  });
 }
 
 async function boundaryControl() {
@@ -861,8 +895,7 @@ async function boundaryControl() {
   const expected = codeLine(fresh.output, BOUNDARY_CODE);
   assert.equal(fresh.status, 1, "A fresh build of the client-server-only boundary case must fail");
   assert(expected?.includes("environment_boundaries.positive.ServerSecrets"), `unexpected fresh failure:\n${shown(fresh.output)}`);
-  const server = await startServer(ROOT, "the boundary control");
-  try {
+  await withServer(ROOT, "the boundary control", async (server) => {
     assertBuildPasses(await compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build"), "The boundary build of the positive modules");
     const negative = await compile(server, ROOT, BOUNDARY_NEGATIVE, "boundary build with ClientServerOnly");
     if (negative.status !== 1 || codeLine(negative.output, BOUNDARY_CODE) !== expected) {
@@ -874,9 +907,7 @@ async function boundaryControl() {
       await compile(server, ROOT, BOUNDARY_POSITIVE, "boundary build again"),
       "The boundary build of the positive modules again",
     );
-  } finally {
-    await server.stop();
-  }
+  });
 }
 
 /**
@@ -916,8 +947,7 @@ async function keptSourceControl() {
     const freshPositive = await keptBuild(null, "A fresh kept-source build with a shared KeptTarget");
     assertBuildPasses(freshPositive, "A fresh kept-source build with a shared KeptTarget");
     assert(freshPositive.report !== null, `A fresh kept-source build wrote no boundary report (${KEPT_FOLDER}/boundary-plan.json)`);
-    const server = await startServer(ROOT, "the kept-source control");
-    try {
+    await withServer(ROOT, "the kept-source control", async (server) => {
       const passes = async (label) => {
         const result = await keptBuild(server, label);
         assertBuildPasses(result, label);
@@ -936,9 +966,7 @@ async function keptSourceControl() {
       }
       writeTestModule(KEPT_TARGET_FILE, shared);
       await passes("The kept-source build with a shared KeptTarget again");
-    } finally {
-      await server.stop();
-    }
+    });
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
     ownedFolders.delete(folder);
@@ -998,10 +1026,13 @@ async function main() {
   console.log(`[compiler-server] every build through a shared server gave the verdict and the plans of a fresh build (${elapsed(started)})`);
 }
 
-try {
-  await main();
-} catch (error) {
-  if (!isFailure(error)) throw error;
-  console.error(`[compiler-server] ERROR: ${error.message}`);
-  process.exitCode = 1;
+// compiler-server.test.mjs imports `withServer`, so the lane runs only when this file is the script.
+if (process.argv[1] !== undefined && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    if (!isFailure(error)) throw error;
+    console.error(`[compiler-server] ERROR: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

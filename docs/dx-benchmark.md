@@ -1087,11 +1087,11 @@ file is missing, the script runs `nextjshx generate` once.
   when a step fails:
 
   ```sh
-  haxe --wait <port>    # with a new random NXHX_D7_SERVER_ID in its environment
-  haxe --connect <port> -cp <temporary folder> --macro 'D7ServerId.print()'
+  haxe --wait <port>    # with a new random NXHX_HAXE_SERVER_ID in its environment
+  haxe --connect <port> -cp <temporary folder> --macro 'HaxeServerId.print()'
   haxe --connect <port> .nextjshx/toolchain/nextjshx.hxml --no-output
   haxe --connect <port> .nextjshx/toolchain/nextjshx.hxml --display '<request>'
-  haxe --connect <port> -cp <temporary folder> --macro 'D7ServerId.print()'
+  haxe --connect <port> -cp <temporary folder> --macro 'HaxeServerId.print()'
   ```
 
   The check makes sure that no other program gives a warm answer. Another
@@ -1100,7 +1100,7 @@ file is missing, the script runs `nextjshx generate` once.
   build and the question (see
   [the 2026-12-16 run](#d7-with-the-genes-ts-display-fixes-2026-12-16)). The
   script starts each server with a new random id in the environment variable
-  `NXHX_D7_SERVER_ID`. The check asks the program on the port, through
+  `NXHX_HAXE_SERVER_ID`. The check asks the program on the port, through
   `haxe --connect` as the build and the question do, to run an init macro.
   The macro prints that variable from the environment of the program that
   runs it, so only the server that the script started can print the id. The
@@ -1108,7 +1108,9 @@ file is missing, the script runs `nextjshx generate` once.
   build and the question also go to it. When an answer to a check does not
   hold the id, the run stops with an error that names the port and that
   answer, and the script records nothing. The macro is in a temporary folder,
-  which the script deletes after each check.
+  which the script deletes after each check. The check is in
+  `scripts/testing/haxe-server-identity.mjs`, and
+  `npm run test:compiler-server` checks each of its servers with it too.
 
   The build uses `--no-output`, so it writes no file. A build with output
   gave the same kind of answer to all 20 questions: the same errors, the same
@@ -1141,6 +1143,14 @@ and the position where the symbol is declared. A definition must point at
 the expected file and range. A text match on the whole answer is not enough:
 a hover on the markup string itself also has the type `String`, and the
 generated `TodoListPage.href` is also a field called `href`.
+
+D7 compares a completion list as a set. The order of its items changes no
+verdict, and the report names the item kinds of a list in sorted order. A
+warm server does not always give the items of a completion list in the same
+order (nxhx-s8y.2.21). So `--record` saves the items of each list sorted by
+kind, then by name, then by the rest of the recorded item, and two
+recordings of the same answers have the same bytes. `npm run test:d7-editor`
+fails when a recorded list has another order.
 
 Each expected answer is what the compiler gives for the same symbol in plain
 Haxe code: a definition points at the declared name, and a hover gives the
@@ -1479,6 +1489,16 @@ did not get it, and its other answers were the same.
 nxhx-s8y.2.18, the script checks that the server it started answers on the
 port (see [Ask the questions](#ask-the-questions)). So such an answer now
 stops the run with an error, and the script records nothing.
+
+**Recorded again on 2026-12-17 (nxhx-s8y.2.21).** A full run with the
+nxhx-s8y.2.18 check had given three warm completion lists in another order.
+So `--record` now sorts the items of each list (see
+[Ask the questions](#ask-the-questions)). A recording on top of commit
+`25e09fb`, with the same Haxe, genes-ts, and Node, gave the same counts:
+6 of 6 controls and 11 of 14 HXX questions, cold and warm. Each of its
+answers is the answer of the earlier recording, with the items of each of
+the 16 completion lists in the sorted order. Only those 16 lines, the date,
+and the description of the file changed.
 
 ## D8 fixtures
 

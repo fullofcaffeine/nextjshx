@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -29,9 +30,11 @@ import {
   recordAnswer,
   resolveSpan,
   runQuestions,
+  sortCompletionItems,
   typeText,
   uniqueIndex,
 } from "./d7-editor.mjs";
+import { checkServerIdentity, newServerIdentity, SERVER_ID_VARIABLE } from "../testing/haxe-server-identity.mjs";
 import { loadManifest } from "../testing/test-lanes.mjs";
 
 /** The lane that runs this file; config/test-lanes.json gives its time limit. */
@@ -269,6 +272,41 @@ test("a recorded answer keeps what the verdicts read, with no local path", () =>
   assert.equal(answerOutput(error), error.error);
 });
 
+// The compiler does not always list the items of a warm completion in the same order, so recordings of the
+// same answers differed byte for byte (nxhx-s8y.2.21).
+test("a recorded completion list has its items sorted by kind and then by name, in any order of the compiler", () => {
+  const items = [
+    { kind: "Type", args: { path: { pack: [], typeName: "Link" } } },
+    { kind: "ClassField", args: { field: { name: "title" } } },
+    { kind: "Package", args: { path: { pack: ["js"] } } },
+    { kind: "Local", args: { name: "todo", type: STRING } },
+    { kind: "Type", args: { path: { pack: ["js", "lib"], typeName: "Date" } } },
+    { kind: "ClassField", args: { field: { name: "note" } } },
+    { kind: "Keyword", args: { name: "function" } },
+    { kind: "Type", args: { path: { pack: [], typeName: "Date" } } },
+  ];
+  const record = (list) => JSON.stringify(recordAnswer(answer({ items: list, mode: { kind: 2 } })));
+  const recorded = JSON.parse(record(items)).result.items;
+  const shown = recorded.map((item) => `${item.kind} ${item.args.field?.name ?? item.args.name ?? item.args.path?.typeName ?? "-"}`);
+  const order = ["ClassField note", "ClassField title", "Keyword function", "Local todo", "Package -", "Type Date", "Type Date", "Type Link"];
+  assert.deepEqual(shown, order);
+  // Every order of the same items gives the same bytes.
+  const rotations = items.map((_, index) => [...items.slice(index), ...items.slice(0, index)]);
+  for (const list of [...rotations, [...items].reverse()]) assert.equal(record(list), record(items));
+  // Items with the same kind and name are ordered by the whole item, so the order of the input does not decide.
+  const plain = { kind: "Type", args: { path: { typeName: "Route" } } };
+  const typed = { kind: "Type", args: { path: { typeName: "Route" }, type: { path: { typeName: "RouteHref" } } } };
+  assert.deepEqual(sortCompletionItems([typed, plain]), sortCompletionItems([plain, typed]));
+  // The verdict and its summary read the list as a set.
+  const expect = { kind: "ClassField", name: "note" };
+  const summary = "8 items (ClassField, Keyword, Local, …); includes ClassField `note`";
+  for (const list of [items, [...items].reverse(), recorded]) assert.deepEqual(judgeCompletion(expect, { items: list }), { works: true, actual: summary });
+  // Also when two items of other kinds have the expected name.
+  const namesakes = [{ kind: "Type", args: { path: { typeName: "Todo" } } }, { kind: "Local", args: { name: "Todo" } }];
+  const missing = { works: false, actual: "2 items (Local, Type); lacks ClassField `Todo` (has Local `Todo`)" };
+  for (const list of [namesakes, [...namesakes].reverse()]) assert.deepEqual(judgeCompletion({ kind: "ClassField", name: "Todo" }, { items: list }), missing);
+});
+
 test("the report puts the cold and warm answers side by side, with a count per group and mode", () => {
   const verdict = (works, blocker = null) => ({ works, actual: works ? "answer" : "other", blocker, milliseconds: 1 });
   const entry = (id, group, cold, warm, extra = {}) => ({
@@ -388,7 +426,7 @@ const compiler = (pids, ready = () => {}) => {
 };
 const identify = (socket) => {
   socket.on("error", () => {});
-  socket.once("data", () => socket.end("NXHX_D7_SERVER_ID=" + process.env.NXHX_D7_SERVER_ID + "\n"));
+  socket.once("data", () => socket.end("${SERVER_ID_VARIABLE}=" + process.env.${SERVER_ID_VARIABLE} + "\n"));
 };
 const listen = () => net.createServer(identify).listen(Number(args[1]), "127.0.0.1");
 const check = () => {
@@ -520,6 +558,44 @@ test("a warm question stops its server and the compiler that it starts, also aft
   });
 });
 
+test("the identity check passes only when the program on the port prints the id of the server", async () => {
+  const { id, env } = newServerIdentity();
+  assert.deepEqual(env, { [SERVER_ID_VARIABLE]: id });
+  assert.notEqual(newServerIdentity().id, id, "each server gets a new id");
+  const calls = [];
+  const run = (output) => async (args) => {
+    const folder = args[args.indexOf("-cp") + 1];
+    calls.push({ args, folder, module: fs.readFileSync(path.join(folder, "HaxeServerId.hx"), "utf8") });
+    return { output };
+  };
+  assert.equal(await checkServerIdentity({ port: 4000, id, run: run(`Waiting\n  ${SERVER_ID_VARIABLE}=${id}\n`) }), null);
+  const [call] = calls;
+  // It asks through haxe --connect, as a build does, and the macro prints the variable of the program that runs it.
+  assert.deepEqual(call.args, ["--connect", "4000", "-cp", call.folder, "--macro", "HaxeServerId.print()"]);
+  assert.ok(call.module.includes(`Sys.println("${SERVER_ID_VARIABLE}=" + Sys.getEnv("${SERVER_ID_VARIABLE}"));`), call.module);
+  assert.equal(fs.existsSync(call.folder), false, "the check deletes the folder of the module");
+  const failure = (answer) =>
+    "the program that answers on port 4000 is not the haxe --wait 4000 that this script started, so the script uses " +
+    `none of its answers; it answered the identity check with: ${answer}`;
+  const other = `${SERVER_ID_VARIABLE}=${randomUUID()}`;
+  assert.equal(await checkServerIdentity({ port: 4000, id, run: run(`${other}\n`) }), failure(other));
+  // Only the whole id counts.
+  const longer = `${SERVER_ID_VARIABLE}=${id}0`;
+  assert.equal(await checkServerIdentity({ port: 4000, id, run: run(`${longer}\n`) }), failure(longer));
+  assert.equal(await checkServerIdentity({ port: 4000, id, run: run(`${SERVER_ID_VARIABLE}=null\n`) }), failure(`${SERVER_ID_VARIABLE}=null`));
+  assert.equal(await checkServerIdentity({ port: 4000, id, run: run("\n") }), failure("(no output)"));
+  const shown = await checkServerIdentity({ port: 4000, id, run: run("\n  Couldn't connect\nmore\n"), show: (output) => `<${output.trim()}>` });
+  assert.equal(shown, failure("<Couldn't connect\nmore>"));
+  // A failed call also deletes the folder.
+  let folder;
+  const broken = async (args) => {
+    folder = args[args.indexOf("-cp") + 1];
+    throw new Error("the call failed");
+  };
+  await assert.rejects(checkServerIdentity({ port: 4000, id, run: broken }), /the call failed/);
+  assert.equal(fs.existsSync(folder), false);
+});
+
 // On 2026-12-16, another program took the free port before the server listened on it, and its answer
 // "HTTP/1.1 505 HTTP Version Not Supported" went into a first recording (nxhx-s8y.2.18).
 test("a warm question fails, and gives no answer, when the server it started does not answer on its port", async () => {
@@ -527,32 +603,41 @@ test("a warm question fails, and gives no answer, when the server it started doe
     const identity = (port) =>
       `the program that answers on port ${port} is not the haxe --wait ${port} that this script started, so the ` +
       "script uses none of its answers; it answered the identity check with: ";
-    const received = [];
-    const other = net.createServer((socket) => {
-      socket.on("error", () => {});
-      socket.once("data", (chunk) => {
-        received.push(String(chunk));
-        socket.end("HTTP/1.1 505 HTTP Version Not Supported\r\n\r\n");
+    // Another program took the port before the server listened on it: an HTTP server, as on 2026-12-16, or a
+    // Haxe server of another run, which prints an id of its own.
+    const otherId = `${SERVER_ID_VARIABLE}=${randomUUID()}`;
+    const others = [
+      { reply: "HTTP/1.1 505 HTTP Version Not Supported\r\n\r\n", answer: "HTTP/1.1 505 HTTP Version Not Supported" },
+      { reply: `${otherId}\n`, answer: otherId },
+    ];
+    for (const { reply, answer } of others) {
+      const received = [];
+      const other = net.createServer((socket) => {
+        socket.on("error", () => {});
+        socket.once("data", (chunk) => {
+          received.push(String(chunk));
+          socket.end(reply);
+        });
       });
-    });
-    await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
-    const { port } = other.address();
-    try {
-      await assert.rejects(askWarm("build.hxml", REQUEST, { command, port }), (error) => {
-        assert.ok(error instanceof D7EditorFailure);
-        assert.equal(error.message, `${identity(port)}HTTP/1.1 505 HTTP Version Not Supported`);
-        return true;
-      });
-    } finally {
-      await new Promise((resolve) => other.close(resolve));
+      await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+      const { port } = other.address();
+      try {
+        await assert.rejects(askWarm("build.hxml", REQUEST, { command, port }), (error) => {
+          assert.ok(error instanceof D7EditorFailure);
+          assert.equal(error.message, `${identity(port)}${answer}`);
+          return true;
+        });
+      } finally {
+        await new Promise((resolve) => other.close(resolve));
+      }
+      // The other program got only the identity check: no build and no question went to it.
+      assert.equal(received.length, 1, received.join("\n---\n"));
+      assert.ok(received[0].startsWith(`--connect\n${port}\n`) && received[0].includes("\n--macro\n"), received[0]);
+      // The server could not listen on the port. Its process ids may be missing, when the check failed before
+      // the stand-in started, but askWarm settles only when no process of its group is left.
+      if (fs.existsSync(file("pids"))) assert.deepEqual(pids("pids").filter(alive), [], "the server and its compiler are stopped");
+      fs.rmSync(file("pids"), { force: true });
     }
-    // The other program got only the identity check: no build and no question went to it.
-    assert.equal(received.length, 1, received.join("\n---\n"));
-    assert.ok(received[0].startsWith(`--connect\n${port}\n`) && received[0].includes("\n--macro\n"), received[0]);
-    // The server could not listen on the port. Its process ids may be missing, when the check failed before
-    // the stand-in started, but askWarm settles only when no process of its group is left.
-    if (fs.existsSync(file("pids"))) assert.deepEqual(pids("pids").filter(alive), [], "the server and its compiler are stopped");
-    fs.rmSync(file("pids"), { force: true });
 
     // The server stops while it answers the question, so the check after the question finds no server there.
     fs.writeFileSync(file("stop-server"), "");
@@ -726,6 +811,14 @@ test("the recorded answers give 11 of 14 HXX questions and 6 of 6 controls in bo
   assert.deepEqual(Object.keys(recording.answers), MODES, `one set of answers per mode. ${again}`);
   for (const mode of MODES) assert.deepEqual(Object.keys(recording.answers[mode]), ids, `one ${mode} answer per question. ${again}`);
   assert.equal(formatRecording(recording), text, `the recording is not in the format that --record writes. ${again}`);
+  for (const mode of MODES) {
+    for (const [id, recorded] of Object.entries(recording.answers[mode])) {
+      const items = recorded.result?.items;
+      if (!Array.isArray(items)) continue;
+      const sorted = JSON.stringify(items) === JSON.stringify(sortCompletionItems(items));
+      assert.ok(sorted, `${mode} ${id}: the completion items are not sorted by kind and then by name, as --record writes them. ${again}`);
+    }
+  }
   const strings = [];
   JSON.stringify(recording, (key, value) => (typeof value === "string" && strings.push(value), value));
   assert.deepEqual(localPaths(strings), [], "the recording holds a machine-local path");
