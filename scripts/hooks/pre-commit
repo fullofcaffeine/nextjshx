@@ -88,7 +88,7 @@ bash "$ROOT_DIR/scripts/security/run-gitleaks.sh" --staged
 # Only lanes marked "hook" in config/test-lanes.json run here, and only for the
 # staged paths. An unknown or cross-cutting path still expands to every hook
 # lane. Hook lanes are the fast ones; pre-push runs the smoke lanes and CI runs
-# every lane.
+# every lane, except the nightly-only lanes that the manifest marks.
 echo "[pre-commit] Running the fast lanes that own the staged paths..."
 # A commit that changes a frozen benchmark input may carry a "pending review"
 # sign-off until the design reviewer approves it (docs/dx-benchmark.md#freeze).

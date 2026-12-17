@@ -216,12 +216,14 @@ runs only the fast `hook` lanes that own the staged paths. Pre-push scans
 every reachable Git revision and decoded Beads history, checks security
 tooling and tracked paths, then runs `npm run test:smoke` and the
 `ownPathsOnly` lanes, such as the Beads reader build, that the pushed commits
-change. Never skip the hooks.
+change. These lanes test the checked-out tree, not a pushed ref that is not
+checked out. Never skip the hooks.
 
 CI is the push gate (owner decision of 2026-12-02). It runs every lane,
 including full Next builds, browser tests, framework matrices, and the complete
-integration harness, on each push and pull request to `main`. A red CI run on
-`main` stops new work until it is fixed. The full `npm run public:preflight`
+integration harness, on each push and pull request to `main`, except the
+nightly-only lanes that the manifest marks, which run each night. A red CI run
+on `main` stops new work until it is fixed. The full `npm run public:preflight`
 gate runs at release.
 
 Before publishing Beads data, use:

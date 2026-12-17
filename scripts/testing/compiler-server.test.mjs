@@ -26,6 +26,12 @@
  *   with a message that names the port before its first request, and when
  *   such a program takes the port after the last request, after that one.
  *   These use the real Haxe server through `withServer`.
+ * - The lane runs its sequences only when its file is the script, because
+ *   this test imports `withServer`. When that guard is false, for example
+ *   under a wrapper, the script only loads (nxhx-s8y.1.140). The test runs
+ *   the step of the lane's npm script that starts the lane with the guard
+ *   false. It must fail with a message that names the guard, and start no
+ *   server. Without `--lane`, the same run must pass, as this import does.
  * How: `npm run test:compiler-server` runs this after the lane.
  */
 import assert from "node:assert/strict";
@@ -33,10 +39,11 @@ import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { withServer } from "./compiler-server.mjs";
 import { SERVER_ID_VARIABLE } from "./haxe-server-identity.mjs";
@@ -262,4 +269,52 @@ test("a missing.css with other content stops the lane, which names the file and 
   } finally {
     removeMissingCss();
   }
+});
+
+/**
+ * Runs `command` through a shell, as npm does, with a preload that makes
+ * `process.argv[1]` name the preload, as a wrapper script does. So the
+ * direct-run guard of the lane is false.
+ */
+function runWithGuardFalse(command) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-compiler-server-guard-"));
+  try {
+    const wrapper = path.join(folder, "wrapper.mjs");
+    fs.writeFileSync(wrapper, 'import { fileURLToPath } from "node:url";\nprocess.argv[1] = fileURLToPath(import.meta.url);\n');
+    const env = {
+      ...process.env,
+      PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ""}`,
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(wrapper).href}`].filter(Boolean).join(" "),
+    };
+    const run = spawnSync(command, { cwd: ROOT, env, shell: true, encoding: "utf8", timeout: EXIT_TIMEOUT_MS });
+    assert.equal(run.error, undefined, `${command} did not run: ${run.error?.message}`);
+    return run;
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+test("under the lane's command, a run whose direct-run guard is false fails and starts no server", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "config/test-lanes.json"), "utf8"));
+  const { npmScript } = manifest.lanes.find((lane) => lane.id === "compiler.server");
+  const script = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts[npmScript];
+  // The step of the npm script that starts the lane, not the one that starts this test.
+  const step = script
+    .split("&&")
+    .map((part) => part.trim())
+    .find((part) => /^node scripts\/testing\/compiler-server\.mjs(\s|$)/.test(part));
+  assert.ok(step !== undefined, `the npm script ${npmScript} does not start the lane: ${script}`);
+
+  const run = runWithGuardFalse(step);
+  const output = `${run.stdout}${run.stderr}`;
+  assert.equal(run.status, 1, `${step} must fail when its direct-run guard is false:\n${output}`);
+  assert.match(run.stderr, /\[compiler-server\] ERROR: 0 of \d+ sequences passed, and no failure was reported\./);
+  assert.match(run.stderr, /When none ran, the direct-run guard at the end of the script was false: process\.argv\[1\] is .*wrapper\.mjs\./);
+  // No step or server started: each prints a line on stdout.
+  assert.equal(run.stdout, "", `the lane started a step or a server:\n${output}`);
+
+  // Control: the same run without --lane only loads the script, as the import of this test does, and passes.
+  const control = runWithGuardFalse(`node ${path.relative(ROOT, LANE)}`);
+  assert.equal(control.status, 0, `the run without --lane must pass:\n${control.stdout}${control.stderr}`);
+  assert.equal(`${control.stdout}${control.stderr}`, "");
 });
