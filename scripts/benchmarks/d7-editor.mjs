@@ -20,12 +20,13 @@
  * (`haxe --connect <port> ...`). After a build, the server keeps the typed
  * modules, and for a display request it types again only the field under the
  * cursor, from the new syntax, without the @:build macros. For each warm
- * question, the script starts a new server on a free port, builds once
- * through it with the same build file, asks the question, and stops the
- * server. One server for all questions is not enough: an answer then depends
- * on the questions before it. For example, after the top-level completion in
- * `render`, later answers are cold answers, and the next build through that
- * server fails.
+ * question, the script starts a new server on a free port, checks that the
+ * program that answers on that port is that server (see checkServer), builds
+ * once through it with the same build file, asks the question, checks again,
+ * and stops the server. One server for all questions is not enough: an
+ * answer then depends on the questions before it. For example, after the
+ * top-level completion in `render`, later answers are cold answers, and the
+ * next build through that server fails.
  * How: `npm run benchmark:d7-editor [-- --json] [-- --hxml <file>]
  * [-- --mode cold|warm] [-- --record <file>]`. The default build file is the
  * compiler session that `nextjshx generate` writes
@@ -35,8 +36,9 @@
  * `--record` also saves the answers of both modes (the parts that the
  * verdicts read), so that `npm run test:d7-editor` can judge them again
  * without Haxe. docs/dx-benchmark.md records the results. Each Haxe step
- * (a server start, a build, a question) fails after two minutes, and no Haxe
- * process outlives the script, also when the script gets SIGKILL (see GUARD).
+ * (a server start, an identity check, a build, a question) fails after two
+ * minutes, and no Haxe process outlives the script, also when the script
+ * gets SIGKILL (see GUARD).
  *
  * Verdicts are exact. A completion list must hold an item with the expected
  * name and kind. A hover must give the expected type, item kind, and name, and
@@ -51,6 +53,7 @@
  * (`pos.min`, `pos.max`) also count code points.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -77,8 +80,13 @@ const LINK_PROPS = "../../src/nextjs/raw/components/LinkProps.hx";
 
 export class D7EditorFailure extends Error {}
 
-/** The known defect of the controls in `render` on a warm server (cause 6 in docs/dx-benchmark.md). */
-const WARM_ASYNC = "genes-ts cause 6, a warm server types the @:async function `render` again without the Async macro";
+/**
+ * The known defect of the three prop-name questions, cold and warm (cause 4 in
+ * docs/dx-benchmark.md). genes-ts v2.7.1 removed causes 1, 2, 3, 5, and 6, so
+ * no other question names a blocker now.
+ */
+const PROP_NAME = "genes-ts cause 4, a prop name has no Haxe expression of its own (genes-bq8a)";
+const PROP_BLOCKER = Object.freeze({ cold: PROP_NAME, warm: PROP_NAME });
 
 /**
  * The questions. `at` is a text that occurs once in `file`; the cursor goes
@@ -105,11 +113,12 @@ const WARM_ASYNC = "genes-ts cause 6, a warm server types the @:async function `
  * types, the Field Ledger session gives these answers through an edited buffer
  * with plain references (`Link`, `todo.title`,
  * `(null : LinkComponentProps).href`, ...). For a function, a parameter, or a
- * local variable, it does not: genes-ts drops their name positions (cause 5
- * in docs/dx-benchmark.md), so the session answers the whole function, `[null]`,
- * or the whole statement. Those expectations come from plain Haxe without that
- * defect: the Field Ledger session without `genes.js.Async` (function and
- * parameter), and a project without genes-ts (local variable).
+ * local variable, it did not until genes-ts PR #311: genes-ts dropped their
+ * name positions (cause 5 in docs/dx-benchmark.md), so the session answered
+ * the whole function, `[null]`, or the whole statement. Those expectations
+ * come from plain Haxe without that defect: the Field Ledger session without
+ * `genes.js.Async` (function and parameter), and a project without genes-ts
+ * (local variable).
  */
 export const QUERIES = Object.freeze([
   {
@@ -142,7 +151,6 @@ export const QUERIES = Object.freeze([
     at: "switch todo {",
     delta: 9,
     expect: { kind: "Local", name: "params" },
-    blocker: { warm: WARM_ASYNC },
   },
   {
     id: "control.hover.field",
@@ -168,7 +176,6 @@ export const QUERIES = Object.freeze([
     at: "find(params.id);\n\t\treturn",
     delta: 1,
     expect: { location: { file: "haxe/todoapp/persistence/TodoStore.hx", at: "function find(", from: "find" } },
-    blocker: { cold: "genes-ts cause 5, the Async macro drops the function name position", warm: WARM_ASYNC },
   },
   {
     id: "control.definition.parameter",
@@ -179,7 +186,6 @@ export const QUERIES = Object.freeze([
     at: "todo.completed ?",
     delta: 1,
     expect: { location: { file: DETAIL, at: "static function renderTodo(todo:Todo)", from: "todo" } },
-    blocker: { cold: "genes-ts cause 5, the Async macro drops the parameter name position" },
   },
   {
     id: "hxx.completion.tag",
@@ -211,6 +217,7 @@ export const QUERIES = Object.freeze([
     at: "recordTitle={todo.title}",
     delta: 3,
     expect: { kind: "ClassField", name: "recordTitle" },
+    blocker: PROP_BLOCKER,
   },
   {
     id: "hxx.completion.expr-field",
@@ -272,6 +279,7 @@ export const QUERIES = Object.freeze([
       name: "href",
       declaration: { file: LINK_PROPS, at: "final href:EitherType<RouteInfer, LinkUrlObject>;" },
     },
+    blocker: PROP_BLOCKER,
   },
   {
     id: "hxx.hover.expr",
@@ -319,6 +327,7 @@ export const QUERIES = Object.freeze([
     at: "recordTitle={todo.title}",
     delta: 3,
     expect: { location: { file: PROBE, at: "final recordTitle:String;", from: "recordTitle" } },
+    blocker: PROP_BLOCKER,
   },
   {
     id: "hxx.definition.expr",
@@ -681,8 +690,9 @@ export async function runQuestions({ modes = MODES, ask, haxe, hxml }) {
 
 /**
  * How long one Haxe step may take: a server's start until it accepts
- * connections, a build, or a question. A longer step stops the run with an
- * error, so a hung compiler or server cannot block it.
+ * connections, an identity check, a build, or a question. A longer step
+ * stops the run with an error, so a hung compiler or server cannot block
+ * it.
  */
 export const STEP_TIMEOUT_MS = 120_000;
 /** How long a stop waits for a process group after SIGTERM before it sends SIGKILL. */
@@ -738,16 +748,18 @@ const GUARD = [
 const groups = new Set();
 
 /**
- * Starts `command args` under the guard, in a new process group. With
- * `output`, `group.closed` resolves when the command and every process that
- * holds its output have ended, and `group.output` then holds stdout and stderr.
- * `group.status` is then the command's exit status, or null when the group
- * was stopped before its command exited.
+ * Starts `command args` under the guard, in a new process group, with `env`
+ * added to the environment. With `output`, `group.closed` resolves when the
+ * command and every process that holds its output have ended, and
+ * `group.output` then holds stdout and stderr. `group.status` is then the
+ * command's exit status, or null when the group was stopped before its
+ * command exited.
  */
-function startGroup(command, args, { output = false } = {}) {
+function startGroup(command, args, { output = false, env = {} } = {}) {
   const child = spawn(process.execPath, ["-e", GUARD, "--", command, ...args], {
     cwd: EXAMPLE,
     detached: true,
+    env: { ...process.env, ...env },
     // The fourth pipe carries the command's status, because the guard ends by its own SIGKILL.
     stdio: ["pipe", output ? "pipe" : "ignore", output ? "pipe" : "ignore", "pipe"],
   });
@@ -896,11 +908,31 @@ function unwatchGroups() {
   for (const signal of SIGNALS) process.off(signal, onSignal);
 }
 
-/** Starts `haxe --wait <port>` on a free port and resolves when it accepts connections within `startTimeout` ms. */
-async function startServer({ command, startTimeout, grace }) {
-  const port = await freePort();
-  const server = startGroup(command, ["--wait", String(port)]);
+/**
+ * The environment variable that holds the id of a server that this script
+ * starts, and the Haxe module whose init macro prints the id in the
+ * environment of the server that runs it (see checkServer).
+ */
+const SERVER_ID = "NXHX_D7_SERVER_ID";
+const SERVER_ID_MODULE = [
+  "// Written by scripts/benchmarks/d7-editor.mjs for the identity check of a compilation server.",
+  "function print():Void {",
+  `\tSys.println("${SERVER_ID}=" + Sys.getEnv("${SERVER_ID}"));`,
+  "}",
+  "",
+].join("\n");
+
+/**
+ * Starts `haxe --wait <port>` on a free port, or on `port` when given, with a
+ * new random id in its environment, and resolves when a process accepts
+ * connections on the port within `startTimeout` ms.
+ */
+async function startServer({ command, startTimeout, grace, port: chosen }) {
+  const port = chosen ?? (await freePort());
+  const id = randomUUID();
+  const server = startGroup(command, ["--wait", String(port)], { env: { [SERVER_ID]: id } });
   server.port = port;
+  server.id = id;
   const deadline = Date.now() + startTimeout;
   while (!server.exited && Date.now() < deadline) {
     if (await accepts(port)) return server;
@@ -913,6 +945,37 @@ async function startServer({ command, startTimeout, grace }) {
 }
 
 /**
+ * Fails unless the program that answers on the port of `server` is that
+ * server. Another program can listen on a port between the moment the script
+ * finds it free and the moment the server listens on it: on 2026-12-16, an
+ * HTTP server on the host answered a warm question with "HTTP/1.1 505 HTTP
+ * Version Not Supported", and that answer went into a first recording. So the
+ * check asks through `haxe --connect`, as the build and the question do, for
+ * the id in the environment of the program that answers: an init macro in
+ * SERVER_ID_MODULE prints it. Only the server that startServer started has
+ * that id. askWarm checks before the build and again after the question. The
+ * server listens on the port from the first check to the second one, and a
+ * connection goes to the process that listens on its exact address, so the
+ * build and the question went to that server too.
+ */
+async function checkServer(server, settings) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "nextjshx-d7-"));
+  try {
+    fs.writeFileSync(path.join(folder, "D7ServerId.hx"), SERVER_ID_MODULE);
+    const args = ["--connect", String(server.port), "-cp", folder, "--macro", "D7ServerId.print()"];
+    const check = await haxeOutput(args, settings, "the identity check through haxe --connect");
+    if (!check.output.split("\n").some((line) => line.trim() === `${SERVER_ID}=${server.id}`)) {
+      throw new D7EditorFailure(
+        `the program that answers on port ${server.port} is not the haxe --wait ${server.port} that this script ` +
+          `started, so the script uses none of its answers; it answered the identity check with: ${shortError(check.output, EXAMPLE)}`,
+      );
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
  * Asks one question through a new compiler process. `options` can replace
  * the Haxe `command`, the `timeout` of the question, and the `grace` of a
  * stop (see DEFAULTS); the test passes a stand-in and shorter times.
@@ -922,17 +985,19 @@ export function askCold(hxml, request, options = {}) {
 }
 
 /**
- * Asks one question through a new compilation server: start it, build once
- * through it with the same build file, ask, and stop it, also on failure.
- * The build passes `--no-output`, so that no question writes a file. The
- * start fails after `startTimeout`, and the build and the question each fail
+ * Asks one question through a new compilation server: start it, check that
+ * it is the program that answers on its port, build once through it with the
+ * same build file, ask, check again, and stop it, also on failure. The build
+ * passes `--no-output`, so that no question writes a file. The start fails
+ * after `startTimeout`, and each check, the build, and the question each fail
  * after `timeout`. `options` as in askCold, and it can also replace
- * `startTimeout`.
+ * `startTimeout` and the free `port`.
  */
 export async function askWarm(hxml, request, options = {}) {
   const settings = { ...DEFAULTS, ...options };
   const server = await startServer(settings);
   try {
+    await checkServer(server, settings);
     const connect = ["--connect", String(server.port), hxml];
     const build = await haxeOutput([...connect, "--no-output"], settings, "the build through haxe --connect");
     if (build.status !== 0 || server.exited) {
@@ -940,7 +1005,9 @@ export async function askWarm(hxml, request, options = {}) {
       throw new D7EditorFailure(`the build through haxe --connect failed: ${reason}`);
     }
     const question = ["--display", JSON.stringify(request)];
-    return await haxeOutput([...connect, ...question], settings, "the question through haxe --connect");
+    const answer = await haxeOutput([...connect, ...question], settings, "the question through haxe --connect");
+    await checkServer(server, settings);
+    return answer;
   } finally {
     await stopGroup(server, settings.grace);
   }

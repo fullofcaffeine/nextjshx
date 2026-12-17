@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -354,14 +355,20 @@ test("the options are --json, --hxml <file>, --mode cold|warm, and --record <fil
  * It writes each such file whole: first to a temporary file, which it then
  * renames. So a file that exists always holds both ids, also when a stop
  * comes in the middle of the write.
+ * The identity check (`--connect <port> ... --macro`) connects to the port,
+ * sends its arguments, and prints what the program there answers, as the lix
+ * command does. The server answers it with the id in its environment, as the
+ * init macro of the real check prints it. The build and the question do not
+ * connect.
  * Files in its folder change what it does: `fail-build` makes the build fail;
- * `hang-start`, `hang-build`, and `hang-question` make that step never end
- * (the server never listens, or the call never exits); `leave-compiler` makes
- * a question answer and exit once its compiler is ready, and leave that
- * compiler running; with `ignore-sigterm`, a compiler ignores SIGTERM and
- * writes the file `sigterm` when it gets one, and the server listens only once
- * its compiler says that it is ready, so no stop can come before the compiler
- * ignores SIGTERM.
+ * `hang-start`, `hang-check`, `hang-build`, and `hang-question` make that step
+ * never end (the server never listens, or the call never exits);
+ * `stop-server` makes a question stop the server and its compiler with
+ * SIGKILL before it answers; `leave-compiler` makes a question answer and
+ * exit once its compiler is ready, and leave that compiler running; with
+ * `ignore-sigterm`, a compiler ignores SIGTERM and writes the file `sigterm`
+ * when it gets one, and the server listens only once its compiler says that
+ * it is ready, so no stop can come before the compiler ignores SIGTERM.
  */
 const STAND_IN = String.raw`#!/usr/bin/env node
 const { spawn } = require("node:child_process");
@@ -379,7 +386,22 @@ const compiler = (pids, ready = () => {}) => {
   fs.renameSync(temporary, file(pids));
   child.stdout.once("data", ready);
 };
-const listen = () => net.createServer().listen(Number(args[1]), "127.0.0.1");
+const identify = (socket) => {
+  socket.on("error", () => {});
+  socket.once("data", () => socket.end("NXHX_D7_SERVER_ID=" + process.env.NXHX_D7_SERVER_ID + "\n"));
+};
+const listen = () => net.createServer(identify).listen(Number(args[1]), "127.0.0.1");
+const check = () => {
+  const port = Number(args[1]);
+  let reply = "";
+  const socket = net.connect(port, "127.0.0.1", () => socket.write(args.join("\n") + "\0"));
+  socket.setEncoding("utf8").on("data", (chunk) => (reply += chunk));
+  socket.on("close", () => process.stdout.write(reply));
+  socket.on("error", () => {
+    process.stderr.write("Couldn't connect on 127.0.0.1:" + port + "\n");
+    process.exitCode = 1;
+  });
+};
 if (args[0] === "--compiler") {
   if (has("ignore-sigterm")) process.on("SIGTERM", () => fs.writeFileSync(file("sigterm"), ""));
   process.stdout.write("ready\n");
@@ -392,6 +414,11 @@ if (args[0] === "--compiler") {
     compiler("pids");
     listen();
   }
+} else if (args.includes("--macro") && has("hang-check")) {
+  compiler("call-pids");
+  forever();
+} else if (args.includes("--macro")) {
+  check();
 } else if (args.includes("--no-output") && has("hang-build")) {
   compiler("call-pids");
   forever();
@@ -401,6 +428,9 @@ if (args[0] === "--compiler") {
 } else if (args.includes("--display") && has("hang-question")) {
   compiler("call-pids");
   forever();
+} else if (args.includes("--display") && has("stop-server")) {
+  for (const pid of fs.readFileSync(file("pids"), "utf8").split(" ")) process.kill(Number(pid), "SIGKILL");
+  process.stderr.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { result: [] } }) + "\n");
 } else if (args.includes("--display") && has("leave-compiler")) {
   compiler("call-pids", () => {
     process.stderr.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { result: [] } }) + "\n", () => process.exit(0));
@@ -490,6 +520,52 @@ test("a warm question stops its server and the compiler that it starts, also aft
   });
 });
 
+// On 2026-12-16, another program took the free port before the server listened on it, and its answer
+// "HTTP/1.1 505 HTTP Version Not Supported" went into a first recording (nxhx-s8y.2.18).
+test("a warm question fails, and gives no answer, when the server it started does not answer on its port", async () => {
+  await withStandIn(async ({ command, file, pids }) => {
+    const identity = (port) =>
+      `the program that answers on port ${port} is not the haxe --wait ${port} that this script started, so the ` +
+      "script uses none of its answers; it answered the identity check with: ";
+    const received = [];
+    const other = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", (chunk) => {
+        received.push(String(chunk));
+        socket.end("HTTP/1.1 505 HTTP Version Not Supported\r\n\r\n");
+      });
+    });
+    await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+    const { port } = other.address();
+    try {
+      await assert.rejects(askWarm("build.hxml", REQUEST, { command, port }), (error) => {
+        assert.ok(error instanceof D7EditorFailure);
+        assert.equal(error.message, `${identity(port)}HTTP/1.1 505 HTTP Version Not Supported`);
+        return true;
+      });
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+    // The other program got only the identity check: no build and no question went to it.
+    assert.equal(received.length, 1, received.join("\n---\n"));
+    assert.ok(received[0].startsWith(`--connect\n${port}\n`) && received[0].includes("\n--macro\n"), received[0]);
+    // The server could not listen on the port. Its process ids may be missing, when the check failed before
+    // the stand-in started, but askWarm settles only when no process of its group is left.
+    if (fs.existsSync(file("pids"))) assert.deepEqual(pids("pids").filter(alive), [], "the server and its compiler are stopped");
+    fs.rmSync(file("pids"), { force: true });
+
+    // The server stops while it answers the question, so the check after the question finds no server there.
+    fs.writeFileSync(file("stop-server"), "");
+    await assert.rejects(askWarm("build.hxml", REQUEST, { command }), (error) => {
+      assert.ok(error instanceof D7EditorFailure);
+      const port = error.message.match(/port (\d+)/)?.[1];
+      assert.equal(error.message, `${identity(port)}Couldn't connect on 127.0.0.1:${port}`);
+      return true;
+    });
+    assert.deepEqual(pids("pids").filter(alive), [], "the server and its compiler are stopped");
+  });
+});
+
 test("a stop sends SIGKILL to a process that ignores SIGTERM, after the grace period", async () => {
   await withStandIn(async ({ command, file, pids }) => {
     fs.writeFileSync(file("ignore-sigterm"), "");
@@ -518,6 +594,7 @@ test("each Haxe step fails after its timeout and leaves no process", async () =>
   const cold = (command, timeout) => askCold("build.hxml", REQUEST, { command, timeout });
   const steps = [
     { hang: "hang-start", ask: start, message: "haxe --wait \\d+ did not accept connections", files: ["pids"] },
+    { hang: "hang-check", ask: warm, message: "the identity check through haxe --connect did not finish", files: ["pids", "call-pids"] },
     { hang: "hang-build", ask: warm, message: "the build through haxe --connect did not finish", files: ["pids", "call-pids"] },
     { hang: "hang-question", ask: warm, message: "the question through haxe --connect did not finish", files: ["pids", "call-pids"] },
     { hang: "hang-question", ask: cold, message: "haxe build\\.hxml --display did not finish", files: ["call-pids"] },
@@ -673,6 +750,18 @@ test("the recorded answers give 11 of 14 HXX questions and 6 of 6 controls in bo
     assert.deepEqual(failing(mode), props, `${mode}. ${again}`);
     assert.deepEqual(props.map((id) => entry(id)[mode].actual), empty, `${mode}. ${again}`);
   }
+
+  // A question names a known blocker for a mode exactly when its recorded answer fails in that mode, so a
+  // label cannot outlive its defect: the labels of causes 5 and 6 stayed on three controls after genes-ts
+  // v2.7.1 had removed both causes (nxhx-s8y.2.18). The three prop questions wait for genes-bq8a.
+  for (const mode of MODES) {
+    const named = report.results.filter((result) => result[mode].blocker !== null).map((result) => result.id);
+    assert.deepEqual(named, failing(mode), `${mode}: the questions that name a blocker. Update the blocker labels in QUERIES`);
+    for (const id of props) {
+      assert.equal(entry(id)[mode].blocker, "genes-ts cause 4, a prop name has no Haxe expression of its own (genes-bq8a)");
+    }
+  }
+  assert.ok(table.includes("| no completion items (known blocker: genes-ts cause 4, a prop name"), table);
 
   // The controls that genes-ts cause 5 (cold) and cause 6 (warm) blocked now answer the name of the declaration
   // in both modes, the same as plain Haxe without the genes-ts macros.
