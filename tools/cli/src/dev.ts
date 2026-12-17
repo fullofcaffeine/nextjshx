@@ -15,10 +15,15 @@ import {
   skippedEmptyHaxeSource,
 } from "./commands.js";
 import {
+  type CompilerWatchdog,
+  watchSessionCompiler,
+} from "./dev-compiler-watchdog.js";
+import {
   type DevOutputEmitter,
   type ManagedDevProcess,
   type ManagedProcessRequest,
   startManagedProcess,
+  watchProcessTree,
 } from "./dev-process.js";
 import type { DevelopmentSessionLease } from "./dev-session-lease.js";
 import { createNextJsHxDevelopmentSession } from "./development-session.js";
@@ -756,6 +761,7 @@ export async function runDevCommand(
   let session: DevelopmentSession<DevelopmentAdmissionDiagnostic> | null = null;
   let lease: DevelopmentSessionLease | null = null;
   let next: ManagedDevProcess | null = null;
+  let compilerWatchdog: CompilerWatchdog | null = null;
   let receivedSignal: DevShutdownSignal | null = null;
   let shuttingDown = false;
   let unsubscribeSession = (): void => undefined;
@@ -801,6 +807,8 @@ export async function runDevCommand(
         session?.close() ?? Promise.resolve(),
       ]);
     } finally {
+      // The closed session has stopped its Haxe compiler.
+      compilerWatchdog?.stop();
       // Only now has the session stopped writing generated files.
       lease?.release();
     }
@@ -873,9 +881,18 @@ export async function runDevCommand(
     if (signalDuringCreation !== null) {
       return await stopForSignal(signalDuringCreation, false);
     }
+    // A watchdog ends the session's Haxe compiler if dev ends without
+    // cleanup, for example by a SIGKILL to dev alone (nxhx-s8y.1.133).
+    const watchdog = watchSessionCompiler(created.project.projectRoot, (pid) =>
+      watchProcessTree(pid, "haxe", options.emit),
+    );
+    compilerWatchdog = watchdog;
     unsubscribeSession = session.subscribe((record) => {
       if (options.debugEvents === true) {
         friendly(options.emit, debugEventLine(record));
+      }
+      if (record.event.kind === "compiler-lifecycle") {
+        void watchdog.observe(record.event.event);
       }
       reportSessionEvent(record, options.emit);
       if (record.event.kind === "failed" && !record.event.failure.recoverable) {

@@ -986,10 +986,24 @@ whole group also stops `next dev` and its child processes. Examples are
 Ctrl-C in a terminal and a `SIGKILL` from a job runner. When only the
 `nextjshx dev` process gets a `SIGKILL`, no cleanup code can run. A small
 watchdog process then stops `next dev` and its child processes within a few
-seconds. This frees the port. When only `next dev` dies, for example by the
-out-of-memory killer or `kill -9` of its process ID, it cannot stop its
-server. Then `nextjshx dev` stops the processes that it last saw below
-`next dev`, and then it exits.
+seconds. This frees the port. A second watchdog stops the shared Haxe
+compiler (`haxe --server-listen`) of the Genes session. Before
+nxhx-s8y.1.133, that compiler continued to run for hours. When only
+`next dev` dies, for example by the out-of-memory killer or `kill -9` of its
+process ID, it cannot stop its server. Then `nextjshx dev` stops the
+processes that it last saw below `next dev`, and then it exits.
+
+dev exits as soon as its cleanup is done. Before nxhx-s8y.1.133, a timer of
+the pinned genes-ts tooling kept it running for 2 more seconds. On macOS,
+most of the cleanup time is the step in which the Genes session stops
+watching its inputs. The pinned genes-ts tooling watches each folder of the
+Haxe class paths separately, and macOS stops these watches one at a time.
+On a busy computer, one watch took 75 to 95 milliseconds to stop, so
+`examples/todoapp-next`, with 95 folders, needed about 7 seconds. During this
+step, dev cannot respond to a signal. Linux stops the watches at once. If a
+process manager ends dev with `SIGKILL` during this step, the two watchdogs
+stop Next and the Haxe compiler. The next dev treats the files that dev left
+as stale.
 
 To find the child processes of `next dev`, `nextjshx dev` reads the process
 table. Linux reads `/proc`, so it needs no `ps`. macOS and other Unix systems
@@ -1015,11 +1029,20 @@ The cleanup has these limits:
   after the line that Next's server prints when it is ready. It can miss a
   process that Next started after its last output. In a sandbox without
   `ps`, it does not look, because `pgrep` needs one run for each process.
-- **The Haxe compiler.** The watchdog stops only `next dev` and its child
-  processes. When only `nextjshx dev` gets a `SIGKILL`, the Haxe compiler
-  processes of the Genes session continue to run. A signal to the whole
-  process group, such as Ctrl-C or the `SIGKILL` of a job runner, stops
-  them too.
+- **The Haxe compiler.** The Genes session starts the compiler, so dev
+  gets its process ID from the lease file that the session writes when the
+  compiler is ready (`.nextjshx/development-session/haxe-server.json`). dev
+  starts the compiler's watchdog only when the lease names this dev and the
+  compiler's address, and the process table shows the compiler as a child
+  of dev. If neither `ps` nor `pgrep` can run, dev starts no watchdog for
+  the compiler. dev stops the watchdog when the compiler exits or the
+  session stops it. A Haxe build (`haxe --connect`) that runs at that
+  moment ends when the compiler stops. A signal to the whole process group,
+  such as Ctrl-C or the `SIGKILL` of a job runner, stops all of these
+  processes.
+- **Windows.** dev starts no watchdog on Windows. When only
+  `nextjshx dev` ends without its cleanup there, `next dev` and the Haxe
+  compiler continue to run.
 - **`setsid`.** A process that leaves the process group, for example with
   `setsid` or as a daemon, does not get a signal to the group. `pgrep` does
   not list it either. With `ps` or `/proc`, `nextjshx dev` still finds it

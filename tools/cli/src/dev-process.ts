@@ -230,6 +230,25 @@ function startWatchdog(
 }
 
 /**
+ * Start a watchdog that ends the process tree of `pid`, a child of this
+ * process that another module started, if this process ends without
+ * cleanup. Call the returned function as soon as that child has exited, so
+ * that the watchdog never outlives it for long; the watchdog also checks
+ * that the pid still names the same process before it signals it. Nothing
+ * is started on Windows.
+ */
+export function watchProcessTree(
+  pid: number,
+  source: string,
+  emit: DevOutputEmitter,
+): () => void {
+  const watchdog = startWatchdog(pid, source, emit);
+  return () => {
+    watchdog?.kill("SIGKILL");
+  };
+}
+
+/**
  * Start a child process that this process owns.
  *
  * The child stays in this process's process group, so a signal to the whole

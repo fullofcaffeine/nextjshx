@@ -937,11 +937,30 @@ function executableIdentity(value: string): string {
   }
 }
 
+/** Resolves when the operating system has every byte written to `stream`. */
+function written(stream: NodeJS.WriteStream): Promise<void> {
+  // A write callback runs after the writes before it; on macOS, a write to
+  // a pipe is asynchronous.
+  return new Promise((resolve) => {
+    stream.write("", () => resolve());
+  });
+}
+
 const invokedPath = process.argv[1];
 if (
   invokedPath !== undefined &&
   executableIdentity(invokedPath) ===
     executableIdentity(fileURLToPath(import.meta.url))
 ) {
-  process.exitCode = await runCli(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  process.exitCode = await runCli(args);
+  if (args[0] === "dev") {
+    // dev has stopped Next and closed its Genes session, and that session
+    // has stopped its Haxe compiler. The pinned genes-ts tooling still keeps
+    // a timer of its shutdown bound (2 s) after the compiler has exited,
+    // which kept dev running that long (nxhx-s8y.1.133). Exit when the
+    // output is written.
+    await Promise.all([written(process.stdout), written(process.stderr)]);
+    process.exit();
+  }
 }
