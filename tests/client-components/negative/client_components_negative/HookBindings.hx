@@ -8,7 +8,7 @@ typedef ReviewedState = {
 
 /** Precisely reviewed native Hook used by the placement controls. */
 extern class ReviewedHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("react", "useState")
 	static function useCount():ReviewedState;
 }

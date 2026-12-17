@@ -7,12 +7,12 @@ import nextjs.raw.integrations.nuqs.QueryStateResult.NullableQueryStateResult;
 /** Positive evidence that the faithful raw nuqs tuple remains precisely typed. */
 @:keep
 class RawNuqsContracts {
-	@:next.hook
+	@:genes.reactHook
 	public static function useNullableInteger():NullableQueryStateResult<Int> {
 		return Nuqs.useQueryState("rawPage", Nuqs.parseAsInteger);
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useDefaultBoolean():DefaultQueryStateResult<Bool> {
 		return Nuqs.useQueryState("rawArchived", Nuqs.parseAsBoolean.withDefault(false));
 	}

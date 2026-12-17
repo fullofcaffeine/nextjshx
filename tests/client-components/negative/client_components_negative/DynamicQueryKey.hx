@@ -5,7 +5,7 @@ import nextjs.integrations.nuqs.Parsers;
 
 /** The semantic Hook rejects keys that could change between renders. */
 class DynamicQueryKey {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid(key:String):Void {
 		Nuqs.useQueryState(key, Parsers.string());
 	}

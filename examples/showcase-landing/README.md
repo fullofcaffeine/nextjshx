@@ -87,7 +87,7 @@ Pass supported Next flags after `--`, for example `-- --webpack -p 3100`.
   behavior is the goal.
 - Client state and browser events belong behind `@:next.clientComponent`.
 - `TideHook` currently has a documented static shell because the NextJsHx
-  `@:next.hook` owner contract accepts a public static Hook field. The generic
+  `@:genes.reactHook` lowering accepts a public static Hook field. The generic
   Hook authoring, state, and analyzer-visible module-function machinery already
   lives in `genes.react`; removing the remaining Next owner shell is tracked
   separately.

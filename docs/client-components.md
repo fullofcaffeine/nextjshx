@@ -136,10 +136,12 @@ import of `example.client.Counter` leaks into the server graph.
 
 NextJsHx does not decide that a function is a Hook merely because its name
 starts with `use`. A reviewed native binding or Haxe-authored custom Hook
-declares zero-argument `@:next.hook`; the diagnostic pass then follows the
-resolved typed field identity through imports and import aliases. The reviewed
-`next/navigation`, `next/compat/router`, and `next/link` Hook bindings already
-carry this marker.
+declares zero-argument `@:genes.reactHook`, the Hook marker of `genes.react`;
+the diagnostic pass then follows the resolved typed field identity through
+imports and import aliases. The reviewed `next/navigation`,
+`next/compat/router`, and `next/link` Hook bindings already carry this marker.
+The earlier NextJsHx marker `@:next.hook` is retired: it fails with
+`NXHX-REACT-METADATA-0005`, which names its replacement.
 
 A native seam identifies the actual Hook once:
 
@@ -150,7 +152,7 @@ typedef CounterState = {
 }
 
 extern class CounterStateHook {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("counter-state", "useCounterState")
 	static function use(initialCount:Int):CounterState;
 }
@@ -160,15 +162,17 @@ A Haxe custom Hook uses the same marker and may compose other reviewed Hooks:
 
 ```haxe
 class CounterHooks {
-	@:next.hook
+	@:genes.reactHook
 	public static function useCounter(initialCount:Int):CounterState {
 		return CounterStateHook.use(initialCount);
 	}
 }
 ```
 
-The function must remain static or module-level, use React's `use`-prefixed
-naming convention, and have no metadata arguments. An extern Hook may omit a
+The function must remain static, use React's `use`-prefixed naming convention,
+and have no metadata arguments. A Haxe-authored Hook must be a public static
+method: `genes.react` also accepts a module-level Hook function, but NextJsHx
+does not emit one yet (`nxhx-s8y.3.3`). An extern Hook may omit a
 body; a Haxe custom Hook body is audited as its own legal Hook root. A Client
 Component can import that exact field under another name and call it at the top
 level:
@@ -280,11 +284,11 @@ behavior remain independent oracles.
 
 | Diagnostic | Meaning | Recovery |
 | --- | --- | --- |
-| `NXHX-REACT-HOOK-0001` | A reviewed Hook is called outside a Client Component or custom Hook | Move the call, or mark a genuine use-prefixed custom Hook with `@:next.hook` |
+| `NXHX-REACT-HOOK-0001` | A reviewed Hook is called outside a Client Component or custom Hook | Move the call, or mark a genuine use-prefixed custom Hook with `@:genes.reactHook` |
 | `NXHX-REACT-HOOK-0002` | A reviewed Hook is in a locally conditional/repeated/protected/nested path or follows an early return | Move it to the unconditional top level before early returns |
 | `NXHX-REACT-USE-0003` | React `use` is outside render, nested, or protected by `try`/`catch` | Call it directly in a Component/Hook; use conditions freely and an Error Boundary for rejection |
 | `NXHX-REACT-PURITY-0004` | A known non-idempotent call or non-local static mutation runs during render | Supply stable data or move the effect outside render |
-| `NXHX-REACT-METADATA-0005` | Reviewed Hook metadata is duplicated, parameterized, or attached to an unsupported field | Keep one zero-argument marker on a static/module-level function |
+| `NXHX-REACT-METADATA-0005` | Reviewed Hook metadata is duplicated, parameterized, attached to an unsupported field, or a retired NextJsHx marker (`@:next.hook`, `@:next.reactUse`) | Keep one zero-argument `@:genes.reactHook` or `@:genes.reactUse` on a static function |
 | `NXHX-REACT-ANALYZER-COLLISION-0007` | The module-level function that React's analyzers check (`<Name>Component` for a Client Component, the Hook name for a Hook) has the name of a class, interface, enum, typedef, public module-level field, or other such function in the same module. An unused type counts too, so the verdict does not depend on dead-code elimination; an abstract does not count, because genes-ts erases it | Rename one of them, or move one of them to another module |
 | `GTS-REACT-STATE-001` | An eager semantic state value may be callable and React could execute it as an initializer | Use `useStateLazy(() -> value)` from `genes.react.React` |
 | `GTS-REACT-DEPS-001/002` | Semantic memo dependencies are not one direct closed `deps(...)` expression, or a computed dependency lacks a safe named snapshot | Inline the explicit dependencies through `genes.react.React.deps`, name computed snapshots, or deliberately use the raw memo binding |

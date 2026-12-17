@@ -8,7 +8,7 @@ import nextjs.raw.integrations.nuqs.QueryParser.DefaultQueryParser;
 /** Internal direct binding used after the semantic macro validates the key. */
 @:noCompletion
 extern class NuqsHookBindings {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("nuqs", "useQueryState")
 	@:overload(function<Value>(key:String, parser:DefaultQueryParser<Value>):DefaultQueryState<Value> {})
 	static function useQueryState<Value>(key:String, parser:QueryParser<Value>):NullableQueryState<Value>;
@@ -17,7 +17,7 @@ extern class NuqsHookBindings {
 	 * Same native Hook selected only when a semantic macro must preserve a
 	 * primitive-backed Haxe domain through TypeScript generic inference.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	@:ts.explicitTypeArguments
 	@:jsRequire("nuqs", "useQueryState")
 	@:overload(function<Value>(key:String, parser:DefaultQueryParser<Value>):DefaultQueryState<Value> {})

@@ -6,7 +6,7 @@ import genes.react.React.deps;
 /** Haxe-valid control whose deliberately omitted capture must fail React lint. */
 @:keep
 class GeneratedMissingDependency {
-	@:next.hook
+	@:genes.reactHook
 	public static function useMissing(value:Int, label:String):String {
 		return useMemo(() -> '$label:$value', deps(value));
 	}

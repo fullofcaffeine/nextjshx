@@ -10,7 +10,7 @@ private enum abstract StoredLiteralView(String) to String {
 
 /** A stored array hides the closed URL domain from compile-time review. */
 class StoredStringLiteralValues {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid():Void {
 		final values = [StoredLiteralView.All, StoredLiteralView.Done];
 		Nuqs.useQueryState("view", Parsers.stringLiteral(values, StoredLiteralView.All));

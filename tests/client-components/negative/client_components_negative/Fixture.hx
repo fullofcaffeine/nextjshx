@@ -67,6 +67,9 @@ class Fixture {
 			case "wrong-optimistic-action": "WrongOptimisticAction";
 			case "wrong-optimistic-reducer": "WrongOptimisticReducer";
 			case "unreviewed-hook-export": "UnreviewedHookExport";
+			case "retired-hook-marker": "RetiredHookMarker";
+			case "retired-react-use-marker": "RetiredReactUseMarker";
+			case "module-level-hook": "ModuleLevelHook";
 			case "invalid-query-key": "InvalidQueryKey";
 			case "empty-query-key": "EmptyQueryKey";
 			case "dynamic-query-key": "DynamicQueryKey";

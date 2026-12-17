@@ -6,7 +6,7 @@ import genes.react.React.deps;
 
 @:keep
 class MemoComputedDependency {
-	@:next.hook
+	@:genes.reactHook
 	public static function useDoubled(initial:Int):Int {
 		final state = useState(initial);
 		return useMemo(() -> state.value * 2, deps(state.value));

@@ -35,7 +35,7 @@ extern class Nuqs {
 	 * Direct React Hook binding. Callable values share nuqs's raw updater
 	 * ambiguity; prefer the semantic integration for intent-named writes.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("nuqs", "useQueryState")
 	@:overload(function<Value>(key:String, parser:DefaultQueryParser<Value>):DefaultQueryStateResult<Value> {})
 	static function useQueryState<Value>(key:String, parser:QueryParser<Value>):NullableQueryStateResult<Value>;

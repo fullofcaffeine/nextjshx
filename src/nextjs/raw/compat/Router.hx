@@ -15,6 +15,6 @@ extern class CompatRouterInstance {
 /** Migration-only nullable router namespace from `next/compat/router`. */
 @:jsRequire("next/compat/router")
 extern class Router {
-	@:next.hook
+	@:genes.reactHook
 	static function useRouter():Null<CompatRouterInstance>;
 }

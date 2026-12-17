@@ -36,7 +36,7 @@ typedef NativeQueryLabel = {
 
 /** Precise TypeScript-authored Hook consumed from Haxe. */
 extern class NativeQueryHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("@nextjshx/client-fixture-hook", "useNativeQueryLabel")
 	static function useNativeQueryLabel(key:String):NativeQueryLabel;
 }
@@ -44,7 +44,7 @@ extern class NativeQueryHooks {
 /** Haxe-authored URL-state Hook exported back to ordinary TypeScript. */
 @:keep
 class QueryHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useTodoQuery():TodoQueryModel {
 		final view = Nuqs.useQueryState("view", Parsers.stringLiteral([QueryView.All, QueryView.Active, QueryView.Done], QueryView.All));

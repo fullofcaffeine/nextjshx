@@ -5,7 +5,7 @@ import genes.react.React.deps;
 
 @:keep
 class WrongMemoSnapshotType {
-	@:next.hook
+	@:genes.reactHook
 	public static function useLabel(value:Int):String {
 		return useMemo((current:String) -> current, deps(value));
 	}

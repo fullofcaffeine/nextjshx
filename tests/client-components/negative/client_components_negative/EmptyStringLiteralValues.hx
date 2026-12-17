@@ -9,7 +9,7 @@ private enum abstract EmptyLiteralView(String) to String {
 
 /** A closed URL domain must expose at least one accepted runtime value. */
 class EmptyStringLiteralValues {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid():Void {
 		Nuqs.useQueryState("view", Parsers.stringLiteral([], EmptyLiteralView.All));
 	}

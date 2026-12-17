@@ -166,11 +166,11 @@ const NEGATIVE_CASES = new Map([
   ],
   [
     "outside-hook",
-    "tests/client-components/negative/client_components_negative/OutsideHook.hx:7: characters 10-34 : [NXHX-REACT-HOOK-0001] Reviewed React Hook client_components_negative.HookBindings.ReviewedHooks.useCount may only be called from a @:next.clientComponent render or an @:next.hook function. Mark a genuine custom Hook with @:next.hook; keep ordinary helpers Hook-free.",
+    "tests/client-components/negative/client_components_negative/OutsideHook.hx:7: characters 10-34 : [NXHX-REACT-HOOK-0001] Reviewed React Hook client_components_negative.HookBindings.ReviewedHooks.useCount may only be called from a @:next.clientComponent render or a @:genes.reactHook function. Mark a genuine custom Hook with @:genes.reactHook; keep ordinary helpers Hook-free.",
   ],
   [
     "ordinary-use-name",
-    "tests/client-components/negative/client_components_negative/OrdinaryUseName.hx:17: characters 33-58 : [NXHX-REACT-NAME-0006] Ordinary function client_components_negative.OrdinaryUseName.useFriendlyLabel uses React's reserved use-prefixed spelling inside a Client Component or custom Hook. Haxe does not classify it as a Hook, but official React lint must treat that emitted name as one. Rename the ordinary helper without the use prefix, or mark and structure a genuine Hook with @:next.hook.",
+    "tests/client-components/negative/client_components_negative/OrdinaryUseName.hx:17: characters 33-58 : [NXHX-REACT-NAME-0006] Ordinary function client_components_negative.OrdinaryUseName.useFriendlyLabel uses React's reserved use-prefixed spelling inside a Client Component or custom Hook. Haxe does not classify it as a Hook, but official React lint must treat that emitted name as one. Rename the ordinary helper without the use prefix, or mark and structure a genuine Hook with @:genes.reactHook.",
   ],
   [
     "react-use-try",
@@ -178,7 +178,7 @@ const NEGATIVE_CASES = new Map([
   ],
   [
     "react-use-outside",
-    "tests/client-components/negative/client_components_negative/ReactUseOutside.hx:8: characters 10-45 : [NXHX-REACT-USE-0003] React use binding nextjs.client.React.use may only be called from a @:next.clientComponent render or an @:next.hook function.",
+    "tests/client-components/negative/client_components_negative/ReactUseOutside.hx:8: characters 10-45 : [NXHX-REACT-USE-0003] React use binding nextjs.client.React.use may only be called from a @:next.clientComponent render or a @:genes.reactHook function.",
   ],
   [
     "uncached-react-use",
@@ -259,7 +259,21 @@ tests/client-components/negative/client_components_negative/WrongOptimisticReduc
   ],
   [
     "unreviewed-hook-export",
-    "tests/client-components/negative/client_components_negative/UnreviewedHookExport.hx:5: characters 2-19 : [NXHX-REACT-EXPORT-0002] client_components_negative.UnreviewedHookExport.useLabel must declare exactly one @:next.hook before it can be exported as a React Hook.",
+    "tests/client-components/negative/client_components_negative/UnreviewedHookExport.hx:5: characters 2-19 : [NXHX-REACT-EXPORT-0002] client_components_negative.UnreviewedHookExport.useLabel must declare exactly one @:genes.reactHook before it can be exported as a React Hook.",
+  ],
+  // NextJsHx now uses the genes.react Hook and React use markers. The retired NextJsHx markers fail, so an
+  // extern that still carries one cannot silently lose its placement checks.
+  [
+    "retired-hook-marker",
+    "tests/client-components/negative/client_components_negative/RetiredHookMarker.hx:5: characters 2-13 : [NXHX-REACT-METADATA-0005] @:next.hook on client_components_negative.RetiredHookMarker.useLabelId was replaced by genes.react's @:genes.reactHook, which has the same contract. Write @:genes.reactHook instead.",
+  ],
+  [
+    "retired-react-use-marker",
+    "tests/client-components/negative/client_components_negative/RetiredReactUseMarker.hx:7: characters 2-17 : [NXHX-REACT-METADATA-0005] @:next.reactUse on client_components_negative.RetiredReactUseMarker.use was replaced by genes.react's @:genes.reactUse, which has the same contract. Write @:genes.reactUse instead.",
+  ],
+  [
+    "module-level-hook",
+    "tests/client-components/negative/client_components_negative/ModuleLevelHook.hx:7: lines 7-9 : [NXHX-REACT-ANALYZER-0006] Haxe-authored Hook client_components_negative.ModuleLevelHook.useModuleCount is a module-level function. NextJsHx does not emit a module-level Hook yet; declare it as a public static method of a class.",
   ],
   [
     "invalid-query-key",
@@ -289,7 +303,7 @@ tests/client-components/negative/client_components_negative/WrongQueryUpdater.hx
   ],
   [
     "nuqs-outside-hook",
-    "tests/client-components/negative/client_components_negative/NuqsOutsideHook.hx:9: characters 3-52 : [NXHX-REACT-HOOK-0001] Reviewed React Hook nextjshx.integrations.nuqs.NuqsHookBindings.useQueryState may only be called from a @:next.clientComponent render or an @:next.hook function. Mark a genuine custom Hook with @:next.hook; keep ordinary helpers Hook-free.",
+    "tests/client-components/negative/client_components_negative/NuqsOutsideHook.hx:9: characters 3-52 : [NXHX-REACT-HOOK-0001] Reviewed React Hook nextjshx.integrations.nuqs.NuqsHookBindings.useQueryState may only be called from a @:next.clientComponent render or a @:genes.reactHook function. Mark a genuine custom Hook with @:genes.reactHook; keep ordinary helpers Hook-free.",
   ],
   [
     "empty-string-literal-values",

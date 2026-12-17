@@ -11,7 +11,7 @@ typedef Selection<Value> = {
 /** Generic Haxe Hook whose generated `typeof` alias must retain inference. */
 @:keep
 class GenericHooks {
-	@:next.hook
+	@:genes.reactHook
 	@:next.exportHook
 	public static function useSelection<Value>(items:Array<Value>):Selection<Value> {
 		final index = useState(0);

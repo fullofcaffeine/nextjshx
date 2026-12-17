@@ -13,7 +13,7 @@ private enum abstract SecondaryLiteralView(String) to String {
 
 /** Values from separate nominal domains cannot be merged by representation. */
 class MixedStringLiteralDomains {
-	@:next.hook
+	@:genes.reactHook
 	public static function useInvalid():Void {
 		Nuqs.useQueryState("view", Parsers.stringLiteral([PrimaryLiteralView.All, SecondaryLiteralView.Done], PrimaryLiteralView.All));
 	}

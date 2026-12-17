@@ -20,7 +20,7 @@ using Lambda;
 /** Validates explicit Haxe Hook exports and records directive-first adapters. */
 class ReactHookExportMacro {
 	#if macro
-	static inline final HOOK_METADATA = ":next.hook";
+	static inline final HOOK_METADATA = ":genes.reactHook";
 	static inline final EXPORT_METADATA = ":next.exportHook";
 
 	static function fail<T>(code:String, message:String, position:Position):T {
@@ -50,7 +50,7 @@ class ReactHookExportMacro {
 		}
 		final hooks = metadata(field, HOOK_METADATA);
 		if (hooks.length != 1) {
-			fail("NXHX-REACT-EXPORT-0002", '$label must declare exactly one @:next.hook before it can be exported as a React Hook.', entry.pos);
+			fail("NXHX-REACT-EXPORT-0002", '$label must declare exactly one @:genes.reactHook before it can be exported as a React Hook.', entry.pos);
 		}
 		if (!hasAccess(field, APublic) || !hasAccess(field, AStatic)) {
 			fail("NXHX-REACT-EXPORT-0002", '$label must be a public static Haxe-authored Hook.', entry.pos);

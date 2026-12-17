@@ -172,7 +172,7 @@ typedef CounterState = {
 }
 
 extern class CounterHook {
-  @:next.hook
+  @:genes.reactHook
   @:jsRequire("./native-counter", "useCounter")
   static function useCounter(initial:Int):CounterState;
 }

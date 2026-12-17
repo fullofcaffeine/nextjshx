@@ -10541,7 +10541,7 @@
       "outputs": [
         {
           "path": "src/nextjs/raw/compat/Router.hx",
-          "sha256": "sha256:7f9ee991433147f456add7620e31425cbf39d3c740e2761653a3d01865eac24d"
+          "sha256": "sha256:d8aeefeaebc074541fba831c330668c86c5892551023b4ff19030115462ec4dc"
         }
       ]
     },
@@ -10605,7 +10605,7 @@
       "outputs": [
         {
           "path": "src/nextjs/raw/Navigation.hx",
-          "sha256": "sha256:3e5c9efa81c03bd1a255652999d6c1a2d4a6aa202eb7ed1a89889459f638a3db"
+          "sha256": "sha256:a50f541d357dcf6313ed13f6eff3caa8e7f72a142a4c5d9692df4a80ca4edfd5"
         },
         {
           "path": "src/nextjs/raw/navigation/AppRouterInstance.hx",
@@ -10799,7 +10799,7 @@
       "outputs": [
         {
           "path": "src/nextjs/raw/components/Link.hx",
-          "sha256": "sha256:006c3c352953f639bce3750a379e0d1d2f42c8858e7c24f478c5c62eb1424eae"
+          "sha256": "sha256:48119355696cb83601f9d51fc0a2febb5b77715f815ddc7e94993750fe275d50"
         },
         {
           "path": "src/nextjs/raw/components/LinkProps.hx",
@@ -10984,5 +10984,5 @@
       ]
     }
   ],
-  "irHash": "sha256:1fc8c2ec59f426a35fd33d6bc8e89717b09a604a61010a8a00ac6812f3aef341"
+  "irHash": "sha256:1909ed29609afc7492ee6561f269db707a394a918f93fee547870d02e481ac17"
 }

@@ -317,6 +317,15 @@
       ],
       "bead": "nxhx-s8y.1.83",
       "reason": "Widen the prefetch bindings to the forms the pinned Next release documents and declares. The Haxe LinkPrefetchMode now holds 'auto', 'shell', 'prefetch', and 'navigation', the named values of the Link prefetch prop. AppRouterInstance.prefetch now takes an optional PrefetchOptions, a new curated navigation output that projects Next's options type through the public useRouter hook, with a closed PrefetchKind ('auto', 'full', 'shell', 'prefetch', 'navigation') and the onInvalidate callback. The 'navigation' values are named NavigationStage in Haxe, because Haxe brings the values of an imported enum abstract into scope and a value named Navigation would hide the nextjs.raw.Navigation class. PrefetchOptions.kind is Undefinable, because Next's optional field accepts undefined but not null. No export signature, safety override, or generator changes; the curated digests of the navigation and Link groups change. Strict TypeScript parity files check that each Haxe value set equals Next's own union, and Haxe and strict TypeScript negative controls reject a router-only 'full' Link prefetch and an unknown router kind."
+    },
+    {
+      "fromIrHash": "sha256:1fc8c2ec59f426a35fd33d6bc8e89717b09a604a61010a8a00ac6812f3aef341",
+      "toIrHash": "sha256:1909ed29609afc7492ee6561f269db707a394a918f93fee547870d02e481ac17",
+      "classifications": [
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.2.4",
+      "reason": "Mark the reviewed Hook externs with genes.react's @:genes.reactHook instead of the retired NextJsHx @:next.hook. The marker is compile-time metadata for the Haxe Hook placement audit: it changes no runtime import, Haxe signature, or generated TypeScript. Only the bytes of the curated sources change, so the curated digests of the compat router, navigation, and Link groups change (Router.hx, Navigation.hx, Link.hx). The installed Next package, every export signature, safety override, and generator stay the same. The navigation, compat router, and Link Hooks keep their placement checks: the client-components negative fixtures assert the Hook diagnostics, and a @:next.hook that remains fails with NXHX-REACT-METADATA-0005."
     }
   ]
 }

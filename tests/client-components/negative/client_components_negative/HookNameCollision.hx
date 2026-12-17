@@ -6,7 +6,7 @@ function useLabel(value:String):String {
 }
 
 class HookNameCollision {
-	@:next.hook
+	@:genes.reactHook
 	public static function useLabel(value:String):String {
 		return value;
 	}

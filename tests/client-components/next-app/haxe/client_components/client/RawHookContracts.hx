@@ -8,7 +8,7 @@ import nextjs.raw.types.UndefinedValue;
 /** Positive evidence that the faithful raw tuple API remains precisely typed. */
 @:keep
 class RawHookContracts {
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawState(initial:Int):Int {
 		final state = React.useState(initial);
 		state.second(3);
@@ -16,38 +16,38 @@ class RawHookContracts {
 		return state.first;
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useUndefinedState():UndefinedValue {
 		final state = React.useState();
 		return state.first;
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawMemo(value:Int):Int {
 		final dependencies:DependencyList<Int> = [value];
 		return React.useMemo(() -> value * 2, dependencies);
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawCallback(value:Int):Int {
 		final dependencies:DependencyList<Int> = [value];
 		final increment = React.useCallback((amount:Int) -> value + amount, dependencies);
 		return increment(2);
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawIdentity():String {
 		return React.useId();
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawRef(initial:Int):Int {
 		final reference = React.useRef(initial);
 		reference.current += 1;
 		return reference.current;
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawExternalStore():Bool {
 		return React.useSyncExternalStore(listener -> {
 			listener();
@@ -55,21 +55,21 @@ class RawHookContracts {
 		}, () -> true, () -> true);
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawActionState(initial:Int):Int {
 		final action = React.useActionState((state:Int, amount:Int) -> Promise.resolve(state + amount), initial);
 		action.second(2);
 		return action.first + (action.third ? 1 : 0);
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawOptimistic(initial:Int):Int {
 		final optimistic = React.useOptimistic(initial, (current:Int, amount:Int) -> current + amount);
 		optimistic.second(2);
 		return optimistic.first;
 	}
 
-	@:next.hook
+	@:genes.reactHook
 	public static function useRawOptimisticReplacement(initial:Int):Int {
 		final optimistic = React.useOptimistic(initial);
 		optimistic.second(3);

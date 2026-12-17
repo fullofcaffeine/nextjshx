@@ -7,7 +7,7 @@ typedef CounterState = {
 
 /** Typed fixture seam around React useState; the Haxe component owns its use. */
 extern class CounterHook {
-	@:next.hook
+	@:genes.reactHook
 	@:jsRequire("@nextjshx/client-fixture-hook", "useCounter")
 	static function use(initialCount:Int):CounterState;
 }

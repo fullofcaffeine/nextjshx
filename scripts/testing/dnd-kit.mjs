@@ -63,7 +63,7 @@ tests/dnd-kit/src/dnd_kit/WrongIndex.hx:9: characters 26-33 : ... For function a
   ],
   [
     "outside-hook",
-    "tests/dnd-kit/src/dnd_kit/OutsideHook.hx:8: characters 3-32 : [NXHX-REACT-HOOK-0001] Reviewed React Hook nextjshx.integrations.dndkit.DndKitHookBindings.useSortable may only be called from a @:next.clientComponent render or an @:next.hook function. Mark a genuine custom Hook with @:next.hook; keep ordinary helpers Hook-free.",
+    "tests/dnd-kit/src/dnd_kit/OutsideHook.hx:8: characters 3-32 : [NXHX-REACT-HOOK-0001] Reviewed React Hook nextjshx.integrations.dndkit.DndKitHookBindings.useSortable may only be called from a @:next.clientComponent render or a @:genes.reactHook function. Mark a genuine custom Hook with @:genes.reactHook; keep ordinary helpers Hook-free.",
   ],
 ]);
 

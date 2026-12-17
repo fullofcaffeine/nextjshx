@@ -18,20 +18,20 @@ typedef TideReading = {
  * Temporary static shell for the tide dial's bounded client Hook.
  *
  * The Hook has no application-level class identity and should ultimately be a
- * module function. The current NextJsHx `@:next.hook` owner contract still
- * requires one public static field. Generic state, Hook typing, and
+ * module function. NextJsHx's `@:genes.reactHook` lowering still requires one
+ * public static field. Generic state, Hook typing, and
  * analyzer-visible module-function lowering already come from `genes.react`;
  * removing the remaining Next owner shell is tracked as a separate API
  * migration.
  */
 class TideHook {
 	/**
-	 * `@:next.hook` gives this function a typed React Hook identity and
-	 * enforces top-level placement. `useState` returns the semantic
+	 * genes.react's `@:genes.reactHook` gives this function a typed React Hook
+	 * identity and enforces top-level placement. `useState` returns the semantic
 	 * zero-wrapper `State<T>` view: `.value` reads, `.set` replaces, and
 	 * `.update` computes from the previous value.
 	 */
-	@:next.hook
+	@:genes.reactHook
 	public static function useTideReading(initialLevel:Int):TideReading {
 		final level = useState(initialLevel);
 		final direction = useState(TideDirection.Rising);
