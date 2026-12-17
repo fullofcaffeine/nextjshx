@@ -4,7 +4,7 @@
   "packages": {
     "next": {
       "name": "next",
-      "version": "16.5.2"
+      "version": "16.5.3"
     },
     "typescript": {
       "importName": "typescript",

@@ -22,7 +22,7 @@ class SegmentConfigMacro {
 	static final EXPERIMENTAL_FIELDS = ["instant"];
 
 	/** The Next release whose stable segment-config contract these diagnostics describe. */
-	static final REVIEWED_NEXT = "16.5.2";
+	static final REVIEWED_NEXT = "16.5.3";
 
 	static function fail<T>(message:String, position:Position):T {
 		return Context.fatalError('[NXHX-SEGMENT-CONFIG-0001] $message', position);

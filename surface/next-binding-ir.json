@@ -15,7 +15,7 @@
   "packages": {
     "next": {
       "name": "next",
-      "version": "16.5.2"
+      "version": "16.5.3"
     },
     "typescript": {
       "importName": "typescript",
@@ -23,7 +23,7 @@
       "version": "6.0.2"
     }
   },
-  "surfaceHash": "sha256:3f815372cd62002dcf9080affe03ead81d035d855b3984e5796d0832e3e930e6",
+  "surfaceHash": "sha256:7436a38cea0932c56355aa6c375825fc26bec7c6c1432c9e44e8cca4de819f77",
   "exports": [
     {
       "module": "globalThis",
@@ -10525,7 +10525,7 @@
       "module": "next/types",
       "export": "ServerRuntime",
       "output": "src/nextjs/raw/ServerRuntime.hx",
-      "sha256": "sha256:325d06c590248a47b5d193b0636cb7918f55d7faaad82f34ca7239fb327d8f6c"
+      "sha256": "sha256:09d32be4e6a40d86a617250a2ad558c7adbe22f4098dd6759eae668177bf4282"
     }
   ],
   "curatedExterns": [
@@ -10984,5 +10984,5 @@
       ]
     }
   ],
-  "irHash": "sha256:b788f96328d1431144892537f22e9520ec724fae7d7ebf5349f5ec9cf211f112"
+  "irHash": "sha256:13a48ff046c8507c1befd2864c826da52f031983b223940827c3fb2107c88fdd"
 }
