@@ -1,6 +1,6 @@
 {
   "snapshotVersion": 1,
-  "reviewedSurfaceHash": "sha256:6aea66a5b69a01207ec60d8a91e7ab7ba7ac4d9ec131706ade2ff7f15ac87313",
+  "reviewedSurfaceHash": "sha256:3f815372cd62002dcf9080affe03ead81d035d855b3984e5796d0832e3e930e6",
   "safetyOverrides": [
     {
       "id": "dom-response-any",

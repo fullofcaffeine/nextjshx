@@ -15,7 +15,7 @@
     "@dnd-kit/helpers": "0.5.0",
     "@dnd-kit/react": "0.5.0",
     "@nextjshx/showcase-ui": "0.0.0",
-    "next": "16.5.1",
+    "next": "16.5.2",
     "nuqs": "2.9.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
