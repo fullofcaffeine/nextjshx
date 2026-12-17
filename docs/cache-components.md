@@ -36,6 +36,7 @@ contract and the native Next configuration:
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   cacheComponents: true,
+  partialPrefetching: true,
   typedRoutes: true,
 };
 
@@ -45,7 +46,9 @@ export default nextConfig;
 `next.cacheComponents` authorizes the compiler capability and lets the CLI
 supply its private `nextjshx.cache-components` define. `cacheComponents` in
 `next.config.mjs` activates the actual Next feature. NextJsHx intentionally
-does not edit or infer the native configuration.
+does not edit or infer the native configuration. Set `partialPrefetching`
+beside `cacheComponents`, as [Partial Prefetching](#partial-prefetching)
+explains.
 
 The pinned Next release rejects the legacy route-segment exports `dynamicParams` and
 `revalidate` whenever Cache Components are active, even when `dynamicParams`
@@ -96,6 +99,41 @@ An application cannot spoof the corresponding `nextjshx.*` Haxe defines. The
 CLI derives them only from the validated configuration. Remote caching may
 also require deployment-specific native cache-handler configuration; an
 annotation never invents a remote store.
+
+## Partial Prefetching
+
+Set `partialPrefetching` in `next.config.mjs` whenever `cacheComponents` is
+true. The pinned Next release warns at each `next dev` and `next build` start
+when Cache Components are on and `partialPrefetching` has no value. An unset
+value behaves like `false`.
+
+With `partialPrefetching: true`, a `<Link>` prefetches one shared App Shell
+per route: the static and cached parts that do not depend on the URL. Content
+that reads `params` or `searchParams` streams in after the navigation. With
+`false`, links prefetch as they did before Next 16.3. Next recommends `true`
+for new apps. It recommends `false` only while an older Cache Components app
+reviews its `<Link prefetch={true}>` links, because with `true` those links no
+longer prefetch uncached dynamic content. In the next major release, Next
+turns on both features for every app and removes the two options.
+`partialPrefetching` is valid only with `cacheComponents`; otherwise Next
+stops at config validation. Read Next's own reference in
+`node_modules/next/dist/docs/app/api-reference/config/next-config-js/partialPrefetching.md`
+and its guide in
+`node_modules/next/dist/docs/app/guides/adopting-partial-prefetching.md`.
+
+NextJsHx uses `true`. Field Ledger (`examples/todoapp-next`) and the
+cache-boundaries fixture set it. Field Ledger has no `<Link prefetch={true}>`,
+and its detail page reads `params` below the route's `loading` boundary. Its
+`todo.dev` lane fails if `next dev` does not report `Partial Prefetching
+enabled` or warns that `partialPrefetching` is not set. The cache-boundaries
+lane requires the same of `next build`. The other examples do not enable
+Cache Components, so they set neither option.
+
+`nextjshx setup` and `nextjshx init` never write either option. With
+`--typed-routes` and no Next config, they create a `next.config.mjs` with
+`typedRoutes: true` only, and they never edit an existing one (see
+[`setup`](cli.md#setup)). If you enable Cache Components in an app, add both
+settings yourself.
 
 ## Choose the smallest cache boundary
 

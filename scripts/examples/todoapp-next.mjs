@@ -325,6 +325,9 @@ const nextConfig = {
     agentUpgrade: false,
     useTypeScriptCli: false,
   },
+  // Prefetch one shared App Shell per route, as Next recommends for a new
+  // Cache Components app. Next warns at each start when this is not set.
+  partialPrefetching: true,
   typedRoutes: true,
 };
 
@@ -1717,6 +1720,12 @@ const DEV_PAGES = Object.freeze(["/", "/todos/shape-first-release", "/todos/not-
 const DEV_ROUTE_ERROR = /Error: Route "|blocking-prerender|encountered (?:uncached|runtime) data|outside of `<Suspense>`|❌ Failed/;
 const DEV_CHECK_PASSED = /✅ All depths passed/g;
 const DEV_CHECK_RESULT = /✅ All depths passed|❌ Failed/g;
+// The pinned Next warns at each start when an app enables Cache Components but
+// does not set `partialPrefetching`. next.config.mjs sets it to true, so Next
+// must print that Partial Prefetching is enabled, and no warning
+// (nxhx-s8y.1.47).
+const PARTIAL_PREFETCHING_ENABLED = /Partial Prefetching enabled/;
+const PARTIAL_PREFETCHING_WARNING = /without a corresponding `partialPrefetching` option/;
 // React reports a missing or repeated list key only in its development build,
 // so the production lanes cannot see these mistakes. The server render reports
 // a missing key in the server log. Only the browser reconciler reports a
@@ -1895,6 +1904,9 @@ async function devProof() {
     assert.deepEqual(routeErrors, [], `next dev reported a blocking route:\n${output}`);
     assert.equal(countMatches(output, DEV_CHECK_PASSED), DEV_PAGES.length, `next dev did not pass every route check:\n${output}`);
     console.log(`[todoapp-next] dev: OK: next dev passed every navigation depth for ${DEV_PAGES.join(", ")}`);
+    assert.match(output, PARTIAL_PREFETCHING_ENABLED, `next dev did not enable Partial Prefetching:\n${output}`);
+    assert.doesNotMatch(output, PARTIAL_PREFETCHING_WARNING, `next dev warned that partialPrefetching is not set:\n${output}`);
+    console.log("[todoapp-next] dev: OK: next dev enabled Partial Prefetching and gave no partialPrefetching warning");
     assert.equal(
       await readOptional(path.join(EXAMPLE, "AGENTS.md")),
       agentsBefore,

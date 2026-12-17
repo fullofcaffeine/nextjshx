@@ -311,6 +311,13 @@ record below.
   the app's Next release. Only area 9 moves: Field Ledger twin config 434 →
   447 (1.30), all areas 20,752 → 20,765; commerce twin config 390 → 403
   (1.38). Code is unchanged.
+- nxhx-s8y.1.47: Field Ledger's `next.config.mjs` gained
+  `partialPrefetching: true` (4 tokens and 1 line). With Cache Components on
+  and this option unset, the pinned `next dev` warns at each start (see
+  [Partial Prefetching](cache-components.md#partial-prefetching)). The frozen
+  twin keeps Next's default, so it still warns. Only area 9 moves: Field
+  Ledger config 581 → 585 (1.31), all areas 30,118 → 30,122. Commerce is
+  unchanged. Code is unchanged.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -323,10 +330,10 @@ record below.
 | 7a App-owned externs and bindings | 1,683 | 0 | - | counts in Code | 303 | 0 | 16 | 0 |
 | 7b shadcn primitives | 1,838 | 1,411 | 1.30 | counts in Code | 405 | 311 | 20 | 20 |
 | 8 Styles (CSS) | 8,143 | 7,896 | 1.03 | none | 258 | 250 | 0 | 0 |
-| 9 Config | 581 | 447 | 1.30 | none | 183 | 112 | 1 | 4 |
+| 9 Config | 585 | 447 | 1.31 | none | 184 | 112 | 1 | 4 |
 | **Code: areas 1 to 7b** | **21,394** | **12,422** | **1.72** | **at most 0.90** | 2,914 | 1,964 | 294 | 123 |
 | **Boundary: areas 2, 3, 6** | **3,124** | **1,274** | **2.45** | **at most 0.75** | 444 | 169 | 53 | 15 |
-| All: areas 1 to 9 | 30,118 | 20,765 | 1.45 | none | 3,355 | 2,326 | 295 | 127 |
+| All: areas 1 to 9 | 30,122 | 20,765 | 1.45 | none | 3,356 | 2,326 | 295 | 127 |
 
 The file with the most imports is `client/SortableTodoList.hx` in Haxe (38)
 and `components/todo-workbench.tsx` in the twin (15).
@@ -467,10 +474,10 @@ measure. It shows the size of both pairs together.
 | 7a App-owned externs and bindings | 3,294 | 0 | - | 607 | 0 | 25 | 0 |
 | 7b shadcn primitives | 3,245 | 2,756 | 1.18 | 720 | 606 | 36 | 36 |
 | 8 Styles (CSS) | 12,261 | 12,005 | 1.02 | 410 | 399 | 0 | 0 |
-| 9 Config | 1,136 | 850 | 1.34 | 358 | 213 | 2 | 8 |
+| 9 Config | 1,140 | 850 | 1.34 | 359 | 213 | 2 | 8 |
 | **Code: areas 1 to 7b** | **29,220** | **16,837** | **1.74** | 4,052 | 2,751 | 410 | 172 |
 | **Boundary: areas 2, 3, 6** | **3,305** | **1,368** | **2.42** | 475 | 188 | 53 | 15 |
-| All: areas 1 to 9 | 42,617 | 29,692 | 1.44 | 4,820 | 3,363 | 412 | 180 |
+| All: areas 1 to 9 | 42,621 | 29,692 | 1.44 | 4,821 | 3,363 | 412 | 180 |
 
 Together, the Haxe apps need 1.74 times the twins' code tokens, and 2.42
 times in the boundary areas.

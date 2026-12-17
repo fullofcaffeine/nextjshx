@@ -1570,6 +1570,11 @@ variables of the shared allowlist (see [Next.js `agentRules`](#nextjs-agentrules
 The lane fails if `AGENTS.md` changes. It removes the generated state and the
 `.genes` folder of the dev session, which Git also ignores.
 
+The example also sets `partialPrefetching: true` (see
+[Partial Prefetching](cache-components.md#partial-prefetching)). The lane
+fails unless the `next dev` log says `Partial Prefetching enabled` and has no
+warning that `partialPrefetching` is not set.
+
 `npm run test:example:todoapp:e2e` is the separate browser layer. Pinned
 `@playwright/test` 1.62.1 runs fourteen tests with `fullyParallel: false`, one
 worker, and zero retries. Every test creates a lowercase run ID, an owner-only
