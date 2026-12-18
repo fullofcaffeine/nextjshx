@@ -82,9 +82,10 @@ or critical advisory in production dependencies. The release gate runs
 moderate or higher advisory in any dependency. The nightly CI run also runs
 that full audit, in its own job, so an advisory that would block a release
 shows within a day. When the job is red, read its log. For an advisory, update
-the package; a twin's package goes through the freeze flow below. For a registry
-error, run the job again. Other work continues meanwhile, because pushes and
-pull requests do not run this job. Both audits also fail when:
+the package; a twin's package goes through the freeze flow
+([Freeze](docs/dx-benchmark.md#freeze)). For a registry error, run the job
+again. Other work continues meanwhile, because pushes and pull requests do not
+run this job. Both audits also fail when:
 
 - a lockfile does not lock a dependency that its `package.json` declares,
   because npm audit would not check that dependency;

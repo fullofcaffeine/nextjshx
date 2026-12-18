@@ -169,12 +169,15 @@ test("the nightly full audit keeps its condition and its command", () => {
 
 test("the workflow keeps its nightly schedule, which starts every nightly job", () => {
   const schedule = '  schedule:\n    - cron: "23 4 * * *"\n';
-  const message = "governance workflow lost its nightly schedule";
+  const message =
+    "governance workflow lost its nightly schedule: write it as `schedule:` " +
+    'and then `- cron: "..."`, in double quotes and with no comment';
   assert.equal(checkWorkflow(replaceOnce(WORKFLOW, schedule, "")), message);
   assert.equal(
     checkWorkflow(replaceOnce(WORKFLOW, schedule, '  # schedule:\n  #  - cron: "23 4 * * *"\n')),
     message,
   );
+  assert.equal(checkWorkflow(replaceOnce(WORKFLOW, schedule, "  schedule:\n    - cron: '23 4 * * *'\n")), message);
   assert.equal(checkWorkflow(replaceOnce(WORKFLOW, schedule, '  schedule:\n    - cron: "5 3 * * *"\n')), "OK");
 });
 
