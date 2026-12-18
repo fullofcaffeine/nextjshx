@@ -61,14 +61,14 @@ function hxmlArguments(file: string): readonly string[] {
 /**
  * Replaces each `${NAME}` in a path. Gives null when a name is unknown.
  *
- * lix sets `SCOPE_DIR` to the folder of `.haxerc`, and a library inside the
- * repository uses it. The other names come from the environment.
+ * The names come from the environment. When `SCOPE_DIR` is not set there, lix
+ * gives it the folder of `.haxerc`. A library inside the repository uses it.
  */
 function expandedPath(value: string, scopeRoot: string | null): string | null {
   let missing = false;
   const expanded = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => {
-    const replacement = name === "SCOPE_DIR" ? scopeRoot : process.env[name];
-    if (replacement === undefined || replacement === null) {
+    const replacement = process.env[name] || (name === "SCOPE_DIR" ? scopeRoot : null);
+    if (replacement === null) {
       missing = true;
       return "";
     }
@@ -170,24 +170,16 @@ function collectHxml(
 }
 
 /**
- * Finds the HXML file of a library in the scoped `haxe_libraries` folders.
+ * Finds the HXML file of a library where lix reads it: next to `.haxerc`.
  *
  * Haxe reads a library file that is a symbolic link, so this follows links too.
  */
-function libraryHxml(
-  library: string,
-  discovery: NextProjectDiscovery,
-): string | null {
-  if (!/^[A-Za-z0-9_.-]+$/.test(library)) {
+function libraryHxml(library: string, scopeRoot: string | null): string | null {
+  if (scopeRoot === null || !/^[A-Za-z0-9_.-]+$/.test(library)) {
     return null;
   }
-  for (const root of haxeInputRoots(discovery)) {
-    const candidate = path.join(root, "haxe_libraries", `${library}.hxml`);
-    if (existsSync(candidate) && statSync(candidate).isFile()) {
-      return candidate;
-    }
-  }
-  return null;
+  const file = path.join(scopeRoot, "haxe_libraries", `${library}.hxml`);
+  return existsSync(file) && statSync(file).isFile() ? file : null;
 }
 
 function nearestHaxeScopeRoot(start: string): string | null {
@@ -238,7 +230,7 @@ export function haxeInputPaths(discovery: NextProjectDiscovery): readonly string
   // A library file can name more libraries. The loop also visits those, because
   // a Set returns the values that are added while it is read.
   for (const library of inventory.libraries) {
-    const libraryFile = libraryHxml(library, discovery);
+    const libraryFile = libraryHxml(library, scopeRoot);
     if (libraryFile !== null) {
       collectHxml(libraryFile, discovery.packageRoot, scopeRoot, inventory);
     }

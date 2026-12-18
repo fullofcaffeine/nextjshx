@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -184,6 +185,30 @@ test("a library inside the repository is an input", () => {
     const inputs = haxeInputPaths(discoverNextProject(root)).map((file) => path.relative(root, file));
     assert.ok(inputs.includes("vendor/deep"), "the sources of the local library are listed");
     assert.ok(!inputs.some((file) => file.endsWith("lost")), "an unknown variable names no input");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a library file comes from the folder of .haxerc, as in lix", () => {
+  const root = fixture();
+  try {
+    const app = path.join(root, "apps/web");
+    mkdirSync(app, { recursive: true });
+    for (const entry of [
+      ".haxerc", "app", "build.hxml", "haxe", "haxe_libraries", "nested.hxml",
+      "nextjshx.config.json", "node_modules", "package.json",
+    ]) {
+      renameSync(path.join(root, entry), path.join(app, entry));
+    }
+    writeJson(path.join(root, "package.json"), { name: "workspace", private: true, workspaces: ["apps/*"] });
+    mkdirSync(path.join(root, "haxe_libraries"));
+    writeFileSync(path.join(root, "haxe_libraries/sample.hxml"), "-cp other\n", "utf8");
+    const discovery = discoverNextProject(app);
+    assert.notEqual(discovery.workspaceRoot, discovery.packageRoot, "the app is one package of a workspace");
+    const inputs = haxeInputPaths(discovery).map((file) => path.relative(discovery.workspaceRoot, file));
+    assert.ok(inputs.includes("apps/web/haxe_libraries/sample.hxml"), "the library file of the app is read");
+    assert.ok(!inputs.includes("haxe_libraries/sample.hxml"), "the library file of the workspace is not");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
