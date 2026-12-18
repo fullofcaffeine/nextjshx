@@ -1286,9 +1286,10 @@ its dev process has stopped. If no dev session runs, delete
 `.nextjshx/dev-session.json`.
 
 Linux reads the start time from `/proc`; macOS runs `/bin/ps`. In a macOS
-sandbox that refuses `ps`, the file records no start time. Then a live process with the recorded process ID keeps the file live,
-and dev stops with `NXHX-CLI-DEV-0010` until that process exits or you delete
-the file.
+sandbox that refuses `ps`, or on a Linux host that hides its boot ID, the file
+records no start time. Then a live process with the recorded process ID keeps
+the file live, and dev stops with `NXHX-CLI-DEV-0010` until that process exits
+or you delete the file.
 
 Limit: the host name stands for one set of process IDs. Two containers or
 machines can have the same host name and share the project folder, for

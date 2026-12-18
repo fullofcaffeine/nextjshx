@@ -19,7 +19,10 @@ import {
   CliDiagnosticError,
   acquireDevelopmentSessionLease,
 } from "../src/index.js";
-import { processStartTime } from "../src/process-identity.js";
+import {
+  linuxRecordedStartTime,
+  processStartTime,
+} from "../src/process-identity.js";
 
 const LEASE = ".nextjshx/dev-session.json";
 const PUBLISH_LOCK = ".nextjshx/publish.lock";
@@ -301,6 +304,18 @@ test("a lease whose PID now belongs to a later process is stale, and the dev's o
     await stopProcess(other);
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a Linux host that hides its boot ID records no start time", () => {
+  // Another process can read the boot ID where this one cannot. A stand-in
+  // text would differ from the real ID, and a live lock would look stale.
+  for (const hidden of [null, ""]) {
+    assert.equal(linuxRecordedStartTime(hidden, "27174739"), null);
+  }
+  assert.equal(
+    linuxRecordedStartTime("2c1f0a52", "27174739"),
+    "linux:2c1f0a52:27174739",
+  );
 });
 
 test("a lease that is not a complete record blocks, however old it is", () => {

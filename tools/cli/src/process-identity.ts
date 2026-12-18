@@ -23,10 +23,11 @@ export interface RecordedProcess {
   readonly startTime?: string | null;
 }
 
-let bootIdentity: string | undefined;
+let bootIdentity: string | null | undefined;
 let ownStartTime: string | null | undefined;
 
-function linuxBootIdentity(): string {
+/** The ID of the present boot of this Linux host, or null when unreadable. */
+function linuxBootIdentity(): string | null {
   if (bootIdentity === undefined) {
     try {
       bootIdentity = readFileSync(
@@ -34,18 +35,31 @@ function linuxBootIdentity(): string {
         "utf8",
       ).trim();
     } catch {
-      bootIdentity = "unknown-boot";
+      bootIdentity = null;
     }
   }
   return bootIdentity;
+}
+
+/**
+ * A start time for a lock record, from the clock ticks since boot. Another
+ * process compares it later, so it needs the boot ID. Without one the answer
+ * is null: one process may read the boot ID where another may not, and any
+ * stand-in text would make the record of a live process look stale.
+ */
+export function linuxRecordedStartTime(
+  bootId: string | null,
+  ticks: string,
+): string | null {
+  return bootId === null || bootId === "" ? null : `linux:${bootId}:${ticks}`;
 }
 
 /** What `/proc/<pid>/stat` tells about a Linux process. */
 interface LinuxProcessStat {
   readonly ppid: number;
   readonly pgid: number;
-  /** As processStartTime gives it. */
-  readonly started: string;
+  /** When the process started, in clock ticks since boot. */
+  readonly startTicks: string;
 }
 
 function linuxProcessStat(pid: number): LinuxProcessStat | null {
@@ -69,7 +83,7 @@ function linuxProcessStat(pid: number): LinuxProcessStat | null {
     ? Object.freeze({
         ppid: Number(ppid),
         pgid: Number(pgid),
-        started: `linux:${linuxBootIdentity()}:${ticks}`,
+        startTicks: ticks,
       })
     : null;
 }
@@ -153,6 +167,13 @@ function runSystemToolAsync(
   });
 }
 
+function linuxStartTime(pid: number): string | null {
+  const stat = linuxProcessStat(pid);
+  return stat === null
+    ? null
+    : linuxRecordedStartTime(linuxBootIdentity(), stat.startTicks);
+}
+
 function psStartTime(pid: number): string | null {
   const output = runSystemTool("ps", ["-o", "lstart=", "-p", String(pid)]);
   const started = output?.trim().replace(/\s+/g, " ") ?? "";
@@ -161,11 +182,12 @@ function psStartTime(pid: number): string | null {
 
 /**
  * When the process started, as text that only the same process gives, or
- * null when this platform does not report it. A PID can name a later process
+ * null when this host does not report it. A PID can name a later process
  * after the first one exits; in a container, PIDs start again after each
  * restart. Linux reads the boot ID and the start time in clock ticks from
  * `/proc`. macOS and other Unix systems ask the system `ps` for the start
- * time to the second; a macOS sandbox that refuses `ps` gives null.
+ * time to the second. A macOS sandbox that refuses `ps` gives null, and so
+ * does a Linux host that hides its boot ID.
  */
 export function processStartTime(pid: number): string | null {
   if (pid === process.pid && ownStartTime !== undefined) {
@@ -173,7 +195,7 @@ export function processStartTime(pid: number): string | null {
   }
   const started =
     process.platform === "linux"
-      ? (linuxProcessStat(pid)?.started ?? null)
+      ? linuxStartTime(pid)
       : process.platform === "win32"
         ? null
         : psStartTime(pid);
@@ -252,7 +274,11 @@ export interface ProcessEntry {
    * that read the table, as in `pgrep -g 0`.
    */
   readonly pgid: number;
-  /** As processStartTime gives it, or null in a table from `pgrep`. */
+  /**
+   * As processStartTime gives it, or null in a table from `pgrep`. A Linux
+   * host that hides its boot ID still gives a text here, because this process
+   * compares it only with other tables that it read itself.
+   */
   readonly started: string | null;
   /**
    * Whether the process was in the process group of the process that read
@@ -311,11 +337,19 @@ function linuxProcessTable(): ProcessTable | null {
     }
   }
   const ownGroup = stats.get(process.pid)?.pgid;
+  const bootId = linuxBootIdentity();
   const table = new Map<number, ProcessEntry>();
-  for (const [pid, stat] of stats) {
+  for (const [pid, { ppid, pgid, startTicks }] of stats) {
     table.set(
       pid,
-      Object.freeze({ pid, ...stat, inOwnGroup: stat.pgid === ownGroup }),
+      Object.freeze({
+        pid,
+        ppid,
+        pgid,
+        started:
+          linuxRecordedStartTime(bootId, startTicks) ?? `linux:${startTicks}`,
+        inOwnGroup: pgid === ownGroup,
+      }),
     );
   }
   return table.size > 0 ? table : null;
