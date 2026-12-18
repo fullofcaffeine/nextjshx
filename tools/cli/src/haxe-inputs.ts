@@ -58,22 +58,23 @@ function hxmlArguments(file: string): readonly string[] {
     });
 }
 
-function expandedPath(value: string): string | null {
+/**
+ * Replaces each `${NAME}` in a path. Gives null when a name is unknown.
+ *
+ * lix sets `SCOPE_DIR` to the folder of `.haxerc`, and a library inside the
+ * repository uses it. The other names come from the environment.
+ */
+function expandedPath(value: string, scopeRoot: string | null): string | null {
   let missing = false;
   const expanded = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => {
-    const replacement = process.env[name];
-    if (replacement === undefined) {
+    const replacement = name === "SCOPE_DIR" ? scopeRoot : process.env[name];
+    if (replacement === undefined || replacement === null) {
       missing = true;
       return "";
     }
     return replacement;
   });
   return missing ? null : expanded;
-}
-
-function resolvedInput(cwd: string, value: string): string | null {
-  const expanded = expandedPath(value);
-  return expanded === null ? null : path.resolve(cwd, expanded);
 }
 
 function optionValue(
@@ -94,23 +95,37 @@ function optionValue(
   return null;
 }
 
-function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory): void {
+/**
+ * Adds an HXML file, and what it names, to the inventory.
+ *
+ * Limit: Haxe resolves a class path against the last `-C` folder of the whole
+ * build. Here `-C` counts only for the lines after it in the same file.
+ */
+function collectHxml(
+  file: string,
+  projectRoot: string,
+  scopeRoot: string | null,
+  inventory: HxmlInventory,
+): void {
   const absolute = path.resolve(file);
   if (inventory.hxmlFiles.has(absolute)) {
     return;
   }
   inventory.hxmlFiles.add(absolute);
-  // The command runs Haxe first, and Haxe names a file that it cannot read.
   if (!existsSync(absolute) || !statSync(absolute).isFile()) {
     return;
   }
   const args = hxmlArguments(absolute);
   let cwd = projectRoot;
+  const resolvedInput = (value: string): string | null => {
+    const expanded = expandedPath(value, scopeRoot);
+    return expanded === null ? null : path.resolve(cwd, expanded);
+  };
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index] as string;
     const cwdOption = optionValue(args, index, ["--cwd", "-C"]);
     if (cwdOption !== null) {
-      const resolved = resolvedInput(cwd, cwdOption.value);
+      const resolved = resolvedInput(cwdOption.value);
       if (resolved !== null) {
         cwd = resolved;
       }
@@ -119,7 +134,7 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
     }
     const classPath = optionValue(args, index, ["-cp", "-p", "--class-path"]);
     if (classPath !== null) {
-      const resolved = resolvedInput(cwd, classPath.value);
+      const resolved = resolvedInput(classPath.value);
       if (resolved !== null) {
         inventory.classPaths.add(resolved);
       }
@@ -132,7 +147,7 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
       const resourcePath = separator === -1
         ? resource.value
         : resource.value.slice(0, separator);
-      const resolved = resolvedInput(cwd, resourcePath);
+      const resolved = resolvedInput(resourcePath);
       if (resolved !== null) {
         inventory.resources.add(resolved);
       }
@@ -146,9 +161,9 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
       continue;
     }
     if (!argument.startsWith("-") && argument.endsWith(".hxml")) {
-      const nested = resolvedInput(cwd, argument);
+      const nested = resolvedInput(argument);
       if (nested !== null) {
-        collectHxml(nested, projectRoot, inventory);
+        collectHxml(nested, projectRoot, scopeRoot, inventory);
       }
     }
   }
@@ -204,6 +219,9 @@ function haxeInputRoots(discovery: NextProjectDiscovery): readonly string[] {
  * `nextjshx boundaries` compares their age with the age of the last Next build,
  * so that it does not report the sizes of an old build. A listed path can be
  * missing, for example a lockfile of another package manager.
+ *
+ * Run Haxe first. A missing HXML file gives no error here, because Haxe already
+ * names a file that it cannot read.
  */
 export function haxeInputPaths(discovery: NextProjectDiscovery): readonly string[] {
   if (discovery.config === null || discovery.configuredPaths === null || discovery.configPath === null) {
@@ -215,13 +233,14 @@ export function haxeInputPaths(discovery: NextProjectDiscovery): readonly string
     resources: new Set(),
     libraries: new Set(),
   };
-  collectHxml(discovery.configuredPaths.hxml, discovery.packageRoot, inventory);
+  const scopeRoot = nearestHaxeScopeRoot(discovery.packageRoot);
+  collectHxml(discovery.configuredPaths.hxml, discovery.packageRoot, scopeRoot, inventory);
   // A library file can name more libraries. The loop also visits those, because
   // a Set returns the values that are added while it is read.
   for (const library of inventory.libraries) {
     const libraryFile = libraryHxml(library, discovery);
     if (libraryFile !== null) {
-      collectHxml(libraryFile, discovery.packageRoot, inventory);
+      collectHxml(libraryFile, discovery.packageRoot, scopeRoot, inventory);
     }
   }
 

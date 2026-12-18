@@ -171,3 +171,20 @@ test("HXML lines are read by the rules of Haxe", () => {
     }
   }
 });
+
+test("a library inside the repository is an input", () => {
+  const root = fixture();
+  try {
+    // lix puts the folder of `.haxerc` in SCOPE_DIR.
+    writeFileSync(
+      path.join(root, "haxe_libraries/deep.hxml"),
+      "-cp ${SCOPE_DIR}/vendor/deep\n-cp ${NEXTJSHX_TEST_UNKNOWN}/lost\n",
+      "utf8",
+    );
+    const inputs = haxeInputPaths(discoverNextProject(root)).map((file) => path.relative(root, file));
+    assert.ok(inputs.includes("vendor/deep"), "the sources of the local library are listed");
+    assert.ok(!inputs.some((file) => file.endsWith("lost")), "an unknown variable names no input");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
