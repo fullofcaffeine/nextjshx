@@ -473,7 +473,7 @@ jobs:
     # The release gate fails on a moderate or higher advisory in any locked
     # package, development tools included. The audit in security-tooling is
     # narrower, so that such an advisory does not block unrelated work. New
-    # advisories appear without a commit, so this job makes the release audit
+    # advisories appear without a commit, so this job runs the release audit
     # on the nightly schedule and on manual runs. A finding turns that run red,
     # because it would block a release. The script uses only Node built-ins and
     # npm, so the job installs nothing.

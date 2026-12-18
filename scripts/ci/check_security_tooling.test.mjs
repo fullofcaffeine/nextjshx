@@ -147,10 +147,35 @@ test("the nightly full audit keeps its condition and its command", () => {
       "governance job full-dependency-audit lost required line: " +
         "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
     ],
+    // The release watch beside it continues on error. The same line here
+    // would hide every finding.
+    [
+      inJob("full-dependency-audit", "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    continue-on-error: true\n"),
+      "governance job full-dependency-audit must fail on a finding; remove: continue-on-error: true",
+    ],
+    [
+      inJob("full-dependency-audit", command, `        continue-on-error: true\n${command}`),
+      "governance job full-dependency-audit must fail on a finding; remove: continue-on-error: true",
+    ],
+    [
+      inJob("full-dependency-audit", command, `        if: false\n${command}`),
+      "governance job full-dependency-audit must fail on a finding; remove: if: false",
+    ],
   ];
   for (const [workflow, message] of cases) {
     assert.equal(checkWorkflow(workflow), message);
   }
+});
+
+test("the workflow keeps its nightly schedule, which starts every nightly job", () => {
+  const schedule = '  schedule:\n    - cron: "23 4 * * *"\n';
+  const message = "governance workflow lost its nightly schedule";
+  assert.equal(checkWorkflow(replaceOnce(WORKFLOW, schedule, "")), message);
+  assert.equal(
+    checkWorkflow(replaceOnce(WORKFLOW, schedule, '  # schedule:\n  #  - cron: "23 4 * * *"\n')),
+    message,
+  );
+  assert.equal(checkWorkflow(replaceOnce(WORKFLOW, schedule, '  schedule:\n    - cron: "5 3 * * *"\n')), "OK");
 });
 
 // nxhx-s8y.1.128: the nightly beads-reader job builds Beads with the exact Go

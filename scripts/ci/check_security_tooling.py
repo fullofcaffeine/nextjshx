@@ -539,6 +539,10 @@ def validate_workflows() -> int:
             raise SecurityToolingFailure(
                 "governance workflow lost required guard: " + fragment.strip()
             )
+    # Every nightly job needs this trigger. Without it they all stop, and no
+    # run turns red. The time of day may change.
+    if not re.search(r'(?m)^  schedule:\n    - cron: "[^"\n]+"$', workflow):
+        raise SecurityToolingFailure("governance workflow lost its nightly schedule")
     # Only the top-level block above may set concurrency. A job's own block,
     # for example with cancel-in-progress: true, could cancel a started run
     # of main (nxhx-s8y.1.59).
@@ -596,6 +600,14 @@ def validate_workflows() -> int:
                 raise SecurityToolingFailure(
                     f"governance job {job_id} lost required line: {required.strip()}"
                 )
+        # The full audit has one purpose: to fail on a finding. Its sibling,
+        # the release watch, continues on error, so that line is easy to copy.
+        if job_id == "full-dependency-audit":
+            for line in sorted(lines):
+                if re.match(r"[ \t]+(?:- )?continue-on-error[ \t]*:|[ \t]{6,}(?:- )?if[ \t]*:", line):
+                    raise SecurityToolingFailure(
+                        f"governance job {job_id} must fail on a finding; remove: {line.strip()}"
+                    )
 
     dependabot = read_text(DEPENDABOT)
     for ecosystem in ("package-ecosystem: npm", "package-ecosystem: github-actions"):
