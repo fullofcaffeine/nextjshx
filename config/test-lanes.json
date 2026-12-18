@@ -359,7 +359,7 @@
       "description": "Validate trusted events, action pins, hook wiring, release commands, secret controls, and structured test topology.",
       "npmScript": "test:security-tooling",
       "owners": ["repository security and governance"],
-      "paths": [".github/**", ".gitleaks.toml", ".gitignore", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md", "scripts/ci/**", "scripts/hooks/**", "scripts/lint/**", "scripts/security/**", "scripts/beads/**", ".beads/hooks/**"],
+      "paths": [".github/**", ".gitleaks.toml", ".gitignore", "AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md", "scripts/ci/**", "scripts/hooks/**", "scripts/lint/**", "scripts/security/**", "scripts/beads/**", ".beads/hooks/**"],
       "reverseDependencies": [],
       "ring": "R1",
       "costClass": "small",
