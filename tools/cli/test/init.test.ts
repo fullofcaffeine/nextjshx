@@ -117,7 +117,7 @@ const OUTSIDE_GIT: ProcessResult = Object.freeze({
   stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
 });
 
-// Setup asks Git whether .gitignore ignores its folders. `real` starts the
+// Setup asks Git whether .gitignore ignores its paths. `real` starts the
 // real git, for a fixture in a real repository.
 function runtime(
   requests: ProcessRequest[],
@@ -143,7 +143,7 @@ function runtime(
 // The end of each .gitignore reason outside a Git repository, where setup
 // cannot ask Git.
 const LINES_ONLY =
-  "the app folder is not in a Git repository, so setup read only the lines that name each folder";
+  "the app folder is not in a Git repository, so setup read only the lines that name each path";
 
 // A Node script for a process that reads its input and never exits, like a
 // process that never sees the end of its input.
@@ -168,13 +168,13 @@ function git(cwd: string, ...args: string[]): string {
   return result.stdout;
 }
 
-// The independent answer to "does Git ignore this folder?": put a file in
-// the real folder, as `next dev` or `nextjshx dev` does, and ask whether Git
-// lists it as an untracked file. Like setup, it reads only the .gitignore
-// files, not .git/info/exclude.
-function gitShows(root: string, folder: string): boolean {
-  const file = `${folder}oracle-file`;
-  mkdirSync(path.join(root, folder), { recursive: true });
+// The independent answer to "does Git ignore this path?": create the real
+// file, or a file in the real folder, as `next dev` or `nextjshx dev` does,
+// and ask whether Git lists it as an untracked file. Like setup, it reads only
+// the .gitignore files, not .git/info/exclude.
+function gitShows(root: string, entry: string): boolean {
+  const file = entry.endsWith("/") ? `${entry}oracle-file` : entry;
+  mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   writeFileSync(path.join(root, file), "", "utf8");
   const listed = git(
     root,
@@ -234,8 +234,8 @@ test("init creates a byte-stable new-app baseline without changing the lockfile"
       "nextjshx.config.json",
       "package.json",
     ];
-    // The same block that the maintained examples commit. `.genes/` holds
-    // the locks of the genes-ts dev session, which the first `dev` creates.
+    // `.genes/` holds the locks of the genes-ts dev session, which the first
+    // `dev` creates. Next writes `next-env.d.ts` and says to ignore it.
     assert.equal(
       readFileSync(path.join(root, ".gitignore"), "utf8"),
       [
@@ -245,6 +245,8 @@ test("init creates a byte-stable new-app baseline without changing the lockfile"
         "src-gen/",
         "# Locks and recovery records of the genes-ts dev session",
         ".genes/",
+        "# Written by Next for TypeScript",
+        "next-env.d.ts",
         "",
       ].join("\n"),
     );
@@ -303,7 +305,7 @@ test("init creates a byte-stable new-app baseline without changing the lockfile"
       readNextJsHxConfig(path.join(root, "nextjshx.config.json")).appRoot,
       "src/app",
     );
-    // Each run also asks Git once whether .gitignore ignores the folders.
+    // Each run also asks Git once whether .gitignore ignores the paths.
     assert.deepEqual(
       requests
         .filter((request) => request.source === "git")
@@ -332,11 +334,11 @@ test("init creates a byte-stable new-app baseline without changing the lockfile"
   }
 });
 
-test("setup adds .genes/ once to an existing .gitignore and keeps its content", () => {
+test("setup adds new entries once to an existing .gitignore and keeps its content", () => {
   const root = fixtureRoot();
   try {
     // An app that an earlier setup prepared: it ignores the NextJsHx folders
-    // but not the folder of the genes-ts dev session.
+    // but not the folder of the genes-ts dev session or the file of Next.
     const authored = [
       "node_modules/",
       "# Local notes",
@@ -357,10 +359,10 @@ test("setup adds .genes/ once to an existing .gitignore and keeps its content", 
       {
         path: ".gitignore",
         action: "updated",
-        reason: `added .genes/; ${LINES_ONLY}`,
+        reason: `added .genes/, next-env.d.ts; ${LINES_ONLY}`,
       },
     );
-    const updated = `${authored}\n# Locks and recovery records of the genes-ts dev session\n.genes/\n`;
+    const updated = `${authored}\n# Locks and recovery records of the genes-ts dev session\n.genes/\n# Written by Next for TypeScript\nnext-env.d.ts\n`;
     assert.equal(readFileSync(gitignore, "utf8"), updated);
     assert.equal(statSync(gitignore).mode & 0o777, 0o640);
 
@@ -402,6 +404,7 @@ for (const repository of [false, true]) {
         "/.nextjshx",
         "src-gen",
         ".genes   ",
+        "/next-env.d.ts",
         "",
       ].join("\n");
       writeFileSync(gitignore, authored, "utf8");
@@ -414,7 +417,7 @@ for (const repository of [false, true]) {
         {
           path: ".gitignore",
           action: "unchanged",
-          reason: `all generated and dev-session folders are ignored${note}`,
+          reason: `all generated and dev-session paths are ignored${note}`,
         },
       );
       assert.equal(readFileSync(gitignore, "utf8"), authored);
@@ -427,7 +430,7 @@ for (const repository of [false, true]) {
       });
       assert.equal(
         gitignoreReason(second),
-        `added .nextjshx/, src-gen/, .genes/${note}`,
+        `added .nextjshx/, src-gen/, .genes/, next-env.d.ts${note}`,
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -461,10 +464,10 @@ for (const repository of [false, true]) {
         {
           path: ".gitignore",
           action: "updated",
-          reason: `added .next/, .nextjshx/; kept the negation !/.genes, so Git does not ignore .genes/${note}`,
+          reason: `added .next/, .nextjshx/, next-env.d.ts; kept the negation !/.genes, so Git does not ignore .genes/${note}`,
         },
       );
-      const updated = `${authored}\n# NextJsHx generated and transactional output\n.next/\n.nextjshx/\n`;
+      const updated = `${authored}\n# NextJsHx generated and transactional output\n.next/\n.nextjshx/\n# Written by Next for TypeScript\nnext-env.d.ts\n`;
       assert.equal(readFileSync(gitignore, "utf8"), updated);
 
       const second = runInitCommand({
@@ -476,7 +479,7 @@ for (const repository of [false, true]) {
         {
           path: ".gitignore",
           action: "unchanged",
-          reason: `kept the negation !/.genes, so Git does not ignore .genes/; all other generated and dev-session folders are ignored${note}`,
+          reason: `kept the negation !/.genes, so Git does not ignore .genes/; all other generated and dev-session paths are ignored${note}`,
         },
       );
       assert.equal(second.action, "unchanged");
@@ -509,33 +512,50 @@ const WILDCARD_CASES: readonly {
     lines: [".genes/", "!.*"],
     generatedRoot: "src-gen",
     inGit:
-      "added .next/, .nextjshx/, src-gen/; another rule overrides the line .genes/, so Git does not ignore .genes/",
+      "added .next/, .nextjshx/, src-gen/, next-env.d.ts; another rule overrides the line .genes/, so Git does not ignore .genes/",
     shownByGit: [".genes/"],
-    outsideGit: `added .next/, .nextjshx/, src-gen/; ${LINES_ONLY}`,
+    outsideGit: `added .next/, .nextjshx/, src-gen/, next-env.d.ts; ${LINES_ONLY}`,
   },
   {
     name: "a later .gen*/ ignores .genes/ again after !.genes/",
     lines: ["!.genes/", ".gen*/"],
     generatedRoot: "src-gen",
-    inGit: "added .next/, .nextjshx/, src-gen/",
+    inGit: "added .next/, .nextjshx/, src-gen/, next-env.d.ts",
     shownByGit: [],
-    outsideGit: `added .next/, .nextjshx/, src-gen/; kept the negation !.genes/, so Git does not ignore .genes/; ${LINES_ONLY}`,
+    outsideGit: `added .next/, .nextjshx/, src-gen/, next-env.d.ts; kept the negation !.genes/, so Git does not ignore .genes/; ${LINES_ONLY}`,
   },
   {
     // Git cannot show a file again when it ignores a parent folder.
     name: "build/ ignores build/src-gen/ despite !build/src-gen/",
     lines: ["build/", "!build/src-gen/"],
     generatedRoot: "build/src-gen",
-    inGit: "added .next/, .nextjshx/, .genes/",
+    inGit: "added .next/, .nextjshx/, .genes/, next-env.d.ts",
     shownByGit: [],
-    outsideGit: `added .next/, .nextjshx/, .genes/; kept the negation !build/src-gen/, so Git does not ignore build/src-gen/; ${LINES_ONLY}`,
+    outsideGit: `added .next/, .nextjshx/, .genes/, next-env.d.ts; kept the negation !build/src-gen/, so Git does not ignore build/src-gen/; ${LINES_ONLY}`,
   },
   {
     name: "one wildcard .*/ ignores every folder whose name starts with a dot",
     lines: [".*/"],
     generatedRoot: "src-gen",
-    inGit: "added src-gen/",
+    inGit: "added src-gen/, next-env.d.ts",
     shownByGit: [],
+    outsideGit: `added .next/, .nextjshx/, src-gen/, .genes/, next-env.d.ts; ${LINES_ONLY}`,
+  },
+  {
+    name: "a wildcard *.d.ts ignores next-env.d.ts",
+    lines: ["*.d.ts"],
+    generatedRoot: "src-gen",
+    inGit: "added .next/, .nextjshx/, src-gen/, .genes/",
+    shownByGit: [],
+    outsideGit: `added .next/, .nextjshx/, src-gen/, .genes/, next-env.d.ts; ${LINES_ONLY}`,
+  },
+  {
+    name: "a later !*.d.ts stops Git from ignoring next-env.d.ts",
+    lines: ["next-env.d.ts", "!*.d.ts"],
+    generatedRoot: "src-gen",
+    inGit:
+      "added .next/, .nextjshx/, src-gen/, .genes/; another rule overrides the line next-env.d.ts, so Git does not ignore next-env.d.ts",
+    shownByGit: ["next-env.d.ts"],
     outsideGit: `added .next/, .nextjshx/, src-gen/, .genes/; ${LINES_ONLY}`,
   },
 ];
@@ -583,16 +603,17 @@ for (const scenario of WILDCARD_CASES) {
           readFileSync(path.join(root, ".gitignore"), "utf8"),
           before,
         );
-        for (const folder of [
+        for (const entry of [
           ".next/",
           ".nextjshx/",
           `${scenario.generatedRoot}/`,
           ".genes/",
+          "next-env.d.ts",
         ]) {
           assert.equal(
-            gitShows(root, folder),
-            scenario.shownByGit.includes(folder),
-            `Git and the report disagree about ${folder}`,
+            gitShows(root, entry),
+            scenario.shownByGit.includes(entry),
+            `Git and the report disagree about ${entry}`,
           );
         }
       } finally {
@@ -621,11 +642,11 @@ test("setup counts only committed .gitignore rules, and reads the lines when git
     }),
   };
   const reasons: Readonly<Record<string, string>> = {
-    answers: "added .next/, .nextjshx/, src-gen/",
+    answers: "added .next/, .nextjshx/, src-gen/, next-env.d.ts",
     "does not start":
-      "added .next/, .nextjshx/, src-gen/; the git command did not start, so setup read only the lines that name each folder",
+      "added .next/, .nextjshx/, src-gen/, next-env.d.ts; the git command did not start, so setup read only the lines that name each path",
     "does not answer":
-      "added .next/, .nextjshx/, src-gen/; git did not answer in time, so setup read only the lines that name each folder",
+      "added .next/, .nextjshx/, src-gen/, next-env.d.ts; git did not answer in time, so setup read only the lines that name each path",
   };
   for (const [mode, replace] of Object.entries(gitModes)) {
     const root = fixtureRoot();
@@ -689,8 +710,8 @@ test("setup asks the real git outside a repository and then reads the lines", ()
       assert.equal(
         gitignoreReason(result),
         run === 0
-          ? `added .nextjshx/, src-gen/, .genes/; ${LINES_ONLY}`
-          : `all generated and dev-session folders are ignored; ${LINES_ONLY}`,
+          ? `added .nextjshx/, src-gen/, .genes/, next-env.d.ts; ${LINES_ONLY}`
+          : `all generated and dev-session paths are ignored; ${LINES_ONLY}`,
       );
     }
     // Also where git has no translations installed, as on many CI machines.
@@ -783,7 +804,7 @@ test("setup asks Git about a folder whose name has a leading dash, a space, and 
     // answered for each one in order.
     writeFileSync(
       path.join(root, ".gitignore"),
-      ".next/\n.genes/\n-gen*/\n",
+      ".next/\n.genes/\nnext-env.d.ts\n-gen*/\n",
       "utf8",
     );
     const first = runInitCommand({
@@ -797,7 +818,7 @@ test("setup asks Git about a folder whose name has a leading dash, a space, and 
     });
     assert.equal(
       gitignoreReason(second),
-      "all generated and dev-session folders are ignored",
+      "all generated and dev-session paths are ignored",
     );
     // The independent answer: Git does not list a file in that folder.
     assert.equal(gitShows(root, `${generatedRoot}/`), false);
@@ -829,6 +850,8 @@ test("setup writes new .gitignore lines with the line endings of the file", () =
         "src-gen/",
         "# Locks and recovery records of the genes-ts dev session",
         ".genes/",
+        "# Written by Next for TypeScript",
+        "next-env.d.ts",
         "",
       ].join("\r\n"),
     );

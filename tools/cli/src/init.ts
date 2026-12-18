@@ -1029,25 +1029,27 @@ function atomicJsonPatch(
   }
 }
 
-// Setup asks Git about a file in each folder, not about the folder itself:
+// For a folder, setup asks Git about a file in it, not about the folder itself:
 // Git applies a folder rule such as `.genes/` to a path only when it knows
 // that the path is a folder, and most of these folders do not exist yet.
 const IGNORE_PROBE = "nextjshx-ignore-probe";
 
 /**
- * Asks Git which of `entries` (folders relative to `root`, each with a
- * trailing `/`) a committed rule ignores. Git applies every rule: wildcards,
- * negations, a rule for a parent folder, and the `.gitignore` files of the
- * parent folders. A rule in `.git/info/exclude` or in the global excludes
- * file does not count, because other clones do not have it. When Git cannot
- * answer, for example outside a Git repository, the result says why.
+ * Asks Git which of `entries` a committed rule ignores. An entry is a path
+ * relative to `root`; a trailing `/` marks a folder. Git applies every rule:
+ * wildcards, negations, a rule for a parent folder, and the `.gitignore` files
+ * of the parent folders. A rule in `.git/info/exclude` or in the global
+ * excludes file does not count, because other clones do not have it. When Git
+ * cannot answer, for example outside a Git repository, the result says why.
  */
-function gitIgnoredFolders(
+function gitIgnoredEntries(
   root: string,
   entries: readonly string[],
   runner: ProcessRunner,
 ): ReadonlySet<string> | string {
-  const probes = entries.map((entry) => `${entry}${IGNORE_PROBE}`);
+  const probes = entries.map((entry) =>
+    entry.endsWith("/") ? `${entry}${IGNORE_PROBE}` : entry,
+  );
   let result: ProcessResult;
   try {
     result = runner({
@@ -1132,7 +1134,9 @@ function gitignoreReport(
   const absolute = path.join(root, relative);
   // Each group gets its comment when setup adds one of its entries. genes-ts
   // fixes the `.genes/tooling` path of its dev-session locks, so the first
-  // `nextjshx dev` creates `.genes/` in every app.
+  // `nextjshx dev` creates `.genes/` in every app. Next writes
+  // `next-env.d.ts` and says to ignore it: `next dev` and `next typegen` each
+  // write another content.
   const groups = [
     {
       comment: "# NextJsHx generated and transactional output",
@@ -1141,6 +1145,10 @@ function gitignoreReport(
     {
       comment: "# Locks and recovery records of the genes-ts dev session",
       entries: [".genes/"],
+    },
+    {
+      comment: "# Written by Next for TypeScript",
+      entries: ["next-env.d.ts"],
     },
   ];
   if (existsSync(absolute)) {
@@ -1159,20 +1167,20 @@ function gitignoreReport(
   const previousMode = existsSync(absolute)
     ? lstatSync(absolute).mode & 0o777
     : 0o644;
-  // The lines that name each folder. `.genes/`, `/.genes/`, `.genes`, and
+  // The lines that name each path. `.genes/`, `/.genes/`, `.genes`, and
   // `/.genes` each name the folder at the app root, and a `!` line keeps it
   // visible. Git drops trailing spaces but keeps leading ones, so ` .genes/`
   // names another folder. As in Git, the last such line decides.
-  const folder = (pattern: string) => pattern.replace(/^\/|\/$/g, "");
+  const named = (pattern: string) => pattern.replace(/^\/|\/$/g, "");
   const lastLine = new Map<string, string>();
   for (const line of previous.split(/\r?\n/)) {
     const pattern = line.replace(/ +$/, "");
-    lastLine.set(folder(pattern.replace(/^!/, "")), pattern);
+    lastLine.set(named(pattern.replace(/^!/, "")), pattern);
   }
   // Git's answer decides when it can give one. Without it, setup reads only
-  // the lines that name each folder and misses wildcard, negation, and
+  // the lines that name each path and misses wildcard, negation, and
   // parent-folder rules, so the report says so.
-  const git = gitIgnoredFolders(
+  const git = gitIgnoredEntries(
     root,
     groups.flatMap((group) => group.entries),
     runner,
@@ -1181,30 +1189,30 @@ function gitignoreReport(
     if (typeof git !== "string") {
       return git.has(entry);
     }
-    const line = lastLine.get(folder(entry));
+    const line = lastLine.get(named(entry));
     return line !== undefined && !line.startsWith("!");
   };
-  // Setup adds a folder that Git does not ignore and that no line names. When
+  // Setup adds a path that Git does not ignore and that no line names. When
   // a line names it, setup keeps the file as it is: the last such line is a
   // negation, or another rule, such as a later `!.*`, overrides it.
   const kept = groups
     .flatMap((group) => group.entries)
-    .filter((entry) => !ignored(entry) && lastLine.has(folder(entry)))
+    .filter((entry) => !ignored(entry) && lastLine.has(named(entry)))
     .map((entry) => {
-      const line = lastLine.get(folder(entry)) ?? entry;
+      const line = lastLine.get(named(entry)) ?? entry;
       return line.startsWith("!")
         ? `kept the negation ${line}, so Git does not ignore ${entry}`
         : `another rule overrides the line ${line}, so Git does not ignore ${entry}`;
     });
   const fallback =
     typeof git === "string"
-      ? [`${git}, so setup read only the lines that name each folder`]
+      ? [`${git}, so setup read only the lines that name each path`]
       : [];
   const additions = groups
     .map((group) => ({
       comment: group.comment,
       missing: group.entries.filter(
-        (entry) => !ignored(entry) && !lastLine.has(folder(entry)),
+        (entry) => !ignored(entry) && !lastLine.has(named(entry)),
       ),
     }))
     .filter((group) => group.missing.length > 0);
@@ -1216,8 +1224,8 @@ function gitignoreReport(
       reason: [
         ...kept,
         kept.length === 0
-          ? "all generated and dev-session folders are ignored"
-          : "all other generated and dev-session folders are ignored",
+          ? "all generated and dev-session paths are ignored"
+          : "all other generated and dev-session paths are ignored",
         ...fallback,
       ].join("; "),
     });

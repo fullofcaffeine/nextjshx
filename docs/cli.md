@@ -46,23 +46,25 @@ NextJsHx Haxe-library capabilities, then creates or validates:
 - a manifest-owned compiler session under `.nextjshx/toolchain/`;
 - a small typed Haxe home page only when no native root `page.js`, `.jsx`,
   `.ts`, or `.tsx` exists;
-- missing `.next/`, `.nextjshx/`, `src-gen/`, and `.genes/` ignore entries;
-  and
+- missing `.next/`, `.nextjshx/`, `src-gen/`, `.genes/`, and `next-env.d.ts`
+  ignore entries; and
 - missing `dev`, `generate`, and `typecheck` package scripts.
 
 `.genes/` holds the locks and recovery records of the genes-ts dev session.
 genes-ts sets that path, and the first `nextjshx dev` creates the folder.
+Next writes `next-env.d.ts` and says to ignore it. If Git already tracks the
+file, an ignore entry is not enough: run `git rm --cached next-env.d.ts` once.
 Setup keeps every existing line of `.gitignore` and adds each missing entry
 once, below a comment. New lines use the line endings of the existing file,
 LF or CRLF.
 
 When the app folder is in a Git repository, setup asks Git
-(`git check-ignore`) whether it ignores each folder. Git applies all of its
+(`git check-ignore`) whether it ignores each path. Git applies all of its
 rules: wildcards such as `.gen*/`, negations such as `!.*`, a rule for a
 parent folder such as `build/`, and the `.gitignore` files of parent
 folders. A rule in `.git/info/exclude` or in your global excludes file does
 not count, because other clones do not have it. Setup adds an entry only
-when Git does not ignore the folder and no line of `.gitignore` names it. A
+when Git does not ignore the path and no line of `.gitignore` names it. A
 line names a folder with or without a `/` at the start or the end, such as
 the `/.next/` line of create-next-app. When a line names the folder but Git
 still does not ignore it, setup adds nothing and says so in its report.
@@ -70,7 +72,7 @@ Either the last line that names the folder is a negation, such as
 `!.genes/`, or another rule overrides it, such as `!.*` after `.genes/`.
 
 When Git cannot answer, for example outside a Git repository, setup reads
-only the lines that name each folder, and its report says so. As in Git,
+only the lines that name each path, and its report says so. As in Git,
 the last such line decides, and a negation keeps the folder visible. Setup
 does not apply wildcard or parent-folder rules then, so its report can
 differ from what Git does later.
@@ -520,9 +522,9 @@ nextjshx typecheck [--json] [--config <path>]
 default) in place, also when a later step stops. Step 2 writes the adapters in
 the App Router directory and the ownership manifest. The command also writes
 private files in `.nextjshx/`, and `next typegen` writes route types in
-`.next/`. It also rewrites `next-env.d.ts` when `next dev` wrote it last,
-because the two commands import route types from different folders. Next owns
-that file and
+`.next/`. It also writes `next-env.d.ts` when the file is missing or when
+`next dev` wrote it last, because the two commands import route types from
+different folders. Next owns that file and
 [tells you to ignore it in Git](https://nextjs.org/docs/app/api-reference/config/typescript#next-envdts),
 so this change never needs a commit.
 No NextJsHx command checks the current Haxe source without writing.
