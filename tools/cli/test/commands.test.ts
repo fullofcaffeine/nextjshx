@@ -15,6 +15,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -5144,6 +5145,29 @@ test("boundaries joins sanitized Haxe evidence to compatible final Next chunks",
       /Move the client boundary to the smallest interactive leaf/,
     );
     assert.equal(stdout.includes(root), false);
+
+    // The build is newer than every input, but a link can point at a file
+    // that changed. The report names the link, because a new build would not
+    // help.
+    const link = path.join(root, "haxe_libraries/sample.hxml");
+    mkdirSync(path.dirname(link));
+    symlinkSync("../build.hxml", link);
+    const afterInputs = new Date(Date.now() + 5_000);
+    utimesSync(path.join(root, ".next/BUILD_ID"), afterInputs, afterInputs);
+    const linked = await runBoundariesCommand({
+      start: root,
+      runtime: runtimeFor(state),
+    });
+    assert.deepEqual(linked.evidence, { haxe: "complete", next: "unavailable" });
+    assert.equal(linked.boundaries[0]?.nextArtifacts.bytes, null);
+    assert.match(
+      linked.boundaries[0]?.nextArtifacts.reason ?? "",
+      /haxe_libraries\/sample\.hxml is a symbolic link/,
+    );
+    assert.equal(JSON.stringify(linked).includes(root), false);
+    rmSync(path.dirname(link), { recursive: true });
+    const now = new Date();
+    utimesSync(path.join(root, ".next/BUILD_ID"), now, now);
 
     // A chunk entry that the reader does not know leaves the adapter without
     // bytes, and the report says why with a code instead of "did not expose".

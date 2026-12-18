@@ -93,7 +93,7 @@ import {
   type RouteShape,
   type RouteTopology,
 } from "./route-topology.js";
-import { createHaxeWatchPlan } from "./watch-inputs.js";
+import { haxeInputPaths } from "./haxe-inputs.js";
 import {
   GENES_TS_IDENTITY,
   HAXE_VERSION,
@@ -3411,10 +3411,8 @@ export async function runBoundariesCommand(
 ): Promise<BoundariesCommandResult> {
   const context = projectContext(options);
   const plans = collectCompilationPlans(context, options.runtime, true);
-  const watchPlan = createHaxeWatchPlan(context.discovery);
   const freshnessInputs = [
-    ...watchPlan.exactInputs.map((input) => input.path),
-    ...watchPlan.treeInputs.map((input) => input.path),
+    ...haxeInputPaths(context.discovery),
     context.discovery.appRoot,
     path.join(context.discovery.packageRoot, context.config.haxe.generatedRoot),
     path.join(context.discovery.packageRoot, "package.json"),
@@ -3426,7 +3424,7 @@ export async function runBoundariesCommand(
   const nextEvidence = inspectNextClientArtifacts(
     context.discovery.packageRoot,
     plans.adapter.toolchain.next,
-    { freshnessInputs },
+    { freshnessInputs, workspaceRoot: context.discovery.workspaceRoot },
   );
   const intentsByOwner = new Map<string, AdapterIntent[]>();
   for (const intent of plans.adapter.intents) {
