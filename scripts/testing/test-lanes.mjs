@@ -1328,11 +1328,13 @@ export function checkLockedInstall(root = ROOT) {
 
 // Paths that other programs own and change while a lane runs, from any
 // session: Git's own data, the Beads database (bd and its hooks write it at
-// any time), agent settings and worktrees, the pinned bd that
+// any time), agent settings and worktrees, Caf's own state (Claude Code start
+// hooks run caf, also when a session compacts its context), the pinned bd that
 // `npm run beads:install-pinned` installs, and the clean-scan record that the
 // Beads secret scan of pre-push and `npm run beads:push` writes. No lane
-// writes them, so the check does not read them (nxhx-s8y.1.124).
-const UNCHECKED_PATHS = new Set([".git", ".beads", ".claude", ".cache/beads-bin", ".cache/beads-gitleaks"]);
+// writes them, so the check does not read them (nxhx-s8y.1.124,
+// nxhx-s8y.1.149).
+const UNCHECKED_PATHS = new Set([".git", ".beads", ".claude", ".caf", ".cache/beads-bin", ".cache/beads-gitleaks"]);
 // The folders that hold an unchecked path, such as .cache. Such a folder can
 // appear together with that path, so only its entries count.
 const UNCHECKED_PARENTS = new Set(
