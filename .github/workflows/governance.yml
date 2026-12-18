@@ -469,6 +469,30 @@ jobs:
       - name: Build bd and the reader from the verified Beads source, and test the reader
         run: npm run test:beads-reader:fresh-build
 
+  full-dependency-audit:
+    # The release gate fails on a moderate or higher advisory in any locked
+    # package, development tools included. The audit in security-tooling is
+    # narrower, so that such an advisory does not block unrelated work. New
+    # advisories appear without a commit, so this job makes the release audit
+    # on the nightly schedule and on manual runs. A finding turns that run red,
+    # because it would block a release. The script uses only Node built-ins and
+    # npm, so the job installs nothing.
+    name: Full dependency audit (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 20.19.3
+
+      - name: Reject moderate vulnerabilities in every locked package
+        run: npm run security:audit:full
+
   governance-result:
     name: Governance final result
     if: always()

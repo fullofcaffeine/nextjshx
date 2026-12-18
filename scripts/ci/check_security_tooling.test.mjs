@@ -124,6 +124,35 @@ test("the nightly release watch must continue on error as a whole job", () => {
   );
 });
 
+// nxhx-s8y.1.143: a moderate advisory blocks a release, but CI audits only
+// production dependencies at high severity. The nightly run makes the release
+// audit too, so such an advisory shows within a day.
+test("the nightly full audit keeps its condition and its command", () => {
+  const command = "        run: npm run security:audit:full\n";
+  const cases = [
+    [
+      inJob("full-dependency-audit", command, "        run: npm run security:audit\n"),
+      "governance job full-dependency-audit lost required line: run: npm run security:audit:full",
+    ],
+    [
+      inJob("full-dependency-audit", command, "        run: npm run security:audit:full || true\n"),
+      "governance job full-dependency-audit lost required line: run: npm run security:audit:full",
+    ],
+    [
+      inJob(
+        "full-dependency-audit",
+        "    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'\n",
+        "    if: github.event_name == 'workflow_dispatch'\n",
+      ),
+      "governance job full-dependency-audit lost required line: " +
+        "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+    ],
+  ];
+  for (const [workflow, message] of cases) {
+    assert.equal(checkWorkflow(workflow), message);
+  }
+});
+
 // nxhx-s8y.1.128: the nightly beads-reader job builds Beads with the exact Go
 // of the pinned go.mod, refuses another Go, and caches no Go output.
 test("the nightly Beads reader job keeps its exact Go, no Go cache, and its command", () => {

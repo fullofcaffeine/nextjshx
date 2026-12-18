@@ -566,6 +566,15 @@ def validate_workflows() -> int:
         ),
         ("baseline-test-harness", ("          fetch-depth: 0", "        run: npm run test:harness")),
         ("stable-release-watch", ("    continue-on-error: true",)),
+        # CI's other audit omits moderate advisories and development tools,
+        # which still block a release. The nightly run shows them in time.
+        (
+            "full-dependency-audit",
+            (
+                "    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+                "        run: npm run security:audit:full",
+            ),
+        ),
         # The fresh Beads build uses the exact Go of the pinned go.mod, and no
         # Go cache: nothing would check cached build output again.
         (

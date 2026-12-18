@@ -79,7 +79,10 @@ lockfile's folder. A new lockfile is therefore audited at once. CI runs the
 audit on each push, on each pull request, and every night. It fails on a high
 or critical advisory in production dependencies. The release gate runs
 `npm run security:audit:full`. That audits the same lockfiles and fails on a
-moderate or higher advisory in any dependency. Both audits also fail when:
+moderate or higher advisory in any dependency. The nightly CI run makes that
+full audit too, in its own job, so an advisory that would block a release shows
+within a day. It does not run on a push or a pull request, so an advisory in a
+development tool does not block unrelated work. Both audits also fail when:
 
 - a lockfile does not lock a dependency that its `package.json` declares,
   because npm audit would not check that dependency;
