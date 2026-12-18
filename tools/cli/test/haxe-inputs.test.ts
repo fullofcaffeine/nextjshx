@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -10,8 +11,8 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-  createHaxeWatchPlan,
   discoverNextProject,
+  haxeInputPaths,
 } from "../src/index.js";
 import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
@@ -21,7 +22,7 @@ function writeJson(file: string, value: object): void {
 }
 
 function fixture(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), "nextjshx-watch-inputs-"));
+  const root = mkdtempSync(path.join(os.tmpdir(), "nextjshx-haxe-inputs-"));
   mkdirSync(path.join(root, "app"), { recursive: true });
   mkdirSync(path.join(root, "haxe"), { recursive: true });
   mkdirSync(path.join(root, "shared"), { recursive: true });
@@ -29,13 +30,13 @@ function fixture(): string {
   mkdirSync(path.join(root, "assets"), { recursive: true });
   mkdirSync(path.join(root, "schema"), { recursive: true });
   writeJson(path.join(root, "package.json"), {
-    name: "watch-fixture",
+    name: "haxe-inputs-fixture",
     private: true,
     packageManager: "npm@10.8.2",
     dependencies: { next: NEXT_VERSION },
   });
   writeJson(path.join(root, "package-lock.json"), {
-    name: "watch-fixture",
+    name: "haxe-inputs-fixture",
     lockfileVersion: 3,
   });
   writeJson(path.join(root, "node_modules/next/package.json"), {
@@ -75,31 +76,45 @@ function fixture(): string {
   return root;
 }
 
-test("watch planning follows nested HXML, classpaths, resources, libraries, and extra inputs", () => {
+test("the Haxe inputs include nested HXML, classpaths, resources, libraries, and extra inputs", () => {
   const root = fixture();
   try {
-    const discovery = discoverNextProject(root);
-    const initial = createHaxeWatchPlan(discovery);
     assert.deepEqual(
-      initial.hxmlFiles.map((file) => path.relative(root, file)),
-      ["build.hxml", "haxe_libraries/sample.hxml", "nested.hxml"],
+      haxeInputPaths(discoverNextProject(root)).map((file) => path.relative(root, file)),
+      [
+        ".haxerc",
+        "assets/message.txt",
+        "build.hxml",
+        "bun.lock",
+        "bun.lockb",
+        "haxe",
+        "haxe_libraries",
+        "haxe_libraries/sample.hxml",
+        "haxelib.json",
+        "lix.scope",
+        "nested.hxml",
+        "nextjshx.config.json",
+        "package-lock.json",
+        "package.json",
+        "pnpm-lock.yaml",
+        "schema/domain.json",
+        "shared",
+        "vendor/sample",
+        "yarn.lock",
+      ],
     );
-    assert.deepEqual(
-      initial.classPaths.map((file) => path.relative(root, file)),
-      ["haxe", "shared", "vendor/sample"],
-    );
-    assert.deepEqual(
-      initial.resourceInputs.map((file) => path.relative(root, file)),
-      ["assets/message.txt"],
-    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-    writeFileSync(path.join(root, "haxe/Main.hx"), "class Main { static final changed = true; }\n", "utf8");
-    const sourceEdit = createHaxeWatchPlan(discovery);
-    assert.equal(sourceEdit.identity, initial.identity, "ordinary Haxe edits preserve server identity");
-
-    writeJson(path.join(root, "schema/domain.json"), { version: 2 });
-    const inputEdit = createHaxeWatchPlan(discovery);
-    assert.notEqual(inputEdit.identity, initial.identity, "declared extra input changes server identity");
+test("a symbolic link in an input folder does not stop the list", () => {
+  const root = fixture();
+  try {
+    symlinkSync("sample.hxml", path.join(root, "haxe_libraries/alias.hxml"));
+    assert.ok(
+      haxeInputPaths(discoverNextProject(root)).includes(path.join(root, "haxe_libraries")),
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

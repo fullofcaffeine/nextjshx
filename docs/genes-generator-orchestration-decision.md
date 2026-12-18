@@ -232,7 +232,7 @@ framework commands do not belong upstream.
 ### 2. HXML inventory, watch reconciliation, and single-flight rebuilding
 
 The current NextJsHx
-[`watch-inputs.ts`](../tools/cli/src/watch-inputs.ts) contains two separable
+[`haxe-inputs.ts`](../tools/cli/src/haxe-inputs.ts) contains two separable
 jobs:
 
 1. parse HXML and resolve nested HXML, `-cp`, `-resource`, and `-lib` inputs;

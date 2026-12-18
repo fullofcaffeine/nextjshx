@@ -1,34 +1,11 @@
-import { createHash } from "node:crypto";
 import {
   existsSync,
   lstatSync,
   readFileSync,
-  readdirSync,
 } from "node:fs";
 import path from "node:path";
 
 import type { NextProjectDiscovery } from "./discovery.js";
-
-export type WatchChangeKind = "source" | "identity";
-
-interface ExactWatchInput {
-  readonly path: string;
-  readonly kind: WatchChangeKind;
-}
-
-interface TreeWatchInput extends ExactWatchInput {
-  readonly haxeOnly: boolean;
-}
-
-export interface HaxeWatchPlan {
-  readonly projectRoot: string;
-  readonly identity: string;
-  readonly hxmlFiles: readonly string[];
-  readonly classPaths: readonly string[];
-  readonly resourceInputs: readonly string[];
-  readonly exactInputs: readonly ExactWatchInput[];
-  readonly treeInputs: readonly TreeWatchInput[];
-}
 
 interface HxmlInventory {
   readonly hxmlFiles: Set<string>;
@@ -37,7 +14,8 @@ interface HxmlInventory {
   readonly libraries: Set<string>;
 }
 
-const IDENTITY_FILE_NAMES = [
+/** Files that choose the Haxe version, the libraries, or the packages. */
+const TOOLCHAIN_FILE_NAMES = [
   ".haxerc",
   "bun.lock",
   "bun.lockb",
@@ -48,18 +26,6 @@ const IDENTITY_FILE_NAMES = [
   "pnpm-lock.yaml",
   "yarn.lock",
 ] as const;
-const IGNORED_DIRECTORY_NAMES = new Set([
-  ".git",
-  ".next",
-  ".nextjshx",
-  "node_modules",
-]);
-const MAX_IDENTITY_FILES = 10_000;
-const MAX_IDENTITY_BYTES = 64 * 1024 * 1024;
-
-function errorCode(error: object): string | undefined {
-  return "code" in error && typeof error.code === "string" ? error.code : undefined;
-}
 
 function bytewise(values: Iterable<string>): string[] {
   return [...values].sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
@@ -109,7 +75,7 @@ function tokenizeHxmlLine(line: string, file: string, lineNumber: number): reado
     value += character;
   }
   if (escaped || quote !== null) {
-    throw new Error(`${file}:${lineNumber}: unterminated escape or quote in HXML watch input`);
+    throw new Error(`${file}:${lineNumber}: unterminated escape or quote in HXML input`);
   }
   push();
   return Object.freeze(tokens);
@@ -166,7 +132,7 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
     return;
   }
   if (!existsSync(absolute) || !lstatSync(absolute).isFile()) {
-    throw new Error(`HXML watch input is missing or not a regular file: ${absolute}`);
+    throw new Error(`HXML input is missing or not a regular file: ${absolute}`);
   }
   inventory.hxmlFiles.add(absolute);
   const args = hxmlArguments(absolute);
@@ -258,96 +224,16 @@ function haxeInputRoots(discovery: NextProjectDiscovery): readonly string[] {
   ])));
 }
 
-function addExact(
-  values: Map<string, WatchChangeKind>,
-  candidate: string,
-  kind: WatchChangeKind,
-): void {
-  const absolute = path.resolve(candidate);
-  const previous = values.get(absolute);
-  values.set(absolute, previous === "identity" || kind === "identity" ? "identity" : "source");
-}
-
-function addTree(
-  values: Map<string, TreeWatchInput>,
-  candidate: string,
-  kind: WatchChangeKind,
-  haxeOnly: boolean,
-): void {
-  const absolute = path.resolve(candidate);
-  const previous = values.get(absolute);
-  values.set(absolute, {
-    path: absolute,
-    kind: previous?.kind === "identity" || kind === "identity" ? "identity" : "source",
-    haxeOnly: previous?.haxeOnly === false || !haxeOnly ? false : true,
-  });
-}
-
-function inventoryIdentity(
-  projectRoot: string,
-  exact: ReadonlyMap<string, WatchChangeKind>,
-  trees: ReadonlyMap<string, TreeWatchInput>,
-  classPaths: readonly string[],
-): string {
-  const hash = createHash("sha256");
-  let files = 0;
-  let bytes = 0;
-  const includeFile = (file: string): void => {
-    const stats = lstatSync(file);
-    if (stats.isSymbolicLink() || !stats.isFile()) {
-      throw new Error(`identity input is not a real regular file: ${file}`);
-    }
-    const content = readFileSync(file);
-    files += 1;
-    bytes += content.byteLength;
-    if (files > MAX_IDENTITY_FILES || bytes > MAX_IDENTITY_BYTES) {
-      throw new Error("Haxe watch identity exceeds the 10,000-file or 64 MiB safety bound");
-    }
-    hash.update(path.relative(projectRoot, file).split(path.sep).join("/"));
-    hash.update("\0");
-    hash.update(content);
-    hash.update("\n");
-  };
-  const includeTree = (directory: string): void => {
-    for (const child of readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
-      Buffer.from(left.name).compare(Buffer.from(right.name)),
-    )) {
-      if (IGNORED_DIRECTORY_NAMES.has(child.name)) {
-        continue;
-      }
-      const absolute = path.join(directory, child.name);
-      if (child.isSymbolicLink()) {
-        throw new Error(`identity input tree contains a symbolic link: ${absolute}`);
-      }
-      if (child.isDirectory()) {
-        includeTree(absolute);
-      } else if (child.isFile()) {
-        includeFile(absolute);
-      }
-    }
-  };
-  for (const file of bytewise(exact.keys())) {
-    hash.update(`exact:${path.relative(projectRoot, file).split(path.sep).join("/")}\n`);
-    if (exact.get(file) === "identity" && existsSync(file)) {
-      includeFile(file);
-    }
-  }
-  for (const tree of bytewise(trees.keys())) {
-    const input = trees.get(tree) as TreeWatchInput;
-    hash.update(`tree:${input.kind}:${input.haxeOnly ? "hx" : "all"}:${path.relative(projectRoot, tree).split(path.sep).join("/")}\n`);
-    if (input.kind === "identity" && existsSync(tree) && lstatSync(tree).isDirectory()) {
-      includeTree(tree);
-    }
-  }
-  for (const classPath of classPaths) {
-    hash.update(`classpath:${classPath}\n`);
-  }
-  return hash.digest("hex");
-}
-
-export function createHaxeWatchPlan(discovery: NextProjectDiscovery): HaxeWatchPlan {
+/**
+ * Lists every file and folder that a Haxe build of this project reads.
+ *
+ * `nextjshx boundaries` compares their age with the age of the last Next build,
+ * so that it does not report the sizes of an old build. A listed path can be
+ * missing, for example a lockfile of another package manager.
+ */
+export function haxeInputPaths(discovery: NextProjectDiscovery): readonly string[] {
   if (discovery.config === null || discovery.configuredPaths === null || discovery.configPath === null) {
-    throw new Error("Haxe watch planning requires a configured NextJsHx project");
+    throw new Error("Haxe input discovery requires a configured NextJsHx project");
   }
   const inventory: HxmlInventory = {
     hxmlFiles: new Set(),
@@ -363,58 +249,23 @@ export function createHaxeWatchPlan(discovery: NextProjectDiscovery): HaxeWatchP
     }
   }
 
-  const exact = new Map<string, WatchChangeKind>();
-  const trees = new Map<string, TreeWatchInput>();
-  for (const hxml of inventory.hxmlFiles) {
-    addExact(exact, hxml, "identity");
-  }
-  addExact(exact, discovery.configPath, "identity");
+  const inputs = new Set([
+    ...inventory.hxmlFiles,
+    ...inventory.classPaths,
+    ...inventory.resources,
+    path.resolve(discovery.configPath),
+  ]);
   for (const root of haxeInputRoots(discovery)) {
-    for (const name of IDENTITY_FILE_NAMES) {
-      addExact(exact, path.join(root, name), "identity");
+    for (const name of TOOLCHAIN_FILE_NAMES) {
+      inputs.add(path.join(root, name));
     }
     const libraries = path.join(root, "haxe_libraries");
     if (existsSync(libraries) && lstatSync(libraries).isDirectory()) {
-      addTree(trees, libraries, "identity", false);
-    }
-  }
-  for (const classPath of inventory.classPaths) {
-    if (existsSync(classPath) && lstatSync(classPath).isDirectory()) {
-      addTree(trees, classPath, "source", true);
-    } else {
-      addExact(exact, classPath, "source");
-    }
-  }
-  for (const resource of inventory.resources) {
-    if (existsSync(resource) && lstatSync(resource).isDirectory()) {
-      addTree(trees, resource, "identity", false);
-    } else {
-      addExact(exact, resource, "identity");
+      inputs.add(libraries);
     }
   }
   for (const relative of discovery.config.haxe.extraInputs) {
-    const extra = path.resolve(discovery.packageRoot, ...relative.split("/"));
-    if (existsSync(extra) && lstatSync(extra).isDirectory()) {
-      addTree(trees, extra, "identity", false);
-    } else {
-      addExact(exact, extra, "identity");
-    }
+    inputs.add(path.resolve(discovery.packageRoot, ...relative.split("/")));
   }
-
-  const classPaths = bytewise(inventory.classPaths);
-  const exactInputs = bytewise(exact.keys()).map((input) =>
-    Object.freeze({ path: input, kind: exact.get(input) as WatchChangeKind }),
-  );
-  const treeInputs = bytewise(trees.keys()).map((input) =>
-    Object.freeze(trees.get(input) as TreeWatchInput),
-  );
-  return Object.freeze({
-    projectRoot: discovery.packageRoot,
-    identity: inventoryIdentity(discovery.packageRoot, exact, trees, classPaths),
-    hxmlFiles: Object.freeze(bytewise(inventory.hxmlFiles)),
-    classPaths: Object.freeze(classPaths),
-    resourceInputs: Object.freeze(bytewise(inventory.resources)),
-    exactInputs: Object.freeze(exactInputs),
-    treeInputs: Object.freeze(treeInputs),
-  });
+  return Object.freeze(bytewise(inputs));
 }

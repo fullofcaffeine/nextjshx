@@ -244,9 +244,5 @@ export {
   type DevelopmentSessionLease,
   acquireDevelopmentSessionLease,
 } from "./dev-session-lease.js";
-export {
-  type HaxeWatchPlan,
-  type WatchChangeKind,
-  createHaxeWatchPlan,
-} from "./watch-inputs.js";
+export { haxeInputPaths } from "./haxe-inputs.js";
 export { type CliIo, type DevCommandRunner, runCli } from "./cli.js";
