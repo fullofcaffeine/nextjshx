@@ -33,8 +33,8 @@ paths. A new or removed folder shows as one line. To fix the failure, add the
 path, or a folder that holds it, to the list, or stop the lane from writing
 it. The check does not read a path in the list. It also does not read:
 
-- `.git`, `.beads`, and `.claude`, because Git, Beads, and agent tools write
-  there from other commands;
+- `.git`, `.beads`, `.claude`, and `.caf`, because Git, Beads, agent tools, and
+  Caf write there from other commands;
 - `.cache/beads-bin` and `.cache/beads-gitleaks`, the pinned `bd` and Beads
   reader, and the record of the last clean Beads secret scan.
   `npm run beads:install-pinned`, `npm run beads:push`, and the pre-push hook

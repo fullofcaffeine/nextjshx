@@ -1670,6 +1670,7 @@ test("the write check leaves out Git, Beads, agent folders, nested checkouts, an
       ".git/HEAD": "ref: refs/heads/main\n",
       ".beads/last-touched": "a",
       ".claude/settings.json": "{}",
+      ".caf/activity/.tail": "a",
       "vendor/other/.git": "gitdir: elsewhere\n",
       "vendor/other/file.txt": "a",
     },
@@ -1680,6 +1681,8 @@ test("the write check leaves out Git, Beads, agent folders, nested checkouts, an
         ".beads/last-touched": "b",
         ".beads/embeddeddolt/data": "row",
         ".claude/worktrees/agent-1/file.txt": "a",
+        ".caf/activity/.tail": "b",
+        ".caf/local/sessions/one.lease.json": "{}",
         "vendor/other/file.txt": "b",
         "vendor/other/new.txt": "c",
         "docs/.DS_Store": "finder",
@@ -1690,6 +1693,12 @@ test("the write check leaves out Git, Beads, agent folders, nested checkouts, an
       assert.deepEqual(check.finish(), [{ change: "added", path: "docs" }]);
     },
   );
+  // A new worktree has no .caf folder until caf first runs in it.
+  withCheckout({ "src/A.hx": "class A {}" }, (root) => {
+    const check = startWriteCheck(root, []);
+    writeTree(root, { ".caf/activity/.tail": "a" });
+    assert.deepEqual(check.finish(), []);
+  });
 });
 
 // The Beads scripts keep the pinned bd and the clean-scan record of the Beads
