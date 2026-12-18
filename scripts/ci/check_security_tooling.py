@@ -1070,6 +1070,34 @@ def tracked_paths() -> list[str]:
     return [path for path in result.stdout.decode("utf-8").split("\0") if path]
 
 
+CAF_JSON_FILES = ("caf/workspace.cml.json", "caf/template-base.json")
+CLAUDE_GUIDANCE = ".claude/CLAUDE.md"
+CAF_GENERATED_GUIDANCE_HEADER = "<!-- GENERATED Claude Code project guidance"
+
+
+def validate_caf_workspace_files() -> None:
+    """Check the Caf workspace files that this repository commits.
+
+    `caf compile run` rebuilds `build/caf/` in a fresh clone from the two
+    committed Caf files, so each must hold one JSON object. `.claude/CLAUDE.md`
+    must stay tracked and hand-written: when the file is missing,
+    `caf guidance claude-code` writes generated rules that contradict
+    AGENTS.md, and it leaves alone a file that lacks its generated header
+    (owner decision nxhx-kvg). The lane write check skips `.claude/`, so this
+    check is the one that reports a change to that file.
+    """
+    for relative in CAF_JSON_FILES:
+        read_json(ROOT / relative)
+    if CLAUDE_GUIDANCE not in tracked_paths():
+        raise SecurityToolingFailure(
+            f"{CLAUDE_GUIDANCE} must be tracked, so that Caf does not generate guidance that contradicts AGENTS.md"
+        )
+    if read_text(ROOT / CLAUDE_GUIDANCE).lstrip().startswith(CAF_GENERATED_GUIDANCE_HEADER):
+        raise SecurityToolingFailure(
+            f"{CLAUDE_GUIDANCE} must be hand-written: it starts with the header of Caf-generated guidance"
+        )
+
+
 def validate_ignores_and_tracked_files() -> int:
     ignored = {
         line.strip()
@@ -1346,6 +1374,7 @@ def main() -> int:
         validate_haxe_format_scope()
         validate_secret_scan_wiring()
         scanned_files = validate_ignores_and_tracked_files()
+        validate_caf_workspace_files()
         validate_package_contract()
         validate_haxe_locks()
         lockfile_count = validate_dependency_audit()

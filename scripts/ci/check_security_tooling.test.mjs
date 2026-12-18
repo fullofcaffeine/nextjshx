@@ -11,7 +11,8 @@ const WORKFLOW = fs.readFileSync(path.resolve(HERE, "../../.github/workflows/gov
 
 // Runs one checker function with `content` in place of one repository file
 // (governance.yml by default) and returns the checker's failure message, or
-// "OK". The content goes to Python in a temporary file, not on stdin: on
+// "OK". A last argument "untracked" also leaves that file out of the tracked
+// paths. The content goes to Python in a temporary file, not on stdin: on
 // macOS, about one run in ten, the Python child never saw the end of the input
 // that spawnSync wrote to its stdin and waited forever (nxhx-s8y.1.126).
 const CHECK_FILE = `
@@ -23,6 +24,9 @@ content = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
 target = checker.ROOT / sys.argv[4] if len(sys.argv) > 4 else checker.WORKFLOW
 read_text = checker.read_text
 checker.read_text = lambda path: content if path == target else read_text(path)
+if sys.argv[5:] == ["untracked"]:
+    tracked_paths = checker.tracked_paths()
+    checker.tracked_paths = lambda: [p for p in tracked_paths if checker.ROOT / p != target]
 try:
     getattr(checker, sys.argv[2])()
 except checker.SecurityToolingFailure as error:
@@ -309,4 +313,34 @@ test("the Beads push message and SECURITY.md name rotation as the remedy for a p
     checkFile(oneRemedy, "validate_secret_scan_wiring", SECURITY_PATH),
     "SECURITY.md must name rotation as the remedy for a published Beads secret after the post-push scan and after the limits of the scan",
   );
+});
+
+// The committed Caf files must parse, and .claude/CLAUDE.md must stay tracked
+// and hand-written, so that Caf never writes generated guidance that
+// contradicts AGENTS.md (nxhx-kvg, nxhx-bk4).
+test("the Caf workspace files parse and the Claude Code guidance stays tracked and hand-written", () => {
+  const check = "validate_caf_workspace_files";
+  assert.equal(checkFile("{}", check, "caf/workspace.cml.json"), "OK");
+  for (const file of ["caf/workspace.cml.json", "caf/template-base.json"]) {
+    const name = path.basename(file);
+    assert.match(checkFile("{", check, file), new RegExp(`^invalid JSON in ${name.replace(/[.]/g, "\\.")}: `));
+    assert.equal(checkFile("[]", check, file), `${name} must contain a JSON object`);
+  }
+
+  const guidance = ".claude/CLAUDE.md";
+  const header = "<!-- GENERATED Claude Code project guidance for workspace caf:workspace:nextjshx:root. -->";
+  const handWritten = "# Claude Code guidance for NextJsHx\n";
+  assert.equal(checkFile(handWritten, check, guidance), "OK");
+  assert.equal(
+    checkFile(handWritten, check, guidance, "untracked"),
+    `${guidance} must be tracked, so that Caf does not generate guidance that contradicts AGENTS.md`,
+  );
+  for (const generated of [`${header}\n`, `\n  ${header}\n`]) {
+    assert.equal(
+      checkFile(generated, check, guidance),
+      `${guidance} must be hand-written: it starts with the header of Caf-generated guidance`,
+    );
+  }
+  // Only the start of the file counts, as in Caf's own check.
+  assert.equal(checkFile(`${handWritten}\n${header}\n`, check, guidance), "OK");
 });
