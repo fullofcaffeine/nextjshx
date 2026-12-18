@@ -12,8 +12,6 @@ import test from "node:test";
 import {
   createHaxeWatchPlan,
   discoverNextProject,
-  watchHaxeInputs,
-  type WatchChange,
 } from "../src/index.js";
 import { NEXT_VERSION } from "../src/toolchain-identities.js";
 
@@ -77,16 +75,6 @@ function fixture(): string {
   return root;
 }
 
-async function eventually(condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + 3_000;
-  while (!condition()) {
-    if (Date.now() >= deadline) {
-      assert.fail("watch event did not arrive before the test deadline");
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 10));
-  }
-}
-
 test("watch planning follows nested HXML, classpaths, resources, libraries, and extra inputs", () => {
   const root = fixture();
   try {
@@ -112,66 +100,6 @@ test("watch planning follows nested HXML, classpaths, resources, libraries, and 
     writeJson(path.join(root, "schema/domain.json"), { version: 2 });
     const inputEdit = createHaxeWatchPlan(discovery);
     assert.notEqual(inputEdit.identity, initial.identity, "declared extra input changes server identity");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("the filesystem session classifies Haxe edits separately from identity edits", async () => {
-  const root = fixture();
-  try {
-    const plan = createHaxeWatchPlan(discoverNextProject(root));
-    const changes: WatchChange[] = [];
-    const errors: Error[] = [];
-    const session = watchHaxeInputs(plan, (change) => changes.push(change), (error) => errors.push(error));
-    try {
-      // `fs.watch` has no readiness event. Give the platform backend one turn
-      // to activate before producing the event under test; otherwise a busy
-      // aggregate suite can race registration on macOS FSEvents.
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
-      writeFileSync(path.join(root, "haxe/Main.hx"), "class Main { static final watched = true; }\n", "utf8");
-      await eventually(() => changes.some((change) =>
-        change.kind === "source" && change.path.endsWith(`${path.sep}haxe${path.sep}Main.hx`),
-      ));
-      writeFileSync(path.join(root, "nested.hxml"), "--class-path shared\n-D watched\n", "utf8");
-      await eventually(() => changes.some((change) =>
-        change.kind === "identity" && change.path.endsWith(`${path.sep}nested.hxml`),
-      ));
-      assert.deepEqual(errors, []);
-    } finally {
-      session.close();
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("polling reconciliation recovers source and identity edits without native events", async () => {
-  const root = fixture();
-  try {
-    const plan = createHaxeWatchPlan(discoverNextProject(root));
-    const changes: WatchChange[] = [];
-    const errors: Error[] = [];
-    const session = watchHaxeInputs(
-      plan,
-      (change) => changes.push(change),
-      (error) => errors.push(error),
-      { pollIntervalMs: 25, nativeEvents: false },
-    );
-    try {
-      writeFileSync(path.join(root, "haxe/Main.hx"), "class Main { static final polled = true; }\n", "utf8");
-      await eventually(() => changes.some((change) =>
-        change.kind === "source" && change.path.endsWith(`${path.sep}haxe${path.sep}Main.hx`),
-      ));
-
-      writeFileSync(path.join(root, "nested.hxml"), "--class-path shared\n-D polled\n", "utf8");
-      await eventually(() => changes.some((change) =>
-        change.kind === "identity" && change.path.endsWith(`${path.sep}nested.hxml`),
-      ));
-      assert.deepEqual(errors, []);
-    } finally {
-      session.close();
-    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

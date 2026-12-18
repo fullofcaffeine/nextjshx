@@ -236,8 +236,10 @@ The current NextJsHx
 jobs:
 
 1. parse HXML and resolve nested HXML, `-cp`, `-resource`, and `-lib` inputs;
-2. add NextJsHx package/workspace identities and turn the inventory into native
-   watchers and polling snapshots.
+2. add NextJsHx package/workspace identities.
+
+It once also held native watchers and polling snapshots. They are removed,
+because `nextjshx dev` watches its inputs through `@genes-ts/tooling/session`.
 
 Only the first job and the generic reconciliation machinery belong upstream.
 The API should accept:

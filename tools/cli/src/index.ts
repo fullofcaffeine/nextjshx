@@ -246,11 +246,7 @@ export {
 } from "./dev-session-lease.js";
 export {
   type HaxeWatchPlan,
-  type WatchChange,
   type WatchChangeKind,
-  type WatchSession,
-  type WatchSessionOptions,
   createHaxeWatchPlan,
-  watchHaxeInputs,
 } from "./watch-inputs.js";
 export { type CliIo, type DevCommandRunner, runCli } from "./cli.js";
