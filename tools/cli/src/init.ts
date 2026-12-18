@@ -1141,17 +1141,10 @@ function gitIgnoredEntries(
   );
 }
 
-/** Names the file entries that Git tracks. An ignore rule has no effect on them. */
-function gitTrackedFiles(
-  root: string,
-  entries: readonly string[],
-  runner: ProcessRunner,
-): readonly string[] {
-  const files = entries.filter((entry) => !entry.endsWith("/"));
-  const result = runGit(root, ["ls-files", "-z", "--", ...files], runner);
-  return typeof result === "string" || result.exitCode !== 0
-    ? []
-    : result.stdout.split("\0").filter((file) => file !== "");
+/** Reports whether Git tracks `file`. An ignore rule has no effect on it then. */
+function gitTracks(root: string, file: string, runner: ProcessRunner): boolean {
+  const result = runGit(root, ["ls-files", "-z", "--", file], runner);
+  return typeof result !== "string" && result.stdout === `${file}\0`;
 }
 
 function gitignoreReport(
@@ -1225,21 +1218,28 @@ function gitignoreReport(
   // Setup adds a path that Git does not ignore and that no line names. When
   // a line names it, setup keeps the file as it is: the last such line is a
   // negation, or another rule, such as a later `!.*`, overrides it.
-  const kept = entries
-    .filter((entry) => !ignored(entry) && lastLine(entry) !== undefined)
-    .map((entry) => {
-      const line = lastLine(entry) ?? entry;
-      return line.startsWith("!")
-        ? `kept the negation ${line}, so Git does not ignore ${entry}`
-        : `another rule overrides the line ${line}, so Git does not ignore ${entry}`;
-    });
+  const isKept = (entry: string): boolean =>
+    !ignored(entry) && lastLine(entry) !== undefined;
+  const kept = entries.filter(isKept).map((entry) => {
+    const line = lastLine(entry) ?? entry;
+    return line.startsWith("!")
+      ? `kept the negation ${line}, so Git does not ignore ${entry}`
+      : `another rule overrides the line ${line}, so Git does not ignore ${entry}`;
+  });
   const notes =
     typeof git === "string"
       ? [`${git}, so setup read only the lines that name each path`]
-      : gitTrackedFiles(root, entries, runner).map(
-          (file) =>
-            `Git tracks ${file}, so the entry has no effect until you run git rm --cached ${file}`,
-        );
+      : entries
+          .filter(
+            (entry) =>
+              !entry.endsWith("/") &&
+              !isKept(entry) &&
+              gitTracks(root, entry, runner),
+          )
+          .map(
+            (file) =>
+              `Git tracks ${file}, so the entry has no effect until you run git rm --cached ${file}`,
+          );
   const additions = groups
     .map((group) => ({
       comment: group.comment,

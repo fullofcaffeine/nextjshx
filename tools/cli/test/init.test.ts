@@ -650,8 +650,15 @@ test("setup says that an ignore entry has no effect while Git tracks next-env.d.
       setup(),
       `all generated and dev-session paths are ignored; ${tracked}`,
     );
+    // The project keeps the file in Git on purpose, so setup has no advice.
+    writeFileSync(path.join(root, ".gitignore"), "!next-env.d.ts\n", "utf8");
+    assert.equal(
+      setup(),
+      "added .next/, .nextjshx/, src-gen/, .genes/; kept the negation !next-env.d.ts, so Git does not ignore next-env.d.ts",
+    );
+    writeFileSync(path.join(root, ".gitignore"), "next-env.d.ts\n", "utf8");
     git(root, "rm", "-q", "--cached", "next-env.d.ts");
-    assert.equal(setup(), "all generated and dev-session paths are ignored");
+    assert.equal(setup(), "added .next/, .nextjshx/, src-gen/, .genes/");
     assert.equal(gitShows(root, "next-env.d.ts"), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
