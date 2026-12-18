@@ -1548,28 +1548,23 @@ function readLockHolder(lockPath) {
 // clock ticks from /proc. macOS and other Unix systems ask the system ps, from
 // /bin or /usr/bin and never from PATH, for the start time to the second, in
 // the C locale and UTC so that each process gets the same text. A macOS
-// sandbox refuses to start ps, so there the result is null.
-let linuxBootId;
-
+// sandbox refuses to start ps, so there the result is null. A Linux host that
+// hides its boot ID gives null too: another runner may read the ID, and a
+// stand-in text would make a live lock look dead to it (nxhx-s8y.1.148).
 function processStartTime(pid) {
   if (process.platform === "linux") {
     let stat;
+    let bootId;
     try {
       stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     } catch {
       return null;
-    }
-    if (linuxBootId === undefined) {
-      try {
-        linuxBootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-      } catch {
-        linuxBootId = "unknown-boot";
-      }
     }
     // The command name in field 2 may hold spaces and parentheses, so count
     // the fields after its closing parenthesis. Field 22 is the start time.
     const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-    return ticks !== undefined && /^[0-9]+$/.test(ticks) ? `linux:${linuxBootId}:${ticks}` : null;
+    return bootId !== "" && ticks !== undefined && /^[0-9]+$/.test(ticks) ? `linux:${bootId}:${ticks}` : null;
   }
   const ps = process.platform === "win32" ? undefined : ["/bin/ps", "/usr/bin/ps"].find((file) => fs.existsSync(file));
   if (ps === undefined) {
@@ -1598,8 +1593,8 @@ function processRuns(pid) {
 // True only when the runner of a lock provably no longer runs: no process
 // has its pid, or the process with its pid started at another time. Only a
 // runner on this host can be checked. A record without a start time, from a
-// host that refuses ps or from before nxhx-s8y.1.124, counts as live while
-// its pid runs.
+// host that refuses ps or hides its boot ID, or from before nxhx-s8y.1.124,
+// counts as live while its pid runs.
 function holderIsGone(holder) {
   if (holder.unreadable || holder.host !== os.hostname() || !Number.isInteger(holder.pid)) {
     return false;
