@@ -75,3 +75,7 @@ Thumbs.db
 *.swo
 *~
 .claude/settings.local.json
+
+# Caf local state and generated projections
+.caf/
+build/caf/
