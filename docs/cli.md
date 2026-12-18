@@ -520,7 +520,12 @@ nextjshx typecheck [--json] [--config <path>]
 default) in place, also when a later step stops. Step 2 writes the adapters in
 the App Router directory and the ownership manifest. The command also writes
 private files in `.nextjshx/`, and `next typegen` writes route types in
-`.next/`. No NextJsHx command checks the current Haxe source without writing.
+`.next/`. It also rewrites `next-env.d.ts` when `next dev` wrote it last,
+because the two commands import route types from different folders. Next owns
+that file and
+[tells you to ignore it in Git](https://nextjs.org/docs/app/api-reference/config/typescript#next-envdts),
+so this change never needs a commit.
+No NextJsHx command checks the current Haxe source without writing.
 `routes --check` writes no adapter, genes-ts output, or manifest, because it
 compiles Haxe with `--no-output`. But it checks only the tree that is already
 published: it refuses a fresh checkout and a stale tree with
