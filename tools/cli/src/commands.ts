@@ -3424,7 +3424,7 @@ export async function runBoundariesCommand(
   const nextEvidence = inspectNextClientArtifacts(
     context.discovery.packageRoot,
     plans.adapter.toolchain.next,
-    { freshnessInputs },
+    { freshnessInputs, workspaceRoot: context.discovery.workspaceRoot },
   );
   const intentsByOwner = new Map<string, AdapterIntent[]>();
   for (const intent of plans.adapter.intents) {

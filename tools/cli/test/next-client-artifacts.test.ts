@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -190,6 +191,36 @@ test("reads only completed compatible Next client-reference evidence", () => {
     });
     assert.equal(stale.status, "unavailable");
     assert.match(stale.reason, /changed after the completed Next build/);
+
+    if (process.platform !== "win32") {
+      // The report names a link by its path from the project. It names no
+      // folder outside the workspace, because that path can hold private
+      // names of this machine.
+      const workspace = path.join(root, "workspace");
+      const project = path.join(workspace, "apps/site");
+      const linkReason = (link: string): string => {
+        mkdirSync(path.dirname(link), { recursive: true });
+        symlinkSync(newerSource, link);
+        return inspectNextClientArtifacts(project, NEXT_VERSION, {
+          freshnessInputs: [link],
+          workspaceRoot: workspace,
+        }).reason;
+      };
+      cpSync(path.join(root, ".next"), path.join(project, ".next"), {
+        recursive: true,
+      });
+      assert.match(
+        linkReason(path.join(project, "haxe/Leaf.hx")),
+        /the input haxe\/Leaf\.hx is a symbolic link/,
+      );
+      assert.match(
+        linkReason(path.join(workspace, "haxe_libraries/sample.hxml")),
+        /the input \.\.\/\.\.\/haxe_libraries\/sample\.hxml is a symbolic link/,
+      );
+      const outside = linkReason(path.join(root, "private-name/library"));
+      assert.match(outside, /an input outside the workspace is a symbolic link/);
+      assert.doesNotMatch(outside, /private-name/);
+    }
 
     const incompatible = inspectNextClientArtifacts(root, "16.3.0");
     assert.equal(incompatible.status, "unavailable");

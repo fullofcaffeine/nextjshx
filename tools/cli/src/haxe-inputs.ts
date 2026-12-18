@@ -248,7 +248,9 @@ export function haxeInputPaths(discovery: NextProjectDiscovery): readonly string
     libraries: new Set(),
   };
   collectHxml(discovery.configuredPaths.hxml, discovery.packageRoot, inventory);
-  for (const library of bytewise(inventory.libraries)) {
+  // A library file can name more libraries. The loop also visits those, because
+  // a Set returns the values that are added while it is read.
+  for (const library of inventory.libraries) {
     const libraryFile = libraryHxml(library, discovery);
     if (libraryFile !== null) {
       collectHxml(libraryFile, discovery.packageRoot, inventory);

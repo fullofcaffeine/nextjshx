@@ -128,8 +128,10 @@ the portable `"."`. The reader requires `.next/BUILD_ID`, verifies the recorded
 Next version, rejects evidence when Haxe, generated, App Router, or
 toolchain inputs are newer than that build, reads regular files only, and reads
 client-reference manifests as data, never by running them. It also rejects
-evidence when one of these inputs is a symbolic link, because the age of a link
-says nothing about the files behind it. The reason names the link.
+evidence when one of these inputs, or an entry in an input folder, is a symbolic
+link, because the age of a link says nothing about the files behind it. The
+reason names the link by its path from the project. It shows no path outside the
+workspace, because such a path can hold private folder names.
 
 With the pinned Next release, Turbopack writes each manifest as a small
 JavaScript file that declares tables of shared strings and chunk lists and

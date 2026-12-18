@@ -45,6 +45,8 @@ export interface NextClientArtifactEvidence {
 
 export interface NextClientArtifactInspection {
   readonly freshnessInputs?: readonly string[];
+  /** A report names no path outside this folder. The default is the project. */
+  readonly workspaceRoot?: string;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -224,6 +226,21 @@ function moduleTarget(moduleKey: string, projectRoot: string): string | null {
   return null;
 }
 
+// The age check stops here, so that a wrong input folder cannot make it run long.
+const MAX_FRESHNESS_ENTRIES = 50_000;
+
+/**
+ * Names an input for the report. A path outside the workspace can hold private
+ * folder names of this machine, so the report does not show it.
+ */
+function inputName(projectRoot: string, workspaceRoot: string, input: string): string {
+  const inWorkspace = path.relative(workspaceRoot, input);
+  if (path.isAbsolute(inWorkspace) || inWorkspace.split(path.sep)[0] === "..") {
+    return "an input outside the workspace";
+  }
+  return `the input ${path.relative(projectRoot, input).split(path.sep).join("/")}`;
+}
+
 /**
  * Returns why the build cannot be trusted as newer than every input, or null.
  *
@@ -233,8 +250,9 @@ function moduleTarget(moduleKey: string, projectRoot: string): string | null {
 function freshnessReason(
   projectRoot: string,
   buildId: string,
-  inputs: readonly string[],
+  inspection: NextClientArtifactInspection,
 ): string | null {
+  const workspaceRoot = inspection.workspaceRoot ?? projectRoot;
   const builtAt = lstatSync(buildId).mtimeMs;
   let visited = 0;
   const visit = (candidate: string): string | null => {
@@ -243,11 +261,14 @@ function freshnessReason(
     }
     const status = lstatSync(candidate);
     if (status.isSymbolicLink()) {
-      const link = path.relative(projectRoot, candidate).split(path.sep).join("/");
-      return `NextJsHx cannot check whether the build is current, because the input ${link} is a symbolic link; replace the link with a real file or folder to get byte evidence.`;
+      const name = inputName(projectRoot, workspaceRoot, candidate);
+      return `NextJsHx cannot check whether the build is current, because ${name} is a symbolic link; replace the link with a real file or folder to get byte evidence.`;
     }
     visited += 1;
-    if (visited > 50_000 || status.mtimeMs > builtAt) {
+    if (visited > MAX_FRESHNESS_ENTRIES) {
+      return `NextJsHx cannot check whether the build is current, because the inputs hold more than ${MAX_FRESHNESS_ENTRIES} files and folders.`;
+    }
+    if (status.mtimeMs > builtAt) {
       return "Project inputs changed after the completed Next build; run nextjshx build before using byte evidence.";
     }
     if (!status.isDirectory()) {
@@ -269,7 +290,7 @@ function freshnessReason(
     }
     return null;
   };
-  for (const input of [...new Set(inputs)].sort()) {
+  for (const input of [...new Set(inspection.freshnessInputs ?? [])].sort()) {
     const reason = visit(input);
     if (reason !== null) {
       return reason;
@@ -281,7 +302,7 @@ function freshnessReason(
 function completedBuildReason(
   projectRoot: string,
   nextVersion: string,
-  freshnessInputs: readonly string[],
+  inspection: NextClientArtifactInspection,
 ): string | null {
   const nextRoot = path.join(projectRoot, ".next");
   if (
@@ -309,7 +330,7 @@ function completedBuildReason(
   } catch {
     return "The completed build has a malformed Next framework identity.";
   }
-  return freshnessReason(projectRoot, buildId, freshnessInputs);
+  return freshnessReason(projectRoot, buildId, inspection);
 }
 
 /** The total size of the chunk files, or why one of them cannot be measured. */
@@ -389,7 +410,7 @@ export function inspectNextClientArtifacts(
   const unavailable = completedBuildReason(
     projectRoot,
     nextVersion,
-    options.freshnessInputs ?? [],
+    options,
   );
   if (unavailable !== null) {
     return unavailableEvidence(unavailable);

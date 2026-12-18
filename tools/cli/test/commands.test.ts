@@ -5165,7 +5165,9 @@ test("boundaries joins sanitized Haxe evidence to compatible final Next chunks",
       /haxe_libraries\/sample\.hxml is a symbolic link/,
     );
     assert.equal(JSON.stringify(linked).includes(root), false);
-    rmSync(link);
+    rmSync(path.dirname(link), { recursive: true });
+    const now = new Date();
+    utimesSync(path.join(root, ".next/BUILD_ID"), now, now);
 
     // A chunk entry that the reader does not know leaves the adapter without
     // bytes, and the report says why with a code instead of "did not expose".

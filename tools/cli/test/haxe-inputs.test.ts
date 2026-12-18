@@ -66,7 +66,8 @@ function fixture(): string {
   );
   writeFileSync(path.join(root, "nested.hxml"), "--class-path shared\n", "utf8");
   mkdirSync(path.join(root, "haxe_libraries"), { recursive: true });
-  writeFileSync(path.join(root, "haxe_libraries/sample.hxml"), "-cp vendor/sample\n", "utf8");
+  writeFileSync(path.join(root, "haxe_libraries/sample.hxml"), "-cp vendor/sample\n-lib deep\n", "utf8");
+  writeFileSync(path.join(root, "haxe_libraries/deep.hxml"), "-cp vendor/deep\n", "utf8");
   writeJson(path.join(root, ".haxerc"), { version: "4.3.7", resolveLibs: "scoped" });
   writeFileSync(path.join(root, "haxe/Main.hx"), "class Main {}\n", "utf8");
   writeFileSync(path.join(root, "shared/Label.hx"), "class Label {}\n", "utf8");
@@ -76,7 +77,7 @@ function fixture(): string {
   return root;
 }
 
-test("the Haxe inputs include nested HXML, classpaths, resources, libraries, and extra inputs", () => {
+test("the Haxe inputs include nested HXML, classpaths, resources, libraries of libraries, and extra inputs", () => {
   const root = fixture();
   try {
     assert.deepEqual(
@@ -89,6 +90,7 @@ test("the Haxe inputs include nested HXML, classpaths, resources, libraries, and
         "bun.lockb",
         "haxe",
         "haxe_libraries",
+        "haxe_libraries/deep.hxml",
         "haxe_libraries/sample.hxml",
         "haxelib.json",
         "lix.scope",
@@ -99,6 +101,7 @@ test("the Haxe inputs include nested HXML, classpaths, resources, libraries, and
         "pnpm-lock.yaml",
         "schema/domain.json",
         "shared",
+        "vendor/deep",
         "vendor/sample",
         "yarn.lock",
       ],
