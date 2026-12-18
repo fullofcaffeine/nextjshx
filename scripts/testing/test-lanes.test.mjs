@@ -1693,6 +1693,12 @@ test("the write check leaves out Git, Beads, agent folders, nested checkouts, an
       assert.deepEqual(check.finish(), [{ change: "added", path: "docs" }]);
     },
   );
+  // A new worktree has no .caf folder until caf first runs in it.
+  withCheckout({ "src/A.hx": "class A {}" }, (root) => {
+    const check = startWriteCheck(root, []);
+    writeTree(root, { ".caf/activity/.tail": "a" });
+    assert.deepEqual(check.finish(), []);
+  });
 });
 
 // The Beads scripts keep the pinned bd and the clean-scan record of the Beads
