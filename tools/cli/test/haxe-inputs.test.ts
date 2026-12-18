@@ -119,3 +119,20 @@ test("a symbolic link in an input folder does not stop the list", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a library file that is a symbolic link is still an input", () => {
+  const root = fixture();
+  try {
+    const libraries = path.join(root, "haxe_libraries");
+    rmSync(libraries, { recursive: true });
+    mkdirSync(path.join(root, "libraries"));
+    writeFileSync(path.join(root, "libraries/sample-1.0.hxml"), "-cp vendor/sample\n", "utf8");
+    symlinkSync("sample-1.0.hxml", path.join(root, "libraries/sample.hxml"));
+    symlinkSync("libraries", libraries);
+    const inputs = haxeInputPaths(discoverNextProject(root)).map((file) => path.relative(root, file));
+    assert.ok(inputs.includes("haxe_libraries/sample.hxml"), "the linked library file is listed");
+    assert.ok(inputs.includes("vendor/sample"), "the sources of the linked library are listed");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

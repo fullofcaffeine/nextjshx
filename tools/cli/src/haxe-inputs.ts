@@ -2,6 +2,7 @@ import {
   existsSync,
   lstatSync,
   readFileSync,
+  statSync,
 } from "node:fs";
 import path from "node:path";
 
@@ -131,7 +132,7 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
   if (inventory.hxmlFiles.has(absolute)) {
     return;
   }
-  if (!existsSync(absolute) || !lstatSync(absolute).isFile()) {
+  if (!existsSync(absolute) || !statSync(absolute).isFile()) {
     throw new Error(`HXML input is missing or not a regular file: ${absolute}`);
   }
   inventory.hxmlFiles.add(absolute);
@@ -185,6 +186,11 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
   }
 }
 
+/**
+ * Finds the HXML file of a library in the scoped `haxe_libraries` folders.
+ *
+ * Haxe reads a library file that is a symbolic link, so this follows links too.
+ */
 function libraryHxml(
   library: string,
   discovery: NextProjectDiscovery,
@@ -194,7 +200,7 @@ function libraryHxml(
   }
   for (const root of haxeInputRoots(discovery)) {
     const candidate = path.join(root, "haxe_libraries", `${library}.hxml`);
-    if (existsSync(candidate) && lstatSync(candidate).isFile()) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
       return candidate;
     }
   }

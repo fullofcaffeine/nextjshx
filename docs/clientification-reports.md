@@ -125,9 +125,11 @@ partial count would be smaller than what the browser loads.
 
 Machine output uses sorted arrays and project-relative paths; `projectRoot` is
 the portable `"."`. The reader requires `.next/BUILD_ID`, verifies the recorded
-Next version, rejects evidence when watched Haxe, generated, App Router, or
-identity inputs are newer than that build, reads regular files only, and reads
-client-reference manifests as data, never by running them.
+Next version, rejects evidence when Haxe, generated, App Router, or
+toolchain inputs are newer than that build, reads regular files only, and reads
+client-reference manifests as data, never by running them. It also rejects
+evidence when one of these inputs is a symbolic link, because the age of a link
+says nothing about the files behind it. The reason names the link.
 
 With the pinned Next release, Turbopack writes each manifest as a small
 JavaScript file that declares tables of shared strings and chunk lists and

@@ -224,23 +224,34 @@ function moduleTarget(moduleKey: string, projectRoot: string): string | null {
   return null;
 }
 
-function freshnessReason(buildId: string, inputs: readonly string[]): string | null {
+/**
+ * Returns why the build cannot be trusted as newer than every input, or null.
+ *
+ * A symbolic link stops the check: its own age says nothing about the age of
+ * the files behind it.
+ */
+function freshnessReason(
+  projectRoot: string,
+  buildId: string,
+  inputs: readonly string[],
+): string | null {
   const builtAt = lstatSync(buildId).mtimeMs;
   let visited = 0;
-  const visit = (candidate: string): boolean => {
+  const visit = (candidate: string): string | null => {
     if (!existsSync(candidate)) {
-      return false;
+      return null;
     }
     const status = lstatSync(candidate);
     if (status.isSymbolicLink()) {
-      return true;
+      const link = path.relative(projectRoot, candidate).split(path.sep).join("/");
+      return `NextJsHx cannot check whether the build is current, because the input ${link} is a symbolic link; replace the link with a real file or folder to get byte evidence.`;
     }
     visited += 1;
     if (visited > 50_000 || status.mtimeMs > builtAt) {
-      return true;
+      return "Project inputs changed after the completed Next build; run nextjshx build before using byte evidence.";
     }
     if (!status.isDirectory()) {
-      return false;
+      return null;
     }
     for (const entry of readdirSync(candidate, { withFileTypes: true })) {
       if (
@@ -251,15 +262,17 @@ function freshnessReason(buildId: string, inputs: readonly string[]): string | n
       ) {
         continue;
       }
-      if (visit(path.join(candidate, entry.name))) {
-        return true;
+      const reason = visit(path.join(candidate, entry.name));
+      if (reason !== null) {
+        return reason;
       }
     }
-    return false;
+    return null;
   };
   for (const input of [...new Set(inputs)].sort()) {
-    if (visit(input)) {
-      return "Project inputs changed after the completed Next build; run nextjshx build before using byte evidence.";
+    const reason = visit(input);
+    if (reason !== null) {
+      return reason;
     }
   }
   return null;
@@ -296,7 +309,7 @@ function completedBuildReason(
   } catch {
     return "The completed build has a malformed Next framework identity.";
   }
-  return freshnessReason(buildId, freshnessInputs);
+  return freshnessReason(projectRoot, buildId, freshnessInputs);
 }
 
 /** The total size of the chunk files, or why one of them cannot be measured. */
