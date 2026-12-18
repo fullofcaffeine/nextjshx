@@ -139,3 +139,35 @@ test("a library file that is a symbolic link is still an input", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("HXML lines are read by the rules of Haxe", () => {
+  // Haxe 4.3.7 accepts each of these lines. It gives an option the rest of its
+  // line as one value, and a quote, a backslash or a # inside it is plain text.
+  const lines: readonly (readonly [line: string, input: string])[] = [
+    ["-cp my folder", "my folder"],
+    ['-cp "quoted folder"', "quoted folder"],
+    ["-cp 'single folder'", "single folder"],
+    ["-cp it's", "it's"],
+    ["-cp a#b", "a#b"],
+    ["-cp back\\slash", "back\\slash"],
+    ['"-cp whole line"', "whole line"],
+    ["  -cp indented", "indented"],
+    ["-p short", "short"],
+    ["--class-path=equals", "equals"],
+    ["-r assets/short.txt@short", "assets/short.txt"],
+    ["-L deep", "vendor/deep"],
+    ["in ner.hxml", "in ner.hxml"],
+    ["# -cp comment\n-C sub\n-cp moved", "sub/moved"],
+  ];
+  for (const [line, input] of lines) {
+    const root = fixture();
+    try {
+      writeFileSync(path.join(root, "build.hxml"), `${line}\n`, "utf8");
+      const inputs = haxeInputPaths(discoverNextProject(root)).map((file) => path.relative(root, file));
+      assert.ok(inputs.includes(input), `${line} gives ${input}, not ${inputs.join(", ")}`);
+      assert.ok(!inputs.includes("comment"), "a comment names no input");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});

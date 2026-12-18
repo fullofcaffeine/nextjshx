@@ -32,63 +32,30 @@ function bytewise(values: Iterable<string>): string[] {
   return [...values].sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
 }
 
-function tokenizeHxmlLine(line: string, file: string, lineNumber: number): readonly string[] {
-  const tokens: string[] = [];
-  let value = "";
-  let quote: "\"" | "'" | null = null;
-  let escaped = false;
-  const push = (): void => {
-    if (value.length > 0) {
-      tokens.push(value);
-      value = "";
-    }
-  };
-  for (let index = 0; index < line.length; index += 1) {
-    const character = line[index] as string;
-    if (escaped) {
-      value += character;
-      escaped = false;
-      continue;
-    }
-    if (character === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (quote !== null) {
-      if (character === quote) {
-        quote = null;
-      } else {
-        value += character;
-      }
-      continue;
-    }
-    if (character === "\"" || character === "'") {
-      quote = character;
-      continue;
-    }
-    if (character === "#") {
-      break;
-    }
-    if (/\s/.test(character)) {
-      push();
-      continue;
-    }
-    value += character;
-  }
-  if (escaped || quote !== null) {
-    throw new Error(`${file}:${lineNumber}: unterminated escape or quote in HXML input`);
-  }
-  push();
-  return Object.freeze(tokens);
+/** Removes one pair of quotes around the whole text. */
+function unquoted(text: string): string {
+  return /^(["']).*\1$/.test(text) ? text.slice(1, -1) : text;
 }
 
+/**
+ * Splits an HXML file into arguments, by the rules of Haxe.
+ *
+ * A line is a comment, an option with the rest of the line as its one value, or
+ * one name. A quote, a backslash or a `#` inside a line is plain text.
+ */
 function hxmlArguments(file: string): readonly string[] {
-  return Object.freeze(
-    readFileSync(file, "utf8")
-      .replaceAll("\r\n", "\n")
-      .split("\n")
-      .flatMap((line, index) => tokenizeHxmlLine(line, file, index + 1)),
-  );
+  return readFileSync(file, "utf8")
+    .split(/[\r\n]+/)
+    .flatMap((source) => {
+      const line = unquoted(source.trim());
+      if (line === "" || line.startsWith("#")) {
+        return [];
+      }
+      const space = line.startsWith("-") ? line.indexOf(" ") : -1;
+      return space === -1
+        ? [line]
+        : [line.slice(0, space), unquoted(line.slice(space + 1).trim())];
+    });
 }
 
 function expandedPath(value: string): string | null {
@@ -132,15 +99,16 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
   if (inventory.hxmlFiles.has(absolute)) {
     return;
   }
-  if (!existsSync(absolute) || !statSync(absolute).isFile()) {
-    throw new Error(`HXML input is missing or not a regular file: ${absolute}`);
-  }
   inventory.hxmlFiles.add(absolute);
+  // The command runs Haxe first, and Haxe names a file that it cannot read.
+  if (!existsSync(absolute) || !statSync(absolute).isFile()) {
+    return;
+  }
   const args = hxmlArguments(absolute);
   let cwd = projectRoot;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index] as string;
-    const cwdOption = optionValue(args, index, ["--cwd"]);
+    const cwdOption = optionValue(args, index, ["--cwd", "-C"]);
     if (cwdOption !== null) {
       const resolved = resolvedInput(cwd, cwdOption.value);
       if (resolved !== null) {
@@ -149,7 +117,7 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
       index += cwdOption.consumed;
       continue;
     }
-    const classPath = optionValue(args, index, ["-cp", "--class-path"]);
+    const classPath = optionValue(args, index, ["-cp", "-p", "--class-path"]);
     if (classPath !== null) {
       const resolved = resolvedInput(cwd, classPath.value);
       if (resolved !== null) {
@@ -158,7 +126,7 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
       index += classPath.consumed;
       continue;
     }
-    const resource = optionValue(args, index, ["-resource", "--resource"]);
+    const resource = optionValue(args, index, ["-resource", "-r", "--resource"]);
     if (resource !== null) {
       const separator = resource.value.lastIndexOf("@");
       const resourcePath = separator === -1
@@ -171,7 +139,7 @@ function collectHxml(file: string, projectRoot: string, inventory: HxmlInventory
       index += resource.consumed;
       continue;
     }
-    const library = optionValue(args, index, ["-lib", "--library"]);
+    const library = optionValue(args, index, ["-lib", "-L", "--library"]);
     if (library !== null) {
       inventory.libraries.add(library.value.split(":", 1)[0] as string);
       index += library.consumed;
