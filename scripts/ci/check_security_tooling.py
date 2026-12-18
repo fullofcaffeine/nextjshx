@@ -542,7 +542,10 @@ def validate_workflows() -> int:
     # Every nightly job needs this trigger. Without it they all stop, and no
     # run turns red. The time of day may change.
     if not re.search(r'(?m)^  schedule:\n    - cron: "[^"\n]+"$', workflow):
-        raise SecurityToolingFailure("governance workflow lost its nightly schedule")
+        raise SecurityToolingFailure(
+            "governance workflow lost its nightly schedule: write it as `schedule:` "
+            'and then `- cron: "..."`, in double quotes and with no comment'
+        )
     # Only the top-level block above may set concurrency. A job's own block,
     # for example with cancel-in-progress: true, could cancel a started run
     # of main (nxhx-s8y.1.59).
