@@ -539,6 +539,10 @@ def validate_workflows() -> int:
             raise SecurityToolingFailure(
                 "governance workflow lost required guard: " + fragment.strip()
             )
+    # Every nightly job needs this trigger. Without it they all stop, and no
+    # run turns red. The time of day may change.
+    if not re.search(r'(?m)^  schedule:\n    - cron: "[^"\n]+"$', workflow):
+        raise SecurityToolingFailure("governance workflow lost its nightly schedule")
     # Only the top-level block above may set concurrency. A job's own block,
     # for example with cancel-in-progress: true, could cancel a started run
     # of main (nxhx-s8y.1.59).
@@ -566,6 +570,15 @@ def validate_workflows() -> int:
         ),
         ("baseline-test-harness", ("          fetch-depth: 0", "        run: npm run test:harness")),
         ("stable-release-watch", ("    continue-on-error: true",)),
+        # CI's other audit omits moderate advisories and development tools,
+        # which still block a release. The nightly run shows them in time.
+        (
+            "full-dependency-audit",
+            (
+                "    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+                "        run: npm run security:audit:full",
+            ),
+        ),
         # The fresh Beads build uses the exact Go of the pinned go.mod, and no
         # Go cache: nothing would check cached build output again.
         (
@@ -587,6 +600,14 @@ def validate_workflows() -> int:
                 raise SecurityToolingFailure(
                     f"governance job {job_id} lost required line: {required.strip()}"
                 )
+        # The full audit has one purpose: to fail on a finding. Its sibling,
+        # the release watch, continues on error, so that line is easy to copy.
+        if job_id == "full-dependency-audit":
+            for line in sorted(lines):
+                if re.match(r"[ \t]+(?:- )?continue-on-error[ \t]*:|[ \t]{6,}(?:- )?if[ \t]*:", line):
+                    raise SecurityToolingFailure(
+                        f"governance job {job_id} must fail on a finding; remove: {line.strip()}"
+                    )
 
     dependabot = read_text(DEPENDABOT)
     for ecosystem in ("package-ecosystem: npm", "package-ecosystem: github-actions"):
