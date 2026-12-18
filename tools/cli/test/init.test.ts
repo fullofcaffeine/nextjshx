@@ -234,6 +234,7 @@ test("init creates a byte-stable new-app baseline without changing the lockfile"
       "nextjshx.config.json",
       "package.json",
     ];
+    // The same block that the maintained examples commit.
     // `.genes/` holds the locks of the genes-ts dev session, which the first
     // `dev` creates. Next writes `next-env.d.ts` and says to ignore it.
     assert.equal(
@@ -550,6 +551,14 @@ const WILDCARD_CASES: readonly {
     outsideGit: `added .next/, .nextjshx/, src-gen/, .genes/, next-env.d.ts; ${LINES_ONLY}`,
   },
   {
+    name: "next-env.d.ts/ names a folder, so it does not ignore the file",
+    lines: ["next-env.d.ts/"],
+    generatedRoot: "src-gen",
+    inGit: "added .next/, .nextjshx/, src-gen/, .genes/, next-env.d.ts",
+    shownByGit: [],
+    outsideGit: `added .next/, .nextjshx/, src-gen/, .genes/, next-env.d.ts; ${LINES_ONLY}`,
+  },
+  {
     name: "a later !*.d.ts stops Git from ignoring next-env.d.ts",
     lines: ["next-env.d.ts", "!*.d.ts"],
     generatedRoot: "src-gen",
@@ -622,6 +631,32 @@ for (const scenario of WILDCARD_CASES) {
     }
   });
 }
+
+test("setup says that an ignore entry has no effect while Git tracks next-env.d.ts", () => {
+  const root = fixtureRoot();
+  const tracked =
+    "Git tracks next-env.d.ts, so the entry has no effect until you run git rm --cached next-env.d.ts";
+  try {
+    git(root, "init", "-q");
+    writeFileSync(path.join(root, "next-env.d.ts"), "// dev\n", "utf8");
+    git(root, "add", "next-env.d.ts");
+    const setup = () =>
+      gitignoreReason(runInitCommand({ start: root, runtime: runtime([], "real") }));
+    assert.equal(
+      setup(),
+      `added .next/, .nextjshx/, src-gen/, .genes/, next-env.d.ts; ${tracked}`,
+    );
+    assert.equal(
+      setup(),
+      `all generated and dev-session paths are ignored; ${tracked}`,
+    );
+    git(root, "rm", "-q", "--cached", "next-env.d.ts");
+    assert.equal(setup(), "all generated and dev-session paths are ignored");
+    assert.equal(gitShows(root, "next-env.d.ts"), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("setup counts only committed .gitignore rules, and reads the lines when git does not start or does not answer", () => {
   // What setup runs in place of git: the real git, a command that does not
@@ -822,10 +857,12 @@ test("setup asks Git about a folder whose name has a leading dash, a space, and 
     );
     // The independent answer: Git does not list a file in that folder.
     assert.equal(gitShows(root, `${generatedRoot}/`), false);
-    // Each run asked Git once.
-    assert.equal(
-      requests.filter((request) => request.source === "git").length,
-      2,
+    // Each run asked Git two questions: what it ignores, and what it tracks.
+    assert.deepEqual(
+      requests
+        .filter((request) => request.source === "git")
+        .map((request) => request.args[0]),
+      ["check-ignore", "ls-files", "check-ignore", "ls-files"],
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

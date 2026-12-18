@@ -1034,6 +1034,48 @@ function atomicJsonPatch(
 // that the path is a folder, and most of these folders do not exist yet.
 const IGNORE_PROBE = "nextjshx-ignore-probe";
 
+/** Runs Git in `root`. When Git gives no result, the returned text says why. */
+function runGit(
+  root: string,
+  args: readonly string[],
+  runner: ProcessRunner,
+  input?: string,
+): ProcessResult | string {
+  try {
+    return runner({
+      command: "git",
+      args,
+      cwd: root,
+      // Git finds the repository from the app folder, so a GIT_DIR from a
+      // Git hook cannot point it at another repository. LC_ALL=C makes Git
+      // write its messages in English in every locale, because setup reads
+      // the "not a git repository" message below.
+      env: {
+        ...Object.fromEntries(
+          Object.keys(process.env)
+            .filter((name) => name.startsWith("GIT_"))
+            .map((name) => [name, undefined]),
+        ),
+        LC_ALL: "C",
+      },
+      ...(input === undefined ? {} : { input }),
+      source: "git",
+    });
+  } catch (error) {
+    if (
+      error instanceof CliDiagnosticError &&
+      error.diagnostic.code === "NXHX-CLI-PROCESS-0002"
+    ) {
+      // runProcess starts `actual` with the error code. ETIMEDOUT: git ran
+      // past its time limit, and runProcess stopped it.
+      return error.diagnostic.actual.startsWith("ETIMEDOUT:")
+        ? "git did not answer in time"
+        : "the git command did not start";
+    }
+    throw error;
+  }
+}
+
 /**
  * Asks Git which of `entries` a committed rule ignores. An entry is a path
  * relative to `root`; a trailing `/` marks a folder. Git applies every rule:
@@ -1050,44 +1092,19 @@ function gitIgnoredEntries(
   const probes = entries.map((entry) =>
     entry.endsWith("/") ? `${entry}${IGNORE_PROBE}` : entry,
   );
-  let result: ProcessResult;
-  try {
-    result = runner({
-      command: "git",
-      // --no-index: apply the rules even when Git tracks a matching path.
-      // Git still reads `.git/info/exclude` and the global excludes file;
-      // the source filter below drops their rules. -v names the rule and
-      // its file, a `!` rule included; -n also prints a path that no rule
-      // matches; -z separates the fields with NUL, so Git quotes no path.
-      args: ["check-ignore", "--no-index", "--stdin", "-z", "-v", "-n"],
-      cwd: root,
-      // Git finds the repository from the app folder, so a GIT_DIR from a
-      // Git hook cannot point it at another repository. LC_ALL=C makes Git
-      // write its messages in English in every locale, because setup reads
-      // the "not a git repository" message below.
-      env: {
-        ...Object.fromEntries(
-          Object.keys(process.env)
-            .filter((name) => name.startsWith("GIT_"))
-            .map((name) => [name, undefined]),
-        ),
-        LC_ALL: "C",
-      },
-      input: probes.map((probe) => `${probe}\0`).join(""),
-      source: "git",
-    });
-  } catch (error) {
-    if (
-      error instanceof CliDiagnosticError &&
-      error.diagnostic.code === "NXHX-CLI-PROCESS-0002"
-    ) {
-      // runProcess starts `actual` with the error code. ETIMEDOUT: git ran
-      // past its time limit, and runProcess stopped it.
-      return error.diagnostic.actual.startsWith("ETIMEDOUT:")
-        ? "git did not answer in time"
-        : "the git command did not start";
-    }
-    throw error;
+  const result = runGit(
+    root,
+    // --no-index: apply the rules even when Git tracks a matching path.
+    // Git still reads `.git/info/exclude` and the global excludes file;
+    // the source filter below drops their rules. -v names the rule and
+    // its file, a `!` rule included; -n also prints a path that no rule
+    // matches; -z separates the fields with NUL, so Git quotes no path.
+    ["check-ignore", "--no-index", "--stdin", "-z", "-v", "-n"],
+    runner,
+    probes.map((probe) => `${probe}\0`).join(""),
+  );
+  if (typeof result === "string") {
+    return result;
   }
   // check-ignore exits with 1 when no rule matches any probe.
   if (result.exitCode !== 0 && result.exitCode !== 1) {
@@ -1122,6 +1139,19 @@ function gitIgnoredEntries(
       );
     }),
   );
+}
+
+/** Names the file entries that Git tracks. An ignore rule has no effect on them. */
+function gitTrackedFiles(
+  root: string,
+  entries: readonly string[],
+  runner: ProcessRunner,
+): readonly string[] {
+  const files = entries.filter((entry) => !entry.endsWith("/"));
+  const result = runGit(root, ["ls-files", "-z", "--", ...files], runner);
+  return typeof result === "string" || result.exitCode !== 0
+    ? []
+    : result.stdout.split("\0").filter((file) => file !== "");
 }
 
 function gitignoreReport(
@@ -1167,52 +1197,54 @@ function gitignoreReport(
   const previousMode = existsSync(absolute)
     ? lstatSync(absolute).mode & 0o777
     : 0o644;
-  // The lines that name each path. `.genes/`, `/.genes/`, `.genes`, and
-  // `/.genes` each name the folder at the app root, and a `!` line keeps it
+  // The last line that names an entry; as in Git, it decides. `.genes/`,
+  // `/.genes/`, `.genes`, and `/.genes` each name the folder at the app root,
+  // but `next-env.d.ts/` does not name the file. A `!` line keeps the path
   // visible. Git drops trailing spaces but keeps leading ones, so ` .genes/`
-  // names another folder. As in Git, the last such line decides.
-  const named = (pattern: string) => pattern.replace(/^\/|\/$/g, "");
-  const lastLine = new Map<string, string>();
-  for (const line of previous.split(/\r?\n/)) {
-    const pattern = line.replace(/ +$/, "");
-    lastLine.set(named(pattern.replace(/^!/, "")), pattern);
-  }
+  // names another folder.
+  const patterns = previous.split(/\r?\n/).map((line) => line.replace(/ +$/, ""));
+  const lastLine = (entry: string): string | undefined =>
+    patterns
+      .filter((pattern) => {
+        const name = pattern.replace(/^!?\/?/, "");
+        return name === entry || `${name}/` === entry;
+      })
+      .at(-1);
   // Git's answer decides when it can give one. Without it, setup reads only
   // the lines that name each path and misses wildcard, negation, and
   // parent-folder rules, so the report says so.
-  const git = gitIgnoredEntries(
-    root,
-    groups.flatMap((group) => group.entries),
-    runner,
-  );
+  const entries = groups.flatMap((group) => group.entries);
+  const git = gitIgnoredEntries(root, entries, runner);
   const ignored = (entry: string): boolean => {
     if (typeof git !== "string") {
       return git.has(entry);
     }
-    const line = lastLine.get(named(entry));
+    const line = lastLine(entry);
     return line !== undefined && !line.startsWith("!");
   };
   // Setup adds a path that Git does not ignore and that no line names. When
   // a line names it, setup keeps the file as it is: the last such line is a
   // negation, or another rule, such as a later `!.*`, overrides it.
-  const kept = groups
-    .flatMap((group) => group.entries)
-    .filter((entry) => !ignored(entry) && lastLine.has(named(entry)))
+  const kept = entries
+    .filter((entry) => !ignored(entry) && lastLine(entry) !== undefined)
     .map((entry) => {
-      const line = lastLine.get(named(entry)) ?? entry;
+      const line = lastLine(entry) ?? entry;
       return line.startsWith("!")
         ? `kept the negation ${line}, so Git does not ignore ${entry}`
         : `another rule overrides the line ${line}, so Git does not ignore ${entry}`;
     });
-  const fallback =
+  const notes =
     typeof git === "string"
       ? [`${git}, so setup read only the lines that name each path`]
-      : [];
+      : gitTrackedFiles(root, entries, runner).map(
+          (file) =>
+            `Git tracks ${file}, so the entry has no effect until you run git rm --cached ${file}`,
+        );
   const additions = groups
     .map((group) => ({
       comment: group.comment,
       missing: group.entries.filter(
-        (entry) => !ignored(entry) && !lastLine.has(named(entry)),
+        (entry) => !ignored(entry) && lastLine(entry) === undefined,
       ),
     }))
     .filter((group) => group.missing.length > 0);
@@ -1226,7 +1258,7 @@ function gitignoreReport(
         kept.length === 0
           ? "all generated and dev-session paths are ignored"
           : "all other generated and dev-session paths are ignored",
-        ...fallback,
+        ...notes,
       ].join("; "),
     });
   }
@@ -1268,7 +1300,7 @@ function gitignoreReport(
   return Object.freeze({
     path: relative,
     action: previous.length === 0 ? "created" : "updated",
-    reason: [`added ${missing.join(", ")}`, ...kept, ...fallback].join("; "),
+    reason: [`added ${missing.join(", ")}`, ...kept, ...notes].join("; "),
   });
 }
 

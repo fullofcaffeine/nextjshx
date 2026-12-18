@@ -53,7 +53,8 @@ NextJsHx Haxe-library capabilities, then creates or validates:
 `.genes/` holds the locks and recovery records of the genes-ts dev session.
 genes-ts sets that path, and the first `nextjshx dev` creates the folder.
 Next writes `next-env.d.ts` and says to ignore it. If Git already tracks the
-file, an ignore entry is not enough: run `git rm --cached next-env.d.ts` once.
+file, an ignore entry has no effect. Setup says so in its report; run
+`git rm --cached next-env.d.ts` once.
 Setup keeps every existing line of `.gitignore` and adds each missing entry
 once, below a comment. New lines use the line endings of the existing file,
 LF or CRLF.
@@ -66,14 +67,15 @@ folders. A rule in `.git/info/exclude` or in your global excludes file does
 not count, because other clones do not have it. Setup adds an entry only
 when Git does not ignore the path and no line of `.gitignore` names it. A
 line names a folder with or without a `/` at the start or the end, such as
-the `/.next/` line of create-next-app. When a line names the folder but Git
-still does not ignore it, setup adds nothing and says so in its report.
-Either the last line that names the folder is a negation, such as
+the `/.next/` line of create-next-app. It names a file only without a `/` at
+the end. When a line names the path but Git still does not ignore it, setup
+adds nothing and says so in its report.
+Either the last line that names the path is a negation, such as
 `!.genes/`, or another rule overrides it, such as `!.*` after `.genes/`.
 
 When Git cannot answer, for example outside a Git repository, setup reads
 only the lines that name each path, and its report says so. As in Git,
-the last such line decides, and a negation keeps the folder visible. Setup
+the last such line decides, and a negation keeps the path visible. Setup
 does not apply wildcard or parent-folder rules then, so its report can
 differ from what Git does later.
 

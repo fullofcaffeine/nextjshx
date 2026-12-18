@@ -4,6 +4,8 @@
 src-gen/
 # Locks and recovery records of the genes-ts dev session
 .genes/
+# Written by Next for TypeScript
+next-env.d.ts
 # The self-signed certificate of `next dev --experimental-https`. With this
 # line, Next does not append its own line after the adapter block below.
 certificates/

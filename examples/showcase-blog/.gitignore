@@ -4,6 +4,8 @@
 src-gen/
 # Locks and recovery records of the genes-ts dev session
 .genes/
+# Written by Next for TypeScript
+next-env.d.ts
 # Adapters that NextJsHx generates beside the native routes. Each line
 # names one generated file, so no line can hide a handwritten file. The
 # example test keeps this list equal to the ownership manifest.
