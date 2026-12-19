@@ -14,13 +14,13 @@ set -euo pipefail
 # output is not changed, so its real error stays in the log. After the last
 # failure, the script exits with the command's exit status.
 #
-# A download can also hang: lix and haxelib have no time limit. So `timeout`
-# from GNU coreutils stops an attempt after 150 seconds, with its child
-# processes, and that counts as a failure (exit status 124). In CI, `npm ci` and
-# `lix download` together normally take less than 20 seconds. Three attempts and
-# the two waits take at most 8.5 minutes, so they fit into a 10-minute job.
-# macOS does not include `timeout`. On a system without it, an attempt has no
-# limit.
+# A download can also hang: lix and haxelib have no time limit. So on GitHub
+# Actions `timeout` from GNU coreutils stops an attempt after 150 seconds, with
+# its child processes, and that counts as a failure (exit status 124). Normally
+# `npm ci` and `lix download` together take less than 20 seconds there. Three
+# attempts and the two waits take at most 520 seconds. On your machine there is
+# no limit: you see a download that hangs, and `timeout` would keep Ctrl-C from
+# reaching the command.
 #
 # A retry hides a failure from the job result. So on GitHub Actions each retry
 # also writes a warning, which the run summary shows.
@@ -48,7 +48,7 @@ command_text="$(escape_message "$*")"
 readonly command_text
 
 limited=("$@")
-if command -v timeout >/dev/null; then
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
   # A command that ignores the first signal is killed 10 seconds later.
   limited=(timeout -k 10 "$LIMIT_SECONDS" "$@")
 fi
