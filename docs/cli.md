@@ -1343,6 +1343,14 @@ cleaned and freshly generated entry counts, publication result, manifest
 generation, and verified-output count, but omits the potentially large raw Next
 build log; human output retains that log.
 
+Haxe can print warnings in a build that succeeds, for example for a deprecated
+function. The commands that run Haxe write this text to standard error, in
+full. `build` compiles more than once, but shows the same warnings only once.
+With `--json` the text is in a top-level `haxeOutput` array instead, in the
+success envelope and in the failure envelope, so each stream still holds one
+JSON document. The field is absent when Haxe printed nothing. `nextjshx dev`
+does not show these warnings yet.
+
 CLI-originated diagnostics use `NXHX-CLI-*`; config, ownership, and transaction
 failures retain their narrower stable families and documentation links. Raw
 Haxe, Next, and TypeScript output is bounded and attached to the actionable

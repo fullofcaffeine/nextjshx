@@ -89,6 +89,8 @@ interface FakeToolchain {
   gitCommit: string;
   emitGeneratedRoot: boolean;
   haxeExit: number;
+  /** What a successful compile prints; `noOutput` is true with --no-output. */
+  haxeOutput: (noOutput: boolean) => { readonly stdout: string; readonly stderr: string };
   nextExit: number;
   nextBuildExit: number;
   nextBuildOutput: string;
@@ -550,7 +552,10 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
             state.genesFiles.add(file);
           }
         }
-        return success();
+        return Object.freeze({
+          exitCode: 0,
+          ...state.haxeOutput(request.args.includes("--no-output")),
+        });
       }
       if (request.source === "next" && state.nextExit !== 0) {
         return Object.freeze({
@@ -661,6 +666,7 @@ function stateFor(value: AdapterPlan): FakeToolchain {
     gitCommit: NEXT_UPSTREAM_COMMIT,
     emitGeneratedRoot: true,
     haxeExit: 0,
+    haxeOutput: () => ({ stdout: "", stderr: "" }),
     nextExit: 0,
     nextBuildExit: 0,
     nextBuildOutput: `▲ Next.js ${NEXT_VERSION}\n  Running TypeScript ...\n`,
@@ -5609,6 +5615,74 @@ test("build CLI passes reviewed Next flags, bounds JSON output, and rejects unsa
       assert.equal(failure.error.code, "NXHX-CLI-USAGE-0001");
       assert.equal(state.requests.length, 0);
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI shows the warnings of a successful Haxe build once", async () => {
+  const macroTrace = "haxe/AppMacro.hx:3: checked";
+  const warning = "haxe/App.hx:5: characters 10-22 : Warning : (WDeprecated) use render";
+  // genes-ts prints some warnings only while it writes the output.
+  const generatorWarning = "haxe/App.hx:9: characters 1-4 : Warning : from the generator";
+  const typed = `${macroTrace}\n${warning}`;
+  const written = `${typed}\n${generatorWarning}`;
+  const root = fixtureRoot();
+  try {
+    const state = stateFor(simplePlan("Warnings"));
+    state.haxeOutput = (noOutput) => ({
+      stdout: `${macroTrace}\n`,
+      stderr: `${warning}\n${noOutput ? "" : `${generatorWarning}\n`}`,
+    });
+    const runtime = runtimeFor(state);
+    for (const [command, expected] of [
+      ["generate", written],
+      ["typecheck", written],
+      ["routes", typed],
+      ["boundaries", typed],
+      ["doctor", typed],
+      ["build", written],
+    ] as const) {
+      state.requests.length = 0;
+      const human = await cliRun(root, [command], runtime);
+      assert.equal(human.exit, 0, `${command}: ${human.stdout}${human.stderr}`);
+      assert.equal(human.stderr, `${expected}\n`, command);
+    }
+    // The last command, build, compiled more than once and still printed each line once.
+    const compiles = state.requests.filter(
+      (request) => request.source === "haxe" && !request.args.includes("--version"),
+    );
+    assert(compiles.length > 1, `build compiled ${compiles.length} time(s)`);
+
+    // With --json, each stream holds one JSON document and nothing else.
+    const passed = await cliRun(root, ["typecheck", "--json"], runtime);
+    assert.equal(passed.exit, 0, passed.stderr);
+    assert.equal(passed.stderr, "");
+    assert.deepEqual(
+      (JSON.parse(passed.stdout) as { readonly haxeOutput?: unknown }).haxeOutput,
+      [written],
+    );
+    state.nextExit = 1;
+    const failed = await cliRun(root, ["typecheck", "--json"], runtime);
+    assert.equal(failed.exit, 1);
+    assert.equal(failed.stdout, "");
+    const failure = JSON.parse(failed.stderr) as {
+      readonly error: { readonly code: string };
+      readonly haxeOutput?: unknown;
+    };
+    assert.equal(failure.error.code, "NXHX-CLI-TYPECHECK-0006");
+    assert.deepEqual(failure.haxeOutput, [written]);
+
+    // A silent build adds nothing.
+    state.nextExit = 0;
+    state.haxeOutput = () => ({ stdout: "", stderr: "" });
+    const silent = await cliRun(root, ["typecheck"], runtime);
+    assert.equal(silent.stderr, "");
+    const silentJson = await cliRun(root, ["typecheck", "--json"], runtime);
+    assert.equal(
+      Object.hasOwn(JSON.parse(silentJson.stdout) as object, "haxeOutput"),
+      false,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

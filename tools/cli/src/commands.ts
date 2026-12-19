@@ -173,6 +173,8 @@ export interface CommandRuntime {
   readonly nextCommand?: ToolCommand;
   readonly typescriptCommand?: ToolCommand;
   readonly uuid?: () => string;
+  /** Receives what Haxe printed in a successful build, such as its warnings. */
+  readonly onHaxeOutput?: (output: string) => void;
 }
 
 export interface CommandBaseOptions {
@@ -1191,6 +1193,10 @@ function collectCompilationPlans(
     const result = runtime.processRunner(request);
     if (result.exitCode !== 0) {
       commandResultFailure("NXHX-CLI-HAXE-0003", "Haxe", request, result);
+    }
+    const haxeOutput = processOutput(result);
+    if (haxeOutput !== "") {
+      runtime.onHaxeOutput?.(haxeOutput);
     }
     if (!existsSync(absolutePlan)) {
       cliFailure(
