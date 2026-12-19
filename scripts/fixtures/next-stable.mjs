@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { promises as fs } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -58,38 +58,25 @@ const GENERATED_ADAPTERS = [
   GENERATED_NOT_FOUND_ADAPTER,
   GENERATED_PROXY_ADAPTER,
 ];
-const INTERCEPTED_PHOTO_ADAPTER_SNAPSHOT = path.join(
-  ROOT,
-  "tests/snapshots/next-stable-haxe-intercepted-photo.tsx",
-);
-const MODAL_DEFAULT_ADAPTER_SNAPSHOT = path.join(
-  ROOT,
-  "tests/snapshots/next-stable-haxe-modal-default.tsx",
-);
-const FEED_ADAPTER_SNAPSHOT = path.join(ROOT, "tests/snapshots/next-stable-haxe-feed.tsx");
-const PAGE_ADAPTER_SNAPSHOT = path.join(ROOT, "tests/snapshots/next-stable-haxe-page.tsx");
-const PHOTO_ADAPTER_SNAPSHOT = path.join(
-  ROOT,
-  "tests/snapshots/next-stable-haxe-photo.tsx",
-);
-const PRODUCT_ADAPTER_SNAPSHOT = path.join(
-  ROOT,
-  "tests/snapshots/next-stable-haxe-product.tsx",
-);
-const LAYOUT_ADAPTER_SNAPSHOT = path.join(ROOT, "tests/snapshots/next-stable-haxe-layout.tsx");
-const LOADING_ADAPTER_SNAPSHOT = path.join(
-  ROOT,
-  "tests/snapshots/next-stable-haxe-loading.tsx",
-);
-const ERROR_ADAPTER_SNAPSHOT = path.join(ROOT, "tests/snapshots/next-stable-haxe-error.tsx");
-const NOT_FOUND_ADAPTER_SNAPSHOT = path.join(
-  ROOT,
-  "tests/snapshots/next-stable-haxe-not-found.tsx",
-);
-const PROXY_ADAPTER_SNAPSHOT = path.join(
-  ROOT,
-  "tests/snapshots/next-stable-haxe-proxy.ts",
-);
+// The adapters whose exact text is reviewed. `verifyOwnedAdapters` checks the
+// Route Handler adapter by its important lines instead.
+const ADAPTER_SNAPSHOTS = [
+  [GENERATED_PAGE_ADAPTER, "next-stable-haxe-page.tsx"],
+  [GENERATED_PRODUCT_ADAPTER, "next-stable-haxe-product.tsx"],
+  [GENERATED_LAYOUT_ADAPTER, "next-stable-haxe-layout.tsx"],
+  [GENERATED_INTERCEPTED_PHOTO_ADAPTER, "next-stable-haxe-intercepted-photo.tsx"],
+  [GENERATED_MODAL_DEFAULT_ADAPTER, "next-stable-haxe-modal-default.tsx"],
+  [GENERATED_FEED_ADAPTER, "next-stable-haxe-feed.tsx"],
+  [GENERATED_PHOTO_ADAPTER, "next-stable-haxe-photo.tsx"],
+  [GENERATED_LOADING_ADAPTER, "next-stable-haxe-loading.tsx"],
+  [GENERATED_ERROR_ADAPTER, "next-stable-haxe-error.tsx"],
+  [GENERATED_NOT_FOUND_ADAPTER, "next-stable-haxe-not-found.tsx"],
+  [GENERATED_PROXY_ADAPTER, "next-stable-haxe-proxy.ts"],
+].map(([generated, name]) => ({
+  generated,
+  snapshot: path.join(ROOT, "tests/snapshots", name),
+}));
+const ADAPTER_UPDATE_HINT = "npm run test:fixture:next-stable:update";
 const CLI_BIN = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const NEXT_BIN = path.join(ROOT, "node_modules/next/dist/bin/next");
 const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
@@ -632,6 +619,76 @@ async function verifyGeneratedOutput() {
   );
 }
 
+/**
+ * Compares every adapter with its reviewed snapshot.
+ *
+ * The first line of an adapter holds a digest of all generated code, so one
+ * compiler change alters every adapter. `digestOnly` tells such a change from a
+ * change of the adapter itself.
+ */
+async function changedAdapters() {
+  const withoutDigest = (source) =>
+    source.replace(/(Implementation graph: sha256:)[0-9a-f]{64}/, "$1");
+  const changed = [];
+  for (const { generated, snapshot } of ADAPTER_SNAPSHOTS) {
+    const current = await fs.readFile(generated, "utf8");
+    const reviewed = await fs.readFile(snapshot, "utf8");
+    if (current !== reviewed) {
+      changed.push({
+        generated,
+        snapshot,
+        digestOnly: withoutDigest(current) === withoutDigest(reviewed),
+      });
+    }
+  }
+  return changed;
+}
+
+function describeChange({ snapshot, digestOnly }) {
+  const name = path.relative(ROOT, snapshot).split(path.sep).join("/");
+  return `${name}: ${digestOnly ? "only the digest changed" : "the adapter changed"}`;
+}
+
+async function verifyAdapterSnapshots() {
+  const changed = await changedAdapters();
+  if (changed.length === 0) {
+    return;
+  }
+  for (const { generated, snapshot, digestOnly } of changed) {
+    if (!digestOnly) {
+      // git exits with 1 when the files differ, which is the case here.
+      spawnSync("git", ["--no-pager", "diff", "--no-index", "--", snapshot, generated], {
+        cwd: ROOT,
+        stdio: "inherit",
+      });
+    }
+  }
+  throw new Error(
+    [
+      `${changed.length} generated adapter(s) differ from the reviewed snapshots:`,
+      ...changed.map((change) => `  ${describeChange(change)}`),
+      `Review the change, then run ${ADAPTER_UPDATE_HINT}`,
+    ].join("\n"),
+  );
+}
+
+async function updateAdapterSnapshots() {
+  if (/^(?:1|true)$/i.test(process.env.CI ?? "")) {
+    throw new Error("adapter snapshot updates are disabled in CI");
+  }
+  await withGeneratedFixture(async () => {
+    const changed = await changedAdapters();
+    for (const change of changed) {
+      await fs.copyFile(change.generated, change.snapshot);
+      console.log(`[next-stable] updated ${describeChange(change)}`);
+    }
+    console.log(
+      `[next-stable] adapter snapshots: ${changed.length} of ${ADAPTER_SNAPSHOTS.length} updated`,
+    );
+  });
+  await removeGeneratedState();
+}
+
 async function verifyOwnedAdapters() {
   const interceptedPhoto = await fs.readFile(GENERATED_INTERCEPTED_PHOTO_ADAPTER, "utf8");
   const modalDefault = await fs.readFile(GENERATED_MODAL_DEFAULT_ADAPTER, "utf8");
@@ -748,41 +805,6 @@ async function verifyOwnedAdapters() {
     layout.includes('(props: LayoutProps<"/">) => JSX.Element'),
     "the layout adapter lost Next's route-literal LayoutProps signature",
   );
-  assert.equal(
-    page,
-    await fs.readFile(PAGE_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted page adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    product,
-    await fs.readFile(PRODUCT_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted generated-metadata adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    layout,
-    await fs.readFile(LAYOUT_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted layout adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    interceptedPhoto,
-    await fs.readFile(INTERCEPTED_PHOTO_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted intercepted-photo adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    modalDefault,
-    await fs.readFile(MODAL_DEFAULT_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted modal-default adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    feed,
-    await fs.readFile(FEED_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted feed adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    photo,
-    await fs.readFile(PHOTO_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted photo adapter drifted from its reviewed snapshot",
-  );
   assert(
     loading.includes("Generated by NextJsHx from special_file_fixture.LoadingView.render"),
     "the loading fallback is not a NextJsHx-owned adapter",
@@ -827,21 +849,6 @@ async function verifyOwnedAdapters() {
     notFound.includes("const NextJsHxDefault: () => JSX.Element = NotFoundView.render;"),
     "the not-found adapter lost its exact default signature",
   );
-  assert.equal(
-    loading,
-    await fs.readFile(LOADING_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted loading adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    error,
-    await fs.readFile(ERROR_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted error adapter drifted from its reviewed snapshot",
-  );
-  assert.equal(
-    notFound,
-    await fs.readFile(NOT_FOUND_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted not-found adapter drifted from its reviewed snapshot",
-  );
   assert(
     proxy.includes("Generated by NextJsHx from request_proxy_fixture.RequestProxy.proxy"),
     "the root proxy is not a NextJsHx-owned adapter",
@@ -862,11 +869,6 @@ async function verifyOwnedAdapters() {
   assert(
     proxy.includes('matcher: ["/haxe", "/products/:path*"]'),
     "the proxy adapter lost its canonical typed matchers",
-  );
-  assert.equal(
-    proxy,
-    await fs.readFile(PROXY_ADAPTER_SNAPSHOT, "utf8"),
-    "the formatted proxy adapter drifted from its reviewed snapshot",
   );
   const route = await fs.readFile(GENERATED_ROUTE_ADAPTER, "utf8");
   assert(
@@ -937,9 +939,14 @@ async function verifyOwnedAdapters() {
     ],
     "the ownership manifest must contain exactly the twelve generated convention adapters",
   );
+  await verifyAdapterSnapshots();
 }
 
-async function verifyBuild(bundlerFlag) {
+/**
+ * Generates the fixture, runs `use` while its adapters exist, and removes them
+ * again. `use` receives the result of the CSS Module preparation.
+ */
+async function withGeneratedFixture(use) {
   await removeGeneratedState();
   await verifyToolchain();
   await verifyAuthoredTypes();
@@ -963,6 +970,18 @@ async function verifyBuild(bundlerFlag) {
       ],
       { cwd: FIXTURE },
     );
+    await use(firstCssPreparation);
+  } finally {
+    await removeCliOwnedSourceState();
+    await removeFixtureLinks(createdLinks);
+    // With CI set, Next's telemetry creates `<working directory>/cache` even
+    // when it is disabled (see clean() in scripts/testing/cache-boundaries.mjs).
+    await fs.rm(path.join(FIXTURE, "cache"), { recursive: true, force: true });
+  }
+}
+
+async function verifyBuild(bundlerFlag) {
+  await withGeneratedFixture(async (firstCssPreparation) => {
     const repeatedCssPreparation = await prepareStableCssModule();
     assert.deepEqual(
       repeatedCssPreparation,
@@ -976,13 +995,7 @@ async function verifyBuild(bundlerFlag) {
     await verifyOwnedAdapters();
     await fs.access(path.join(FIXTURE, ".next/BUILD_ID"));
     console.log(`[next-stable] generated and built with Next (${bundlerFlag}): OK`);
-  } finally {
-    await removeCliOwnedSourceState();
-    await removeFixtureLinks(createdLinks);
-    // With CI set, Next's telemetry creates `<working directory>/cache` even
-    // when it is disabled (see clean() in scripts/testing/cache-boundaries.mjs).
-    await fs.rm(path.join(FIXTURE, "cache"), { recursive: true, force: true });
-  }
+  });
 }
 
 async function reservePort() {
@@ -1394,6 +1407,12 @@ switch (mode) {
       await verifyBuild(bundlerFlag);
     }
     break;
+  case "update":
+    if (trailingArguments.length !== 0) {
+      throw new Error("update does not accept additional arguments");
+    }
+    await updateAdapterSnapshots();
+    break;
   case "smoke":
     if (trailingArguments.length !== 0) {
       throw new Error("smoke does not accept additional arguments");
@@ -1408,5 +1427,5 @@ switch (mode) {
     console.log("[next-stable] clean: OK");
     break;
   default:
-    throw new Error(`unknown mode ${mode}; expected verify, smoke, or clean`);
+    throw new Error(`unknown mode ${mode}; expected verify, update, smoke, or clean`);
 }

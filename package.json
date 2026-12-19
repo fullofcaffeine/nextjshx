@@ -148,6 +148,7 @@
     "test:fixture:next-stable": "npm run test:fixture:next-stable:turbopack",
     "test:fixture:next-stable:turbopack": "node scripts/fixtures/next-stable.mjs verify --turbopack",
     "test:fixture:next-stable:webpack": "node scripts/fixtures/next-stable.mjs verify --webpack",
+    "test:fixture:next-stable:update": "node scripts/fixtures/next-stable.mjs update",
     "test:fixture:next-stable:smoke": "node scripts/fixtures/next-stable.mjs smoke",
     "test:fixture:next-stable:primary": "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke",
     "test:fixture:next-stable:matrix": "npm run test:fixture:next-stable:turbopack && npm run test:fixture:next-stable:smoke && npm run test:fixture:next-stable:webpack && npm run test:fixture:next-stable:smoke",
