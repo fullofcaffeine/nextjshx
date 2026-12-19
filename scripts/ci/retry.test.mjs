@@ -4,13 +4,15 @@
 // Each test runs the real script against a fake download command that fails a
 // set number of times. A fake `sleep` first on PATH records each wait and
 // returns at once, so the tests check the real 10 s and 30 s policy without
-// waiting for it.
+// waiting for it. A fake `timeout` does the same for the limit of one attempt.
+// So the tests also run on macOS, which does not include `timeout`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -28,10 +30,28 @@ function writeExecutable(file, source) {
   chmodSync(file, 0o755);
 }
 
+/** The absolute path of a program, or null when it is not on PATH. */
+function findProgram(name) {
+  const found = spawnSync("bash", ["-c", 'command -v "$1"', "bash", name], { encoding: "utf8" });
+  return found.status === 0 ? found.stdout.trim() : null;
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    assert.equal(error.code, "ESRCH");
+    return false;
+  }
+}
+
 // Runs retry.sh around a fake download that fails `failures` times with exit
-// status `status`, then succeeds. Returns the result, the number of attempts,
-// and the waits that the fake `sleep` saw.
-function runRetry({ failures, status = 244, githubActions = "", args = [] }) {
+// status `status`, then succeeds. The fake `timeout` stops the first `hangs`
+// attempts as the real one does, without the wait: it exits with 124. Returns
+// the result, the number of attempts that ran, the waits that the fake `sleep`
+// saw, and the options of each `timeout` call.
+function runRetry({ failures, hangs = 0, status = 244, githubActions = "", args = [] }) {
   const root = mkdtempSync(path.join(tmpdir(), "nextjshx-retry-"));
   temporaryRoots.push(root);
   const bin = path.join(root, "bin");
@@ -39,6 +59,17 @@ function runRetry({ failures, status = 244, githubActions = "", args = [] }) {
   const sleeps = path.join(root, "sleeps");
   const attempts = path.join(root, "attempts");
   writeExecutable(path.join(bin, "sleep"), `#!/usr/bin/env bash\necho "$1" >> "${sleeps}"\n`);
+  const limits = path.join(root, "limits");
+  writeExecutable(
+    path.join(bin, "timeout"),
+    [
+      "#!/usr/bin/env bash",
+      `echo "$1 $2 $3" >> "${limits}"`,
+      `if (( $(wc -l < "${limits}") <= ${hangs} )); then exit 124; fi`,
+      'exec "${@:4}"',
+      "",
+    ].join("\n"),
+  );
   const download = path.join(root, "fake-download");
   writeExecutable(
     download,
@@ -62,7 +93,7 @@ function runRetry({ failures, status = 244, githubActions = "", args = [] }) {
     timeout: 30_000,
   });
   const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
-  return { result, attempts: lines(attempts).length, waits: lines(sleeps) };
+  return { result, attempts: lines(attempts).length, waits: lines(sleeps), limits: lines(limits) };
 }
 
 test("a command that succeeds at once runs once and never waits", () => {
@@ -74,10 +105,12 @@ test("a command that succeeds at once runs once and never waits", () => {
 });
 
 test("a command that fails twice and then succeeds passes after the 10 s and 30 s waits", () => {
-  const { result, attempts, waits } = runRetry({ failures: 2, args: ["two words", "--quiet"] });
+  const { result, attempts, waits, limits } = runRetry({ failures: 2, args: ["two words", "--quiet"] });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(attempts, 3);
   assert.deepEqual(waits, ["10", "30"]);
+  // Outside CI there is no limit, so that Ctrl-C reaches the command.
+  assert.deepEqual(limits, []);
   // The arguments reach the command unchanged, also one with a space.
   assert.match(result.stdout, /downloaded with arguments: \[two words\] \[--quiet\]/);
   assert.match(result.stderr, /fake download error on attempt 1: socket hang up/);
@@ -94,6 +127,64 @@ test("a command that always fails exits with its own status after three attempts
   assert.match(result.stderr, /\[retry\] ERROR: attempt 3 of 3 failed with exit status 244; giving up/);
   assert.equal(result.stdout, "");
 });
+
+test("an attempt that hangs is stopped, and the next attempt follows", () => {
+  const { result, attempts, waits } = runRetry({ failures: 0, hangs: 1, githubActions: "true" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(attempts, 1);
+  assert.deepEqual(waits, ["10"]);
+  assert.match(result.stderr, /\[retry\] attempt 1 of 3 was stopped after 150s; trying again in 10s/);
+  assert.match(result.stdout, /^::warning title=Download retried::attempt 1 of 3 was stopped after 150s/m);
+});
+
+test("a command that always hangs fails after three attempts", () => {
+  const { result, waits, limits } = runRetry({ failures: 0, hangs: 99, githubActions: "true" });
+  assert.equal(result.status, 124);
+  assert.deepEqual(limits, ["-k 10 150", "-k 10 150", "-k 10 150"]);
+  assert.deepEqual(waits, ["10", "30"]);
+  assert.match(result.stderr, /\[retry\] ERROR: attempt 3 of 3 was stopped after 150s; giving up/);
+});
+
+const realTimeout = findProgram("timeout");
+test(
+  "the real `timeout` also stops the processes that a hung download started",
+  { skip: realTimeout === null && "no `timeout` on this system; CI runs this test on Linux" },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "nextjshx-retry-"));
+    temporaryRoots.push(root);
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    writeExecutable(path.join(bin, "sleep"), "#!/usr/bin/env bash\n");
+    // The same program and options, but a limit of 1 second.
+    writeExecutable(path.join(bin, "timeout"), `#!/usr/bin/env bash\nexec "${realTimeout}" "$1" "$2" 1 "\${@:4}"\n`);
+    const child = path.join(root, "child");
+    const download = path.join(root, "fake-download");
+    writeExecutable(
+      download,
+      [
+        "#!/usr/bin/env bash",
+        `if [[ -f "${child}" ]]; then echo "second attempt"; exit 0; fi`,
+        `"${findProgram("sleep")}" 60 &`,
+        `echo $! > "${child}"`,
+        "wait",
+        "",
+      ].join("\n"),
+    );
+    const result = spawnSync("bash", [RETRY, download], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GITHUB_ACTIONS: "true" },
+      timeout: 30_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /second attempt/);
+    // The system can need a moment to remove a process that has ended.
+    const pid = Number(readFileSync(child, "utf8"));
+    for (let tries = 0; isAlive(pid); tries += 1) {
+      assert(tries < 50, `process ${pid} still runs`);
+      await delay(100);
+    }
+  },
+);
 
 test("on GitHub Actions each retry writes a warning for the run summary", () => {
   const { result } = runRetry({ failures: 2, githubActions: "true" });
