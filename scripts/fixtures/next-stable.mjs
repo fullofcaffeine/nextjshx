@@ -622,7 +622,7 @@ async function verifyGeneratedOutput() {
 /**
  * Compares every adapter with its reviewed snapshot.
  *
- * The first line of an adapter holds a digest of all generated code, so one
+ * The header comment of an adapter holds a digest of all generated code, so one
  * compiler change alters every adapter. `digestOnly` tells such a change from a
  * change of the adapter itself.
  */
@@ -645,8 +645,7 @@ async function changedAdapters() {
 }
 
 function describeChange({ snapshot, digestOnly }) {
-  const name = path.relative(ROOT, snapshot).split(path.sep).join("/");
-  return `${name}: ${digestOnly ? "only the digest changed" : "the adapter changed"}`;
+  return `${path.relative(ROOT, snapshot)}: ${digestOnly ? "only the digest changed" : "the adapter changed"}`;
 }
 
 async function verifyAdapterSnapshots() {
@@ -656,8 +655,10 @@ async function verifyAdapterSnapshots() {
   }
   for (const { generated, snapshot, digestOnly } of changed) {
     if (!digestOnly) {
-      // git exits with 1 when the files differ, which is the case here.
-      spawnSync("git", ["--no-pager", "diff", "--no-index", "--", snapshot, generated], {
+      // git exits with 1 when the files differ, which is the case here. It prints
+      // the paths as given, so they are relative to the repository.
+      const files = [snapshot, generated].map((file) => path.relative(ROOT, file));
+      spawnSync("git", ["--no-pager", "diff", "--no-index", "--", ...files], {
         cwd: ROOT,
         stdio: "inherit",
       });

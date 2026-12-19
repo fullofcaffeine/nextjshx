@@ -1182,7 +1182,7 @@
       "npmScript": "test:ownership-preflight",
       "coveredBy": "cli.all",
       "owners": ["generated ownership"],
-      "paths": ["tools/cli/src/ownership-preflight.ts", "tools/cli/test/ownership-preflight.test.ts"],
+      "paths": ["tools/cli/src/ownership-preflight.ts", "tools/cli/test/ownership-preflight.test.ts", "tests/snapshots/next-stable-haxe-*"],
       "reverseDependencies": ["cli.publication", "fixture.stable.primary"],
       "ring": "R1",
       "costClass": "small",
