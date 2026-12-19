@@ -14,10 +14,19 @@ set -euo pipefail
 # output is not changed, so its real error stays in the log. After the last
 # failure, the script exits with the command's exit status.
 #
+# A download can also hang: lix and haxelib have no time limit. So `timeout`
+# from GNU coreutils stops an attempt after 150 seconds, with its child
+# processes, and that counts as a failure (exit status 124). In CI, `npm ci` and
+# `lix download` together normally take less than 20 seconds. Three attempts and
+# the two waits take at most 8.5 minutes, so they fit into a 10-minute job.
+# macOS does not include `timeout`. On a system without it, an attempt has no
+# limit.
+#
 # A retry hides a failure from the job result. So on GitHub Actions each retry
 # also writes a warning, which the run summary shows.
 readonly WAIT_SECONDS=(10 30)
 readonly MAX_ATTEMPTS=$((${#WAIT_SECONDS[@]} + 1))
+readonly LIMIT_SECONDS=150
 
 if [[ $# -eq 0 ]]; then
   echo "Usage: scripts/ci/retry.sh COMMAND [ARGUMENT...]" >&2
@@ -38,19 +47,29 @@ escape_message() {
 command_text="$(escape_message "$*")"
 readonly command_text
 
+limited=("$@")
+if command -v timeout >/dev/null; then
+  # A command that ignores the first signal is killed 10 seconds later.
+  limited=(timeout -k 10 "$LIMIT_SECONDS" "$@")
+fi
+
 attempt=1
 while true; do
   status=0
-  "$@" || status=$?
+  "${limited[@]}" || status=$?
   if ((status == 0)); then
     exit 0
   fi
+  failure="failed with exit status $status"
+  if ((status == 124)); then
+    failure="was stopped after ${LIMIT_SECONDS}s"
+  fi
   if ((attempt >= MAX_ATTEMPTS)); then
-    echo "[retry] ERROR: attempt $attempt of $MAX_ATTEMPTS failed with exit status $status; giving up: $command_text" >&2
+    echo "[retry] ERROR: attempt $attempt of $MAX_ATTEMPTS $failure; giving up: $command_text" >&2
     exit "$status"
   fi
   wait_seconds="${WAIT_SECONDS[attempt - 1]}"
-  message="attempt $attempt of $MAX_ATTEMPTS failed with exit status $status; trying again in ${wait_seconds}s: $command_text"
+  message="attempt $attempt of $MAX_ATTEMPTS $failure; trying again in ${wait_seconds}s: $command_text"
   echo "[retry] $message" >&2
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
     echo "::warning title=Download retried::$message"

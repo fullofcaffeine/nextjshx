@@ -477,6 +477,10 @@ failed with "socket hang up". So CI runs these commands through
 
 - It makes at most 3 attempts. It waits 10 seconds after the first failure
   and 30 seconds after the second.
+- It stops an attempt after 150 seconds, with its child processes, because a
+  download can also hang. That counts as a failure. The limit needs `timeout`
+  from GNU coreutils, which the Linux machines of CI have. On a system without
+  it, such as macOS without Homebrew's coreutils, an attempt has no limit.
 - It does not change the command's output, so the real error stays in the log.
 - Each retry also writes a warning to the run summary, so that frequent
   retries stay visible. The warning and the script's own log lines show the
