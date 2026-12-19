@@ -776,6 +776,12 @@ function blockedOutputs(
     : Object.freeze([]);
 }
 
+/** Whether every line of `part` is also a line of `whole`. */
+function holdsLinesOf(whole: string, part: string): boolean {
+  const lines = new Set(whole.split("\n"));
+  return part.split("\n").every((line) => lines.has(line));
+}
+
 export async function runCli(
   args: readonly string[],
   io: CliIo = {},
@@ -790,21 +796,32 @@ export async function runCli(
   // belongs to Next, and must never silently switch CLI diagnostic encoding.
   let jsonRequested = args[0] !== "dev" && cliArguments.includes("--json");
   let selectedCommand: string | undefined = args[0];
-  // `build` compiles more than once, so the same warnings arrive more than
-  // once. With --json they go into the envelope, because each stream holds one
-  // document.
-  const haxeOutput = new Set<string>();
+  // `build` compiles more than once, and genes-ts prints some warnings only
+  // when it writes the output. So keep an output only while no other one holds
+  // all of its lines, and show the rest at the end of the command.
+  let haxeOutput: readonly string[] = [];
   const commandRuntime: CommandRuntime = {
     ...runtime,
     onHaxeOutput: (output) => {
-      if (!jsonRequested && !haxeOutput.has(output)) {
-        stderr(`${output}\n`);
+      if (!haxeOutput.some((other) => holdsLinesOf(other, output))) {
+        haxeOutput = [
+          ...haxeOutput.filter((other) => !holdsLinesOf(output, other)),
+          output,
+        ];
       }
-      haxeOutput.add(output);
     },
   };
+  // With --json the text goes into the envelope, because each stream holds one
+  // document.
   const haxeOutputField = (): { readonly haxeOutput?: readonly string[] } =>
-    haxeOutput.size === 0 ? {} : { haxeOutput: [...haxeOutput] };
+    haxeOutput.length === 0 ? {} : { haxeOutput };
+  const showHaxeOutput = (): void => {
+    if (!jsonRequested) {
+      for (const output of haxeOutput) {
+        stderr(`${output}\n`);
+      }
+    }
+  };
   try {
     const parsed = parseArguments(args);
     if (parsed === "help") {
@@ -904,6 +921,7 @@ export async function runCli(
         });
         return result.exitCode;
     }
+    showHaxeOutput();
     stdout(
       parsed.json
         ? `${JSON.stringify(
@@ -946,6 +964,7 @@ export async function runCli(
       ? 1
       : 0;
   } catch (error) {
+    showHaxeOutput();
     const diagnostic = commandErrorJson(error);
     const blocked = blockedOutputs(error, diagnostic, selectedCommand);
     const rendered = jsonRequested
