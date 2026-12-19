@@ -790,6 +790,21 @@ export async function runCli(
   // belongs to Next, and must never silently switch CLI diagnostic encoding.
   let jsonRequested = args[0] !== "dev" && cliArguments.includes("--json");
   let selectedCommand: string | undefined = args[0];
+  // `build` compiles more than once, so the same warnings arrive more than
+  // once. With --json they go into the envelope, because each stream holds one
+  // document.
+  const haxeOutput = new Set<string>();
+  const commandRuntime: CommandRuntime = {
+    ...runtime,
+    onHaxeOutput: (output) => {
+      if (!jsonRequested && !haxeOutput.has(output)) {
+        stderr(`${output}\n`);
+      }
+      haxeOutput.add(output);
+    },
+  };
+  const haxeOutputField = (): { readonly haxeOutput?: readonly string[] } =>
+    haxeOutput.size === 0 ? {} : { haxeOutput: [...haxeOutput] };
   try {
     const parsed = parseArguments(args);
     if (parsed === "help") {
@@ -807,7 +822,7 @@ export async function runCli(
       ...(parsed.configPath === undefined
         ? {}
         : { configPath: parsed.configPath }),
-      ...(runtime === undefined ? {} : { runtime }),
+      runtime: commandRuntime,
     };
     let result:
       | BuildCommandResult
@@ -891,7 +906,11 @@ export async function runCli(
     }
     stdout(
       parsed.json
-        ? `${JSON.stringify({ ok: true, result: machineResult(result) }, null, 2)}\n`
+        ? `${JSON.stringify(
+            { ok: true, result: machineResult(result), ...haxeOutputField() },
+            null,
+            2,
+          )}\n`
         : `${
             result.command === "setup" || result.command === "init"
               ? humanInit(result)
@@ -935,6 +954,7 @@ export async function runCli(
             ok: false,
             error: diagnostic,
             ...(blocked.length === 0 ? {} : { blocked }),
+            ...haxeOutputField(),
           },
           null,
           2,

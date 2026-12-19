@@ -89,6 +89,8 @@ interface FakeToolchain {
   gitCommit: string;
   emitGeneratedRoot: boolean;
   haxeExit: number;
+  /** What a successful Haxe build prints to stderr. */
+  haxeWarnings: string;
   nextExit: number;
   nextBuildExit: number;
   nextBuildOutput: string;
@@ -550,7 +552,7 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
             state.genesFiles.add(file);
           }
         }
-        return success();
+        return Object.freeze({ exitCode: 0, stdout: "", stderr: state.haxeWarnings });
       }
       if (request.source === "next" && state.nextExit !== 0) {
         return Object.freeze({
@@ -661,6 +663,7 @@ function stateFor(value: AdapterPlan): FakeToolchain {
     gitCommit: NEXT_UPSTREAM_COMMIT,
     emitGeneratedRoot: true,
     haxeExit: 0,
+    haxeWarnings: "",
     nextExit: 0,
     nextBuildExit: 0,
     nextBuildOutput: `▲ Next.js ${NEXT_VERSION}\n  Running TypeScript ...\n`,
@@ -5609,6 +5612,59 @@ test("build CLI passes reviewed Next flags, bounds JSON output, and rejects unsa
       assert.equal(failure.error.code, "NXHX-CLI-USAGE-0001");
       assert.equal(state.requests.length, 0);
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI shows the warnings of a successful Haxe build once", async () => {
+  const warning = "haxe/App.hx:5: characters 10-22 : Warning : (WDeprecated) use render";
+  const root = fixtureRoot();
+  try {
+    const state = stateFor(simplePlan("Warnings"));
+    state.haxeWarnings = `${warning}\n`;
+    const runtime = runtimeFor(state);
+    for (const command of ["generate", "typecheck", "routes", "boundaries", "build"]) {
+      state.requests.length = 0;
+      const human = await cliRun(root, [command], runtime);
+      assert.equal(human.exit, 0, human.stderr);
+      assert.equal(human.stderr, `${warning}\n`, command);
+    }
+    // The last command, build, compiled more than once and still reported it once.
+    const compiles = state.requests.filter(
+      (request) => request.source === "haxe" && !request.args.includes("--version"),
+    );
+    assert(compiles.length > 1, `build compiled ${compiles.length} time(s)`);
+
+    // With --json, each stream holds one JSON document and nothing else.
+    const passed = await cliRun(root, ["typecheck", "--json"], runtime);
+    assert.equal(passed.exit, 0, passed.stderr);
+    assert.equal(passed.stderr, "");
+    assert.deepEqual(
+      (JSON.parse(passed.stdout) as { readonly haxeOutput?: unknown }).haxeOutput,
+      [warning],
+    );
+    state.nextExit = 1;
+    const failed = await cliRun(root, ["typecheck", "--json"], runtime);
+    assert.equal(failed.exit, 1);
+    assert.equal(failed.stdout, "");
+    const failure = JSON.parse(failed.stderr) as {
+      readonly error: { readonly code: string };
+      readonly haxeOutput?: unknown;
+    };
+    assert.equal(failure.error.code, "NXHX-CLI-TYPECHECK-0006");
+    assert.deepEqual(failure.haxeOutput, [warning]);
+
+    // A silent build adds nothing.
+    state.nextExit = 0;
+    state.haxeWarnings = "";
+    const silent = await cliRun(root, ["typecheck"], runtime);
+    assert.equal(silent.stderr, "");
+    const silentJson = await cliRun(root, ["typecheck", "--json"], runtime);
+    assert.equal(
+      Object.hasOwn(JSON.parse(silentJson.stdout) as object, "haxeOutput"),
+      false,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
