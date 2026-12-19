@@ -2186,6 +2186,19 @@ git diff -- tests/snapshots
 npm run test:snapshots
 ```
 
+The stable fixture has eleven more snapshots,
+`tests/snapshots/next-stable-haxe-*`. They hold the adapters that the CLI writes
+for Next, and `npm run test:fixture:next-stable` compares them. The header
+comment of each adapter holds a digest of all generated code. A compiler change
+therefore alters all eleven, and a failure names every changed adapter and says
+whether only its digest changed. To update them, without a Next build:
+
+```sh
+npm run test:fixture:next-stable:update
+git diff -- tests/snapshots
+npm run test:fixture:next-stable
+```
+
 Snapshot updates are disabled in CI. Review the generated imports, exports,
 directives, types, and manifest; never update snapshots merely to silence a
 failure.
