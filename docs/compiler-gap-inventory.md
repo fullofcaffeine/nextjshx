@@ -28,7 +28,7 @@ npm run test:compiler-gaps
 | `GENES-CAP-ENUM-HIGHER-ORDER-001` | — | Haxe can erase an enum-abstract leaf nested in callbacks, arrays, aliases, anonymous structures, or generic applications before TypeScript emission. | Stacked genes-ts PR #37 captures only explicitly observed pre-erasure source types, recursively restores their closed leaves, and leaves unrelated widened paths conservative. |
 | `GENES-CAP-LOCAL-CONST-001` | — | Initialized Haxe locals with no rebinding were emitted as mutable `let` declarations. | genes-ts PR #46 derives one complete typed-tree write inventory and emits canonical `const` in TypeScript, TSX, and classic ES2015 output while keeping uncertain or mutable bindings as `let`. |
 | `GENES-CAP-MODULE-VALUE-001` | — | Genuine immutable Haxe module values retained a compiler-synthetic `_Fields_` class, so hosts could not consume an ordinary direct ESM binding. | genes-ts PR #145 adds explicit framework-neutral `@:genes.moduleValue`, typed TS/JS `const` output, direct imports, declarations, source maps, DCE neutrality, collision checks, and conservative initialization rules. NextJsHx derives it for validated App Router metadata without adding Next behavior to Genes. |
-| `GENES-GAP-AWAIT-SWITCH-001` | P1 | A `switch` on an awaited enum without arguments reads `_hx_index` from the Promise, so the switch matches no case. | Open on genes-ts 2.7.1 (`nxhx-f34.2.9`; genes `genes-jszb`). In the classic profile the switch silently takes no case and the code after it runs, with no diagnostic: an authorization-shaped check fails open. Workaround: store the awaited value in a named local first. |
+| `GENES-GAP-AWAIT-SWITCH-001` | P1 | A `switch` on an awaited enum without arguments read `_hx_index` from the Promise, so the switch matched no case. | Resolved by genes-ts 2.7.3 (genes-ts PR #332; `nxhx-f34.2.9`). `npm run test:compiler-gaps` checks both profiles and runs the classic output. |
 | `GENES-GAP-IMPORT-LOCAL-001` | P1 | A local with the same name as an inferred named import hides that import in its own initializer. | Open on genes-ts 2.7.1 (`nxhx-f34.2.10`; genes `genes-pr5c`). Classic JavaScript gets no compile-time signal and throws at run time. Workaround: give the local a different name. |
 | `GENES-GAP-READONLY-001` | P2 | `haxe.ds.ReadOnlyArray<T>` is emitted as the mutable TypeScript type `T[]`. | Open on genes-ts 2.7.1 (`nxhx-f34.2.6`; genes `genes-g5nt`). Workaround: boundary props use `Array<T>`. |
 | `GENES-GAP-HXX-NESTED-NULL-001` | P3 | HXX rejects a literal `null` inside an inline object prop, even when the expected field is nullable. | Open on genes-ts 2.7.1 (`nxhx-f34.2.12`; genes `genes-zjgz`). Workaround: pass an annotated local. |
@@ -39,14 +39,14 @@ npm run test:compiler-gaps
 ## Gaps re-checked on genes-ts 2.7.1
 
 On 2026-12-16 each gap in this section was compiled again with genes-ts 2.7.1
-(commit `5fa1a48`, which is the current pin and also the head of genes-ts
-`main`) and Haxe 4.3.7, in the TypeScript profile and the classic profile.
+(commit `5fa1a48`) and Haxe 4.3.7, in the TypeScript profile and the classic
+profile. The current pin, 2.7.3, changes only `GENES-GAP-AWAIT-SWITCH-001`.
 Each reduction is small and has no Next.js names. The HXX reductions use only
-`genes.react`. These reductions are not in `npm run test:compiler-gaps`: that
-lane does not allow React names in its source, and the open gaps fail its
-strict TypeScript check.
+`genes.react`. Only the resolved `GENES-GAP-AWAIT-SWITCH-001` is in
+`npm run test:compiler-gaps`. The others are not: that lane does not allow
+React names in its source, and the open gaps fail its strict TypeScript check.
 
-### `GENES-GAP-AWAIT-SWITCH-001`: switch on an awaited enum (open)
+### `GENES-GAP-AWAIT-SWITCH-001`: switch on an awaited enum (resolved)
 
 ```haxe
 enum Decision {
@@ -66,19 +66,20 @@ static function decide(load:() -> Promise<Decision>):Promise<String> {
 }
 ```
 
-Both profiles emit `switch (await load()._hx_index)`. The member access
-applies to the Promise, not to the resolved enum. Strict TypeScript reports
-TS2339 (`_hx_index` does not exist on `Promise<Decision>`). In classic
-JavaScript the switch reads `undefined` and matches no case, so `decide`
-returns `"allowed"` for `Denied`. A switch expression has the same defect. An
-enum constructor with arguments is not affected, because Haxe first stores the
-awaited value in a temporary.
+genes-ts 2.7.1 emitted `switch (await load()._hx_index)` in both profiles. The
+member access applied to the Promise, not to the resolved enum. Strict
+TypeScript reported TS2339 (`_hx_index` does not exist on
+`Promise<Decision>`). In classic JavaScript the switch read `undefined` and
+matched no case, so `decide` returned `"allowed"` for `Denied`. A switch
+expression had the same defect. An enum constructor with arguments was not
+affected, because Haxe first stores the awaited value in a temporary.
 
-The expected output is `switch ((await load())._hx_index)`, or a temporary.
+genes-ts 2.7.3 emits `switch ((await load())._hx_index)`, so the switch reads
+the resolved enum.
 
-Workaround: `GuardedAction` stores the awaited `AuthorizationDecision` in a
-named local before it switches. Keep that local until a fixed genes-ts is
-pinned.
+`GuardedAction` still stores the awaited `AuthorizationDecision` in a named
+local before it switches. The local is correct with every genes-ts release,
+so it stays.
 
 ### `GENES-GAP-IMPORT-LOCAL-001`: local with the name of an import (open)
 

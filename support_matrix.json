@@ -94,12 +94,12 @@
     },
     "genesTs": {
       "name": "genes-ts",
-      "version": "2.7.1",
-      "commit": "5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50",
-      "gitDescribe": "v2.7.1",
+      "version": "2.7.3",
+      "commit": "c708b944889dcf5ca4b09b3012e7b85d95cf690c",
+      "gitDescribe": "v2.7.3",
       "haxeVersion": "4.3.7",
       "typescriptSpec": "npm:@typescript/typescript6@6.0.2",
-      "baselineReason": "The exact immutable v2.7.1 commit preserves Haxe-checked HXX, direct JSX, strict boundary types, declarations, source maps, TypeScript 5/6/7, and classic JavaScript. It types a function-valued React State replacement under strict TypeScript, keeps declaration locations in HXX editor requests, checks keys on direct HXX list items, adds typed React store and action Hooks, IDs, and Suspense to genes.react, and reports module-function and Async.build diagnostics at the authored Haxe position. It also retains the compiler-data helper for development hosts, the generic closed CSS Module imports, module-level React components, typed JavaScript Array operations, and other compiler improvements from earlier releases. NextJsHx consumes these generic capabilities and keeps only Next.js graph, adapter, route, and error policy here. The Genes CI run passed on the exact release commit. NextJsHx also checks the exact pin through Haxe, strict TypeScript, production Next builds, server behavior, and browser behavior."
+      "baselineReason": "The exact immutable v2.7.3 commit preserves Haxe-checked HXX, direct JSX, strict boundary types, declarations, source maps, TypeScript 5/6/7, and classic JavaScript. It reads the case number of an awaited enum from the resolved value, so a switch on it cannot skip a denied decision. It types a function-valued React State replacement under strict TypeScript, keeps declaration locations in HXX editor requests, checks keys on direct HXX list items, adds typed React store and action Hooks, IDs, and Suspense to genes.react, and reports module-function and Async.build diagnostics at the authored Haxe position. It also retains the compiler-data helper for development hosts, the generic closed CSS Module imports, module-level React components, typed JavaScript Array operations, and other compiler improvements from earlier releases. NextJsHx consumes these generic capabilities and keeps only Next.js graph, adapter, route, and error policy here. The Genes CI run passed on the exact release commit. NextJsHx also checks the exact pin through Haxe, strict TypeScript, production Next builds, server behavior, and browser behavior."
     }
   },
   "lanes": [
@@ -114,7 +114,7 @@
         "reactDom": "19.3.1",
         "typescript": "6.0.2",
         "haxe": "4.3.7",
-        "genesTs": "2.7.1",
+        "genesTs": "2.7.3",
         "node": ["20.9.0", "24.18.0"],
         "bundlers": ["turbopack", "webpack"]
       },
@@ -142,7 +142,7 @@
         "reactDom": "19.3.1",
         "typescript": "6.0.2",
         "haxe": "4.3.7",
-        "genesTs": "2.7.1",
+        "genesTs": "2.7.3",
         "node": ["24.18.0"],
         "bundlers": []
       },
@@ -163,8 +163,8 @@
       "requiredFiles": ["haxelib.json", "package.json", ".haxerc"],
       "identity": {
         "name": "genes-ts",
-        "version": "2.7.1",
-        "commit": "5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50",
+        "version": "2.7.3",
+        "commit": "c708b944889dcf5ca4b09b3012e7b85d95cf690c",
         "haxeVersion": "4.3.7",
         "typescriptSpec": "npm:@typescript/typescript6@6.0.2"
       }

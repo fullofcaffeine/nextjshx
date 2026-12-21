@@ -11,7 +11,7 @@ export const NEXT_VERSION = "16.5.3";
 export const REACT_VERSION = "19.3.1";
 export const TYPESCRIPT_VERSION = "6.0.2";
 export const GENES_TS_IDENTITY =
-  "2.7.1+5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50";
+  "2.7.3+c708b944889dcf5ca4b09b3012e7b85d95cf690c";
 export const NEXT_UPSTREAM_VERSION = "16.6.0-canary.10";
 export const NEXT_UPSTREAM_COMMIT =
   "1cfeadb4f8b98f93e3336e0f47f3b2a5f2aae2cd";

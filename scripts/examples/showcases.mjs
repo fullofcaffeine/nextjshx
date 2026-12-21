@@ -34,7 +34,7 @@ const TSC_BIN = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 // starts with its own Next. Unset, `verify commerce` checks and builds the Haxe example. An empty
 // value fails, so a blank variable cannot test whatever build is in the current folder.
 const COMMERCE_APP_DIR = process.env.COMMERCE_APP_DIR;
-const GENES_COMMIT = "5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50";
+const GENES_COMMIT = "c708b944889dcf5ca4b09b3012e7b85d95cf690c";
 const VIEWPORTS = Object.freeze([
   Object.freeze({ name: "desktop", width: 1440, height: 1000 }),
   Object.freeze({ name: "mobile", width: 390, height: 844 }),
@@ -591,7 +591,7 @@ async function readOwnedOutputs(showcase, options = {}) {
   if (options.allowStaleCompilerIdentity !== true) {
     assert.equal(
       manifest.genesVersion,
-      `2.7.1+${GENES_COMMIT}`,
+      `2.7.3+${GENES_COMMIT}`,
       `${showcase.name} manifest genes identity drifted`,
     );
   }

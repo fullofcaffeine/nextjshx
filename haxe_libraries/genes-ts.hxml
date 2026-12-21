@@ -1,7 +1,7 @@
-# @install: lix --silent download "gh://github.com/fullofcaffeine/genes-ts#5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50" into genes-ts/2.7.1/github/5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50
+# @install: lix --silent download "gh://github.com/fullofcaffeine/genes-ts#c708b944889dcf5ca4b09b3012e7b85d95cf690c" into genes-ts/2.7.3/github/c708b944889dcf5ca4b09b3012e7b85d95cf690c
 -lib helder.set
--cp ${HAXE_LIBCACHE}/genes-ts/2.7.1/github/5fa1a48f3ad44c9b7adaf67e0d91ba9e6d617d50/src
--D genes-ts=2.7.1
+-cp ${HAXE_LIBCACHE}/genes-ts/2.7.3/github/c708b944889dcf5ca4b09b3012e7b85d95cf690c/src
+-D genes-ts=2.7.3
 -D js-es=6
 --macro genes.Generator.use()
 --macro genes.js.Async.enable()

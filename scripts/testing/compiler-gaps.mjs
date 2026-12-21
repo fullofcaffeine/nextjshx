@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "tests/compiler-gaps");
@@ -121,6 +121,25 @@ function verifyCurrentOutput() {
     const profile = extension === "ts" ? "typescript" : "classic";
     absent(`out/${profile}/compiler_gaps/UnretainedEntry.${extension}`);
   }
+
+  for (const [profile, file] of [
+    ["TypeScript", "out/typescript/compiler_gaps/AwaitedSwitch.ts"],
+    ["classic JavaScript", "out/classic/compiler_gaps/AwaitedSwitch.js"],
+  ]) {
+    assert.match(
+      read(file),
+      /switch \(\(await load\(\)\)\._hx_index\)/,
+      `${profile} must read the case number from the awaited value, not from the Promise`,
+    );
+  }
+}
+
+/** Runs the classic output, where no type check can find a wrong case number. */
+async function verifyAwaitedSwitch() {
+  const file = path.join(OUT, "classic/compiler_gaps/AwaitedSwitch.js");
+  const { allowed, decide, denied } = await import(pathToFileURL(file).href);
+  assert.equal(await decide(async () => allowed()), "allowed");
+  assert.equal(await decide(async () => denied()), "denied", "a denied decision was skipped");
 }
 
 try {
@@ -129,11 +148,12 @@ try {
   fs.rmSync(OUT, { recursive: true, force: true });
   run("haxe", ["tests/compiler-gaps/build-typescript.hxml"]);
   run("haxe", ["tests/compiler-gaps/build-classic.hxml"]);
+  await verifyAwaitedSwitch();
   verifyCurrentOutput();
   run(process.execPath, [TSC, "--project", "tests/compiler-gaps/tsconfig.typescript.json"]);
   run(process.execPath, [TSC, "--project", "tests/compiler-gaps/tsconfig.classic.json"]);
   console.log(
-    "[compiler-gaps] OK: 1 resolved capability, 1 deferred shape, and 1 DCE policy verified in both output profiles",
+    "[compiler-gaps] OK: 2 resolved capabilities, 1 deferred shape, and 1 DCE policy verified in both output profiles",
   );
 } catch (error) {
   console.error(`[compiler-gaps] ERROR: ${error.message}`);
