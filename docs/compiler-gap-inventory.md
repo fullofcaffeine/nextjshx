@@ -40,7 +40,9 @@ npm run test:compiler-gaps
 
 On 2026-12-16 each gap in this section was compiled again with genes-ts 2.7.1
 (commit `5fa1a48`) and Haxe 4.3.7, in the TypeScript profile and the classic
-profile. The current pin, 2.7.3, changes only `GENES-GAP-AWAIT-SWITCH-001`.
+profile. Of these gaps, the current pin, 2.7.3, changes only
+`GENES-GAP-AWAIT-SWITCH-001`. The same fix also groups an awaited value before
+an enum argument read and before a call.
 Each reduction is small and has no Next.js names. The HXX reductions use only
 `genes.react`. Only the resolved `GENES-GAP-AWAIT-SWITCH-001` is in
 `npm run test:compiler-gaps`. The others are not: that lane does not allow
