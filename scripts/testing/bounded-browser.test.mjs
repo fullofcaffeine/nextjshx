@@ -57,8 +57,9 @@ async function runProof(browser, body) {
   await browser.close();
 }
 
-function launchFake(browser, { timeouts = {}, processControl, logs = [] }) {
+function launchFake(browser, { timeouts = {}, processControl, leftoverCheckMs, logs = [] }) {
   return launchBoundedBrowser({
+    leftoverCheckMs,
     label: "fake-harness",
     executablePath: CHROME,
     launch: async () => browser,
@@ -181,6 +182,111 @@ test("a healthy browser closes once and terminates nothing", { timeout: 5_000 },
   await browser.close();
   assert.equal(closeCalls, 1);
   assert.deepEqual(signals, []);
+});
+
+// A close that ends only when `kill` signals the group, as Playwright's close
+// does while a helper holds the pipes. `tables` are the process tables of the
+// calls; the last one repeats.
+function heldClose(tables) {
+  const control = fakeProcessControl();
+  let calls = 0;
+  let release;
+  const closing = new Promise((resolve) => {
+    release = resolve;
+  });
+  control.processControl.processList = async () => tables[Math.min(calls++, tables.length - 1)];
+  control.processControl.kill = (pid, signal) => {
+    control.signals.push([pid, signal]);
+    release();
+  };
+  return { ...control, close: () => closing };
+}
+
+test("a close stops the helpers that outlive their Chrome", { timeout: 5_000 }, async () => {
+  const logs = [];
+  const leftover = PROCESS_TABLE.filter(({ pid }) => pid !== 4_100);
+  const { signals, processControl, close } = heldClose([PROCESS_TABLE, leftover]);
+  const browser = await launchFake(fakeBrowser({ close }), {
+    leftoverCheckMs: 5,
+    timeouts: { close: 2_000 },
+    processControl,
+    logs,
+  });
+  await browser.close();
+  assert.deepEqual(signals, [[-4_100, "SIGKILL"]]);
+  assert.match(logs.join("\n"), /Chrome 4100 exited and left 1 helper/);
+});
+
+test("a close leaves a running Chrome, an empty group, and one single sighting alone", { timeout: 5_000 }, async () => {
+  const leftover = PROCESS_TABLE.filter(({ pid }) => pid !== 4_100);
+  const empty = leftover.filter(({ pgid }) => pgid !== 4_100);
+  for (const tables of [
+    [PROCESS_TABLE],
+    [PROCESS_TABLE, empty],
+    [PROCESS_TABLE, leftover, empty],
+    // A group that already had no leader when the close began is not owned.
+    [leftover],
+  ]) {
+    const { signals, processControl } = heldClose(tables);
+    const browser = await launchFake(
+      fakeBrowser({ close: () => new Promise((resolve) => setTimeout(resolve, 60)) }),
+      { leftoverCheckMs: 5, processControl },
+    );
+    await browser.close();
+    assert.deepEqual(signals, []);
+  }
+});
+
+test("a close still runs when the process table cannot be read", { timeout: 5_000 }, async () => {
+  let closed = false;
+  const { processControl } = fakeProcessControl();
+  processControl.processList = async () => {
+    throw new Error("ps failed");
+  };
+  const browser = await launchFake(
+    fakeBrowser({
+      close: async () => {
+        closed = true;
+      },
+    }),
+    { processControl },
+  );
+  await browser.close();
+  assert(closed);
+});
+
+test("a close ends when a real helper outlives its real leader", { timeout: 30_000 }, async () => {
+  // Node plays Chrome: a detached leader starts a helper that inherits its
+  // output pipe, and then the leader exits. Node sends "close" for the leader
+  // only when the helper is gone, as for Playwright's Chrome.
+  const helper = "setInterval(() => {}, 1000)";
+  const leader = spawn(
+    process.execPath,
+    [
+      "-e",
+      `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "inherit" });
+       console.log("ready"); process.stdin.once("data", () => process.exit(0));`,
+    ],
+    { detached: true, stdio: ["pipe", "pipe", "inherit"] },
+  );
+  const ended = new Promise((resolve) => leader.once("close", resolve));
+  await new Promise((resolve) => leader.stdout.once("data", resolve));
+  const logs = [];
+  const browser = await launchBoundedBrowser({
+    label: "real-helper",
+    executablePath: process.execPath,
+    launch: async () => ({
+      close: () => {
+        leader.stdin.write("exit");
+        return ended;
+      },
+    }),
+    leftoverCheckMs: 100,
+    timeouts: { close: 20_000 },
+    log: (message) => logs.push(message),
+  });
+  await browser.close();
+  assert.match(logs.join("\n"), new RegExp(`Chrome ${leader.pid} exited and left 1 helper`));
 });
 
 test("the process-kill path only targets owned children", { timeout: 5_000 }, async () => {

@@ -693,6 +693,12 @@ page 60 s, and close 30 s. A step that misses its deadline fails with an error
 that names the step, and the test is not retried. The module then stops only
 the Chrome process that this Node process launched. It does not change
 navigation or assertion timeouts; each test keeps those.
+
+Chrome can also exit and leave a helper process behind. Its own watchdog ends a
+teardown that takes more than 10 s, and then a busy network helper can live on
+and hold the output pipes that `browser.close()` waits for. So during a close,
+the module looks every 2 s for the rest of a Chrome that it launched and that
+has exited, stops it, and writes one line about it.
 `npm run test:bounded-browser` tests the module.
 
 Some Playwright calls inside a test also have no timeout of their own:

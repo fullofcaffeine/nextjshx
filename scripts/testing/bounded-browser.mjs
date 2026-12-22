@@ -16,6 +16,12 @@
 // executable. Playwright starts Chrome as the leader of a new process group,
 // so one group signal also stops Chrome's helper processes. A desktop Chrome
 // is never a child of this process, so it is never a match.
+//
+// Chrome can also exit and leave a helper behind. On a loaded host, Chrome's
+// own teardown watchdog ends the main process after 10 s, and a busy network
+// helper can live on. The helper holds the output pipes, so Playwright's close
+// waits for it. During a close, the module therefore stops the rest of a group
+// whose Chrome process is gone (nxhx-30u).
 
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -28,6 +34,9 @@ export const BROWSER_STEP_TIMEOUTS = Object.freeze({
   newPage: 60_000,
   close: 30_000,
 });
+
+/** How often a close looks for helpers that outlived their Chrome process. */
+const LEFTOVER_CHECK_MS = 2_000;
 
 const PROCESS_TABLE_TIMEOUT_MS = 10_000;
 
@@ -185,6 +194,72 @@ export async function terminateOwnedBrowserProcesses({
 }
 
 /**
+ * Close a browser, and stop the helpers that outlive its main process. A group
+ * is stopped only when two checks in a row find members but no leader: the
+ * leader was an owned browser process when the close began. While a member
+ * lives, the system does not give the group's id to another process.
+ */
+async function closeWithoutLeftovers(
+  close,
+  {
+    executablePath,
+    parentPid = process.pid,
+    processList = listProcesses,
+    realpath = fs.realpath,
+    kill = (pid, signal) => process.kill(pid, signal),
+  },
+  { checkMs, report },
+) {
+  // Without a process table, the close still runs, with only its deadline.
+  const owned = await findOwnedBrowserProcesses({
+    executablePath,
+    parentPid,
+    processList,
+    realpath,
+  }).catch(() => []);
+  const groups = new Map(
+    owned.filter(({ pid, pgid }) => pid === pgid).map(({ pid }) => [pid, 0]),
+  );
+  let open = true;
+  const closing = close().finally(() => {
+    open = false;
+  });
+  async function check() {
+    const processes = await processList();
+    for (const [group, sightings] of groups) {
+      const members = processes.filter(({ pgid }) => pgid === group);
+      const leaderless = members.length > 0 && members.every(({ pid }) => pid !== group);
+      groups.set(group, leaderless ? sightings + 1 : 0);
+      if (open && leaderless && sightings >= 1) {
+        kill(-group, "SIGKILL");
+        groups.delete(group);
+        report(group, members.length);
+      }
+    }
+  }
+  let checking = false;
+  const timer = setInterval(async () => {
+    if (checking) {
+      return;
+    }
+    checking = true;
+    try {
+      await check();
+    } catch {
+      // A failed check is not a failed close: the close keeps its deadline.
+    } finally {
+      checking = false;
+    }
+  }, checkMs);
+  timer.unref();
+  try {
+    await closing;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/**
  * Launch a browser with bounded lifecycle steps.
  *
  * `launch` is a function that starts the browser, for example
@@ -212,6 +287,7 @@ export async function launchBoundedBrowser({
   executablePath,
   launch,
   timeouts = {},
+  leftoverCheckMs = LEFTOVER_CHECK_MS,
   processControl = {},
   log = (message) => console.error(message),
 }) {
@@ -290,7 +366,20 @@ export async function launchBoundedBrowser({
         return;
       }
       closed = true;
-      await cleanup("browser.close", () => browser.close(), cause);
+      await cleanup(
+        "browser.close",
+        () =>
+          closeWithoutLeftovers(
+            () => browser.close(),
+            { executablePath, ...processControl },
+            {
+              checkMs: leftoverCheckMs,
+              report: (group, count) =>
+                log(`${label}: Chrome ${group} exited and left ${count} helper process(es); stopped them so that browser.close can end`),
+            },
+          ),
+        cause,
+      );
     },
   };
 }
