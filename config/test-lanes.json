@@ -1228,7 +1228,7 @@
       "npmScript": "test:cli",
       "coveredBy": "cli.all",
       "owners": ["CLI commands"],
-      "paths": ["tools/cli/src/cli.ts", "tools/cli/src/commands.ts", "tools/cli/test/commands.test.ts", "tools/cli/test/cli-entrypoint.test.ts", "tools/cli/test/support/**"],
+      "paths": ["tools/cli/src/cli.ts", "tools/cli/src/commands.ts", "tools/cli/src/react-lint*.ts", "tools/cli/test/commands.test.ts", "tools/cli/test/react-lint.test.ts", "tools/cli/test/cli-entrypoint.test.ts", "tools/cli/test/support/**"],
       "reverseDependencies": ["fixture.stable.primary", "example.mixed.full", "showcases.all", "todo.build"],
       "ring": "R2",
       "costClass": "medium",

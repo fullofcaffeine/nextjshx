@@ -29,7 +29,7 @@ export interface ProcessRequest {
    * setting, the process has no time limit.
    */
   readonly timeoutMs?: number;
-  readonly source: "git" | "haxe" | "next" | "next-build" | "tsc";
+  readonly source: "git" | "haxe" | "next" | "next-build" | "react-lint" | "tsc";
 }
 
 /**

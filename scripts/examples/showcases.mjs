@@ -481,6 +481,9 @@ async function verifySourceContracts() {
     assert.deepEqual(packageValue.dependencies, showcase.dependencies);
     assert.deepEqual(packageValue.devDependencies, {
       "@tailwindcss/cli": "4.3.3",
+      "@typescript-eslint/parser": "8.74.0",
+      eslint: "10.16.0",
+      "eslint-plugin-react-hooks": "7.1.1",
       tailwindcss: "4.3.3",
       typescript: "6.0.2",
     });

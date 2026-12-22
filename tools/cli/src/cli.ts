@@ -82,7 +82,8 @@ Commands:
   release    Leave one verified adapter in place while dropping its ownership.
   repair     Restore one missing or modified owned adapter from the Haxe plan.
   typecheck  Compile Haxe, publish the current adapters as generate --no-check
-             does, then run Next route typegen and strict TypeScript.
+             does, then run Next route typegen, strict TypeScript,
+             and the React Hooks lint.
   routes     Report Haxe/native routes, ownership, parameters, and optional parity.
   boundaries Explain Haxe-known boundaries and available Next client artifacts.
   profile    Report configured output policy, maturity, and capability gaps.
@@ -517,6 +518,7 @@ function humanTypecheck(result: TypecheckCommandResult): string {
     }),
     `next typegen: ${result.nextTypegen}`,
     `strict TypeScript: ${result.typescript}`,
+    `React Hooks lint: ${result.reactLint}`,
   ].join("\n");
 }
 

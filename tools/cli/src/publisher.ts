@@ -42,6 +42,7 @@ import {
   preflightGeneratedOutputs,
   preflightOwnershipTransfer,
 } from "./ownership-preflight.js";
+import { CliDiagnosticError } from "./cli-diagnostic.js";
 import { OwnershipDiagnosticError } from "./ownership-diagnostic.js";
 import { validateOutputPath } from "./ownership-path.js";
 import {
@@ -197,6 +198,19 @@ class PostValidationFailure extends Error {
     super("post-publication validation failed");
     this.name = "PostValidationFailure";
   }
+}
+
+/**
+ * What the failed check said. The message of a CLI diagnostic only names the
+ * check, for example "strict TypeScript exited unsuccessfully". The errors that
+ * the user must fix are in its other fields.
+ */
+function validationErrorText(error: unknown): string {
+  if (error instanceof CliDiagnosticError) {
+    const { actual, resolution } = error.diagnostic;
+    return `${error.message}\n${actual}\n${resolution}`;
+  }
+  return error instanceof Error ? error.message : "unknown validation failure";
 }
 
 async function runPostValidation(
@@ -1946,9 +1960,7 @@ export async function publishGeneratedOutputs(
           : "Validation failed on a tree that this run did not change. Nothing was published or restored, so every file stays as it was. The error can come from a generated adapter, or from an input that NextJsHx does not track: native TypeScript files, tsconfig.json, or installed dependencies.",
         ".nextjshx",
         "a successful Next typecheck or configured validation oracle",
-        error.validationError instanceof Error
-          ? error.validationError.message
-          : "unknown validation failure",
+        validationErrorText(error.validationError),
         error.published
           ? "Fix the generated adapters or application types, then publish the complete tree again."
           : "Read the error in the actual field. Fix what it names: for a generated adapter, change its Haxe source; otherwise fix the native TypeScript file, tsconfig.json, or the installed dependencies. Then run the command again.",

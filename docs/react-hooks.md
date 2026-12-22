@@ -474,6 +474,9 @@ the `genes.react` audit knows a component only as an uppercase
 static `render` of its class. Its messages also name `@:next.clientComponent`,
 the marker that a NextJsHx author writes.
 
+In an application, `typecheck`, `generate`, and `build` run the official React
+Hooks lint on every generated module; see [React Hooks lint](cli.md#react-hooks-lint).
+
 Haxe is the primary typechecker for Haxe Hook bodies. Strict TypeScript and
 Next remain independent parity and graph checks, not a substitute for Haxe
 soundness. The official React lint lane validates native TypeScript Hooks,

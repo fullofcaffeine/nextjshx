@@ -35,6 +35,7 @@ import {
   NEXT_VERSION,
   REACT_VERSION,
 } from "../src/toolchain-identities.js";
+import { installFakeReactLint } from "./support/react-lint-packages.js";
 
 const REPOSITORY_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -76,6 +77,7 @@ function fixtureRoot(options: { readonly nativePage?: boolean } = {}): string {
     name: "typescript",
     version: "6.0.2",
   });
+  installFakeReactLint(root);
   if (options.nativePage === true) {
     writeFileSync(
       path.join(root, "src/app/page.tsx"),
@@ -958,6 +960,7 @@ test("setup supports a workspace-contained sibling Haxe source root without clai
       name: "typescript",
       version: "6.0.2",
     });
+    installFakeReactLint(workspace);
     writeJson(path.join(root, "nextjshx.config.json"), {
       $schema: "https://nextjshx.dev/schemas/config-v2.json",
       schemaVersion: 2,
@@ -1014,6 +1017,26 @@ test("setup supports a workspace-contained sibling Haxe source root without clai
     assert.equal(second.action, "unchanged");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("init names the missing packages of the React Hooks lint", () => {
+  const root = fixtureRoot();
+  try {
+    rmSync(path.join(root, "node_modules/eslint"), { recursive: true });
+    assert.throws(
+      () => runInitCommand({ start: root, runtime: runtime([]) }),
+      (error) => {
+        assert(error instanceof CliDiagnosticError);
+        assert.equal(error.diagnostic.code, "NXHX-CLI-INIT-0015");
+        assert.match(error.diagnostic.actual, /^eslint missing; /);
+        assert.match(error.diagnostic.resolution, /npm install --save-dev/);
+        return true;
+      },
+    );
+    assert.equal(existsSync(path.join(root, "nextjshx.config.json")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

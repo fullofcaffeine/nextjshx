@@ -93,6 +93,18 @@ import {
   type RouteShape,
   type RouteTopology,
 } from "./route-topology.js";
+import {
+  type ReactLintRequest,
+  parseReactLintReport,
+} from "./react-lint-report.js";
+import {
+  REACT_LINT_INSTALL,
+  REACT_LINT_REQUIREMENT,
+  REACT_LINT_RUNNER,
+  describeFindings,
+  installedReactLint,
+  isLintedModule,
+} from "./react-lint.js";
 import { haxeInputPaths } from "./haxe-inputs.js";
 import {
   GENES_TS_IDENTITY,
@@ -289,6 +301,7 @@ export interface TypecheckCommandResult {
   readonly publication: PublicationResult;
   readonly nextTypegen: "passed";
   readonly typescript: "passed";
+  readonly reactLint: "passed";
 }
 
 export type RouteOrigin = "haxe" | "native";
@@ -384,7 +397,8 @@ export type DoctorCheckCode =
   | "NXHX-DOCTOR-SCRIPTS-0009"
   | "NXHX-DOCTOR-PLAN-0010"
   | "NXHX-DOCTOR-UPSTREAM-0011"
-  | "NXHX-DOCTOR-UNSUPPORTED-0012";
+  | "NXHX-DOCTOR-UNSUPPORTED-0012"
+  | "NXHX-DOCTOR-REACT-LINT-0013";
 
 export interface DoctorCheck {
   readonly code: DoctorCheckCode;
@@ -1260,15 +1274,17 @@ function readPackage(file: string): Record<string, unknown> {
   );
 }
 
+/** Where an application's packages can be installed, nearest first. */
+function packageRoots(context: ProjectContext): readonly string[] {
+  return [context.discovery.packageRoot, context.discovery.workspaceRoot];
+}
+
 function installedPackageJson(
   context: ProjectContext,
   packageName: string,
 ): string {
   const segments = packageName.split("/");
-  for (const root of [
-    context.discovery.packageRoot,
-    context.discovery.workspaceRoot,
-  ]) {
+  for (const root of packageRoots(context)) {
     const candidate = path.join(
       root,
       "node_modules",
@@ -1638,7 +1654,113 @@ function validationCommands(
       productionFiles,
     );
   }
+  runReactLint(context, runtime);
   return Object.freeze({ next: nextResult, typescript: tscResult });
+}
+
+/**
+ * Check React's Hook rules in every module that NextJsHx owns: the Genes
+ * output and the adapters, exactly as the ownership manifest lists them.
+ *
+ * Why every module: Genes output carries no `"use client"`, and a shared
+ * custom Hook looks like any other module, so a list of client modules could
+ * miss one. The Haxe compiler already rejects a misplaced Hook that it knows.
+ * This second check also sees dependency lists and Hooks from npm packages.
+ */
+function runReactLint(
+  context: ProjectContext,
+  runtime: ReturnType<typeof runtimeValue>,
+): void {
+  const root = context.discovery.packageRoot;
+  const installed = installedReactLint(packageRoots(context));
+  if (installed.modules === null) {
+    cliFailure(
+      "NXHX-CLI-REACT-0017",
+      "The React Hooks lint cannot run.",
+      "ESLint packages",
+      REACT_LINT_REQUIREMENT,
+      installed.found,
+      `${REACT_LINT_INSTALL}.`,
+    );
+  }
+  const manifest = readManifest(context);
+  const adapters = manifest?.outputs ?? [];
+  const files = [...(manifest?.compilerOutputs ?? []), ...adapters]
+    .map((output) => output.path)
+    .filter(isLintedModule);
+  const lint: ReactLintRequest = { root, modules: installed.modules, files };
+  const relativeRequest = `${PLAN_DIRECTORY}/${runtime.uuid()}.react-lint.json`;
+  const requestFile = path.join(root, ...relativeRequest.split("/"));
+  ensurePlanDirectory(root);
+  let result: ProcessResult;
+  try {
+    writeFileSync(requestFile, JSON.stringify(lint), {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
+    result = runtime.processRunner({
+      command: process.execPath,
+      args: [REACT_LINT_RUNNER, relativeRequest],
+      cwd: root,
+      source: "react-lint",
+    });
+  } finally {
+    cleanPlanFile(requestFile);
+  }
+  const report =
+    result.exitCode === 0 ? parseReactLintReport(result.stdout, files) : null;
+  if (report === null || report.unchecked.length > 0 || files.length === 0) {
+    cliFailure(
+      "NXHX-CLI-REACT-0017",
+      "The React Hooks lint did not check every generated module.",
+      "generated modules",
+      `a lint result for each of ${files.length} modules, and at least one module`,
+      report === null
+        ? `exit ${result.exitCode}: ${processOutput(result).slice(0, 4_096)}`
+        : report.unchecked
+            .slice(0, 20)
+            .map((item) => `${item.file}:${item.message}`)
+            .join("\n"),
+      "Read the error in the actual field. Reinstall the ESLint packages if they cannot start.",
+    );
+  }
+  if (report.findings.length > 0) {
+    cliFailure(
+      "NXHX-CLI-REACT-0017",
+      "Generated code breaks the rules of React Hooks.",
+      `${report.findings.length} finding(s) in ${new Set(report.findings.map((item) => item.file)).size} generated module(s)`,
+      "no finding of react-hooks/rules-of-hooks, exhaustive-deps, or purity",
+      describeFindings(report.findings, (file) =>
+        authoredModule(context, adapters, file),
+      ),
+      "Fix the named Haxe source, not the generated file. React treats every " +
+        "function named use plus a capital letter, such as useTx, as a Hook: " +
+        "rename a function that is not one.",
+    );
+  }
+}
+
+/** The Haxe source of a generated file: an adapter's type, or a module file. */
+function authoredModule(
+  context: ProjectContext,
+  adapters: GeneratedOutputManifest["outputs"],
+  file: string,
+): string | null {
+  const adapter = adapters.find((output) => output.path === file);
+  if (adapter !== undefined) {
+    return adapter.source;
+  }
+  const root = context.discovery.packageRoot;
+  const module = path.posix
+    .relative(context.config.haxe.generatedRoot, file)
+    .replace(/\.[^.]+$/, ".hx");
+  const source = context.config.haxe.sourceRoots
+    .map((sourceRoot) => path.join(root, sourceRoot, module))
+    .find((candidate) => existsSync(candidate));
+  return source === undefined
+    ? null
+    : path.relative(root, source).split(path.sep).join("/");
 }
 
 /**
@@ -2975,6 +3097,7 @@ export async function runTypecheckCommand(
     publication,
     nextTypegen: "passed",
     typescript: "passed",
+    reactLint: "passed",
   });
 }
 
@@ -3891,6 +4014,7 @@ export async function runDoctorCommand(
   const reactVersion = installedVersion(context, "react");
   const reactDomVersion = installedVersion(context, "react-dom");
   const typescriptVersion = installedVersion(context, "typescript");
+  const reactLint = installedReactLint(packageRoots(context));
   checks.push(
     doctorCheck(
       "NXHX-DOCTOR-PACKAGES-0004",
@@ -3903,6 +4027,15 @@ export async function runDoctorCommand(
       `react ${reactVersion ?? "missing"}; react-dom ${reactDomVersion ?? "missing"}; ` +
         `typescript ${typescriptVersion ?? "missing"}`,
       `Install React/React DOM ${REACT_VERSION} and TypeScript ${TYPESCRIPT_VERSION}.`,
+    ),
+    doctorCheck(
+      "NXHX-DOCTOR-REACT-LINT-0013",
+      reactLint.modules === null ? "fail" : "pass",
+      "React Hooks lint",
+      reactLint.found,
+      reactLint.modules === null
+        ? `The checks need ${REACT_LINT_REQUIREMENT}. ${REACT_LINT_INSTALL}.`
+        : "No action required.",
     ),
     inspectConfiguredPaths(context),
     inspectManifestCheck(context),

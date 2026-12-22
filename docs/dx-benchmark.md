@@ -321,6 +321,12 @@ record below.
   581 → 585, twin config 447 → 451 (1.30, as before), all areas
   30,118 → 30,122 for Haxe and 20,765 → 20,769 for the twin. Commerce is
   unchanged. Code is unchanged.
+- nxhx-s8y.6.8: `nextjshx` now runs the React Hooks lint with the app's own
+  ESLint, so each Haxe app's `package.json` lists `eslint`,
+  `@typescript-eslint/parser`, and `eslint-plugin-react-hooks` (12 tokens and
+  3 lines). Only area 9 moves: Field Ledger config 585 → 597 (1.32), all
+  areas 30,122 → 30,134; commerce config 555 → 567 (1.41), all areas
+  12,499 → 12,511. Code and the twins are unchanged.
 
 | Area | Haxe tokens | Twin tokens | Ratio | D1 target | Haxe lines | Twin lines | Haxe imports | Twin imports |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -333,10 +339,10 @@ record below.
 | 7a App-owned externs and bindings | 1,683 | 0 | - | counts in Code | 303 | 0 | 16 | 0 |
 | 7b shadcn primitives | 1,838 | 1,411 | 1.30 | counts in Code | 405 | 311 | 20 | 20 |
 | 8 Styles (CSS) | 8,143 | 7,896 | 1.03 | none | 258 | 250 | 0 | 0 |
-| 9 Config | 585 | 451 | 1.30 | none | 184 | 113 | 1 | 4 |
+| 9 Config | 597 | 451 | 1.32 | none | 187 | 113 | 1 | 4 |
 | **Code: areas 1 to 7b** | **21,394** | **12,422** | **1.72** | **at most 0.90** | 2,914 | 1,964 | 294 | 123 |
 | **Boundary: areas 2, 3, 6** | **3,124** | **1,274** | **2.45** | **at most 0.75** | 444 | 169 | 53 | 15 |
-| All: areas 1 to 9 | 30,122 | 20,769 | 1.45 | none | 3,356 | 2,327 | 295 | 127 |
+| All: areas 1 to 9 | 30,134 | 20,769 | 1.45 | none | 3,359 | 2,327 | 295 | 127 |
 
 The file with the most imports is `client/SortableTodoList.hx` in Haxe (38)
 and `components/todo-workbench.tsx` in the twin (15).
@@ -401,10 +407,10 @@ script and its README also changed, which moves no count.
 | 7a App-owned externs and bindings | 1,611 | 0 | - | 304 | 0 | 9 | 0 |
 | 7b shadcn primitives | 1,407 | 1,345 | 1.05 | 315 | 295 | 16 | 16 |
 | 8 Styles (CSS) | 4,118 | 4,109 | 1.00 | 152 | 149 | 0 | 0 |
-| 9 Config | 555 | 403 | 1.38 | 175 | 101 | 1 | 4 |
+| 9 Config | 567 | 403 | 1.41 | 178 | 101 | 1 | 4 |
 | **Code: areas 1 to 7b** | **7,826** | **4,415** | **1.77** | 1,138 | 787 | 116 | 49 |
 | **Boundary: areas 2, 3, 6** | **181** | **94** | **1.93** | 31 | 19 | 0 | 0 |
-| All: areas 1 to 9 | 12,499 | 8,927 | 1.40 | 1,465 | 1,037 | 117 | 53 |
+| All: areas 1 to 9 | 12,511 | 8,927 | 1.40 | 1,468 | 1,037 | 117 | 53 |
 
 The file with the most imports is `client/ShopClient.hx` in Haxe (38) and
 `components/shop.tsx` in the twin (11). The commerce app has no Server Actions
@@ -477,10 +483,10 @@ measure. It shows the size of both pairs together.
 | 7a App-owned externs and bindings | 3,294 | 0 | - | 607 | 0 | 25 | 0 |
 | 7b shadcn primitives | 3,245 | 2,756 | 1.18 | 720 | 606 | 36 | 36 |
 | 8 Styles (CSS) | 12,261 | 12,005 | 1.02 | 410 | 399 | 0 | 0 |
-| 9 Config | 1,140 | 854 | 1.33 | 359 | 214 | 2 | 8 |
+| 9 Config | 1,164 | 854 | 1.36 | 365 | 214 | 2 | 8 |
 | **Code: areas 1 to 7b** | **29,220** | **16,837** | **1.74** | 4,052 | 2,751 | 410 | 172 |
 | **Boundary: areas 2, 3, 6** | **3,305** | **1,368** | **2.42** | 475 | 188 | 53 | 15 |
-| All: areas 1 to 9 | 42,621 | 29,696 | 1.44 | 4,821 | 3,364 | 412 | 180 |
+| All: areas 1 to 9 | 42,645 | 29,696 | 1.44 | 4,827 | 3,364 | 412 | 180 |
 
 Together, the Haxe apps need 1.74 times the twins' code tokens, and 2.42
 times in the boundary areas.
@@ -530,27 +536,21 @@ rejects the mistake.
 | Stage | Field Ledger | TypeScript twin |
 | --- | --- | --- |
 | 1 | `nextjshx generate --no-check`: the Haxe compile and the adapter plan | `next typegen`, `tsc --noEmit`, and the errors and warnings that the Next TypeScript plugin shows in an editor (a scripted `tsserver`) |
-| 2 | The React Hooks lint (`rules-of-hooks`, `exhaustive-deps`, `purity`) that `scripts/examples/todoapp-next.mjs` runs on six generated client modules | `eslint . --max-warnings 0` |
-| 3 | `nextjshx build`, which runs `next build`; its type check reads the strict `tsconfig.json` (see the notes) | `next build` |
+| 2 | None | `eslint . --max-warnings 0` |
+| 3 | `nextjshx build`: strict `tsc` and the React Hooks lint (`rules-of-hooks`, `exhaustive-deps`, `purity`) on every generated module, then `next build` | `next build` |
 | 4 | `next start`, the mistake's witness scenario, then the shared Playwright spec | the same |
 | 5 | Nothing rejects the mistake, but the witness proves that it is live | the same |
 
 Notes on the stages:
 
-- Catalogue ruling 5 makes Field Ledger's stage 2 the repository's own lint of
-  the generated Hooks (6 of 10 client modules; nxhx-s8y.6.8 tracks the gap).
+- The Hooks lint is a part of `nextjshx build` (catalogue ruling 5), so Field
+  Ledger has no stage 2. Before nxhx-s8y.6.8, this repository's build script
+  ran the lint on six of the ten generated client modules, as stage 2.
 - Warnings count, on both sides (catalogue ruling 3).
-- Stage 3 does not run the CLI's own strict `tsc`. `nextjshx build` runs its
-  strict `tsc` check and its route parity probe only when it publishes changed
-  output (`tools/cli/src/publisher.ts`). Stage 1 already published the output,
-  so stage 3 finds nothing changed and skips both. The type check inside
-  `next build` reads the same strict `tsconfig.json`, which includes every
-  generated file. So a type error in the generated TypeScript still fails
-  stage 3: M02 and M14 came from that check. The harness does not force the
-  CLI check. It would repeat the Haxe compile on every row, only to check the
-  same files with the same options. The one extra check would be the route
-  parity probe, which type-checks each planned route against Next's typed
-  routes. No row that passes stage 3 changes a route.
+- Stage 1 already published the output, so stage 3 finds nothing changed. It
+  still runs every check of the CLI, because nothing records that this tree
+  was checked before. So a type error in the generated TypeScript fails stage
+  3 before `next build` starts, as M02 and M14 do.
 - At stage 4, a witness problem is a server error, a browser error, or an
   HTTP status of 400 or more that the witness does not expect. The witness
   rejects the mistake only when two runs, each on a fresh server, both see a
@@ -706,14 +706,16 @@ that rejected the mistake.
 | M20 | Retry makes a new idempotency key | 4 runtime | 4 runtime | 4 | tie |
 | M12c | M12 with the raw values coerced to strings (not counted) | 1 compile (Haxe) | 4 runtime | 4 (M12's note) | earlier |
 
-**The D4 rule is not met.** Catalogue ruling 5 asks for two results until
-`nextjshx` itself ships the Hooks lint (nxhx-s8y.6.8), and the conclusion uses
-the second:
+**The D4 rule is not met.** When this run was made, only this repository's
+build script ran the Hooks lint, so ruling 5 then asked for two results, and
+the conclusion uses the second. Since nxhx-s8y.6.8, `nextjshx` itself runs the
+lint, so the next counting run gives one result. This table stays the record of
+the first run:
 
 - With the repository's lint of the generated Hooks: Field Ledger rejects 2
   mistakes strictly earlier (M14 and M17), 17 in the same band, and 1 later
   (M18).
-- Without that lint, which a user's app does not get today: M09's Field Ledger
+- Without that lint, which a user's app did not get then: M09's Field Ledger
   cell counts as stage 5, so Field Ledger rejects 2 earlier, 16 in the same
   band, and 2 later (M18 and M09).
 
@@ -1042,6 +1044,7 @@ says more.
 | 2026-12-17 | `2684844cead917ba20595d125c93f67eaedea9c40d74c749c1f8450d7385dc74` | `5d53168` | Adopt the Next.js security release that the support matrix now pins: next and eslint-config-next in both twins, with their Haxe apps (nxhx-s8y.1.129). `benchmarks/field-ledger-ts/package.json` and `benchmarks/commerce-ts/package.json` set `next` and `eslint-config-next` to the Next release that their Haxe apps now pin; the React pins did not change. `npm install` rewrote each twin's `package-lock.json`: only `next`, `@next/env`, `@next/eslint-plugin-next`, `eslint-config-next`, and the `@next/swc-*` binaries changed in version, each with its registry integrity. npm also moved the indirect `fastq` from 1.20.3 to 1.20.5 in both twins; that entry is back at 1.20.3, and `npm ci` and a second `npm install` keep the lockfile byte for byte. No twin source or config file changed: with the new release, both twins type-check, lint with no warning, build, and pass their browser tests (Field Ledger 14 of 14 spec tests, commerce smoke). D1 does not change: `node scripts/benchmarks/dx-tokens.mjs` still prints area 9 as Field Ledger 581 Haxe and 447 twin tokens, commerce 555 and 403. The D4 result is still the pre-pin baseline and no counting run exists, so catalogue ruling 7 measures no row again. The spec, `playwright.config.mjs`, the D4 files, and the `AGENTS.md` copies did not change. 166 files. | Verdict: approved 3b72b6b9abeb984da6ce534585faffeb8f17a1cb by claude-fable-5-2 |
 | 2026-12-17 | `e257a7c7b2525c461f53b4f5d756e0dd52ecad0fd25d11cbed9da3d10c47be0d` | `4228be6` | Partial Prefetching on in the Field Ledger twin, as in its Haxe app (the pinned Next release recommends it for Cache Components) (nxhx-s8y.1.47). `benchmarks/field-ledger-ts/next.config.ts` gains `partialPrefetching: true` with the two-line comment that `examples/todoapp-next/next.config.mjs` got in 4228be6. Both apps enable Cache Components, and the pinned `next dev` and `next build` warn at each start when this option is not set. Without the line, only the twin's D8 fixture printed that warning, and the two fixtures ran with different prefetch settings. Only this file changed: no other setting, no source file, and no lockfile. With the new line, the twin type-checks, lints with no warning, builds, and passes its browser tests (14 of 14 spec tests), and neither its `next dev` nor its `next build` prints the warning; both print `Partial Prefetching enabled`. D1: the twin's area 9 grows 4 tokens and 1 line (447 → 451), and all twin areas go from 20,765 to 20,769; Code is unchanged. A test in `scripts/benchmarks/d8-fixtures.test.mjs`, which is not frozen, now requires the app and the twin to have the same `partialPrefetching` lines. The twin is also a D4 file, but the D4 result is still the pre-pin baseline and no counting run exists, so catalogue ruling 7 measures no row again. The spec, `playwright.config.mjs`, the D4 mistake files, and the `AGENTS.md` copies did not change. 166 files. | Verdict: approved b6729d8377876900ee02bd0abefa57c1f5770b7a by claude-fable-5-2 |
 | 2026-12-17 | `53297a1344631dbba42d931b974862cd065a09bc23fa059b44dfd783765cf92c` | `eab41c1` | Adopt the Next.js backport release that the support matrix now pins: next and eslint-config-next in both twins, with their Haxe apps (nxhx-s8y.1.141). `benchmarks/field-ledger-ts/package.json` and `benchmarks/commerce-ts/package.json` set `next` and `eslint-config-next` to the Next release that their Haxe apps now pin; the React pins did not change. `npm install` rewrote each twin's `package-lock.json`: only `next`, `@next/env`, `@next/eslint-plugin-next`, `eslint-config-next`, and the eight `@next/swc-*` binaries changed in version, each with its registry integrity. npm also moved the indirect `fastq` from 1.20.3 to 1.20.5 in both twins, as in the previous bump; that entry is back at 1.20.3, and `npm ci` and a second `npm install` keep each lockfile byte for byte. No other lockfile entry changed. No twin source or config file changed: with the new release, both twins type-check, lint with no warning, build, and pass their browser tests (Field Ledger 14 of 14 spec tests, commerce smoke). D1 does not change: `node scripts/benchmarks/dx-tokens.mjs` prints the same output before and after (area 9: Field Ledger 585 Haxe and 451 twin tokens, commerce 555 and 403). The Field Ledger twin is also a D4 file, but the D4 result is still the pre-pin baseline and no counting run exists, so catalogue ruling 7 measures no row again. The spec, `playwright.config.mjs`, the D4 mistake files, and the `AGENTS.md` copies did not change. 166 files. | Verdict: approved cd37a3f7d9f9de7ae006060ce33705bb78a64690 by claude-fable-5-2 |
+| 2026-12-22 | `51b75037fc83c796ea43c2bddad9407a9b673561cf97a625f26f4cb881484046` | `0c0d5c5` | The Hooks lint moved into `nextjshx` (nxhx-s8y.6.8), the change that the catalogue expected. `scripts/benchmarks/dx-mistakes.mjs` drops Field Ledger's stage 2 and its list of six modules, and it links the three lint packages into the copied app; a lint finding now rejects a mistake at stage 3, inside `nextjshx build`, in the same compile band. `docs/dx-mistake-catalogue.md` changes rulings 4 and 5, their notes, the stage table, and the list of expected changes to match. No mistake, patch, witness, injection site, or twin changed. No counting run exists, so ruling 7 measures no row again. 166 files. | pending review |
 
 ## D7 editor support
 

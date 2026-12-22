@@ -507,7 +507,7 @@ without overwriting either file.
 nextjshx typecheck [--json] [--config <path>]
 ```
 
-`typecheck` checks the current Haxe source. It does four steps:
+`typecheck` checks the current Haxe source. It does five steps:
 
 1. It compiles Haxe normally, so the genes-ts output is current.
 2. It publishes the current adapter plan through the same transaction as
@@ -517,8 +517,10 @@ nextjshx typecheck [--json] [--config <path>]
    option explicitly disabled, and runs strict no-emit TypeScript on the
    production files (see
    [Route types from `next dev`](#route-types-from-next-dev)).
-4. It reads the adapters, the genes-ts output, and the ownership manifest
-   again, and fails if they changed during step 3.
+4. It checks React's Hook rules in the generated code (see
+   [React Hooks lint](#react-hooks-lint)).
+5. It reads the adapters, the genes-ts output, and the ownership manifest
+   again, and fails if they changed during steps 3 and 4.
 
 `typecheck` writes files. Step 1 rewrites the genes-ts output (`src-gen/` by
 default) in place, also when a later step stops. Step 2 writes the adapters in
@@ -558,12 +560,12 @@ The publication is never silent. The human output prints
 `"unchanged"`. Its `created`, `updated`, `unchanged`, `removed`, and `adopted`
 lists name the paths, and `transactionId` is `null` when nothing was written.
 
-Step 3 runs without the publication lock, so another command can replace the
-tree while the checks read it. Step 4 finds that change and fails with
+Steps 3 and 4 run without the publication lock, so another command can replace
+the tree while the checks read it. Step 5 finds that change and fails with
 `NXHX-CLI-TYPECHECK-0006`, because the result no longer describes the live
-tree. The diagnostic lists each changed path. Step 4 only reads, so the other
+tree. The diagnostic lists each changed path. Step 5 only reads, so the other
 command's tree stays. Run `typecheck` again after that command finishes.
-Step 4 cannot see a change that is undone before it reads the tree.
+Step 5 cannot see a change that is undone before it reads the tree.
 
 While `nextjshx dev` runs, `typecheck` refuses with `NXHX-CLI-DEV-0010` before
 step 1. It checks again under the publication lock before step 2. The dev
@@ -609,10 +611,59 @@ tree is not a `typecheck` failure, because step 2 publishes the current plan.
 `NXHX-CLI-ROUTE-0007`. The final step of `build` still refuses adapters that
 changed during the build with `NXHX-CLI-BUILD-0009`.
 
+### React Hooks lint
+
+`typecheck`, `generate`, `build`, and `routes --check` run three rules of
+`eslint-plugin-react-hooks` on each JavaScript or TypeScript module that
+NextJsHx owns: `rules-of-hooks`, `exhaustive-deps`, and `purity`. The Haxe
+compiler already rejects a misplaced call of a Hook that it knows. The lint is
+an independent second check. It also finds a missing dependency, for example a
+value that a `useCallback` reads but `deps(...)` does not name.
+
+The application must have these development dependencies, in its own
+`node_modules` or in the one of its workspace. `doctor` and `setup` check them:
+
+- `eslint` 9 or 10. ESLint 10 needs Node.js 20.19 or newer. With an older
+  Node.js, use ESLint 9.
+- `@typescript-eslint/parser` 8.
+- `eslint-plugin-react-hooks` 7.
+
+```sh
+npm install --save-dev eslint@10 @typescript-eslint/parser@8 eslint-plugin-react-hooks@7
+```
+
+A finding, a missing package, or a module that ESLint cannot read stops the
+command with `NXHX-CLI-REACT-0017`. Each finding names the generated line, the
+rule, and the Haxe module to fix. NextJsHx does not know the Haxe line.
+`generate` and `build` put this text in the `actual` field of
+`NXHX-TRANSACTION-VALIDATION-0008`.
+
+An ESLint configuration of the application and an `eslint-disable` comment do
+not change this check. It does not read TypeScript files that you wrote:
+check those with your own ESLint configuration. `generate --no-check` and `dev`
+do not run the lint.
+
+React treats each function whose name is `use` and then a capital letter as a
+Hook. So the lint also rejects a server helper such as `Db.useTx()` in a loop.
+Rename such a function.
+
+Positive example: in `examples/todoapp-next`, `typecheck` prints
+`React Hooks lint: passed`.
+
+Negative control: remove `state.retryable` from the `deps(...)` list in
+`haxe/todoapp/client/MutationHook.hx`. Haxe and TypeScript still accept the
+file, but `typecheck` stops:
+
+```text
+src-gen/todoapp/client/MutationHook.tsx:75:5 react-hooks/exhaustive-deps: React Hook useCallback has a missing dependency: 'state.retryable'. Either include it or remove the dependency array. (from haxe/todoapp/client/MutationHook.hx)
+```
+
+### `typecheck` examples
+
 Positive example: in `examples/todoapp-next`, after `generate`, add a Haxe
 page with `@:next.page("about")`. Then `typecheck` reports
 `publication: published`, `create (1)` with `app/about/page.tsx`, and every
-other adapter `unchanged`, and passes both checks. A later `generate` reports
+other adapter `unchanged`, and passes the checks. A later `generate` reports
 every adapter `unchanged`. A text edit in that page gives `update (1)`, and
 deleting the page gives `remove (1)`.
 
@@ -784,6 +835,7 @@ plan. It reports stable `NXHX-DOCTOR-*` checks for:
 - genes-ts at the exact release and GitHub commit pinned in `support_matrix.json`, and
   the required `genes.ts` and `genes.ts.no_extension` defines;
 - installed Next and React/React DOM at the versions pinned in `support_matrix.json`, and TypeScript 6.0.2;
+- the packages of the [React Hooks lint](#react-hooks-lint);
 - the configured App Router root, Haxe build, generated root, and package
   scripts;
 - effective strict TypeScript and the `.next/types` include;
@@ -815,7 +867,8 @@ framework commands instead of emulating Next.js:
    protected, or authored-looking entry;
 3. run normal Haxe generation, require a freshly recreated safe generated
    tree, and transactionally publish the adapter plan;
-4. run `next typegen .` and strict no-emit TypeScript inside that transaction;
+4. run `next typegen .`, strict no-emit TypeScript, and the
+   [React Hooks lint](#react-hooks-lint) inside that transaction;
 5. invoke `next build .` with Next's type-error gate enabled;
 6. reject output saying type validation was skipped or lacking the pinned
    `Running TypeScript` phase; and

@@ -66,14 +66,14 @@ when this file is frozen.
 3. **Warnings count.** ESLint runs with `--max-warnings 0`.
 4. **Generated output.** A `tsc` error on NextJsHx-generated TypeScript counts
    as stage 3 for Field Ledger. Under ruling 1 it is in the compile band.
-5. **Field Ledger has a lint stage.** Draft 1 said "none today". That was
-   wrong. The Field Ledger build script (`scripts/examples/todoapp-next.mjs`)
-   runs the React Hooks lint on generated client modules, with the rules
-   `rules-of-hooks`, `exhaustive-deps`, and `purity`. That lint is Field
-   Ledger's stage 2. Every message counts, as on the twin (ruling 3). The
-   `nextjshx` CLI does not run this lint yet (`nxhx-s8y.6.8`). Until it
-   does, each report of a D4 result gives two results, and its conclusion
-   uses the one without the lint. The notes say how.
+5. **The Hooks lint is a part of `nextjshx build`.** `nextjshx` runs the
+   React Hooks lint on every generated module, with the rules
+   `rules-of-hooks`, `exhaustive-deps`, and `purity`. So Field Ledger has no
+   stage 2: a lint finding rejects the mistake at stage 3, in the compile
+   band. Every message counts, as on the twin (ruling 3). Until
+   `nxhx-s8y.6.8`, the lint was only in this repository's build script. It
+   was then stage 2, and each report of a D4 result gave two results, one
+   without the lint.
 6. **Host load must not decide a cell.** Stage 4 rejects a mistake only on
    repeated evidence:
    - The witness rejects only when two usable runs each show a problem and
@@ -116,29 +116,13 @@ Notes on the rulings:
   twin rejects in lint or in the build.
 - **Ruling 2.** The plugin reports less than draft 1 said. See M05 in
   [the corrected predictions](#predictions-that-the-first-measurement-corrected).
-- **Ruling 4.** In the harness, this error comes from the type check inside
-  `next build`. That check reads the same strict `tsconfig.json` as the CLI's
-  own `tsc` check. `docs/dx-benchmark.md` explains why the CLI check does not
-  run at stage 3.
-- **Ruling 5** has two limits, and `nxhx-s8y.6.8` tracks both.
-  - The lint list holds 6 of the 10 generated client modules. The harness
-    uses the list as it is, and a test keeps the two lists equal. This limit
-    changes no cell of this catalogue. Every injection site in a client
-    module is in a linted module, with one exception: M02
-    (`client/SortableTodoRow.hx`). M02 is a link path, and no Hooks rule
-    checks a link path.
-  - The lint is in the example's build script, not in the `nextjshx` CLI. So
-    stage 2 shows what Field Ledger's own build checks. It does not show what
-    `nextjshx` gives to a new app. In the first measurement, stage 2 decided
-    one cell: M09 on Field Ledger. The M09 witness cannot see the mistake on
-    that side, so without stage 2 the row would be invalid.
-  - So, until `nxhx-s8y.6.8` is done, each report of the D4 rule or of the
-    bet-gate counts gives two results: one with the cells as measured, and
-    one without the repository lint. In the second result, each Field Ledger
-    cell at stage 2 counts as stage 5. That is the worst case for NextJsHx,
-    because the run did not measure the later stages of that cell. The
-    report's conclusion uses the second result. In the first measurement,
-    this moves M09 from a tie to later, and `nxhx-s8y.6.8` is its task.
+- **Ruling 4.** In the harness, this error comes from the strict `tsc` check of
+  `nextjshx build`, or from the type check inside `next build`. Both read the
+  same strict `tsconfig.json`.
+- **Ruling 5.** In the first measurement, the lint decided one cell: M09 on
+  Field Ledger, at stage 2. The M09 witness cannot see the mistake on that
+  side, so without the lint the row would be invalid. The lint now decides the
+  cell at stage 3. The band does not change.
 - **Ruling 6.** The first measurement ran on a heavily loaded host. Pointer
   drags, browser starts, and one optimistic-update journey failed now and
   then in both apps. The repository's own E2E lane uses no retries, and that
@@ -243,8 +227,8 @@ rejection. It records the stage, the band, and the first diagnostic.
 | Stage | Field Ledger | TS twin |
 | --- | --- | --- |
 | 1 | `nextjshx generate --no-check`: the Haxe compile and the adapter plan | `next typegen`, `tsc --noEmit`, and the errors and warnings of the Next TypeScript plugin through a scripted `tsserver` (ruling 2) |
-| 2 | The React Hooks lint of six generated client modules (ruling 5) | `eslint . --max-warnings 0` (ruling 3) |
-| 3 | `nextjshx build`, which runs `next build`. A type error in generated TypeScript fails here (ruling 4) | `next build` |
+| 2 | None (ruling 5) | `eslint . --max-warnings 0` (ruling 3) |
+| 3 | `nextjshx build`, which runs strict `tsc`, the React Hooks lint, and `next build`. A type error (ruling 4) or a lint finding (ruling 5) in generated code fails here | `next build` |
 | 4 | `next start`, the witness scenario, then the shared Playwright spec | the same |
 | 5 | Stages 1 to 4 pass, and the witness defect check is true | the same |
 
@@ -378,8 +362,8 @@ recorded with the new hash. Three kinds of change are expected:
   mistake sentence, and it puts the same mistake at the same place in the
   rewritten code. If the rewritten code leaves no such place, the rule for
   unrepresentable mistakes applies.
-- **The stage 2 list.** When `nxhx-s8y.6.8` moves the Hooks lint into
-  `nextjshx`, the runner changes to use it.
+- **The Hooks lint.** Done with `nxhx-s8y.6.8`: `nextjshx build` runs it, and
+  the runner has no lint of its own.
 - **A runner fault.** If a fix can change a decision, ruling 7 says which
   rows are measured again.
 

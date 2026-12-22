@@ -63,6 +63,10 @@ import {
   developmentStartingGeneration,
 } from "../src/development-session.js";
 import { runProcess } from "../src/process.js";
+import type {
+  ReactLintReport,
+  ReactLintRequest,
+} from "../src/react-lint-report.js";
 import {
   GENES_TS_IDENTITY,
   NEXT_UPSTREAM_COMMIT,
@@ -71,6 +75,7 @@ import {
   REACT_VERSION,
 } from "../src/toolchain-identities.js";
 import { versionTwoManifest } from "./support/legacy-manifest.js";
+import { installFakeReactLint } from "./support/react-lint-packages.js";
 
 const PLAN_DEFINE = "nextjshx.adapter-plan-output=";
 const BOUNDARY_PLAN_DEFINE = "nextjshx.boundary-plan-output=";
@@ -96,6 +101,12 @@ interface FakeToolchain {
   nextBuildOutput: string;
   routeParityExit: number;
   typescriptExit: number;
+  /** The files of the last React lint request. */
+  lintedFiles?: readonly string[];
+  /** Replaces a part of the clean report of the fake lint process. */
+  lintReport?: Partial<ReactLintReport>;
+  lintOutput?: string;
+  lintExit?: number;
   /** Runs once, inside the next project-wide `tsc` run, like a terminal. */
   duringTypescript?: () => void;
   /** Runs once, inside `next build`, like a second terminal. */
@@ -335,6 +346,21 @@ function proxyIntentValue(): Record<string, unknown> {
   };
 }
 
+/** What the lint process prints for the request that `args` names. */
+function fakeLintReport(
+  request: ProcessRequest,
+  report: Partial<ReactLintReport>,
+): string {
+  const { files } = lintRequest(request);
+  return JSON.stringify({ files, findings: [], unchecked: [], ...report });
+}
+
+function lintRequest(request: ProcessRequest): ReactLintRequest {
+  return JSON.parse(
+    readFileSync(path.join(request.cwd, request.args[1] as string), "utf8"),
+  ) as ReactLintRequest;
+}
+
 function fixtureRoot(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "nextjshx-commands-"));
   mkdirSync(path.join(root, "src/app"), { recursive: true });
@@ -411,6 +437,7 @@ function fixtureRoot(): string {
       version,
     });
   }
+  installFakeReactLint(root);
   return root;
 }
 
@@ -581,6 +608,15 @@ function runtimeFor(state: FakeToolchain): CommandRuntime {
         return Object.freeze({
           exitCode: 0,
           stdout: state.nextBuildOutput,
+          stderr: "",
+        });
+      }
+      if (request.source === "react-lint") {
+        state.lintedFiles = lintRequest(request).files;
+        return Object.freeze({
+          exitCode: state.lintExit ?? 0,
+          stdout:
+            state.lintOutput ?? fakeLintReport(request, state.lintReport ?? {}),
           stderr: "",
         });
       }
@@ -877,7 +913,7 @@ test("generate reports create/update/unchanged/remove after full validation", as
     assert.equal(result.validation, "passed");
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc"],
+      ["haxe", "next", "tsc", "react-lint"],
     );
     assert.equal(existsSync(path.join(root, "src/app/d/page.tsx")), false);
     assert.equal(
@@ -1022,6 +1058,8 @@ test("a tree published with --no-check is checked, not reported as passed, when 
             error.diagnostic.code,
             "NXHX-TRANSACTION-VALIDATION-0008",
           );
+          // What the compiler printed, not only that it failed.
+          assert.match(error.diagnostic.actual, /fixture TypeScript failure/);
           assert.match(
             error.diagnostic.message,
             /Nothing was published or restored/,
@@ -1062,7 +1100,7 @@ test("a tree published with --no-check is checked, not reported as passed, when 
       assert.equal(checked.validation, "passed");
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1081,7 +1119,7 @@ test("a tree published with --no-check is checked, not reported as passed, when 
       assert.equal(result.generation.validation, "passed");
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "haxe", "haxe", "next", "tsc", "next-build", "haxe"],
+        ["haxe", "haxe", "haxe", "next", "tsc", "react-lint", "next-build", "haxe"],
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1147,7 +1185,7 @@ test("a tree published with --no-check is checked, not reported as passed, when 
       assert.equal(repaired.validation, "passed");
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1206,7 +1244,7 @@ test("release, adopt, and repair transfer exactly one planned adapter", async ()
     assert.equal(statSync(target).ino, inode);
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc"],
+      ["haxe", "next", "tsc", "react-lint"],
     );
 
     state.plan = ownedPlan;
@@ -1351,7 +1389,7 @@ test("adopt --all lets a fresh clone own its committed adapters", async (t) => {
       assert.deepEqual(result.publication.created, ["src/app/gamma/page.tsx"]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
       for (const file of committed) {
         assert.equal(read(root, file), bytes.get(file));
@@ -1731,7 +1769,7 @@ test("adopt --all accepts a pull that changed or deleted committed adapters", as
       assert.deepEqual(result.publication.removed, []);
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
       assert.equal(read(root, ALPHA), pulled);
       assert.equal(statSync(path.join(root, ALPHA)).ino, inode);
@@ -1771,7 +1809,7 @@ test("adopt --all accepts a pull that changed or deleted committed adapters", as
       assert.deepEqual(result.publication.created, []);
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
       assert.equal(read(root, ALPHA), alpha);
       assert.equal(existsSync(path.join(root, BETA)), false);
@@ -2308,7 +2346,7 @@ test("typecheck compiles Haxe, verifies current adapters, then runs Next and tsc
     assert.deepEqual(result.publication.unchanged, ["src/app/fresh/page.tsx"]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc"],
+      ["haxe", "next", "tsc", "react-lint"],
     );
     const haxeRequest = state.requests[0];
     assert(haxeRequest !== undefined);
@@ -2855,7 +2893,7 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       assert.deepEqual(result.publication.created, ["src/app/fresh/page.tsx"]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
       assert.equal(
         existsSync(path.join(root, ".nextjshx/transaction.json")),
@@ -2896,7 +2934,7 @@ test("typecheck on a fresh checkout publishes the first generation, then checks 
       ]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -2999,7 +3037,7 @@ test("typecheck publishes a Haxe edit to an already generated project, then chec
       assert.deepEqual(result.publication.unchanged, [ALPHA_PAGE]);
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
       assert.equal(read(root, ALPHA_PAGE), alphaBytes);
       assert.equal(statSync(path.join(root, ALPHA_PAGE)).ino, alphaInode);
@@ -3145,7 +3183,7 @@ test("build runs doctor, clean generation, publication, framework validation, Ne
     );
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "haxe", "haxe", "next", "tsc", "next-build", "haxe"],
+      ["haxe", "haxe", "haxe", "next", "tsc", "react-lint", "next-build", "haxe"],
     );
     const nextBuild = state.requests.find(
       (request) => request.source === "next-build",
@@ -3436,7 +3474,7 @@ test("checked routes refuse an unpublished adapter tree, and typecheck publishes
     assert.deepEqual(result.publication.removed, ["src/app/stale/page.tsx"]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc"],
+      ["haxe", "next", "tsc", "react-lint"],
     );
     assert(existsSync(path.join(root, "src/app/newer/page.tsx")));
     assert.equal(existsSync(path.join(root, "src/app/stale/page.tsx")), false);
@@ -3498,7 +3536,7 @@ test("typecheck publishes a profile change, then checks it", async () => {
     ]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc"],
+      ["haxe", "next", "tsc", "react-lint"],
     );
     assert.notEqual(profileFingerprint(), before);
     // Oracle: generate sees the manifest that typecheck published as current.
@@ -3578,7 +3616,7 @@ test("typecheck, checked routes, and build fail when another publisher changes t
       );
       assert.deepEqual(
         state.requests.map((request) => request.source),
-        ["haxe", "next", "tsc"],
+        ["haxe", "next", "tsc", "react-lint"],
       );
       // The verification only reads: the other publisher's tree stays.
       assert.equal(read(root, MANIFEST_PATH), read(other, MANIFEST_PATH));
@@ -3771,7 +3809,7 @@ test("typecheck after clean creates the tree again, as on a fresh checkout", asy
     assert.deepEqual(result.publication.created, ["src/app/cleaned/page.tsx"]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc"],
+      ["haxe", "next", "tsc", "react-lint"],
     );
     assert.deepEqual(
       parseGeneratedOutputManifest(
@@ -5032,7 +5070,7 @@ test("routes reports public patterns, parameter cardinality, ownership, and pari
     );
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc", "tsc"],
+      ["haxe", "next", "tsc", "tsc", "react-lint"],
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -5310,7 +5348,7 @@ test("routes models native parallel and intercepted views without stealing canon
     assert.deepEqual(parallel?.parallelSlots, ["analytics"]);
     assert.deepEqual(
       state.requests.map((request) => request.source),
-      ["haxe", "next", "tsc", "tsc"],
+      ["haxe", "next", "tsc", "tsc", "react-lint"],
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -5863,6 +5901,232 @@ test("CLI human route output makes filesystem topology explicit", async () => {
     assert.match(
       stdout,
       /\/human \| haxe \| page \| src\/app\/human\/page\.tsx \| topology=canonical \| slots=none \| interception=none \| params=none \| ownership=planned \| parity=not-checked/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const HOOK_FINDING = Object.freeze({
+  file: "src-gen/index.tsx",
+  line: 4,
+  column: 7,
+  rule: "react-hooks/rules-of-hooks" as const,
+  message: 'React Hook "useState" is called conditionally.',
+});
+
+test("typecheck lints every owned module and names the Haxe source of a finding", async () => {
+  const root = fixtureRoot();
+  try {
+    const state = stateFor(simplePlan("Linted"));
+    const runtime = runtimeFor(state);
+    const passed = await runTypecheckCommand({ start: root, runtime });
+    assert.equal(passed.reactLint, "passed");
+    const manifest = parseGeneratedOutputManifest(
+      JSON.parse(read(root, ".nextjshx/manifest.json")),
+    );
+    assert.deepEqual(
+      [...(state.lintedFiles ?? [])].sort(),
+      [...manifest.compilerOutputs, ...manifest.outputs]
+        .map((output) => output.path)
+        .filter((file) => !file.endsWith(".manifest"))
+        .sort(),
+    );
+    assert(state.lintedFiles?.includes("src/app/linted/page.tsx"));
+
+    const adapter = manifest.outputs[0];
+    assert(adapter !== undefined);
+    mkdirSync(path.join(root, "haxe"));
+    writeFileSync(path.join(root, "haxe/index.hx"), "// authored\n", "utf8");
+    state.lintReport = {
+      findings: [HOOK_FINDING, { ...HOOK_FINDING, file: adapter.path }],
+    };
+    await assert.rejects(
+      runTypecheckCommand({ start: root, runtime }),
+      (error) => {
+        assert(error instanceof CliDiagnosticError);
+        assert.equal(error.diagnostic.code, "NXHX-CLI-REACT-0017");
+        const [module, page] = error.diagnostic.actual.split("\n");
+        assert.equal(
+          module,
+          'src-gen/index.tsx:4:7 react-hooks/rules-of-hooks: React Hook "useState" is called conditionally. (from haxe/index.hx)',
+        );
+        assert(page?.endsWith(`(from ${adapter.source})`), page);
+        return true;
+      },
+    );
+    assert.deepEqual(readdirSync(path.join(root, ".nextjshx/plans")), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a React lint finding stops build before next build, also when nothing changed", async () => {
+  const root = fixtureRoot();
+  try {
+    const state = stateFor(simplePlan("Linted"));
+    const runtime = runtimeFor(state);
+    await runGenerateCommand({ start: root, runtime, validate: false });
+    assert.deepEqual(
+      state.requests.map((request) => request.source),
+      ["haxe"],
+      "generate --no-check does not lint",
+    );
+    state.lintReport = { findings: [HOOK_FINDING] };
+    await assert.rejects(runBuildCommand({ start: root, runtime }), (error) => {
+      assert(error instanceof PublicationDiagnosticError);
+      assert.equal(error.diagnostic.code, "NXHX-TRANSACTION-VALIDATION-0008");
+      assert.match(error.diagnostic.actual, /react-hooks\/rules-of-hooks/);
+      return true;
+    });
+    assert.equal(
+      state.requests.some((request) => request.source === "next-build"),
+      false,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a React lint that did not check every module never passes", async (t) => {
+  const cases: readonly (readonly [string, Partial<FakeToolchain>, RegExp])[] =
+    [
+      ["the process fails", { lintExit: 1 }, /^exit 1/],
+      ["the output is not JSON", { lintOutput: "warning" }, /^exit 0: warning/],
+      ["a file has no result", { lintReport: { files: [] } }, /^exit 0/],
+      [
+        "a finding has an unknown rule",
+        {
+          lintReport: {
+            findings: [
+              { ...HOOK_FINDING, rule: "other" as "react-hooks/purity" },
+            ],
+          },
+        },
+        /^exit 0/,
+      ],
+      [
+        "a file does not parse",
+        {
+          lintReport: {
+            unchecked: [
+              { file: "src-gen/index.tsx", message: "1:1 Parsing error" },
+            ],
+          },
+        },
+        /^src-gen\/index\.tsx:1:1 Parsing error$/,
+      ],
+    ];
+  for (const [name, change, actual] of cases) {
+    await t.test(name, async () => {
+      const root = fixtureRoot();
+      try {
+        const state = stateFor(simplePlan("Linted"));
+        Object.assign(state, change);
+        await assert.rejects(
+          runTypecheckCommand({ start: root, runtime: runtimeFor(state) }),
+          (error) => {
+            assert(error instanceof CliDiagnosticError);
+            assert.equal(error.diagnostic.code, "NXHX-CLI-REACT-0017");
+            assert.match(error.diagnostic.actual, actual);
+            return true;
+          },
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test("a missing or unsupported lint package fails the checks and doctor", async (t) => {
+  const cases = [
+    [
+      "missing",
+      (root: string) =>
+        rmSync(path.join(root, "node_modules/eslint"), { recursive: true }),
+      /^eslint missing; /,
+    ],
+    [
+      "too old",
+      (root: string) => installFakeReactLint(root, "8.57.1"),
+      /^eslint 8\.57\.1; /,
+    ],
+  ] as const;
+  for (const [name, change, found] of cases) {
+    await t.test(name, async () => {
+      const root = fixtureRoot();
+      try {
+        change(root);
+        const state = stateFor(simplePlan("Linted"));
+        const runtime = runtimeFor(state);
+        await assert.rejects(
+          runTypecheckCommand({ start: root, runtime }),
+          (error) => {
+            assert(error instanceof CliDiagnosticError);
+            assert.equal(error.diagnostic.code, "NXHX-CLI-REACT-0017");
+            assert.match(error.diagnostic.actual, found);
+            assert.match(error.diagnostic.resolution, /npm install --save-dev/);
+            return true;
+          },
+        );
+        const doctor = await runDoctorCommand({ start: root, runtime });
+        const check = doctor.checks.find(
+          (item) => item.code === "NXHX-DOCTOR-REACT-LINT-0013",
+        );
+        assert.equal(check?.status, "fail");
+        assert.match(check?.actual ?? "", found);
+        assert.equal(doctor.ok, false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test("the real lint process rejects a conditional Hook in an owned module", async () => {
+  const root = fixtureRoot();
+  try {
+    // The installed packages instead of the fake ones.
+    const resolve = createRequire(import.meta.url).resolve;
+    for (const name of [
+      "eslint",
+      "@typescript-eslint/parser",
+      "eslint-plugin-react-hooks",
+    ]) {
+      const link = path.join(root, "node_modules", name);
+      rmSync(link, { recursive: true });
+      symlinkSync(path.dirname(resolve(`${name}/package.json`)), link, "dir");
+    }
+    const state = stateFor(simplePlan("Linted"));
+    const fake = runtimeFor(state);
+    const runtime: CommandRuntime = {
+      ...fake,
+      processRunner: (request) =>
+        request.source === "react-lint"
+          ? runProcess(request)
+          : (fake.processRunner as typeof runProcess)(request),
+    };
+    const passed = await runTypecheckCommand({ start: root, runtime });
+    assert.equal(passed.reactLint, "passed");
+
+    state.duringTypescript = () =>
+      writeFileSync(
+        path.join(root, "src-gen/index.tsx"),
+        'import { useState } from "react";\nexport function Page(props: { on: boolean }) {\n  if (props.on) useState(0);\n}\n',
+        "utf8",
+      );
+    await assert.rejects(
+      runTypecheckCommand({ start: root, runtime }),
+      (error) => {
+        assert(error instanceof CliDiagnosticError);
+        assert.equal(error.diagnostic.code, "NXHX-CLI-REACT-0017");
+        assert.match(
+          error.diagnostic.actual,
+          /^src-gen\/index\.tsx:3:17 react-hooks\/rules-of-hooks: React Hook "useState" is called conditionally/,
+        );
+        return true;
+      },
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

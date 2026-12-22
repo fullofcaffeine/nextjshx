@@ -26,6 +26,11 @@ import { discoverNextProject } from "./discovery.js";
 import type { NextProjectDiscovery } from "./discovery.js";
 import { ensureCompilerToolchain } from "./toolchain.js";
 import {
+  REACT_LINT_INSTALL,
+  REACT_LINT_REQUIREMENT,
+  installedReactLint,
+} from "./react-lint.js";
+import {
   GENES_TS_IDENTITY,
   HAXE_VERSION,
   NEXTJSHX_VERSION,
@@ -414,6 +419,16 @@ function verifyToolchain(
       "a real regular package.json",
       typescriptStats.isSymbolicLink() ? "symbolic link" : "non-regular entry",
       "Reinstall the project lockfile before rerunning setup.",
+    );
+  }
+  const reactLint = installedReactLint([root, workspaceRoot]);
+  if (reactLint.modules === null) {
+    initFailure(
+      "Setup cannot find the packages of the React Hooks lint.",
+      "ESLint packages",
+      REACT_LINT_REQUIREMENT,
+      reactLint.found,
+      `${REACT_LINT_INSTALL}. Then rerun setup.`,
     );
   }
 }

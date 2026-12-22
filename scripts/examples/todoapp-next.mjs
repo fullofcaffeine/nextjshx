@@ -10,9 +10,6 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-import typescriptParser from "@typescript-eslint/parser";
-import { ESLint } from "eslint";
-import reactHooks from "eslint-plugin-react-hooks";
 import { chromium } from "playwright-core";
 import ts from "typescript";
 
@@ -73,6 +70,9 @@ const LEGACY_GENERATED_ADAPTERS = [
   "app/todos/loading.tsx",
 ];
 const LINKED_PACKAGES = [
+  "@typescript-eslint/parser",
+  "eslint",
+  "eslint-plugin-react-hooks",
   "@dnd-kit/helpers",
   "@dnd-kit/react",
   "@nextjshx/showcase-ui",
@@ -96,6 +96,9 @@ const EXPECTED_VERSIONS = new Map([
   ["@dnd-kit/react", "0.5.0"],
   ["@nextjshx/showcase-ui", "0.0.0"],
   ["@tailwindcss/cli", "4.3.3"],
+  ["@typescript-eslint/parser", "8.74.0"],
+  ["eslint", "10.16.0"],
+  ["eslint-plugin-react-hooks", "7.1.1"],
   ["next", NEXT_VERSION],
   ["nuqs", "2.9.1"],
   ["react", REACT_VERSION],
@@ -115,29 +118,6 @@ shape-first-release\tfalse\tP0\tRuntime state won the read\tThe production serve
 prove-production-build\ttrue\tP1\tProve the production build\tKeep Next typegen and the framework build as independent verifiers.
 write-adoption-guide\tfalse\tP2\tWrite the adoption guide\tShow where Haxe improves authoring while native Next behavior stays visible.
 `;
-
-const REACT_LINTER = new ESLint({
-  overrideConfigFile: true,
-  overrideConfig: [
-    {
-      files: ["**/*.{ts,tsx}"],
-      languageOptions: {
-        parser: typescriptParser,
-        parserOptions: {
-          ecmaFeatures: { jsx: true },
-          ecmaVersion: "latest",
-          sourceType: "module",
-        },
-      },
-      plugins: { "react-hooks": reactHooks },
-      rules: {
-        "react-hooks/exhaustive-deps": "error",
-        "react-hooks/purity": "error",
-        "react-hooks/rules-of-hooks": "error",
-      },
-    },
-  ],
-});
 
 class TodoAppFailure extends Error {}
 
@@ -239,6 +219,9 @@ async function sourceProof() {
   });
   assert.deepEqual(packageValue.devDependencies, {
     "@tailwindcss/cli": "4.3.3",
+    "@typescript-eslint/parser": "8.74.0",
+    eslint: "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
     tailwindcss: "4.3.3",
     typescript: "6.0.2",
   });
@@ -550,7 +533,7 @@ async function removeFixtureLinks(created) {
   for (const link of created.reverse()) {
     await fs.rm(link, { force: true });
   }
-  for (const scope of ["@dnd-kit", "@nextjshx", "@tailwindcss"]) {
+  for (const scope of ["@dnd-kit", "@nextjshx", "@tailwindcss", "@typescript-eslint"]) {
     await fs.rmdir(path.join(EXAMPLE, "node_modules", scope)).catch((error) => {
       if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") {
         throw error;
@@ -1049,30 +1032,6 @@ async function verifyGeneratedOutput() {
   );
 }
 
-async function verifyReactLint() {
-  const files = [
-    "todoapp/client/MutationHook.tsx",
-    "todoapp/client/FailureRecoveryHook.tsx",
-    "todoapp/client/CreateTodoForm.tsx",
-    "todoapp/client/FailureRecoveryProbe.tsx",
-    "todoapp/client/SortableTodoList.tsx",
-    "todoapp/client/TodoRowActions.tsx",
-  ];
-  for (const relative of files) {
-    const absolute = path.join(GENERATED, relative);
-    const results = await REACT_LINTER.lintText(
-      await fs.readFile(absolute, "utf8"),
-      { filePath: absolute },
-    );
-    const messages = results.flatMap((result) => result.messages);
-    assert.equal(
-      messages.filter((message) => message.severity === 2).length,
-      0,
-      `${relative}: ${messages.map((message) => `${message.ruleId}: ${message.message}`).join(" | ")}`,
-    );
-  }
-}
-
 async function verifyBuild() {
   await sourceProof();
   const authoredConfig = new Map(
@@ -1094,7 +1053,6 @@ async function verifyBuild() {
     });
     run(process.execPath, [CLI_BIN, "build", "--", "--turbopack"], { cwd: EXAMPLE });
     await verifyGeneratedOutput();
-    await verifyReactLint();
     for (const [file, expected] of authoredConfig) {
       assert.equal(
         await fs.readFile(file, "utf8"),

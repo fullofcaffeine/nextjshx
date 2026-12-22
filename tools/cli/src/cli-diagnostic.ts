@@ -12,7 +12,8 @@ export type CliDiagnosticCode =
   | "NXHX-CLI-CLEAN-0011"
   | "NXHX-CLI-BOUNDARY-0013"
   | "NXHX-CLI-INIT-0015"
-  | "NXHX-CLI-SETUP-0016";
+  | "NXHX-CLI-SETUP-0016"
+  | "NXHX-CLI-REACT-0017";
 
 export interface CliDiagnostic {
   readonly code: CliDiagnosticCode;

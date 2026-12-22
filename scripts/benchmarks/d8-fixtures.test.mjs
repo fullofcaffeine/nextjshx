@@ -413,7 +413,8 @@ test("the Field Ledger starting lockfile keeps what the app reaches, with showca
   assert.ok(packages["node_modules/next"] && packages["node_modules/@genes-ts/tooling"] && packages["node_modules/lix"]);
   assert.equal(packages["node_modules/typescript"].resolved, "https://registry.npmjs.org/typescript/-/typescript-6.0.2.tgz");
   assert.equal(packages["node_modules/@playwright/test"], undefined, "an optional peer of next is not kept");
-  assert.equal(packages["node_modules/eslint"], undefined, "a root-only package is not kept");
+  assert.ok(packages["node_modules/eslint"], "nextjshx lints with the app's own ESLint");
+  assert.equal(packages["node_modules/eslint-v9"], undefined, "a root-only package is not kept");
   assert.deepEqual(Object.keys(packages).filter((key) => key.startsWith("examples/") || key.startsWith("tools/")), []);
 });
 

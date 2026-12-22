@@ -22,7 +22,6 @@ import {
   exitCode,
   firstLine,
   formatReport,
-  HAXE_LINTED_MODULES,
   installedPlaywright,
   loadMistakes,
   parseArgs,
@@ -514,12 +513,10 @@ test("a bundler crash shows its error line and its first cause", () => {
   assert.equal(buildDiagnostic("Type error: Type 'string' is not assignable\n  197 | code"), "Type error: Type 'string' is not assignable");
 });
 
-test("the generated-Hooks lint list is the one that the example build lints", () => {
-  const source = fs.readFileSync(path.join(ROOT, "scripts/examples/todoapp-next.mjs"), "utf8");
-  const block = /async function verifyReactLint\(\) \{\s*const files = \[([^\]]*)\];/.exec(source);
-  assert.ok(block, "scripts/examples/todoapp-next.mjs still declares verifyReactLint's file list");
-  const files = [...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(HAXE_LINTED_MODULES, files);
+test("Field Ledger gets the Hooks lint from nextjshx, not from this repository's scripts", () => {
+  for (const file of ["scripts/examples/todoapp-next.mjs", "scripts/benchmarks/dx-mistakes.mjs"]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, file), "utf8"), /import\("eslint"\)|from "eslint"/, file);
+  }
 });
 
 test("options: --only, --json, and --logs", () => {

@@ -100,7 +100,15 @@ const COMMAND_ENV = {
   CI: "1",
   NEXT_TELEMETRY_DISABLED: "1",
 };
-const LINKED_PACKAGES = ["next", "react", "react-dom", "typescript"];
+const LINKED_PACKAGES = [
+  "@typescript-eslint/parser",
+  "eslint",
+  "eslint-plugin-react-hooks",
+  "next",
+  "react",
+  "react-dom",
+  "typescript",
+];
 
 function commandLine(command, args) {
   return [command, ...args]
@@ -307,11 +315,13 @@ async function removeFixtureLinks(created) {
   for (const link of created.reverse()) {
     await fs.rm(link, { force: true });
   }
-  await fs.rmdir(path.join(FIXTURE, "node_modules")).catch((error) => {
-    if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") {
-      throw error;
-    }
-  });
+  for (const folder of ["node_modules/@typescript-eslint", "node_modules"]) {
+    await fs.rmdir(path.join(FIXTURE, folder)).catch((error) => {
+      if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") {
+        throw error;
+      }
+    });
+  }
 }
 
 async function removeCliOwnedSourceState() {

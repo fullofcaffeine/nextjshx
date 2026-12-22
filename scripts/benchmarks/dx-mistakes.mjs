@@ -19,13 +19,10 @@
  *
  * Stages (docs/dx-mistake-catalogue.md and its rulings of 2026-12-02):
  * - Field Ledger: 1 `nextjshx generate --no-check` (the Haxe compile and the
- *   adapter plan); 2 the repository's React Hooks lint of the generated
- *   client modules; 3 `nextjshx build`. Stage 1 already published the
- *   output, so the build finds it unchanged and skips its own strict `tsc`
- *   and route parity check. The type check inside `next build` reads the same
- *   strict tsconfig.json, so a `tsc` error on generated TypeScript still
- *   lands at stage 3 (ruling 4). Forcing the CLI check would repeat the Haxe
- *   compile on every row to check the same files with the same options.
+ *   adapter plan); 3 `nextjshx build`, which runs strict `tsc` and the React
+ *   Hooks lint on the generated modules, then `next build`. So a `tsc` error
+ *   on generated TypeScript lands at stage 3 (ruling 4), and so does a lint
+ *   finding (ruling 5). Field Ledger has no separate stage 2.
  * - Twin: 1 `next typegen`, `tsc --noEmit`, and the errors and warnings of the
  *   Next TypeScript plugin through a scripted tsserver (ruling 2); 2
  *   `eslint . --max-warnings 0` (ruling 3); 3 `next build`.
@@ -72,6 +69,9 @@ const HAXE_LINKED_PACKAGES = [
   "@dnd-kit/react",
   "@nextjshx/showcase-ui",
   "@tailwindcss/cli",
+  "@typescript-eslint/parser",
+  "eslint",
+  "eslint-plugin-react-hooks",
   "next",
   "nuqs",
   "react",
@@ -80,19 +80,6 @@ const HAXE_LINKED_PACKAGES = [
   "recharts",
   "tailwindcss",
   "typescript",
-];
-/**
- * The generated client modules that scripts/examples/todoapp-next.mjs lints
- * with the React Hooks rules (verifyReactLint). A test keeps the two lists
- * equal. They cover 6 of the 10 client modules.
- */
-export const HAXE_LINTED_MODULES = [
-  "todoapp/client/MutationHook.tsx",
-  "todoapp/client/FailureRecoveryHook.tsx",
-  "todoapp/client/CreateTodoForm.tsx",
-  "todoapp/client/FailureRecoveryProbe.tsx",
-  "todoapp/client/SortableTodoList.tsx",
-  "todoapp/client/TodoRowActions.tsx",
 ];
 /** The run state that the shared spec seeds; a witness may seed its own. */
 export const SMOKE_STATE = `id\tcompleted\tpriority\ttitle\tnote
@@ -533,15 +520,6 @@ function haxeStages(workspace, log) {
       },
     },
     {
-      stage: 2,
-      step: "React Hooks lint (generated)",
-      run: async () => {
-        const messages = await lintGeneratedHooks(workspace);
-        log?.(`React Hooks lint of ${HAXE_LINTED_MODULES.length} generated modules:\n${messages.join("\n") || "(no errors or warnings)"}\n`);
-        return { ok: messages.length === 0, diagnostic: messages[0] ?? "" };
-      },
-    },
-    {
       stage: 3,
       step: "nextjshx build (next build)",
       run: async () => {
@@ -553,48 +531,6 @@ function haxeStages(workspace, log) {
       },
     },
   ];
-}
-
-/** The React Hooks rules of scripts/examples/todoapp-next.mjs, applied to the same generated modules. Warnings count. */
-async function lintGeneratedHooks(workspace) {
-  const [{ ESLint }, typescriptParser, reactHooks] = await Promise.all([
-    import("eslint"),
-    import("@typescript-eslint/parser").then((module) => module.default),
-    import("eslint-plugin-react-hooks").then((module) => module.default),
-  ]);
-  const linter = new ESLint({
-    // ESLint ignores files outside its base path, and the copy is outside the repository.
-    cwd: workspace.app,
-    overrideConfigFile: true,
-    overrideConfig: [
-      {
-        files: ["**/*.{ts,tsx}"],
-        languageOptions: {
-          parser: typescriptParser,
-          parserOptions: { ecmaFeatures: { jsx: true }, ecmaVersion: "latest", sourceType: "module" },
-        },
-        plugins: { "react-hooks": reactHooks },
-        rules: {
-          "react-hooks/exhaustive-deps": "error",
-          "react-hooks/purity": "error",
-          "react-hooks/rules-of-hooks": "error",
-        },
-      },
-    ],
-  });
-  const messages = [];
-  for (const relative of HAXE_LINTED_MODULES) {
-    const file = path.join(workspace.app, "src-gen", relative);
-    if (!fs.existsSync(file)) throw new DxMistakesFailure(`generated module ${relative} is missing`);
-    const [result] = await linter.lintText(fs.readFileSync(file, "utf8"), { filePath: file });
-    for (const message of result.messages) {
-      if (message.ruleId === null && message.fatal !== true) {
-        throw new DxMistakesFailure(`the Hooks lint did not lint ${relative}: ${message.message}`);
-      }
-      messages.push(`src-gen/${relative}:${message.line}:${message.column} ${message.ruleId ?? "eslint"}: ${message.message}`);
-    }
-  }
-  return messages;
 }
 
 // ------------------------------------------------------------ twin stages
