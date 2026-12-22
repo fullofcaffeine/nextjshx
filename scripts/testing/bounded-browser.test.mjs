@@ -224,6 +224,8 @@ test("a close leaves a running Chrome, an empty group, and one single sighting a
     [PROCESS_TABLE],
     [PROCESS_TABLE, empty],
     [PROCESS_TABLE, leftover, empty],
+    // The group ended, so a later group with its id belongs to someone else.
+    [PROCESS_TABLE, empty, leftover],
     // A group that already had no leader when the close began is not owned.
     [leftover],
   ]) {
@@ -235,6 +237,26 @@ test("a close leaves a running Chrome, an empty group, and one single sighting a
     await browser.close();
     assert.deepEqual(signals, []);
   }
+});
+
+test("the checks for helpers end at the deadline of the close", { timeout: 5_000 }, async () => {
+  const { signals, processControl } = fakeProcessControl();
+  let lists = 0;
+  processControl.processList = async () => {
+    lists += 1;
+    return PROCESS_TABLE;
+  };
+  const browser = await launchFake(fakeBrowser({ close: never }), {
+    leftoverCheckMs: 5,
+    timeouts: { close: 60 },
+    processControl,
+  });
+  await assert.rejects(browser.close(), BrowserStepTimeout);
+  const atDeadline = lists;
+  assert(atDeadline > 2, "the checks must run before the deadline");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(lists, atDeadline);
+  assert.deepEqual(signals, [[-4_100, "SIGKILL"]]);
 });
 
 test("a close still runs when the process table cannot be read", { timeout: 5_000 }, async () => {
@@ -270,23 +292,34 @@ test("a close ends when a real helper outlives its real leader", { timeout: 30_0
     { detached: true, stdio: ["pipe", "pipe", "inherit"] },
   );
   const ended = new Promise((resolve) => leader.once("close", resolve));
-  await new Promise((resolve) => leader.stdout.once("data", resolve));
   const logs = [];
-  const browser = await launchBoundedBrowser({
-    label: "real-helper",
-    executablePath: process.execPath,
-    launch: async () => ({
-      close: () => {
-        leader.stdin.write("exit");
-        return ended;
-      },
-    }),
-    leftoverCheckMs: 100,
-    timeouts: { close: 20_000 },
-    log: (message) => logs.push(message),
-  });
-  await browser.close();
-  assert.match(logs.join("\n"), new RegExp(`Chrome ${leader.pid} exited and left 1 helper`));
+  try {
+    await new Promise((resolve) => leader.stdout.once("data", resolve));
+    const browser = await launchBoundedBrowser({
+      label: "real-helper",
+      executablePath: process.execPath,
+      launch: async () => ({
+        close: () => {
+          leader.stdin.write("exit");
+          return ended;
+        },
+      }),
+      leftoverCheckMs: 100,
+      timeouts: { close: 15_000 },
+      log: (message) => logs.push(message),
+    });
+    await browser.close();
+    assert.match(logs.join("\n"), new RegExp(`Chrome ${leader.pid} exited and left 1 helper`));
+  } finally {
+    // A failure must not leave the helper behind: it would keep this test alive.
+    try {
+      process.kill(-leader.pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") {
+        throw error;
+      }
+    }
+  }
 });
 
 test("the process-kill path only targets owned children", { timeout: 5_000 }, async () => {

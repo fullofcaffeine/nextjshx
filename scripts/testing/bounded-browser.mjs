@@ -1,9 +1,9 @@
 // Bounded browser steps for the repository's Playwright proof harnesses.
 //
 // Why this exists: on a heavily loaded host, Chrome can stop answering after
-// it starts. `browser.newPage()` and `browser.close()` have no timeout of
-// their own, so a harness could then wait forever at 0% CPU, and a hook or CI
-// job would block until its outer limit. This module gives each browser
+// it starts. `browser.newPage()` has no timeout of its own, so a harness could
+// then wait forever at 0% CPU, and a hook or CI job would block until its
+// outer limit. This module gives each browser
 // lifecycle step its own deadline and a clear error that names the step.
 //
 // What it does not do: it does not retry, and it does not change navigation or
@@ -21,7 +21,8 @@
 // own teardown watchdog ends the main process after 10 s, and a busy network
 // helper can live on. The helper holds the output pipes, so Playwright's close
 // waits for it. During a close, the module therefore stops the rest of a group
-// whose Chrome process is gone (nxhx-30u).
+// whose Chrome process is gone (nxhx-30u). Chrome's crash reporter holds a pipe
+// too. It is outside the group, and it exits by itself after the last helper.
 
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -195,9 +196,10 @@ export async function terminateOwnedBrowserProcesses({
 
 /**
  * Close a browser, and stop the helpers that outlive its main process. A group
- * is stopped only when two checks in a row find members but no leader: the
- * leader was an owned browser process when the close began. While a member
- * lives, the system does not give the group's id to another process.
+ * is stopped only when its leader was an owned browser process when the close
+ * began, and two checks in a row then find members but no leader. While a
+ * member lives, the system does not give the group's id to another process, so
+ * a check that finds no member drops the group. `signal` ends the checks.
  */
 async function closeWithoutLeftovers(
   close,
@@ -206,9 +208,9 @@ async function closeWithoutLeftovers(
     parentPid = process.pid,
     processList = listProcesses,
     realpath = fs.realpath,
-    kill = (pid, signal) => process.kill(pid, signal),
+    kill = (pid, signalName) => process.kill(pid, signalName),
   },
-  { checkMs, report },
+  { checkMs, signal, report },
 ) {
   // Without a process table, the close still runs, with only its deadline.
   const owned = await findOwnedBrowserProcesses({
@@ -217,26 +219,8 @@ async function closeWithoutLeftovers(
     processList,
     realpath,
   }).catch(() => []);
-  const groups = new Map(
-    owned.filter(({ pid, pgid }) => pid === pgid).map(({ pid }) => [pid, 0]),
-  );
-  let open = true;
-  const closing = close().finally(() => {
-    open = false;
-  });
-  async function check() {
-    const processes = await processList();
-    for (const [group, sightings] of groups) {
-      const members = processes.filter(({ pgid }) => pgid === group);
-      const leaderless = members.length > 0 && members.every(({ pid }) => pid !== group);
-      groups.set(group, leaderless ? sightings + 1 : 0);
-      if (open && leaderless && sightings >= 1) {
-        kill(-group, "SIGKILL");
-        groups.delete(group);
-        report(group, members.length);
-      }
-    }
-  }
+  // Each owned group, and how many checks have found it without its leader.
+  const groups = new Map(owned.filter(({ pid, pgid }) => pid === pgid).map(({ pid }) => [pid, 0]));
   let checking = false;
   const timer = setInterval(async () => {
     if (checking) {
@@ -244,19 +228,34 @@ async function closeWithoutLeftovers(
     }
     checking = true;
     try {
-      await check();
+      const processes = groups.size === 0 ? [] : await processList();
+      for (const [group, sightings] of groups) {
+        const members = processes.filter(({ pgid }) => pgid === group);
+        if (signal.aborted || members.some(({ pid }) => pid === group)) {
+          continue;
+        }
+        if (members.length === 0) {
+          groups.delete(group);
+        } else if (sightings === 0) {
+          groups.set(group, 1);
+        } else {
+          groups.delete(group);
+          kill(-group, "SIGKILL");
+          report(group, members.length);
+        }
+      }
     } catch {
       // A failed check is not a failed close: the close keeps its deadline.
     } finally {
       checking = false;
+      if (groups.size === 0) {
+        clearInterval(timer);
+      }
     }
   }, checkMs);
   timer.unref();
-  try {
-    await closing;
-  } finally {
-    clearInterval(timer);
-  }
+  signal.addEventListener("abort", () => clearInterval(timer), { once: true });
+  await close();
 }
 
 /**
@@ -366,7 +365,8 @@ export async function launchBoundedBrowser({
         return;
       }
       closed = true;
-      await cleanup(
+      const checks = new AbortController();
+      const closing = cleanup(
         "browser.close",
         () =>
           closeWithoutLeftovers(
@@ -374,12 +374,15 @@ export async function launchBoundedBrowser({
             { executablePath, ...processControl },
             {
               checkMs: leftoverCheckMs,
+              signal: checks.signal,
               report: (group, count) =>
                 log(`${label}: Chrome ${group} exited and left ${count} helper process(es); stopped them so that browser.close can end`),
             },
           ),
         cause,
       );
+      // After the close, or after its deadline, no check may signal anything.
+      await closing.finally(() => checks.abort());
     },
   };
 }

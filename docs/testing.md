@@ -686,8 +686,7 @@ TypeScript settings.
 #### Browser step deadlines
 
 On a heavily loaded host, Chrome can stop answering after it starts.
-`browser.newPage()` and `browser.close()` have no timeout of their own, so a
-test could wait forever. `scripts/testing/bounded-browser.mjs` gives each
+`browser.newPage()` has no timeout of its own, so a test could wait forever. `scripts/testing/bounded-browser.mjs` gives each
 browser lifecycle step its own deadline: launch 120 s, new context 60 s, new
 page 60 s, and close 30 s. A step that misses its deadline fails with an error
 that names the step, and the test is not retried. The module then stops only
@@ -698,7 +697,8 @@ Chrome can also exit and leave a helper process behind. Its own watchdog ends a
 teardown that takes more than 10 s, and then a busy network helper can live on
 and hold the output pipes that `browser.close()` waits for. So during a close,
 the module looks every 2 s for the rest of a Chrome that it launched and that
-has exited, stops it, and writes one line about it.
+has exited, stops it, and writes one line about it. The checks end with the
+close or at its deadline.
 `npm run test:bounded-browser` tests the module.
 
 Some Playwright calls inside a test also have no timeout of their own:
