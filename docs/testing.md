@@ -969,10 +969,11 @@ files. It independently recomputes canonical IR, generated-file,
 curated-source, and report hashes; verifies exact pinned Next and TypeScript
 6.0.2 identities; and accounts for all 68 exports and 78 selected declaration
 nodes without install-tree or machine-local paths. The checked implementation
-manifest must account for the exact 38 B03-B04 exports and 34 source outputs;
-the B05 manifest must then account for 27 more P0 exports and 21 more source
-outputs. The final state is 65 curated exports, one generated export, and only
-the two reviewed P2 `next/og` and `next/web-vitals` exports still pending.
+manifest must account for the exact 38 B03-B04 exports and 35 source outputs;
+the B05 manifest must then account for 27 more P0 exports, the P2 `next/og`
+export, and 23 more source outputs. The final state is 66 curated exports, one
+generated export, and only the reviewed P2 `next/web-vitals` export still
+pending.
 
 The safety matrix requires all upstream `any` and `unknown` occurrences to
 have one signature-pinned reviewed action and compares the complete eight-entry
@@ -1306,6 +1307,13 @@ unchecked JSON claim against upstream `NextRequest` alone: it succeeds because
 the DOM declaration still returns `Promise<any>`. The paired safe projection
 fails on `unknown`, demonstrating why B05 needed the Haxe-side correction
 without changing the Next runtime.
+
+The lane also compiles a TSX consumer of the P2 `next/og` `ImageResponse`. Three
+more Haxe failures reject a text element, an unknown renderer, and a font weight
+that is not a multiple of 100; two more strict TypeScript failures reject the
+text element and the unknown renderer. `og-parity.ts` checks that the Haxe
+emoji, renderer, font weight, and font style values equal Next's own unions. The
+lane does not draw an image.
 
 ### Semantic codec evidence
 

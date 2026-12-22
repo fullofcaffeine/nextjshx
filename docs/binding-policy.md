@@ -14,9 +14,10 @@ Both contracts are schema-v1 and tied to the Next.js version pinned in
 [support_matrix.json](../support_matrix.json) and TypeScript 6.0.2.
 
 This inventory defines what the binding pipeline may expose. All reviewed
-P0/P1 exports are now generated or curated with strict usage fixtures; the two
-P2 `next/og` and `next/web-vitals` exports remain explicitly pending rather
-than being presented as implemented coverage.
+P0/P1 exports, and the P2 `next/og` and `next/compat/router` exports, are now
+generated or curated with strict usage fixtures. The P2 `next/web-vitals`
+export remains explicitly pending rather than being presented as implemented
+coverage.
 
 ## Reviewed scope
 

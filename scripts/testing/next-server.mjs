@@ -128,6 +128,24 @@ function verifyPositiveOutput() {
   assert(!/\?:[^\n]*\| null/.test(middlewareTypes), "proxy option fields widened undefined to null");
 }
 
+function verifyOgOutput() {
+  const consumer = emitted("og/next_server/OgConsumer.tsx");
+  assert.match(consumer, /import \{ImageResponse\} from "next\/og"/, "next/og is not a direct public import");
+  for (const evidence of [
+    "<h1>{title}</h1></div>;",
+    'new ImageResponse(OgConsumer.card("Default options"))',
+    '"renderer": "sharp"',
+    '"weight": 700',
+    "static renderers(): ('resvg' | 'sharp')[]",
+    "static named(font: ImageFont): Omit<import('next/og').ImageResponse, 'json'>",
+    "const options: NonNullable<ConstructorParameters<typeof import('next/og').ImageResponse>[1]>",
+  ]) {
+    assert(consumer.includes(evidence), `the next/og fixture did not emit ${evidence}`);
+  }
+  assert(!consumer.includes("next/dist"), "next/og emitted a private Next import");
+  assert(!/\bany\b/.test(consumer), "next/og widened a generated boundary to TypeScript any");
+}
+
 function verifyHaxeFailures() {
   const cases = [
     ["tests/next-server/build-negative-cache-profile.hxml", /String should be nextjs\.raw\.cache\.CacheLifeProfile/],
@@ -136,6 +154,9 @@ function verifyHaxeFailures() {
     ["tests/next-server/build-negative-readonly-cookies.hxml", /ReadonlyRequestCookies has no field set/],
     ["tests/next-server/build-negative-matcher.hxml", /Object requires field value/],
     ["tests/next-server/build-negative-json.hxml", /genes\.ts\.Unknown should be String/],
+    ["tests/next-server/build-negative-og-element.hxml", /String should be genes\.react\.Element/],
+    ["tests/next-server/build-negative-og-renderer.hxml", /String should be Null<nextjs\.raw\.og\.ImageRenderer>/],
+    ["tests/next-server/build-negative-og-weight.hxml", /Int should be Null<nextjs\.raw\.og\.ImageFontWeight>/],
   ];
   for (const [build, diagnostic] of cases) {
     assert.match(run("haxe", [build], 1), diagnostic, `${build} diagnostic drifted`);
@@ -158,6 +179,8 @@ function verifyTypeScriptControls() {
     /Type 'string' is not assignable to type 'Headers'/,
     /Type 'number' is not assignable to type 'NextMiddlewareResult/,
     /Type 'unknown' is not assignable to type 'string'/,
+    /Argument of type 'string' is not assignable to parameter of type 'ReactElement/,
+    /Type '"canvas"' is not assignable to type '"resvg" \| "sharp" \| undefined'/,
   ]) {
     assert.match(diagnostics, expected, `strict TypeScript diagnostic drifted: ${expected}`);
   }
@@ -167,11 +190,13 @@ try {
   fs.rmSync(OUTPUT, { recursive: true, force: true });
   run("haxe", ["tests/next-server/build-typescript.hxml"]);
   verifyPositiveOutput();
+  run("haxe", ["tests/next-server/build-og.hxml"]);
+  verifyOgOutput();
   run(TSC, ["--project", "tests/next-server/tsconfig.json", "--pretty", "false"]);
   verifyHaxeFailures();
   verifyTypeScriptControls();
   console.log(
-    "[next-server] OK: 27 P0 Web/server exports, direct imports, six Haxe failures, eight TypeScript failures, and the upstream JSON-any negative control",
+    "[next-server] OK: 27 P0 Web/server exports and next/og, direct imports, nine Haxe failures, ten TypeScript failures, and the upstream JSON-any negative control",
   );
 } catch (error) {
   console.error(`[next-server] ERROR: ${error.message}`);

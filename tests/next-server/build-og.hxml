@@ -1,0 +1,9 @@
+-lib genes-ts
+-cp src
+-cp tests/next-server/src
+-main next_server.OgConsumer
+-js tests/next-server/.tmp/og/positive.tsx
+-D genes.ts
+-D genes.ts.no_extension
+-D genes.ts.jsx_import_source=react
+-dce full

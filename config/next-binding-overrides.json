@@ -346,6 +346,15 @@
       ],
       "bead": "nxhx-s8y.1.141",
       "reason": "Adopt Next 16.5.3, a backport release of the 16.5 line with no security advisory: its notes list @next/mcp made public again with its deploy tests re-enabled (#103456), a docs change, and a test change. No declaration changes: every .d.ts file in the installed next package (1,665 files) is byte-identical to 16.5.2, so no declaration hash, export signature, referenced type, safety override, or curated digest changes, and no reviewed export reaches a changed type. The behavioral-review-required finding is the pinned package identity (Next 16.5.2 to 16.5.3, TypeScript 6.0.2 unchanged); the public surface changes only that version. The breaking finding is the generated ServerRuntime extern, whose bytes change only in its version comment. No Haxe type changes. All strict fixtures remain independently verified."
+    },
+    {
+      "fromIrHash": "sha256:13a48ff046c8507c1befd2864c826da52f031983b223940827c3fb2107c88fdd",
+      "toIrHash": "sha256:abeac95f05ee4ca405d3f544a39f72a7efb6be2bf9f3fc0d269549a3ee634442",
+      "classifications": [
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.1.132",
+      "reason": "Replace the next/og.ImageResponse pending marker with a curated direct-import binding. ImageResponse extends the curated WebResponse, so its JSON stays unknown, and takes a React element. The emoji, renderer, font weight, and font style values are closed Haxe types, and a strict parity file checks that each set equals Next's own union. Two reviewed narrowings: font data is an ArrayBuffer only, while Next also accepts a Node.js Buffer, and width and height are whole numbers; every value that Haxe can pass stays valid. The breaking finding is the change from pending to curated; the installed Next package, every export signature, referenced type, safety override, generator, and the other curated digests do not change. Only next/web-vitals.useReportWebVitals stays pending (nxhx-f34.3.8)."
     }
   ]
 }

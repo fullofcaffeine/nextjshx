@@ -1,0 +1,9 @@
+-lib genes-ts
+-cp src
+-cp tests/next-server/src
+-main next_server.NegativeOgElement
+-js tests/next-server/.tmp/negative-og-element.tsx
+-D genes.ts
+-D genes.ts.no_extension
+-D genes.ts.jsx_import_source=react
+-dce full

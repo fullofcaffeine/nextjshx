@@ -405,6 +405,24 @@
       "reason": "Preserve every async next/headers return while defaulting reads to mutation-free views and requiring an explicit direct-import alias when a Server Action or Route Handler intends to mutate cookies."
     },
     {
+      "id": "b05-next-og",
+      "module": "next/og",
+      "strategy": "curated-public-type-projection",
+      "symbols": [
+        {
+          "export": "ImageResponse",
+          "expectedSignatureHash": "sha256:b40463eeda20d216f5544fdafc116bfb4bc0812849df2bfd421f326e49e851eb"
+        }
+      ],
+      "outputs": [
+        "src/nextjs/raw/og/ImageResponse.hx",
+        "src/nextjs/raw/og/ImageResponseOptions.hx"
+      ],
+      "fixture": "tests/next-server",
+      "owningBead": "nxhx-f34.3.5",
+      "reason": "Bind the public image response as a Web response that takes a React element, with closed emoji, renderer, font weight, and font style values that a strict parity file compares with Next's own unions. The binding takes font data as an ArrayBuffer only, because NextJsHx has no Node.js Buffer type, and width and height as whole numbers; every value that Haxe can pass stays valid."
+    },
+    {
       "id": "b05-server",
       "module": "next/server",
       "strategy": "curated-public-module-extern",

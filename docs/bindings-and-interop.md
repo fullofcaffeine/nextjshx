@@ -160,6 +160,31 @@ retains its body type. The complete raw fixture is
 the semantic production Route Handler is
 [EchoRoute.hx](../tests/fixtures/next-stable/haxe/route_handler_fixture/EchoRoute.hx).
 
+### Generated images: `next/og`
+
+`ImageResponse` is a `WebResponse`, so a Route Handler can return it:
+
+```haxe
+import nextjs.raw.og.ImageResponse;
+import nextjs.raw.og.ImageResponseOptions.ImageEmoji;
+import nextjs.raw.server.WebResponse;
+
+public static function get():WebResponse {
+  return new ImageResponse(<div style={{display: "flex", fontSize: 60}}>NextJsHx</div>, {
+    width: 1200,
+    height: 630,
+    emoji: ImageEmoji.Noto
+  });
+}
+```
+
+The emoji set, renderer, font weight, and font style are closed Haxe values.
+Font data is an `ArrayBuffer`. Use `style` for the layout: Next's experimental
+`tw` property is not available in Haxe markup. Do not select
+`ImageRenderer.Sharp` when a user controls an image source. The complete
+fixture is
+[OgConsumer.hx](../tests/next-server/src/next_server/OgConsumer.hx).
+
 ## Bidirectional Haxe and TypeScript interop
 
 Native TypeScript and JavaScript remain first-class source owners. A Haxe
