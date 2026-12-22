@@ -185,6 +185,31 @@ Font data is an `ArrayBuffer`. Use `style` for the layout: Next's experimental
 fixture is
 [OgConsumer.hx](../tests/next-server/src/next_server/OgConsumer.hx).
 
+### Page speed reports: `next/web-vitals`
+
+Call the hook in a Client Component. Pass a static method, because Next reports
+the metrics again to each new function:
+
+```haxe
+import nextjs.raw.WebVitals;
+import nextjs.raw.webvitals.WebVitalsMetric;
+
+WebVitals.useReportWebVitals(report);
+
+static function report(metric:WebVitalsMetric):Void {
+  trace('${metric.name}: ${metric.value}');
+}
+```
+
+Next's declaration of this hook imports a module for which Next ships no types.
+A project with `skipLibCheck: false` then fails with `TS7016` in
+`next/dist/client/web-vitals.d.ts`. Copy
+[next-web-vitals.d.ts](../tests/next-server/next-web-vitals.d.ts) into the
+project, in a folder that `tsconfig.json` includes. The file only declares the
+missing type. Delete your copy when Next ships the types, because the copy hides
+them. The complete Haxe fixture is
+[WebVitalsConsumer.hx](../tests/next-server/src/next_server/WebVitalsConsumer.hx).
+
 ## Bidirectional Haxe and TypeScript interop
 
 Native TypeScript and JavaScript remain first-class source owners. A Haxe

@@ -970,10 +970,9 @@ curated-source, and report hashes; verifies exact pinned Next and TypeScript
 6.0.2 identities; and accounts for all 68 exports and 78 selected declaration
 nodes without install-tree or machine-local paths. The checked implementation
 manifest must account for the exact 38 B03-B04 exports and 35 source outputs;
-the B05 manifest must then account for 27 more P0 exports, the P2 `next/og`
-export, and 23 more source outputs. The final state is 66 curated exports, one
-generated export, and only the reviewed P2 `next/web-vitals` export still
-pending.
+the B05 manifest must then account for 27 more P0 exports, the P2 `next/og` and
+`next/web-vitals` exports, and 25 more source outputs. The final state is 67
+curated exports, one generated export, and no pending export.
 
 The safety matrix requires all upstream `any` and `unknown` occurrences to
 have one signature-pinned reviewed action and compares the complete eight-entry
@@ -1314,6 +1313,15 @@ that is not a multiple of 100; two more strict TypeScript failures reject the
 text element and the unknown renderer. `og-parity.ts` checks that the Haxe
 emoji, renderer, font weight, and font style values equal Next's own unions. The
 lane does not draw an image.
+
+For `next/web-vitals`, the lane compiles a component that reports metrics, and
+one more Haxe failure rejects a `switch` that misses a metric name. Next ships
+no declaration for the metric, so the lane runs Next's included library with a
+small browser stand-in and compares the reported field names with the Haxe type.
+It also compares the metric names with the calls in Next's hook, and the Haxe
+type with the declaration that strict projects copy.
+A control expects TypeScript to refuse Next's own declaration; it fails when
+Next ships the missing types, and then the workaround must go.
 
 ### Semantic codec evidence
 

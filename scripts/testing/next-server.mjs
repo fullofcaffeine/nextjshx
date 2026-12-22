@@ -14,7 +14,7 @@ const TSC = path.join(ROOT, "node_modules/typescript/bin/tsc6");
 
 class NextServerFailure extends Error {}
 
-function run(command, args, expectedStatus = 0) {
+function run(command, args, expectedStatus = 0, hint = "") {
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: "utf8",
@@ -27,7 +27,7 @@ function run(command, args, expectedStatus = 0) {
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   if (result.status !== expectedStatus) {
     throw new NextServerFailure(
-      `${path.basename(command)} ${args.join(" ")} exited ${result.status}; expected ${expectedStatus}:\n${output}`,
+      `${path.basename(command)} ${args.join(" ")} exited ${result.status}; expected ${expectedStatus}:\n${hint}${output}`,
     );
   }
   return output;
@@ -146,6 +146,23 @@ function verifyOgOutput() {
   assert(!/\bany\b/.test(consumer), "next/og widened a generated boundary to TypeScript any");
 }
 
+function verifyWebVitalsOutput() {
+  const consumer = emitted("web-vitals/next_server/WebVitalsConsumer.tsx");
+  assert.match(consumer, /import \{useReportWebVitals\} from "next\/web-vitals"/, "next/web-vitals is not a direct public import");
+  assert(consumer.includes("useReportWebVitals(WebVitalsConsumer.report);"), "the hook lost its stable callback");
+  assert(!consumer.includes("next/dist"), "next/web-vitals emitted a private Next import");
+  const metric = emitted("web-vitals/nextjs/raw/webvitals/WebVitalsMetric.tsx");
+  assert(!/\bany\b/.test(`${consumer}\n${metric}`), "next/web-vitals widened a generated boundary to TypeScript any");
+  const haxeFields = [...metric.matchAll(/^\t(\w+)\??:/gm)].map((match) => match[1]).sort();
+  const nextFields = JSON.parse(run(process.execPath, ["tests/next-server/web-vitals-fields.cjs"]));
+  assert.deepEqual(haxeFields, nextFields, "WebVitalsMetric differs from the metric that Next reports");
+
+  const hook = fs.readFileSync(path.join(ROOT, "node_modules/next/dist/client/web-vitals.js"), "utf8");
+  const nextNames = [...hook.matchAll(/_webvitals\.on([A-Z]+)\)/g)].map((match) => match[1]).sort();
+  const haxeNames = [...(/^\tname: (.*),$/m.exec(metric)?.[1] ?? "").matchAll(/'(\w+)'/g)].map((match) => match[1]).sort();
+  assert.deepEqual(haxeNames, nextNames, "WebVitalsName differs from the metrics that Next's hook reports");
+}
+
 function verifyHaxeFailures() {
   const cases = [
     ["tests/next-server/build-negative-cache-profile.hxml", /String should be nextjs\.raw\.cache\.CacheLifeProfile/],
@@ -157,6 +174,7 @@ function verifyHaxeFailures() {
     ["tests/next-server/build-negative-og-element.hxml", /String should be genes\.react\.Element/],
     ["tests/next-server/build-negative-og-renderer.hxml", /String should be Null<nextjs\.raw\.og\.ImageRenderer>/],
     ["tests/next-server/build-negative-og-weight.hxml", /Int should be Null<nextjs\.raw\.og\.ImageFontWeight>/],
+    ["tests/next-server/build-negative-web-vitals-metric.hxml", /Unmatched patterns: TTFB/],
   ];
   for (const [build, diagnostic] of cases) {
     assert.match(run("haxe", [build], 1), diagnostic, `${build} diagnostic drifted`);
@@ -165,6 +183,16 @@ function verifyHaxeFailures() {
 
 function verifyTypeScriptControls() {
   run(TSC, ["--project", "tests/next-server/tsconfig.blindspot.json", "--pretty", "false"]);
+  const missingTypes = run(
+    TSC,
+    ["--project", "tests/next-server/tsconfig.web-vitals.json", "--pretty", "false"],
+    2,
+    "Next now declares its web-vitals module; see upstream-web-vitals.ts\n",
+  );
+  assert.match(
+    missingTypes,
+    /TS7016: Could not find a declaration file for module 'next\/dist\/compiled\/web-vitals'/,
+  );
   const diagnostics = run(
     TSC,
     ["--project", "tests/next-server/tsconfig.invalid.json", "--pretty", "false"],
@@ -192,11 +220,13 @@ try {
   verifyPositiveOutput();
   run("haxe", ["tests/next-server/build-og.hxml"]);
   verifyOgOutput();
+  run("haxe", ["tests/next-server/build-web-vitals.hxml"]);
+  verifyWebVitalsOutput();
   run(TSC, ["--project", "tests/next-server/tsconfig.json", "--pretty", "false"]);
   verifyHaxeFailures();
   verifyTypeScriptControls();
   console.log(
-    "[next-server] OK: 27 P0 Web/server exports and next/og, direct imports, nine Haxe failures, ten TypeScript failures, and the upstream JSON-any negative control",
+    "[next-server] OK: 27 P0 Web/server exports, next/og, and next/web-vitals, direct imports, ten Haxe failures, ten TypeScript failures, and the upstream JSON-any and web-vitals controls",
   );
 } catch (error) {
   console.error(`[next-server] ERROR: ${error.message}`);

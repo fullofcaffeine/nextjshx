@@ -228,11 +228,11 @@ try {
     counts[candidate.generation.status] = (counts[candidate.generation.status] ?? 0) + 1;
     return counts;
   }, {});
-  assert.deepEqual(generationCounts, { pending: 1, curated: 66, generated: 1 });
-  assert.equal(ir.curatedExterns.length, 16, "B03-B05 must record 16 curated binding groups");
+  assert.deepEqual(generationCounts, { curated: 67, generated: 1 });
+  assert.equal(ir.curatedExterns.length, 17, "B03-B05 must record 17 curated binding groups");
   assert.equal(
     ir.curatedExterns.reduce((count, group) => count + group.outputs.length, 0),
-    58,
+    60,
     "B03-B05 curated output count drifted",
   );
   const fixturesByOwner = new Map([
@@ -295,8 +295,8 @@ try {
     b05Exports
       .filter((candidate) => candidate.generation.status === "pending")
       .map((candidate) => `${candidate.module}.${candidate.name}`),
-    ["next/web-vitals.useReportWebVitals"],
-    "only the reviewed P2 next/web-vitals export may remain pending after B05",
+    [],
+    "a reviewed B05 export is still represented as pending",
   );
   for (const webType of ["Request", "Response"]) {
     const candidate = b05Exports.find(
@@ -319,13 +319,13 @@ try {
 
   const overrides = readJson(OVERRIDES);
   const implementations = readJson(IMPLEMENTATIONS);
-  assert.equal(implementations.implementations.length, 16);
+  assert.equal(implementations.implementations.length, 17);
   assert.equal(
     implementations.implementations.reduce(
       (count, implementation) => count + implementation.symbols.length,
       0,
     ),
-    66,
+    67,
   );
   const overrideSnapshot = {
     snapshotVersion: 1,
@@ -778,7 +778,7 @@ try {
   assert.match(ciUpdate.stderr, /binding updates are disabled in CI/);
 
   console.log(
-    "[next-bindings-test] OK: 68 exports, 78 declarations, 66 curated B03-B05 symbols, 8 reviewed safety overrides, deterministic generation, fail-closed parsing, and classified drift including referenced types",
+    "[next-bindings-test] OK: 68 exports, 78 declarations, 67 curated B03-B05 symbols, 8 reviewed safety overrides, deterministic generation, fail-closed parsing, and classified drift including referenced types",
   );
 } finally {
   fs.rmSync(temporaryRoot, { recursive: true, force: true });

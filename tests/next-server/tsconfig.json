@@ -21,6 +21,8 @@
   "include": [
     ".tmp/**/*.ts",
     ".tmp/**/*.tsx",
-    "og-parity.ts"
+    "og-parity.ts",
+    "web-vitals-parity.ts",
+    "next-web-vitals.d.ts"
   ]
 }

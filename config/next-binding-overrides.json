@@ -355,6 +355,15 @@
       ],
       "bead": "nxhx-s8y.1.132",
       "reason": "Replace the next/og.ImageResponse pending marker with a curated direct-import binding. ImageResponse extends the curated WebResponse, so its JSON stays unknown, and takes a React element. The emoji, renderer, font weight, and font style values are closed Haxe types, and a strict parity file checks that each set equals Next's own union. Two reviewed narrowings: font data is an ArrayBuffer only, while Next also accepts a Node.js Buffer, and width and height are whole numbers; every value that Haxe can pass stays valid. The breaking finding is the change from pending to curated; the installed Next package, every export signature, referenced type, safety override, generator, and the other curated digests do not change. Only next/web-vitals.useReportWebVitals stays pending (nxhx-f34.3.8)."
+    },
+    {
+      "fromIrHash": "sha256:abeac95f05ee4ca405d3f544a39f72a7efb6be2bf9f3fc0d269549a3ee634442",
+      "toIrHash": "sha256:bbe0da08f58378d690124efc96b7d064d6c00ffd251ff4202d70b1d16926a93d",
+      "classifications": [
+        "breaking"
+      ],
+      "bead": "nxhx-f34.3.8",
+      "reason": "Replace the next/web-vitals.useReportWebVitals pending marker with a curated direct-import Hook binding. Next's Metric comes from next/dist/compiled/web-vitals, which ships no declaration: the graph records it as an UnresolvedReference, applications see any, and strict library checks fail with TS7016. The Haxe WebVitalsMetric therefore owns the shape from Next's documentation. The fixture compares its field names with the metric that the vendored library reports, and a control fails when Next ships the missing declaration. The breaking finding is the change from pending to curated; the installed Next package, every export signature, referenced type, safety override, generator, and the other curated digests do not change. No reviewed export stays pending."
     }
   ]
 }

@@ -516,6 +516,24 @@
       "fixture": "tests/next-server",
       "owningBead": "nxhx-f34.3.5",
       "reason": "Keep Route Handler Web objects native and structurally compatible while replacing Haxe 4.3.7's inherited Dynamic JSON results with explicit genes.ts.Unknown decoding boundaries and projecting current native FormData and URLSearchParams types without legacy broad iterators."
+    },
+    {
+      "id": "b05-web-vitals",
+      "module": "next/web-vitals",
+      "strategy": "curated-public-module-extern",
+      "symbols": [
+        {
+          "export": "useReportWebVitals",
+          "expectedSignatureHash": "sha256:5ed450bbf1f11062cf231bd19a52b3ed099e2d80f298965eff9558ff861432d1"
+        }
+      ],
+      "outputs": [
+        "src/nextjs/raw/WebVitals.hx",
+        "src/nextjs/raw/webvitals/WebVitalsMetric.hx"
+      ],
+      "fixture": "tests/next-server",
+      "owningBead": "nxhx-f34.3.5",
+      "reason": "Bind the reporting hook with a Haxe-owned metric type, because Next's Metric comes from a vendored module without a declaration and is any to applications. The fields follow Next's documentation, and the fixture compares them with the metric that the vendored library reports."
     }
   ]
 }

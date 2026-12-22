@@ -14,10 +14,7 @@ Both contracts are schema-v1 and tied to the Next.js version pinned in
 [support_matrix.json](../support_matrix.json) and TypeScript 6.0.2.
 
 This inventory defines what the binding pipeline may expose. All reviewed
-P0/P1 exports, and the P2 `next/og` and `next/compat/router` exports, are now
-generated or curated with strict usage fixtures. The P2 `next/web-vitals`
-export remains explicitly pending rather than being presented as implemented
-coverage.
+P0, P1, and P2 exports are now generated or curated with strict usage fixtures.
 
 ## Reviewed scope
 
@@ -309,9 +306,9 @@ application APIs.
 ## Curated Web, request, cache, and server bindings
 
 B05 implements all 27 reviewed P0 exports across 21 Haxe source files. Together
-with B03-B04 and the generated `ServerRuntime`, the checked IR now records 65
-curated exports, one generated export, 56 curated source outputs, and two
-explicitly pending P2 exports. This work was needed while building the first
+with B03-B04, the P2 `next/og` and `next/web-vitals` bindings, and the generated
+`ServerRuntime`, the checked IR now records 67 curated exports, one generated
+export, 60 curated source outputs, and no pending export. This work was needed while building the first
 Route Handler-shaped consumer: Next's runtime APIs are direct and useful, but
 their declaration shapes do not by themselves express cookie mutation context
 in Haxe, and Haxe 4.3.7's Web externs still expose JSON as `Dynamic`.

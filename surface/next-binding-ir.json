@@ -3038,8 +3038,11 @@
         "appliedOverrides": []
       },
       "generation": {
-        "status": "pending",
-        "owningBead": "nxhx-f34.3.5"
+        "status": "curated",
+        "implementation": "b05-web-vitals",
+        "strategy": "curated-public-module-extern",
+        "owningBead": "nxhx-f34.3.5",
+        "fixture": "tests/next-server"
       }
     }
   ],
@@ -11005,7 +11008,27 @@
           "sha256": "sha256:2780c9770bca52bbb84075e0db4a36d20ac0498beaa55fa9b87ca8c9a4ce9c3b"
         }
       ]
+    },
+    {
+      "id": "b05-web-vitals",
+      "module": "next/web-vitals",
+      "exports": [
+        "useReportWebVitals"
+      ],
+      "strategy": "curated-public-module-extern",
+      "owningBead": "nxhx-f34.3.5",
+      "fixture": "tests/next-server",
+      "outputs": [
+        {
+          "path": "src/nextjs/raw/WebVitals.hx",
+          "sha256": "sha256:fad4966e07caa4a0b8b78ba4b2b1809ca2f553441672d44208248240c83e99e1"
+        },
+        {
+          "path": "src/nextjs/raw/webvitals/WebVitalsMetric.hx",
+          "sha256": "sha256:e510b197f1d03871dba7f9c1f120d5a013287b9bca8232dbfaa6cfe88916c172"
+        }
+      ]
     }
   ],
-  "irHash": "sha256:abeac95f05ee4ca405d3f544a39f72a7efb6be2bf9f3fc0d269549a3ee634442"
+  "irHash": "sha256:bbe0da08f58378d690124efc96b7d064d6c00ffd251ff4202d70b1d16926a93d"
 }
