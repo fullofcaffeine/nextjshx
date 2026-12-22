@@ -1,6 +1,7 @@
 package client_components.client;
 
 import js.lib.Promise;
+import nextjs.raw.react.DependencyList;
 import nextjs.raw.react.React;
 import nextjs.raw.types.UndefinedValue;
 
@@ -19,6 +20,11 @@ class RawHookContracts {
 	public static function useUndefinedState():UndefinedValue {
 		final state = React.useState();
 		return state.first;
+	}
+
+	/** A list outside a Hook call keeps its closed, read-only type. */
+	public static function dependencyList(value:Int):DependencyList<Int> {
+		return [value];
 	}
 
 	@:genes.reactHook

@@ -614,8 +614,8 @@ changed during the build with `NXHX-CLI-BUILD-0009`.
 ### React Hooks lint
 
 `typecheck`, `generate`, `build`, `routes --check`, `adopt`, `release`, and
-`repair` run three rules of `eslint-plugin-react-hooks` on each JavaScript or TypeScript module that
-NextJsHx owns: `rules-of-hooks`, `exhaustive-deps`, and `purity`. The Haxe
+`repair` run three rules of `eslint-plugin-react-hooks` on each JavaScript or
+TypeScript module that NextJsHx owns: `rules-of-hooks`, `exhaustive-deps`, and `purity`. The Haxe
 compiler already rejects a misplaced call of a Hook that it knows. The lint is
 an independent second check. It also finds a missing dependency, for example a
 value that a `useCallback` reads but `deps(...)` does not name.
@@ -647,6 +647,10 @@ do not run the lint.
 React treats each function whose name is `use` and then a capital letter as a
 Hook. So the lint also rejects a server helper such as `Db.useTx()` in a loop.
 Rename such a function.
+
+React's lint can check a dependency list only when the Hook call holds it. So
+the lint rejects a raw `React.useMemo(calculate, list)` that gets its list from
+a variable. Write the list in the call, for example `[value]`.
 
 Positive example: in `examples/todoapp-next`, `typecheck` prints
 `React Hooks lint: passed`.

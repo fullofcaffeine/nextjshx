@@ -747,6 +747,7 @@ function verifyPlanAndDeterminism() {
   assert(rawHooks.includes("const state: UseStateResult<undefined> = useState<undefined>()"));
   // React's lint can check a dependency list only when the call holds it.
   assert.equal(rawHooks.split("}, [value])").length - 1, 2);
+  assert(rawHooks.includes("static dependencyList(value: number): readonly number[]"));
   assert(rawHooks.includes("useOptimistic(initial, function (current: number, amount: number)"));
   assert(rawHooks.includes("optimistic[1](2)"));
   assert(rawHooks.includes("useOptimistic(initial)"));

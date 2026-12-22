@@ -48,6 +48,12 @@ export function useDependency(id) {
   return useCallback(() => id, []);
 }
 `,
+  "src-gen/StoredList.ts": `import { useMemo } from "react";
+export function useStoredList(value: number): number {
+  const list: readonly number[] = [value];
+  return useMemo(() => value * 2, list);
+}
+`,
   "src-gen/Impure.tsx": `export function Impure() {
   return <p>{Math.random()}</p>;
 }
@@ -134,6 +140,9 @@ for (const [major, eslint] of [
       [
         ["src-gen/Conditional.tsx", 4, "react-hooks/rules-of-hooks"],
         ["src-gen/Dependency.jsx", 3, "react-hooks/exhaustive-deps"],
+        // The rule cannot read a stored list, so it reports the list and value.
+        ["src-gen/StoredList.ts", 4, "react-hooks/exhaustive-deps"],
+        ["src-gen/StoredList.ts", 4, "react-hooks/exhaustive-deps"],
         ["src-gen/Impure.tsx", 2, "react-hooks/purity"],
         ["src-gen/Disabled.ts", 5, "react-hooks/rules-of-hooks"],
         // Known limit: any name of the form useX counts as a Hook. This one is

@@ -196,6 +196,9 @@ Storing `deps(...)`, supplying a runtime array to semantic `useMemo`, or
 using unresolved/broad dependency values fails with
 `GTS-REACT-DEPS-001`. Deliberately dynamic raw interop uses
 `nextjs.raw.react.React.useMemo` with a precisely typed `DependencyList<D>`.
+Changed on 2026-12-22 (nxhx-s8y.6.8): the raw call must hold the list itself,
+for example `[value]`. The React Hooks lint of `nextjshx` rejects a list that
+was stored first, because it cannot check it.
 Computed dependencies without named calculation parameters and unsafe
 parameter arity, type, or shape fail with `GTS-REACT-DEPS-002`.
 
