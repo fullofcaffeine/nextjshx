@@ -170,7 +170,8 @@ showcase UI is the interop reference used by several of them.
 Prerequisites are Node.js 20.9+ or 24 (`.nvmrc` names the development
 baseline), Haxe 4.3.7, and the pinned tools listed
 in the [machine-readable support matrix](support_matrix.json) and its generated
-[compatibility guide](docs/compatibility.md).
+[compatibility guide](docs/compatibility.md). The example applications ask for
+Node.js 20.19 or newer.
 
 ```sh
 npm ci --ignore-scripts

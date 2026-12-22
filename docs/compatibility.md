@@ -18,7 +18,7 @@ Repository status: **foundation-only**. A declared version is a reproducible tar
 | @genes-ts/tooling | 0.5.0 from [GitHub Release](https://github.com/fullofcaffeine/genes-ts/releases/tag/tooling-v0.5.0) | npm installs the exact archive. It is not published to the npm registry. SHA-256: `1b64885214371f7d987f60f9b9974303e22fdf150b64cb0e3a0ba680ba3221c6`. |
 | Node.js | floor 20.9.0; baseline 20.19.3; current LTS 24.18.0 (Krypton) | CI contract: 20.9.0, 24.18.0. Test lanes accept Node 20 from 20.9.0, or Node 24. `.nvmrc` names the baseline. |
 
-`engines` in `package.json` is `>=20.9.0`, the Node floor of the pinned Next.js release, so npm accepts every later Node release, including untested majors such as Node 22. CI runs only Node 20.9.0 and 24.18.0, and the test lanes accept only Node 20 from 20.9.0, or Node 24. To support another major, add it to `toolchain.node.ciVersions`, the stable-package lane, and the Node matrix in `.github/workflows/governance.yml`.
+`engines` in `package.json` is `>=20.9.0`, the Node floor of the pinned Next.js release, so npm accepts every later Node release, including untested majors such as Node 22. CI runs the stable-package lane on Node 20.9.0 and 24.18.0, and the test lanes accept only Node 20 from 20.9.0, or Node 24. To support another major, add it to `toolchain.node.ciVersions`, the stable-package lane, and the Node matrix in `.github/workflows/governance.yml`. The Node 20.9.0 floor does not apply to the applications in `examples/`: they pin ESLint 10, which asks for Node 20.19 or newer, and CI builds and tests them only on the baseline, Node 20.19.3. For the lint packages of your own application, see [React Hooks lint](cli.md#react-hooks-lint).
 
 ## Evidence lanes
 

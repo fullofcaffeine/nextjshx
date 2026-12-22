@@ -347,7 +347,7 @@ function describeUntestedNode(node) {
   const support = nodeSupportFrom(node);
   const examples = untestedLtsMajors(support).map((major) => `Node ${major}`);
   const others = examples.length === 0 ? "majors that CI does not test" : `untested majors such as ${proseList(examples)}`;
-  return `\`engines\` in \`package.json\` is \`${node.engine}\`, the Node floor of the pinned Next.js release, so npm accepts every later Node release, including ${others}. CI runs only Node ${proseList(node.ciVersions)}, and the test lanes accept only ${describeNodeSupport(support)}. To support another major, add it to \`toolchain.node.ciVersions\`, the stable-package lane, and the Node matrix in \`.github/workflows/governance.yml\`.`;
+  return `\`engines\` in \`package.json\` is \`${node.engine}\`, the Node floor of the pinned Next.js release, so npm accepts every later Node release, including ${others}. CI runs the stable-package lane on Node ${proseList(node.ciVersions)}, and the test lanes accept only ${describeNodeSupport(support)}. To support another major, add it to \`toolchain.node.ciVersions\`, the stable-package lane, and the Node matrix in \`.github/workflows/governance.yml\`. The Node ${node.minimumVersion} floor does not apply to the applications in \`examples/\`: they pin ESLint 10, which asks for Node 20.19 or newer, and CI builds and tests them only on the baseline, Node ${node.baselineVersion}. For the lint packages of your own application, see [React Hooks lint](cli.md#react-hooks-lint).`;
 }
 
 function renderCompatibilityDoc(matrix) {
