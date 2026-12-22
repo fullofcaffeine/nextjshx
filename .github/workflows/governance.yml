@@ -103,6 +103,11 @@ jobs:
       - name: Validate schema, identities, lanes, and generated documentation
         run: npm run test:support-matrix
 
+      # docs/cli.md tells an application on Node 20.9 to use ESLint 9. Every
+      # other job that runs the CLI tests uses Node 20.19.
+      - name: Run the React Hooks lint with ESLint 9 and 10
+        run: npm run test:react-lint --workspace @nextjshx/cli-internal
+
   next-stable-fixture:
     name: Stable Next fixture (${{ matrix.bundler.name }}, Node ${{ matrix.node }})
     runs-on: ubuntu-latest
