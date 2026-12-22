@@ -351,7 +351,7 @@ test("the lix cache is in the home folder, and a variable that redirects lix fai
   assert.equal(lixLibraryCache({ HOME: "/agent-home" }), path.join("/agent-home", "haxe", "haxe_libraries"));
   for (const name of ["HAXE_ROOT", "HAXESHIM_ROOT", "HAXE_LIBCACHE", "HAXESHIM_LIBCACHE"]) {
     assert.throws(() => lixLibraryCache({ HOME: "/agent-home", [name]: "/other" }), new RegExp(`unset ${name}: lix would use another folder`));
-    assert.throws(() => lixLibraryCache({ HOME: "/agent-home", [name]: "" }), new RegExp(`unset ${name}`), "lix also obeys an empty value");
+    assert.throws(() => lixLibraryCache({ HOME: "/agent-home", [name]: "" }), new RegExp(`unset ${name}`), "lix obeys an empty value of two of them");
   }
 });
 
@@ -495,10 +495,11 @@ test("a package that npm adds, removes, or changes in the starting lockfile fail
     "node_modules/@nextjshx/cli-internal": { ...cli, bin: { nextjshx: "bin/nextjshx.js" } },
   }));
   assert.throws(() => checkSeedKept(seed, after({ "node_modules/react": { ...react, version: "0.0.1" } })), new RegExp(`node_modules/react \\(${react.version.replaceAll(".", "\\.")} -> 0\\.0\\.1\\)`));
-  assert.throws(() => checkSeedKept(seed, after({ "node_modules/react": { ...react, integrity: "sha512-other" } })), /npm changed the starting lockfile.*node_modules\/react/);
+  assert.throws(() => checkSeedKept(seed, after({ "node_modules/react": { ...react, integrity: "sha512-other" } })), /npm changed the starting lockfile.*node_modules\/react \(integrity\)/);
   assert.throws(() => checkSeedKept(seed, after({ "node_modules/new": { version: "1.0.0" } })), /node_modules\/new \(not locked -> 1\.0\.0\)/);
   const { "node_modules/react": _react, ...rest } = seed.packages;
   assert.throws(() => checkSeedKept(seed, { ...seed, packages: rest }), /node_modules\/react \([^)]* -> removed\)/);
+  assert.throws(() => checkSeedKept(seed, after({ "node_modules/react": { ...react, optional: true } })), /node_modules\/react \(optional\)/);
 });
 
 test("the twin's copied sources stay inside without the files the fixture leaves out", (t) => {

@@ -1546,8 +1546,8 @@ packages (`npm ci` in `benchmarks/field-ledger-ts`), and the Haxe libraries
 
 npm must keep each package of the starting lockfile, which comes from the
 root lockfile. If the install adds, removes, or changes one, the command
-fails: a range no longer agrees with the root lockfile, and the install would
-work only with the npm cache of this computer.
+fails. The likely cause is a range that no longer agrees with the root
+lockfile; the install would then work only with the npm cache of this computer.
 
 The command refuses to start when:
 
@@ -2047,6 +2047,8 @@ measurement" when one fails:
 - no AI agent that Next.js's detector finds in the agent's environment, for
   example through `/opt/.devin` (checked at the pass start: the pass stops;
   see [`next dev` and `AGENTS.md`](#agentsmd));
+- no variable that sends lix to another folder, such as `HAXE_LIBCACHE`
+  (checked: the pass stops; see [Make the fixtures](#make-the-fixtures));
 - the pinned Node and filled npm and lix caches (the fixtures stop without
   them). The npm cache also holds each package that a task declares in
   `tasks[].packages`. For the open set, run `npm cache add marked@18.4.0`

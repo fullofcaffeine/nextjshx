@@ -1058,7 +1058,7 @@ const CLI_OTHER_FIELDS = Object.freeze(["name", "description", "type", "files"])
 
 // What npm writes again in a complete lockfile without a change of the
 // installed packages: how each package is reached, and the "./" of a bin path.
-const LOCK_FIELDS_NPM_REWRITES = new Set(["dev", "devOptional", "optional", "peer", "bin"]);
+const LOCK_FIELDS_NPM_REWRITES = new Set(["dev", "devOptional", "bin"]);
 
 /**
  * Fails if `npm install` changed a package of the starting lockfile. npm does
@@ -1072,13 +1072,17 @@ export function checkSeedKept(seed, installed) {
   const changed = [...new Set([...Object.keys(seed.packages), ...Object.keys(installed.packages)])]
     .filter((key) => !isDeepStrictEqual(facts(seed.packages[key]), facts(installed.packages[key])))
     .map((key) => {
-      const before = seed.packages[key]?.version ?? (seed.packages[key] ? "other fields" : "not locked");
-      const after = installed.packages[key]?.version ?? (installed.packages[key] ? "other fields" : "removed");
-      return `${key || "the app"} (${before} -> ${after})`;
+      const [before, after] = [facts(seed.packages[key]), facts(installed.packages[key])];
+      const name = key || "the app";
+      if (before === undefined) return `${name} (not locked -> ${after.version ?? "added"})`;
+      if (after === undefined) return `${name} (${before.version ?? "locked"} -> removed)`;
+      if (before.version !== after.version) return `${name} (${before.version} -> ${after.version})`;
+      const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((field) => !isDeepStrictEqual(before[field], after[field]));
+      return `${name} (${fields.join(", ")})`;
     });
   if (changed.length > 0) {
     fail(
-      `npm changed the starting lockfile, so a range no longer agrees with the root lockfile: ${changed.slice(0, 10).join(", ")}${changed.length > 10 ? `, and ${changed.length - 10} more` : ""}`,
+      `npm changed the starting lockfile; a likely cause is a range that no longer agrees with the root lockfile: ${changed.slice(0, 10).join(", ")}${changed.length > 10 ? `, and ${changed.length - 10} more` : ""}`,
     );
   }
 }
@@ -1260,10 +1264,12 @@ function createFieldLedger(fixture, app, artifacts, { networkOff }) {
   // lockfile, so the app gets the versions the repository tests, and prunes it to the app.
   const manifest = readJson(path.join(app, "package.json"));
   makeShowcaseUiStandalone(path.join(app, "showcase-ui"), { typescript: manifest.devDependencies.typescript });
-  const seed = seedFieldLedgerLock(readJson(path.join(ROOT, "package-lock.json")), manifest, artifacts.cli);
-  writeJson(path.join(app, "package-lock.json"), seed);
+  const lockfile = path.join(app, "package-lock.json");
+  writeJson(lockfile, seedFieldLedgerLock(readJson(path.join(ROOT, "package-lock.json")), manifest, artifacts.cli));
+  // Read back, so the comparison has no field that JSON leaves out.
+  const seed = readJson(lockfile);
   run("npm", ["install", "--offline", "--ignore-scripts"], { cwd: app, networkOff });
-  checkSeedKept(seed, readJson(path.join(app, "package-lock.json")));
+  checkSeedKept(seed, readJson(lockfile));
 }
 
 function createTwin(fixture, app, { networkOff }) {
