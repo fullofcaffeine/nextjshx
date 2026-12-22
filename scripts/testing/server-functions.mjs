@@ -37,7 +37,15 @@ const GENERATED_ADAPTERS = [
   "app/layout.tsx",
   "app/page.tsx",
 ];
-const LINKED_PACKAGES = ["next", "react", "react-dom", "typescript"];
+const LINKED_PACKAGES = [
+  "@typescript-eslint/parser",
+  "eslint",
+  "eslint-plugin-react-hooks",
+  "next",
+  "react",
+  "react-dom",
+  "typescript",
+];
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 
 const NEGATIVE_CASES = new Map([
@@ -188,6 +196,7 @@ function linkDependencies() {
   const modules = path.join(NEXT_APP, "node_modules");
   fs.mkdirSync(modules, { recursive: true });
   for (const name of LINKED_PACKAGES) {
+    fs.mkdirSync(path.dirname(path.join(modules, name)), { recursive: true });
     fs.symlinkSync(path.join(ROOT, "node_modules", name), path.join(modules, name), "dir");
   }
 }
@@ -203,7 +212,12 @@ function verifyToolchainAndSources() {
     react: REACT_VERSION,
     "react-dom": REACT_VERSION,
   });
-  assert.deepEqual(packageValue.devDependencies, { typescript: "6.0.2" });
+  assert.deepEqual(packageValue.devDependencies, {
+    "@typescript-eslint/parser": "8.74.0",
+    eslint: "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    typescript: "6.0.2",
+  });
   const positiveHaxe = walk(path.join(NEXT_APP, "haxe"));
   for (const file of positiveHaxe.filter((entry) => entry.endsWith(".hx"))) {
     const source = fs.readFileSync(file, "utf8");

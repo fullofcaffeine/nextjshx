@@ -5976,6 +5976,7 @@ test("a React lint finding stops build before next build, also when nothing chan
     await assert.rejects(runBuildCommand({ start: root, runtime }), (error) => {
       assert(error instanceof PublicationDiagnosticError);
       assert.equal(error.diagnostic.code, "NXHX-TRANSACTION-VALIDATION-0008");
+      assert.match(error.diagnostic.actual, /^NXHX-CLI-REACT-0017: /);
       assert.match(error.diagnostic.actual, /react-hooks\/rules-of-hooks/);
       return true;
     });

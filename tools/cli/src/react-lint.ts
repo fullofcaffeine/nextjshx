@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,10 +34,14 @@ export const REACT_LINT_REQUIREMENT = REACT_LINT_PACKAGES.map(
   ({ name, majors }) => `${name} ${majors.join(" or ")}`,
 ).join(", ");
 
+/** The newest supported major of each package. */
 export const REACT_LINT_INSTALL =
   "Install them as development dependencies, for example: npm install " +
-  "--save-dev eslint@10 @typescript-eslint/parser@8 " +
-  "eslint-plugin-react-hooks@7 (use eslint@9 with a Node.js older than 20.19)";
+  "--save-dev " +
+  REACT_LINT_PACKAGES.map(
+    ({ name, majors }) => `${name}@${Math.max(...majors)}`,
+  ).join(" ") +
+  " (use eslint@9 with a Node.js older than 20.19)";
 
 export interface InstalledReactLint {
   /** Null unless every package has a supported version. */
@@ -58,7 +62,6 @@ export function installedReactLint(
     if (root === undefined) {
       return `${name} missing`;
     }
-    let version: unknown;
     try {
       const manifest: unknown = JSON.parse(
         readFileSync(
@@ -66,14 +69,14 @@ export function installedReactLint(
           "utf8",
         ),
       );
-      version =
-        typeof manifest === "object" && manifest !== null
-          ? (manifest as { readonly version?: unknown }).version
-          : undefined;
-      if (typeof version !== "string") {
-        return `${name} without a version`;
-      }
-      if (majors.some((major) => (version as string).startsWith(`${major}.`))) {
+      const version =
+        typeof manifest === "object" &&
+        manifest !== null &&
+        "version" in manifest &&
+        typeof manifest.version === "string"
+          ? manifest.version
+          : "without a version";
+      if (majors.some((major) => version.startsWith(`${major}.`))) {
         entries[key] = createRequire(path.join(root, "package.json")).resolve(
           name,
         );
@@ -81,10 +84,8 @@ export function installedReactLint(
       return `${name} ${version}`;
     } catch (error) {
       const code =
-        error instanceof Error && "code" in error ? String(error.code) : "";
-      return `${name} ${typeof version === "string" ? version : ""} cannot be loaded ${code}`
-        .replace(/\s+/g, " ")
-        .trim();
+        error instanceof Error && "code" in error ? ` (${error.code})` : "";
+      return `${name} cannot be loaded${code}`;
     }
   }).join("; ");
   const { eslint, parser, plugin } = entries;
@@ -100,6 +101,23 @@ export function installedReactLint(
 /** Declaration files have no code to check, and other files are no modules. */
 export function isLintedModule(file: string): boolean {
   return /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test(file);
+}
+
+/**
+ * What a failed lint process printed, without the folders of this machine. A
+ * crash prints a stack with absolute paths, and logs can be public.
+ */
+export function withoutMachinePaths(
+  text: string,
+  folders: readonly (readonly [folder: string, shown: string])[],
+): string {
+  return folders
+    .flatMap(([folder, shown]) => [
+      [folder, shown] as const,
+      [existsSync(folder) ? realpathSync.native(folder) : folder, shown] as const,
+    ])
+    .sort(([left], [right]) => right.length - left.length)
+    .reduce((result, [folder, shown]) => result.replaceAll(folder, shown), text);
 }
 
 const SHOWN_FINDINGS = 20;

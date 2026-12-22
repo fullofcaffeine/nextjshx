@@ -1,7 +1,6 @@
 package client_components.client;
 
 import js.lib.Promise;
-import nextjs.raw.react.DependencyList;
 import nextjs.raw.react.React;
 import nextjs.raw.types.UndefinedValue;
 
@@ -24,14 +23,12 @@ class RawHookContracts {
 
 	@:genes.reactHook
 	public static function useRawMemo(value:Int):Int {
-		final dependencies:DependencyList<Int> = [value];
-		return React.useMemo(() -> value * 2, dependencies);
+		return React.useMemo(() -> value * 2, [value]);
 	}
 
 	@:genes.reactHook
 	public static function useRawCallback(value:Int):Int {
-		final dependencies:DependencyList<Int> = [value];
-		final increment = React.useCallback((amount:Int) -> value + amount, dependencies);
+		final increment = React.useCallback((amount:Int) -> value + amount, [value]);
 		return increment(2);
 	}
 

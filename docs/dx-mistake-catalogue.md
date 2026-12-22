@@ -54,7 +54,8 @@ Rulings 1 to 4 were adopted on 2026-12-02, before any measurement. Their text
 is unchanged. Rulings 5 to 7 are new in draft 2 (2026-12-03). Rulings 5 and 6
 state what the reviewed harness already does. Ruling 7 was proposed by the
 author and adopted by the coordinator on 2026-12-03. All three take effect
-when this file is frozen.
+when this file is frozen. Ruling 5 was rewritten on 2026-12-22, when
+`nextjshx` got the Hooks lint (nxhx-s8y.6.8).
 
 1. **Bands decide "strictly earlier".** The vision counts `tsc`, ESLint, and
    `next build` together as the twin's compile time. So a rejection is
@@ -334,7 +335,9 @@ For D4, the freeze task (`nxhx-s8y.3.18`) records a hash of each of these in
 - every file in `benchmarks/dx-mistakes/`: for each mistake, `haxe.patch`,
   `ts.patch`, `witness.mjs`, and `meta.json`;
 - the runner, `scripts/benchmarks/dx-mistakes.mjs`. It holds the stage
-  commands, the stage 2 module list and rules, and every decision rule;
+  commands and every decision rule. The rules of the Hooks lint are not in
+  it: they are a part of the `nextjshx` CLI (ruling 5), like the rest of the
+  product that the run measures;
 - `scripts/testing/bounded-browser.mjs`. Apart from the witnesses, it is the
   one repository file that the runner imports;
 - the shared spec, `tests/e2e/todoapp-next.spec.mjs`, and the root

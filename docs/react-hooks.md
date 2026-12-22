@@ -259,8 +259,11 @@ deps(first, second, label, enabled);
 
 `deps(...)` is invalid when stored in a variable or called by itself.
 Passing a runtime dependency list to semantic `useMemo` also fails with
-`GTS-REACT-DEPS-001`. Exact raw interop can instead declare a closed
-`nextjs.raw.react.DependencyList<D>` and call raw `React.useMemo`.
+`GTS-REACT-DEPS-001`. Exact raw interop can instead call raw `React.useMemo`
+with the list written in the call, for example `[value]`. The list has the
+closed type `nextjs.raw.react.DependencyList<D>`. Do not store it in a variable
+first: the [React Hooks lint](cli.md#react-hooks-lint) cannot read such a list,
+so `nextjshx build` rejects it, as ESLint does for TypeScript.
 
 `GTS-REACT-DEPS-002` rejects a computed dependency paired with a
 zero-argument calculation, a dependency-parameter arity/type mismatch, or a

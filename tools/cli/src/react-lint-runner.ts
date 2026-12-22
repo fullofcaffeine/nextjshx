@@ -18,9 +18,17 @@ import {
   type ReactLintUnchecked,
 } from "./react-lint-report.js";
 
-/** The first line of a message; React's purity rule adds a code frame. */
-function firstLine(message: string): string {
-  return message.split("\n")[0]?.trim() ?? "";
+/**
+ * The text of a message without its code frame. The purity rule names the
+ * impure call only in its second paragraph, so the first two are kept.
+ */
+function shortMessage(message: string): string {
+  return message
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .slice(0, 2)
+    .join(" ");
 }
 
 async function main(requestFile: string): Promise<ReactLintReport> {
@@ -72,14 +80,15 @@ async function main(requestFile: string): Promise<ReactLintReport> {
 
   const findings: ReactLintFinding[] = [];
   const unchecked: ReactLintUnchecked[] = [];
+  const files: string[] = [];
   for (const file of request.files) {
     const absolute = path.join(request.root, ...file.split("/"));
     const results = await linter.lintText(readFileSync(absolute, "utf8"), {
       filePath: absolute,
     });
     const messages = results.flatMap((result) => result.messages);
-    if (results.length !== 1) {
-      unchecked.push({ file, message: "ESLint returned no result" });
+    if (results.length === 1) {
+      files.push(file);
     }
     for (const message of messages) {
       const rule = REACT_LINT_RULES.find((name) => name === message.ruleId);
@@ -87,7 +96,7 @@ async function main(requestFile: string): Promise<ReactLintReport> {
         // A parse error or "File ignored": ESLint did not apply the rules.
         unchecked.push({
           file,
-          message: `${message.line ?? 1}:${message.column ?? 1} ${firstLine(message.message)}`,
+          message: `${message.line ?? 1}:${message.column ?? 1} ${shortMessage(message.message)}`,
         });
       } else {
         findings.push({
@@ -95,12 +104,12 @@ async function main(requestFile: string): Promise<ReactLintReport> {
           line: message.line,
           column: message.column,
           rule,
-          message: firstLine(message.message),
+          message: shortMessage(message.message),
         });
       }
     }
   }
-  return { files: request.files, findings, unchecked };
+  return { files, findings, unchecked };
 }
 
 const requestFile = process.argv[2];

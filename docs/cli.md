@@ -613,8 +613,8 @@ changed during the build with `NXHX-CLI-BUILD-0009`.
 
 ### React Hooks lint
 
-`typecheck`, `generate`, `build`, and `routes --check` run three rules of
-`eslint-plugin-react-hooks` on each JavaScript or TypeScript module that
+`typecheck`, `generate`, `build`, `routes --check`, `adopt`, `release`, and
+`repair` run three rules of `eslint-plugin-react-hooks` on each JavaScript or TypeScript module that
 NextJsHx owns: `rules-of-hooks`, `exhaustive-deps`, and `purity`. The Haxe
 compiler already rejects a misplaced call of a Hook that it knows. The lint is
 an independent second check. It also finds a missing dependency, for example a
@@ -634,7 +634,8 @@ npm install --save-dev eslint@10 @typescript-eslint/parser@8 eslint-plugin-react
 
 A finding, a missing package, or a module that ESLint cannot read stops the
 command with `NXHX-CLI-REACT-0017`. Each finding names the generated line, the
-rule, and the Haxe module to fix. NextJsHx does not know the Haxe line.
+rule, and the Haxe module to fix, when that file is in a source root of the
+application. NextJsHx does not know the Haxe line.
 `generate` and `build` put this text in the `actual` field of
 `NXHX-TRANSACTION-VALIDATION-0008`.
 

@@ -12,6 +12,9 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@typescript-eslint/parser": "8.74.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
     "typescript": "6.0.2"
   }
 }

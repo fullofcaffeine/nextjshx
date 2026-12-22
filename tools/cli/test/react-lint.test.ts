@@ -17,7 +17,12 @@ import {
   type ReactLintReport,
   parseReactLintReport,
 } from "../src/react-lint-report.js";
-import { REACT_LINT_RUNNER, installedReactLint } from "../src/react-lint.js";
+import {
+  REACT_LINT_RUNNER,
+  installedReactLint,
+  isLintedModule,
+  withoutMachinePaths,
+} from "../src/react-lint.js";
 
 const PACKAGES = path.dirname(
   path.dirname(createRequire(import.meta.url).resolve("eslint/package.json")),
@@ -142,5 +147,40 @@ for (const [major, eslint] of [
       ["src-gen/Broken.tsx"],
     );
     assert(report.findings.every((item) => !item.message.includes("\n")));
+    assert.match(
+      report.findings.find((item) => item.file === "src-gen/Impure.tsx")
+        ?.message ?? "",
+      /Math\.random/,
+    );
   });
 }
+
+test("the lint reads each kind of module, but no declaration, map, or inventory", () => {
+  assert.deepEqual(
+    [
+      "a.ts",
+      "a.tsx",
+      "a.js",
+      "a.jsx",
+      "a.mts",
+      "a.cjs",
+      "a.d.ts",
+      "a.d.mts",
+      "a.js.map",
+      "a.json",
+      ".genes-output-index.tsx-0.manifest",
+    ].filter(isLintedModule),
+    ["a.ts", "a.tsx", "a.js", "a.jsx", "a.mts", "a.cjs"],
+  );
+});
+
+test("the report of a crash names no folder of the machine", () => {
+  assert.equal(
+    withoutMachinePaths("ENOENT /w/app/src-gen/a.ts at /w/tool/run.js /w/x", [
+      ["/w", "<workspace>"],
+      ["/w/app", "<app>"],
+      ["/w/tool", "<nextjshx>"],
+    ]),
+    "ENOENT <app>/src-gen/a.ts at <nextjshx>/run.js <workspace>/x",
+  );
+});

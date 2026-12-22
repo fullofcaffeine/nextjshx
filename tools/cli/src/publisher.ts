@@ -2019,7 +2019,7 @@ export async function recoverGeneratedOutputPublication(
           "Recovered post-publication validation failed and prior adapters were restored.",
           ".nextjshx",
           "a successful Next typecheck or configured validation oracle",
-          error instanceof Error ? error.message : "unknown validation failure",
+          validationErrorText(error),
           "Fix generated or application types before publishing again.",
         );
       }

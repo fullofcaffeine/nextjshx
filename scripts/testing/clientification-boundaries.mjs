@@ -14,7 +14,15 @@ const FIXTURE = path.join(ROOT, "tests/clientification-boundaries/next-app");
 const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const DOC_NAME = "docs/clientification-reports.md";
 const DOC = path.join(ROOT, DOC_NAME);
-const LINKED_PACKAGES = ["next", "react", "react-dom", "typescript"];
+const LINKED_PACKAGES = [
+  "@typescript-eslint/parser",
+  "eslint",
+  "eslint-plugin-react-hooks",
+  "next",
+  "react",
+  "react-dom",
+  "typescript",
+];
 const GENERATED = [
   "app/_nextjshx",
   "app/high/page.tsx",
@@ -73,6 +81,7 @@ function linkDependencies() {
   const modules = path.join(FIXTURE, "node_modules");
   fs.mkdirSync(modules, { recursive: true });
   for (const name of LINKED_PACKAGES) {
+    fs.mkdirSync(path.dirname(path.join(modules, name)), { recursive: true });
     fs.symlinkSync(path.join(ROOT, "node_modules", name), path.join(modules, name), "dir");
   }
 }

@@ -41,7 +41,7 @@ export interface ReactLintUnchecked {
 }
 
 export interface ReactLintReport {
-  /** Each file that ESLint read, in the order of the request. */
+  /** Each file for which ESLint returned a result, in the requested order. */
   readonly files: readonly string[];
   readonly findings: readonly ReactLintFinding[];
   readonly unchecked: readonly ReactLintUnchecked[];
@@ -54,7 +54,7 @@ function record(value: unknown): Readonly<Record<string, unknown>> | null {
 }
 
 function position(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
 function finding(value: unknown): ReactLintFinding | null {

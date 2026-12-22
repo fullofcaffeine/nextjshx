@@ -56,7 +56,16 @@ const GENERATED_ADAPTERS = [
   "app/page.tsx",
 ];
 const LEGACY_GENERATED_ADAPTERS = ["app/components/InteractiveCounter.tsx"];
-const LINKED_PACKAGES = ["next", "nuqs", "react", "react-dom", "typescript"];
+const LINKED_PACKAGES = [
+  "@typescript-eslint/parser",
+  "eslint",
+  "eslint-plugin-react-hooks",
+  "next",
+  "nuqs",
+  "react",
+  "react-dom",
+  "typescript",
+];
 const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const SANITIZED_FLIGHT_REJECTION =
   "An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details.";
@@ -449,6 +458,7 @@ function linkDependencies() {
   const modules = path.join(NEXT_APP, "node_modules");
   fs.mkdirSync(modules, { recursive: true });
   for (const name of LINKED_PACKAGES) {
+    fs.mkdirSync(path.dirname(path.join(modules, name)), { recursive: true });
     fs.symlinkSync(path.join(ROOT, "node_modules", name), path.join(modules, name), "dir");
   }
   const scope = path.join(modules, "@nextjshx");
@@ -466,7 +476,12 @@ function verifyToolchainAndSources() {
     react: REACT_VERSION,
     "react-dom": REACT_VERSION,
   });
-  assert.deepEqual(packageValue.devDependencies, { typescript: "6.0.2" });
+  assert.deepEqual(packageValue.devDependencies, {
+    "@typescript-eslint/parser": "8.74.0",
+    eslint: "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    typescript: "6.0.2",
+  });
   const hookPackageValue = JSON.parse(
     fs.readFileSync(path.join(FIXTURE, "hook-package/package.json"), "utf8"),
   );
@@ -730,7 +745,8 @@ function verifyPlanAndDeterminism() {
   assert(rawHooks.includes("state[1](function (previous: number)"));
   assert(rawHooks.includes("static useUndefinedState(): undefined"));
   assert(rawHooks.includes("const state: UseStateResult<undefined> = useState<undefined>()"));
-  assert(rawHooks.includes("const dependencies: readonly number[] = [value]"));
+  // React's lint can check a dependency list only when the call holds it.
+  assert.equal(rawHooks.split("}, [value])").length - 1, 2);
   assert(rawHooks.includes("useOptimistic(initial, function (current: number, amount: number)"));
   assert(rawHooks.includes("optimistic[1](2)"));
   assert(rawHooks.includes("useOptimistic(initial)"));

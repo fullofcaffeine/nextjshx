@@ -104,6 +104,7 @@ import {
   describeFindings,
   installedReactLint,
   isLintedModule,
+  withoutMachinePaths,
 } from "./react-lint.js";
 import { haxeInputPaths } from "./haxe-inputs.js";
 import {
@@ -1688,6 +1689,16 @@ function runReactLint(
   const files = [...(manifest?.compilerOutputs ?? []), ...adapters]
     .map((output) => output.path)
     .filter(isLintedModule);
+  if (files.length === 0) {
+    cliFailure(
+      "NXHX-CLI-REACT-0017",
+      "The React Hooks lint found no generated module to check.",
+      "ownership manifest",
+      "at least one JavaScript or TypeScript module",
+      "none",
+      "Run nextjshx generate, then run the command again.",
+    );
+  }
   const lint: ReactLintRequest = { root, modules: installed.modules, files };
   const relativeRequest = `${PLAN_DIRECTORY}/${runtime.uuid()}.react-lint.json`;
   const requestFile = path.join(root, ...relativeRequest.split("/"));
@@ -1710,14 +1721,18 @@ function runReactLint(
   }
   const report =
     result.exitCode === 0 ? parseReactLintReport(result.stdout, files) : null;
-  if (report === null || report.unchecked.length > 0 || files.length === 0) {
+  if (report === null || report.unchecked.length > 0) {
     cliFailure(
       "NXHX-CLI-REACT-0017",
       "The React Hooks lint did not check every generated module.",
       "generated modules",
-      `a lint result for each of ${files.length} modules, and at least one module`,
+      `a lint result for each of ${files.length} modules`,
       report === null
-        ? `exit ${result.exitCode}: ${processOutput(result).slice(0, 4_096)}`
+        ? `exit ${result.exitCode}: ${withoutMachinePaths(processOutput(result), [
+            [root, "<app>"],
+            [context.discovery.workspaceRoot, "<workspace>"],
+            [path.dirname(REACT_LINT_RUNNER), "<nextjshx>"],
+          ]).slice(0, 4_096)}`
         : report.unchecked
             .slice(0, 20)
             .map((item) => `${item.file}:${item.message}`)
