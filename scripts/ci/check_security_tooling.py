@@ -81,10 +81,15 @@ EXPECTED_LICENSE_SHA256 = (
 # Dependabot updates override versions but does not remove an override that
 # is no longer needed. The blocking owner of these two overrides is the
 # release audit, security:audit:full, which public:preflight runs.
+# brace-expansion has one rule for each major version in use: ESLint 9, which
+# only the tests install, needs version 1. Do not nest a rule below a package
+# name instead: npm 10 and npm 11 read such rules differently, and then
+# `npm ci` fails with one of them (nxhx-s8y.6.8).
 EXPECTED_OVERRIDES = (
     "@reduxjs/toolkit",
     "@typescript/old",
-    "brace-expansion",
+    "brace-expansion@^1",
+    "brace-expansion@^5",
     "fast-uri",
     "nanoid",
     "postcss",
@@ -520,6 +525,7 @@ def validate_workflows() -> int:
         "npm run security:audit\n",
         "npm run test:security-tooling",
         "npm run test:support-matrix",
+        "npm run test:react-lint --workspace @nextjshx/cli-internal",
         "npm run test:harness",
         "npm run test:loop:validate",
         # The newline makes these whole commands, not prefixes of longer
