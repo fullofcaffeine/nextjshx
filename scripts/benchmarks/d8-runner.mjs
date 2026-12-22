@@ -36,6 +36,7 @@ import {
   cleanEnv,
   digestTree,
   listTree,
+  lixRoot,
   NETWORK_OFF_PROFILE,
   prepareOut,
   repositoryRoots,
@@ -3449,7 +3450,7 @@ export async function runPass(options) {
   const npmCache = npmCacheDir();
   const caches = {
     npm: npmCache,
-    lix: process.env.HAXESHIM_ROOT ?? path.join(os.homedir(), "haxe"),
+    lix: lixRoot(),
     playwright: process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(os.homedir(), "Library/Caches/ms-playwright"),
   };
   // Next.js's own agent detector, with the agent's environment, on this host:

@@ -25,6 +25,7 @@ import {
   FIXTURES,
   fixtureAgentsText,
   frozenInputProblems,
+  checkSeedKept,
   haxeLibraryRecords,
   ignoredFiles,
   ignoredListing,
@@ -346,12 +347,12 @@ test("the fixture's showcase-ui type-checks with the registry typescript that th
   assert.doesNotMatch(JSON.stringify(seed), /tsc6|typescript6/);
 });
 
-test("the lix cache folder follows lix: HAXESHIM_LIBCACHE, HAXE_LIBCACHE, then haxe_libraries in the Haxe root", () => {
+test("the lix cache is in the home folder, and a variable that redirects lix fails", () => {
   assert.equal(lixLibraryCache({ HOME: "/agent-home" }), path.join("/agent-home", "haxe", "haxe_libraries"));
-  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXESHIM_ROOT: "/shim" }), path.join("/shim", "haxe_libraries"));
-  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXESHIM_ROOT: "/shim", HAXE_ROOT: "/root" }), path.join("/root", "haxe_libraries"));
-  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXE_LIBCACHE: "/cache" }), "/cache");
-  assert.equal(lixLibraryCache({ HOME: "/agent-home", HAXE_LIBCACHE: "/cache", HAXESHIM_LIBCACHE: "/shim-cache" }), "/shim-cache");
+  for (const name of ["HAXE_ROOT", "HAXESHIM_ROOT", "HAXE_LIBCACHE", "HAXESHIM_LIBCACHE"]) {
+    assert.throws(() => lixLibraryCache({ HOME: "/agent-home", [name]: "/other" }), new RegExp(`unset ${name}: lix would use another folder`));
+    assert.throws(() => lixLibraryCache({ HOME: "/agent-home", [name]: "" }), new RegExp(`unset ${name}`), "lix also obeys an empty value");
+  }
 });
 
 // genes-ts and helder.set come from the lix cache, outside the fixture, so the record hashes them (review of 148652c).
@@ -387,6 +388,20 @@ test("the record hashes each Haxe library that the fixture reads from the lix ca
   assert.throws(() => haxeLibraryRecords(app, { cache }), /helder\.set\/0\.3\.1\/haxelib is not in the lix cache/);
   write(app, { "haxe_libraries/helder.set.hxml": "-cp ${HAXE_LIBCACHE}/other/1.0.0/src\n" });
   assert.throws(() => haxeLibraryRecords(app, { cache }), /helder\.set\.hxml reads \$\{HAXE_LIBCACHE\}\/other\/1\.0\.0\/src outside each library that it installs/);
+  // Each other form with a variable fails, even inside the installed folder.
+  const install = '# @install: lix --silent download "haxelib:/helder.set#0.3.1" into helder.set/0.3.1/haxelib\n';
+  for (const line of [
+    "-p ${HAXE_LIBCACHE}/other/1.0.0/src",
+    "--class-path ${HAXE_LIBCACHE}/helder.set/0.3.1/haxelib/src",
+    "-cp ${HAXESHIM_LIBCACHE}/other/1.0.0/src",
+    "  -cp ${HAXE_LIBCACHE}/other/1.0.0/src",
+    "-cp ${HAXE_LIBCACHE}/helder.set/0.3.1/haxelib/../../../other/1.0.0/src",
+    "-cp ${HAXE_LIBCACHE}/helder.set/0.3.1/haxelib/${OTHER}",
+    "-cp ${HOME}/src",
+  ]) {
+    write(app, { "haxe_libraries/helder.set.hxml": `${install}${line}\n` });
+    assert.throws(() => haxeLibraryRecords(app, { cache }), /helder\.set\.hxml has a variable in a form that the record cannot check/, line);
+  }
 });
 
 test("lsof output gives each process whose working folder is in the fixture", () => {
@@ -459,6 +474,31 @@ test("a package that the app or the CLI names but the root lockfile lacks fails 
   const notFile = withDev({ "@nextjshx/cli-internal": CLI.manifest.version });
   assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, notFile, CLI), /as a file: dev dependency/);
   assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, manifest, { ...CLI, integrity: undefined }), /sha512 integrity/);
+});
+
+test("a field of the CLI manifest that the starting lockfile does not carry fails", (t) => {
+  const manifest = standaloneFieldLedgerManifest(t);
+  for (const field of ["optionalDependencies", "peerDependenciesMeta", "bundleDependencies", "os"]) {
+    const cli = { ...CLI, manifest: { ...CLI.manifest, [field]: {} } };
+    assert.throws(() => seedFieldLedgerLock(ROOT_LOCK, manifest, cli), new RegExp(`the packed CLI's manifest has ${field}, which the starting lockfile does not carry`));
+  }
+});
+
+test("a package that npm adds, removes, or changes in the starting lockfile fails", (t) => {
+  const seed = seedFieldLedgerLock(ROOT_LOCK, standaloneFieldLedgerManifest(t), CLI);
+  const after = (packages) => ({ ...seed, packages: { ...seed.packages, ...packages } });
+  const react = seed.packages["node_modules/react"];
+  // npm writes these fields again on each install; they change no package.
+  const cli = seed.packages["node_modules/@nextjshx/cli-internal"];
+  checkSeedKept(seed, after({
+    "node_modules/react": { ...react, dev: true, devOptional: true },
+    "node_modules/@nextjshx/cli-internal": { ...cli, bin: { nextjshx: "bin/nextjshx.js" } },
+  }));
+  assert.throws(() => checkSeedKept(seed, after({ "node_modules/react": { ...react, version: "0.0.1" } })), new RegExp(`node_modules/react \\(${react.version.replaceAll(".", "\\.")} -> 0\\.0\\.1\\)`));
+  assert.throws(() => checkSeedKept(seed, after({ "node_modules/react": { ...react, integrity: "sha512-other" } })), /npm changed the starting lockfile.*node_modules\/react/);
+  assert.throws(() => checkSeedKept(seed, after({ "node_modules/new": { version: "1.0.0" } })), /node_modules\/new \(not locked -> 1\.0\.0\)/);
+  const { "node_modules/react": _react, ...rest } = seed.packages;
+  assert.throws(() => checkSeedKept(seed, { ...seed, packages: rest }), /node_modules\/react \([^)]* -> removed\)/);
 });
 
 test("the twin's copied sources stay inside without the files the fixture leaves out", (t) => {

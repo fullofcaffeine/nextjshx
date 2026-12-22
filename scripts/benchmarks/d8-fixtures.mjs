@@ -25,6 +25,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { pickDevServerEnv } from "../testing/dev-server-env.mjs";
 import { hashFrozenFiles, MANIFEST as FREEZE_MANIFEST } from "./freeze.mjs";
@@ -1049,6 +1050,39 @@ function lockedEdges(entry) {
   ];
 }
 
+// The fields of the packed CLI's manifest that seedFieldLedgerLock knows. The
+// first group goes into the lockfile entry; npm keeps the second group out of
+// it. A new field, such as optionalDependencies, can change what npm installs.
+const CLI_LOCK_FIELDS = Object.freeze(["version", "license", "dependencies", "bin", "engines", "peerDependencies"]);
+const CLI_OTHER_FIELDS = Object.freeze(["name", "description", "type", "files"]);
+
+// What npm writes again in a complete lockfile without a change of the
+// installed packages: how each package is reached, and the "./" of a bin path.
+const LOCK_FIELDS_NPM_REWRITES = new Set(["dev", "devOptional", "optional", "peer", "bin"]);
+
+/**
+ * Fails if `npm install` changed a package of the starting lockfile. npm does
+ * that when a locked version does not satisfy a range that the app names. It
+ * then needs registry metadata, so the install would pass only on a computer
+ * whose npm cache has that metadata.
+ */
+export function checkSeedKept(seed, installed) {
+  const facts = (entry) =>
+    entry && Object.fromEntries(Object.entries(entry).filter(([field]) => !LOCK_FIELDS_NPM_REWRITES.has(field)));
+  const changed = [...new Set([...Object.keys(seed.packages), ...Object.keys(installed.packages)])]
+    .filter((key) => !isDeepStrictEqual(facts(seed.packages[key]), facts(installed.packages[key])))
+    .map((key) => {
+      const before = seed.packages[key]?.version ?? (seed.packages[key] ? "other fields" : "not locked");
+      const after = installed.packages[key]?.version ?? (installed.packages[key] ? "other fields" : "removed");
+      return `${key || "the app"} (${before} -> ${after})`;
+    });
+  if (changed.length > 0) {
+    fail(
+      `npm changed the starting lockfile, so a range no longer agrees with the root lockfile: ${changed.slice(0, 10).join(", ")}${changed.length > 10 ? `, and ${changed.length - 10} more` : ""}`,
+    );
+  }
+}
+
 /**
  * Makes the standalone app's starting lockfile from the root lockfile, so the
  * app gets the exact versions the repository tests without a registry lookup:
@@ -1090,18 +1124,12 @@ export function seedFieldLedgerLock(rootLock, manifest, cli) {
   if (!resolved?.startsWith("file:") || !cli.integrity?.startsWith("sha512-")) {
     fail(`the app must name ${cli.manifest.name} as a file: dev dependency, and the packed CLI needs its sha512 integrity`);
   }
-  const { version, license, dependencies, bin, engines, peerDependencies } = cli.manifest;
-  const cliEntry = {
-    version,
-    resolved,
-    integrity: cli.integrity,
-    dev: true,
-    license,
-    dependencies,
-    bin,
-    engines,
-    peerDependencies,
-  };
+  const unknown = Object.keys(cli.manifest).filter((field) => !CLI_LOCK_FIELDS.includes(field) && !CLI_OTHER_FIELDS.includes(field));
+  if (unknown.length > 0) {
+    fail(`the packed CLI's manifest has ${unknown.join(", ")}, which the starting lockfile does not carry; add each field to CLI_LOCK_FIELDS or CLI_OTHER_FIELDS`);
+  }
+  const { version, ...carried } = Object.fromEntries(CLI_LOCK_FIELDS.map((field) => [field, cli.manifest[field]]));
+  const cliEntry = { version, resolved, integrity: cli.integrity, dev: true, ...carried };
   packages[`node_modules/${cli.manifest.name}`] = cliEntry;
   const roots = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
   const named = new Set([...roots, ...lockedEdges(cliEntry)]);
@@ -1141,15 +1169,23 @@ export function seedFieldLedgerLock(rootLock, manifest, cli) {
   };
 }
 
+const LIX_REDIRECTS = Object.freeze(["HAXE_ROOT", "HAXESHIM_ROOT", "HAXE_LIBCACHE", "HAXESHIM_LIBCACHE"]);
+
 /**
- * The folder of lix's library cache, `${HAXE_LIBCACHE}` in an .hxml file, as
- * lix finds it: HAXESHIM_LIBCACHE, then HAXE_LIBCACHE, then `haxe_libraries`
- * in the Haxe root (HAXE_ROOT, then HAXESHIM_ROOT, then `~/haxe`).
+ * The folder where lix keeps Haxe versions and libraries: `~/haxe`. lix also
+ * reads the variables of LIX_REDIRECTS, but the agent's environment (agentEnv
+ * in d8-runner.mjs) has none of them. If one is set here, this process and
+ * the agent would use different libraries, so it fails.
  */
+export function lixRoot(env = process.env) {
+  const set = LIX_REDIRECTS.filter((name) => env[name] !== undefined);
+  if (set.length > 0) fail(`unset ${set.join(" and ")}: lix would use another folder here than in the agent's environment`);
+  return path.join(env.HOME ?? os.homedir(), "haxe");
+}
+
+/** The folder of lix's library cache, `${HAXE_LIBCACHE}` in an .hxml file. */
 export function lixLibraryCache(env = process.env) {
-  if (env.HAXESHIM_LIBCACHE !== undefined) return env.HAXESHIM_LIBCACHE;
-  if (env.HAXE_LIBCACHE !== undefined) return env.HAXE_LIBCACHE;
-  return path.join(env.HAXE_ROOT ?? env.HAXESHIM_ROOT ?? path.join(env.HOME ?? os.homedir(), "haxe"), "haxe_libraries");
+  return path.join(lixRoot(env), "haxe_libraries");
 }
 
 const LIX_INSTALL = /^# @install: .* into (\S+)\s*$/;
@@ -1159,8 +1195,10 @@ const LIX_CLASS_PATH = /^-cp \$\{HAXE_LIBCACHE\}\/(\S+)\s*$/;
  * Hashes each Haxe library that the fixture reads from the lix cache, outside
  * the fixture: genes-ts and helder.set. Each .hxml file in `haxe_libraries`
  * names the folder that lix installs (`# @install: ... into <folder>`); its
- * class paths in the cache must lie in that folder. Gives, for each library,
- * the folder in the cache and its tree hash.
+ * class paths in the cache must lie in that folder. `-cp ${HAXE_LIBCACHE}/...`
+ * is the one form of a variable that this check reads, so any other line with
+ * a variable fails. Gives, for each library, the folder in the cache and its
+ * tree hash.
  */
 export function haxeLibraryRecords(app, { cache = lixLibraryCache() } = {}) {
   const folder = path.join(app, "haxe_libraries");
@@ -1173,6 +1211,9 @@ export function haxeLibraryRecords(app, { cache = lixLibraryCache() } = {}) {
     }
     for (const line of lines) {
       const classPath = LIX_CLASS_PATH.exec(line)?.[1];
+      if (line.includes("${") && (classPath === undefined || classPath.includes("${") || classPath.split("/").includes(".."))) {
+        fail(`haxe_libraries/${file} has a variable in a form that the record cannot check: ${line.trim()}`);
+      }
       if (classPath !== undefined && !installs.some((install) => classPath === install || classPath.startsWith(`${install}/`))) {
         fail(`haxe_libraries/${file} reads \${HAXE_LIBCACHE}/${classPath} outside each library that it installs`);
       }
@@ -1222,6 +1263,7 @@ function createFieldLedger(fixture, app, artifacts, { networkOff }) {
   const seed = seedFieldLedgerLock(readJson(path.join(ROOT, "package-lock.json")), manifest, artifacts.cli);
   writeJson(path.join(app, "package-lock.json"), seed);
   run("npm", ["install", "--offline", "--ignore-scripts"], { cwd: app, networkOff });
+  checkSeedKept(seed, readJson(path.join(app, "package-lock.json")));
 }
 
 function createTwin(fixture, app, { networkOff }) {
@@ -1441,6 +1483,7 @@ function checkIsolation(fixtures) {
 
 export function createFixtures(outInput, { allowDirty = false, networkOff = false } = {}) {
   checkNode(process.versions.node);
+  lixRoot();
   // Fails before any work when this system has no sandbox for --network-off.
   if (networkOff) networkOffCommand("true", []);
   const source = sourceRecord({ allowDirty });

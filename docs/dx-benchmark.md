@@ -1544,8 +1544,16 @@ npm cache or from a packed artifact. Install the root packages, the twin's
 packages (`npm ci` in `benchmarks/field-ledger-ts`), and the Haxe libraries
 (`npx --no-install lix download`) once first, to fill the npm and lix caches.
 
+npm must keep each package of the starting lockfile, which comes from the
+root lockfile. If the install adds, removes, or changes one, the command
+fails: a range no longer agrees with the root lockfile, and the install would
+work only with the npm cache of this computer.
+
 The command refuses to start when:
 
+- **A variable sends lix to another folder**: `HAXE_ROOT`, `HAXESHIM_ROOT`,
+  `HAXE_LIBCACHE`, or `HAXESHIM_LIBCACHE`. The agent does not get these
+  variables, so it would use other Haxe libraries than the record names.
 - **The working tree has uncommitted changes.** The artifacts come from the
   working tree, so the recorded commit would not describe them.
   `--allow-dirty` makes a trial run: the record then says `"clean": false`
