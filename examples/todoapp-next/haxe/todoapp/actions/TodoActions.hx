@@ -65,8 +65,8 @@ class TodoActions {
 			case Decoded(input):
 				if (wasApplied(Toggle, input.mutationId)) {
 					replayed(Toggle);
-				} else if (!toggleTodo(input.payload)) {
-					missing(Toggle, input.payload);
+				} else if (!toggleTodo(input.id)) {
+					missing(Toggle, input.id);
 				} else {
 					rememberApplied(Toggle, input.mutationId);
 					Cache.updateTag(current());
@@ -84,8 +84,8 @@ class TodoActions {
 			case Decoded(input):
 				if (wasApplied(Remove, input.mutationId)) {
 					replayed(Remove);
-				} else if (!removeTodo(input.payload)) {
-					missing(Remove, input.payload);
+				} else if (!removeTodo(input.id)) {
+					missing(Remove, input.id);
 				} else {
 					rememberApplied(Remove, input.mutationId);
 					Cache.updateTag(current());
@@ -111,7 +111,7 @@ class TodoActions {
 			case Decoded(input):
 				if (wasApplied(Reorder, input.mutationId)) {
 					replayed(Reorder);
-				} else if (!reorderTodos(input.payload)) {
+				} else if (!reorderTodos(input.id)) {
 					TodoMutationStates.rejected(Reorder, "The ledger changed before this order could be saved.", [
 						{
 							code: DecodeIssueCode.InvalidValue,

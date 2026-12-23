@@ -1,6 +1,7 @@
 package todoapp.domain;
 
 /** URL-safe identity parsed once at the persistence boundary. */
+@:codec.expected("a lowercase URL-safe todo id")
 abstract TodoId(String) to String {
 	private inline function new(value:String) {
 		this = value;

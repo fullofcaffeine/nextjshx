@@ -9,8 +9,8 @@ diff --git a/examples/todoapp-next/haxe/todoapp/actions/TodoActions.hx b/example
 -			case Decoded(input):
 -				if (wasApplied(Toggle, input.mutationId)) {
 -					replayed(Toggle);
--				} else if (!toggleTodo(input.payload)) {
--					missing(Toggle, input.payload);
+-				} else if (!toggleTodo(input.id)) {
+-					missing(Toggle, input.id);
 -				} else {
 -					rememberApplied(Toggle, input.mutationId);
 -					Cache.updateTag(current());

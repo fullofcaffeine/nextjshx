@@ -65,7 +65,7 @@ class SortableTodoList {
 		final order = useOptimistic(todoIds(props.todos), (_current:Array<String>, next:Array<String>) -> next);
 		final mutation = MutationHook.useTodoMutation(ServerFunction.ref(TodoActions.reorder), TodoMutationOperation.Reorder,
 			"Drag a handle or focus it and press Space to reorder.", formData -> switch orderMutationForm(formData) {
-				case Decoded(input): order.apply(input.payload.map(id -> (id : String)));
+				case Decoded(input): order.apply(input.id.map(id -> (id : String)));
 				case Rejected(_): {}
 			});
 		final announcement = useState("Drag a handle or focus it and press Space to reorder.");
