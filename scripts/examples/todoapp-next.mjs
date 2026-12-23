@@ -854,16 +854,13 @@ async function verifyGeneratedOutput() {
   assertNoTypeScriptEscape("todoapp/input/TodoInputCodecs.tsx", inputCodecs, { allowDecodedUnknown: true });
   assert.equal(
     inputCodecs.match(/\bunknown\b/g)?.length ?? 0,
-    3,
-    "todo codecs widened beyond their three immediately decoded JSON inputs",
+    1,
+    "todo codecs widened beyond their one immediately decoded JSON input",
   );
-  for (const fragment of [
-    "draftJson(value: unknown",
-    "function (value: unknown, path: string)",
-    "jsonPriority(value: unknown",
-  ]) {
-    assert(inputCodecs.includes(fragment), `todo codecs lost reviewed boundary ${fragment}`);
-  }
+  assert(
+    inputCodecs.includes("draftJson = function (value: unknown, path: string)"),
+    "todo codecs lost the reviewed JSON boundary of draftJson",
+  );
 
   const detail = await fs.readFile(path.join(GENERATED, "todoapp/app/TodoDetailPage.tsx"), "utf8");
   assert(detail.includes('from "next/navigation"'), "todo detail lost Next-owned notFound control flow");

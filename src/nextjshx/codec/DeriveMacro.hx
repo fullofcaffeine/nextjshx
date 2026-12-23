@@ -118,7 +118,7 @@ class DeriveMacro {
 			case TAbstract(_.get() => definition, []) if (definition.isPrivate):
 				unsupported(field);
 			// An enum abstract can also have a `parse` that accepts less than all its values, so `parse` comes first.
-			case TAbstract(_.get() => definition, []) if (hasParse(definition)): parsedText(field, definition);
+			case TAbstract(_.get() => definition, []) if (hasParse(field, definition)): parsedText(field, definition);
 			case TAbstract(_.get() => definition, []) if (definition.meta.has(":enum")): closedText(field, definition);
 			case _: unsupported(field);
 		};
@@ -183,14 +183,15 @@ class DeriveMacro {
 		return macro(text, path) -> nextjs.codec.Decode.orReject($parse(text), path, $v{message});
 	}
 
-	static function hasParse(definition:AbstractType):Bool {
+	/** True for the `parse` that Derive can call. A closed type with another `parse` fails, so Derive never skips its check. */
+	static function hasParse(field:ClassField, definition:AbstractType):Bool {
 		if (definition.impl == null) {
 			return false;
 		}
 		for (member in definition.impl.get().statics.get()) {
 			// A method on the value is also a static of the implementation class, with `this` as its first argument.
 			if (member.name == "parse" && member.isPublic) {
-				return switch member.type.follow() {
+				final callable = switch member.type.follow() {
 					case TFun([{name: argument, opt: false, t: _.toString() => "String"}], TAbstract(_.get() => {name: "Null"}, [
 						TAbstract(_.get() => {
 							module: module,
@@ -199,6 +200,7 @@ class DeriveMacro {
 					])): argument != "this" && module == definition.module && name == definition.name;
 					case _: false;
 				};
+				return callable || unsupported(field);
 			}
 		}
 		return false;

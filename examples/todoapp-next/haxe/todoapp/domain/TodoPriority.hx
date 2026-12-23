@@ -1,6 +1,7 @@
 package todoapp.domain;
 
 /** Closed display and persistence vocabulary for the evidence app. */
+@:codec.expected("exactly P0, P1, or P2")
 enum abstract TodoPriority(String) {
 	final Critical = "P0";
 	final Important = "P1";

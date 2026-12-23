@@ -149,8 +149,9 @@ try {
     ["derive_number", "62: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Number."],
     ["derive_repeated", "64: characters 2-23", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Repeated."],
     ["derive_method", "66: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Method."],
-    ["derive_no_type", "75: characters 25-38", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
-    ["derive_scalar", "77: characters 41-54", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+    ["derive_other_parse", "68: characters 2-25", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.OtherParse."],
+    ["derive_no_type", "77: characters 25-38", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+    ["derive_scalar", "79: characters 41-54", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
   ]) {
     const failure = normalize(run("haxe", ["tests/codecs/build-negative-derive.hxml", "-D", define], 1));
     assert(
@@ -162,7 +163,7 @@ try {
   run("haxe", ["tests/codecs/build-negative-derive.hxml"]);
 
   console.log(
-    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 19 compile failures",
+    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 20 compile failures",
   );
 } catch (error) {
   console.error(`[codecs] ERROR: ${error.message}`);

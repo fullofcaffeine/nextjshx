@@ -6,6 +6,7 @@ package todoapp.mutations;
  * This protects one operation from an ambiguous transport retry. It is not an
  * actor identity, capability, CSRF defense, or authorization decision.
  */
+@:codec.expected("a bounded mutation replay id")
 abstract TodoMutationId(String) to String {
 	private inline function new(value:String) {
 		this = value;

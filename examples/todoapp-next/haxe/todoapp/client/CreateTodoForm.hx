@@ -63,12 +63,11 @@ class CreateTodoForm {
 		final mutation = MutationHook.useTodoMutation(ServerFunction.ref(TodoActions.create), TodoMutationOperation.Create, "Intake desk ready.",
 			formData -> switch draftMutationForm(formData) {
 				case Decoded(input):
-					final value = input.payload;
 					draft.apply({
 						active: true,
-						title: value.title,
-						note: value.note,
-						priority: value.priority
+						title: input.title,
+						note: input.note,
+						priority: input.priority
 					});
 				case Rejected(_): {}
 			});

@@ -64,6 +64,8 @@ typedef Target = {
 	final value:Repeated;
 	#elseif derive_method
 	final value:Method;
+	#elseif derive_other_parse
+	final value:OtherParse;
 	#else
 	final done:Bool;
 	#end
@@ -81,5 +83,15 @@ class NegativeDerive {
 
 	static function main():Void {
 		decoder;
+	}
+}
+
+/** Derive cannot call this `parse`, so it must not accept all the values without it. */
+enum abstract OtherParse(String) {
+	final Public = "public";
+	final Internal = "internal";
+
+	public static function parse(value:String):OtherParse {
+		return Public;
 	}
 }

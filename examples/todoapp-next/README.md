@@ -72,8 +72,7 @@ return switch draftMutationForm(formData) {
 		if (wasApplied(Create, input.mutationId)) {
 			replayed(Create);
 		} else {
-			final draft = input.payload;
-			final created = createTodo(draft.title, draft.note, draft.priority);
+			final created = createTodo(input.title, input.note, input.priority);
 			rememberApplied(Create, input.mutationId);
 			Cache.updateTag(current());
 			TodoMutationStates.completed(Create, 'Filed "${created.title}".');

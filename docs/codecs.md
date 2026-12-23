@@ -124,7 +124,7 @@ The declared type of the decoder says what to decode, so it is required.
 | `String` with `@:codec.text(n)` | Non-empty text of at most `n` UTF-16 units, with no tab, CR, or LF, and no white space at the start or the end. The rule is required. |
 | `Int`, `Bool` | In JSON, a number or a boolean. In a form, the same text as `TextDecoders.int32` and `TextDecoders.bool`. |
 | An abstract with `public static function parse(value:String):Null<T>` | Each text for which `parse` does not return null. `@:codec.expected("...")` on the abstract gives the text of the error. |
-| An enum abstract over `String` with no such `parse` | Exactly one of its values. |
+| An enum abstract over `String` with no `parse` | Exactly one of its values. |
 
 The macro writes the same calls that you would write by hand, so issue codes
 and paths are the same. Unknown fields are rejected, and so are repeated form
