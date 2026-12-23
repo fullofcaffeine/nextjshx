@@ -10627,7 +10627,7 @@
         },
         {
           "path": "src/nextjs/raw/navigation/PrefetchOptions.hx",
-          "sha256": "sha256:644edea38c3eeefcb957af82e5442cceb11040900ad45eeef89f21c4aaa0c929"
+          "sha256": "sha256:d0cd0c84fac19a160bef1730bf4658b1025987632cbdb4a7e19b75fd8edea806"
         },
         {
           "path": "src/nextjs/raw/navigation/ReadonlyURLSearchParams.hx",
@@ -11030,5 +11030,5 @@
       ]
     }
   ],
-  "irHash": "sha256:bbe0da08f58378d690124efc96b7d064d6c00ffd251ff4202d70b1d16926a93d"
+  "irHash": "sha256:62fe0674ce2c36e6a82bcce0cd1026ecbd3f74acef985e26fce01eef3cf80c13"
 }

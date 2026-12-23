@@ -145,7 +145,7 @@ function verifyHaxeFailures() {
     ["tests/next-core-navigation/build-negative-router-options.hxml", /String should be Null<Bool>/],
     [
       "tests/next-core-navigation/build-negative-prefetch-kind.hxml",
-      /String should be Null<genes\.ts\.Undefinable<nextjs\.raw\.navigation\.PrefetchKind>>/,
+      /String should be Null<nextjs\.raw\.navigation\.PrefetchKind>/,
     ],
   ];
   for (const [build, diagnostic] of cases) {

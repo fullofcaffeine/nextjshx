@@ -36,7 +36,7 @@ npm run test:compiler-gaps
 | `GENES-CAP-HXX-NO-ANY-001` | — | Typed HXX conditionals and computed intrinsic attributes once lowered to TypeScript `any`. | Resolved; re-checked on genes-ts 2.7.1 (`nxhx-f34.2.8`). |
 | `GENES-CAP-JSX-ALIAS-001` | — | A JSX component used through a Haxe import alias once lost its identity. | Resolved by genes-ts 1.50.0; re-checked on genes-ts 2.7.1 (`nxhx-f34.2.7`). |
 
-## Gaps re-checked on genes-ts 2.7.1
+## Gaps re-checked on genes-ts 2.7.1 and 2.8.0
 
 On 2026-12-16 each gap in this section was compiled again with genes-ts 2.7.1
 (commit `5fa1a48`) and Haxe 4.3.7, in the TypeScript profile and the classic
@@ -46,9 +46,10 @@ On 2026-12-23 the four gaps that were still open were compiled again with the
 current pin, 2.8.0. It resolves `GENES-GAP-IMPORT-LOCAL-001` and
 `GENES-GAP-HXX-CSS-001`. The other two stay open.
 Each reduction is small and has no Next.js names. The HXX reductions use only
-`genes.react`. Only the resolved `GENES-GAP-AWAIT-SWITCH-001` is in
-`npm run test:compiler-gaps`. The others are not: that lane does not allow
-React names in its source, and the open gaps fail its strict TypeScript check.
+`genes.react`. The resolved `GENES-GAP-AWAIT-SWITCH-001` and
+`GENES-GAP-IMPORT-LOCAL-001` are in `npm run test:compiler-gaps`, which also
+runs their classic output. The others are not: that lane does not allow React
+names in its source, and an open gap fails its strict TypeScript check.
 
 ### `GENES-GAP-AWAIT-SWITCH-001`: switch on an awaited enum (resolved)
 
@@ -179,11 +180,17 @@ With genes-ts 2.7.1, Haxe reported this error:
 
 In that release, `genes.react.CSSProperties` had 39 fields. genes-ts 2.8.0
 accepts the style object above. It still rejects a misspelled name such as
-`boxShadw`, at the position of the object:
+`boxShadw`, at the position of the value of that field:
 
 ```text
 [GTS-HXX-PROP-002] <div> property `style` has the field `boxShadw`, which `genes.react.CSSProperties` does not declare.
 ```
+
+A CSS custom property such as `"--accent"` is not declared, so 2.8.0 rejects
+it too, in both profiles. 2.7.3 accepted it. Use a class name and a stylesheet
+for custom properties. The type is now in its own module: import
+`genes.react.CSSProperties`. The earlier path,
+`genes.react.ReactProps.CSSProperties`, does not compile any more.
 
 ### `GENES-CAP-HXX-NO-ANY-001`: no `any` from HXX conditionals and attributes (resolved)
 

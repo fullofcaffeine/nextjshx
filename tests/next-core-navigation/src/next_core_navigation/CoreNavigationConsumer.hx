@@ -131,6 +131,11 @@ class CoreNavigationConsumer {
 		router.prefetch("/products", {kind: kind});
 	}
 
+	/** A nullable kind becomes `undefined`, because Next's option does not allow `null`. */
+	public static function prefetchMaybeWith(router:AppRouterInstance, kind:Null<PrefetchKind>):Void {
+		router.prefetch("/products", {kind: kind});
+	}
+
 	public static function keepResolvingMetadata(parent:ResolvingMetadata):ResolvingMetadata {
 		return parent;
 	}

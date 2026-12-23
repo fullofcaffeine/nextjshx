@@ -1533,7 +1533,9 @@ Measured on top of commit `6671745`, with Haxe 4.3.7, genes-ts 2.8.0 (commit
 The questions did not change. genes-ts PR #335 answers completion, hover, and
 go-to-definition on a prop name, which removes cause 4. The three prop
 questions no longer name a blocker, and `npm run test:d7-editor` now fails
-when any question fails.
+when any question fails. Four warm top-level completion lists also grew from
+2500 to 2515 items: NextJsHx added types, such as the image and web-vitals
+types, after the earlier recording.
 
 ## D8 fixtures
 

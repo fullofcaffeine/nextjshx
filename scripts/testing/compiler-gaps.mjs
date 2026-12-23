@@ -132,6 +132,19 @@ function verifyCurrentOutput() {
       `${profile} must read the case number from the awaited value, not from the Promise`,
     );
   }
+
+  for (const [profile, file] of [
+    ["TypeScript", "out/typescript/compiler_gaps/ImportLocal.ts"],
+    ["classic JavaScript", "out/classic/compiler_gaps/ImportLocal.js"],
+  ]) {
+    const source = read(file);
+    assert.match(source, /import \{basename\} from "node:path"/, `${profile} lost the named import`);
+    assert.doesNotMatch(
+      source,
+      /const basename\b/,
+      `${profile} must not give a local the name of the import that its initializer calls`,
+    );
+  }
 }
 
 /** Runs the classic output, where no type check can find a wrong case number. */
@@ -142,6 +155,13 @@ async function verifyAwaitedSwitch() {
   assert.equal(await decide(async () => denied()), "denied", "a denied decision was skipped");
 }
 
+/** Runs the classic output, where only the call shows that a local hides an import. */
+async function verifyImportLocal() {
+  const file = path.join(OUT, "classic/compiler_gaps/ImportLocal.js");
+  const { lastSegment } = await import(pathToFileURL(file).href);
+  assert.equal(lastSegment("a/b"), "b");
+}
+
 try {
   verifyVersion();
   verifyFrameworkNeutralSource();
@@ -149,6 +169,7 @@ try {
   run("haxe", ["tests/compiler-gaps/build-typescript.hxml"]);
   run("haxe", ["tests/compiler-gaps/build-classic.hxml"]);
   await verifyAwaitedSwitch();
+  await verifyImportLocal();
   verifyCurrentOutput();
   run(process.execPath, [TSC, "--project", "tests/compiler-gaps/tsconfig.typescript.json"]);
   run(process.execPath, [TSC, "--project", "tests/compiler-gaps/tsconfig.classic.json"]);

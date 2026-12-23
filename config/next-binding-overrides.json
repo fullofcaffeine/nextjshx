@@ -364,6 +364,15 @@
       ],
       "bead": "nxhx-f34.3.8",
       "reason": "Replace the next/web-vitals.useReportWebVitals pending marker with a curated direct-import Hook binding. Next's Metric comes from next/dist/compiled/web-vitals, which ships no declaration: the graph records it as an UnresolvedReference, applications see any, and strict library checks fail with TS7016. The Haxe WebVitalsMetric therefore owns the shape from Next's documentation. The fixture compares its field names with the metric that the vendored library reports, and a control fails when Next ships the missing declaration. The breaking finding is the change from pending to curated; the installed Next package, every export signature, referenced type, safety override, generator, and the other curated digests do not change. No reviewed export stays pending."
+    },
+    {
+      "fromIrHash": "sha256:bbe0da08f58378d690124efc96b7d064d6c00ffd251ff4202d70b1d16926a93d",
+      "toIrHash": "sha256:62fe0674ce2c36e6a82bcce0cd1026ecbd3f74acef985e26fce01eef3cf80c13",
+      "classifications": [
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.2.14",
+      "reason": "Type PrefetchOptions.kind as an optional PrefetchKind with @:ts.optional, like onInvalidate, instead of Undefinable<PrefetchKind>. genes-ts 2.7.3 emitted a PrefetchKind variable as T | null, which strict TypeScript rejects for this field; genes-ts 2.8.0 emits the plain value. The accepted kinds and the output for a PrefetchKind value stay the same. The breaking finding is the changed digest of the curated Haxe source; the installed Next package, every export signature, referenced type, safety override, generator, and the other curated digests do not change."
     }
   ]
 }

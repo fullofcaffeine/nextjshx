@@ -29,7 +29,8 @@ enum abstract PrefetchKind(String) to String {
  * `onInvalidate` runs when the prefetched data becomes stale.
  *
  * Next types both fields as optional, which allows `undefined` but not
- * `null`, so both have `@:ts.optional`.
+ * `null`, so both have `@:ts.optional`. Pass a `PrefetchKind` or a
+ * `Null<PrefetchKind>` value as `kind`; a null value becomes `undefined`.
  */
 @:ts.type("NonNullable<Parameters<ReturnType<typeof import('next/navigation').useRouter>['prefetch']>[1]>")
 typedef PrefetchOptions = {
