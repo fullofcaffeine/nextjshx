@@ -3,6 +3,7 @@ package codecs;
 import nextjs.codec.DecodeResult;
 import nextjs.codec.Decoder;
 import nextjs.codec.Derive;
+import nextjs.codec.TextTable;
 import nextjs.raw.server.WebFormData;
 
 /** Closed text values, so the decoder needs no `parse`. */
@@ -30,7 +31,7 @@ abstract DerivedId(String) to String {
 
 /** Its own `parse` accepts less than all the values, so Derive must use it. */
 @:codec.expected("public")
-enum abstract DerivedAudience(String) {
+enum abstract DerivedAudience(String) to String {
 	final Public = "public";
 	final Internal = "internal";
 
@@ -60,6 +61,15 @@ typedef DerivedOrder = {
 	@:codec.text(5) final tags:Array<String>;
 }
 
+typedef DerivedRecord = {
+	final id:DerivedId;
+	final done:Bool;
+	final count:Int;
+	final audience:DerivedAudience;
+	@:codec.text(5) final title:String;
+}
+
+@:keep final recordTable:TextTable<DerivedRecord> = Derive.table();
 @:keep final orderJson:Decoder<DerivedOrder> = Derive.json();
 @:keep final orderForm:WebFormData->DecodeResult<DerivedOrder> = Derive.form();
 @:keep final draftJson:Decoder<DerivedDraft> = Derive.json();

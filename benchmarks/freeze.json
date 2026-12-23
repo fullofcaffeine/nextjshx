@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
   "date": "2026-12-23",
-  "madeFrom": "a87379f8d86be44bf6922d23e64061f7bef6d09f",
+  "madeFrom": "bf712885eff52ad28b545c1b9132390553cc14dc",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -378,11 +378,11 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M14/haxe.patch",
-      "sha256": "02ea76b34a62b7c2e7447797e8a2a20b149816d83004c0c3e8ad5016cef53047"
+      "sha256": "08bab0c6243a786ada723d79f06a5293fb79ce3493b4b49a74610565a89f6677"
     },
     {
       "path": "benchmarks/dx-mistakes/M14/meta.json",
-      "sha256": "11db8c7ef4a3d96a6a4caf8d8c01edaf1c3f0c918ec41e281688a8b585a8b0d0"
+      "sha256": "dee8114b91d4cd7344b744fd9de0e6d44b306c0a0869db282a1ac2bb495ef29b"
     },
     {
       "path": "benchmarks/dx-mistakes/M14/ts.patch",
@@ -666,7 +666,7 @@
     },
     {
       "path": "docs/dx-mistake-catalogue.md",
-      "sha256": "9ecb55fded6b9aecaf3b6c0f20ad8c9bda5e3d25c8c10f05d07e25c209039309"
+      "sha256": "46a776a327360f2c7d3a76bded738f14c04c616353fed2ac192d09c75b1b53f3"
     },
     {
       "path": "playwright.config.mjs",

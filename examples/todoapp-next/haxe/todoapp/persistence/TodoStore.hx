@@ -1,6 +1,11 @@
 package todoapp.persistence;
 
 import js.lib.Error;
+import nextjs.codec.Decode;
+import nextjs.codec.DecodeResult;
+import nextjs.codec.Derive;
+import nextjs.codec.ListRules;
+import nextjs.codec.TextTable;
 import todoapp.domain.Todo;
 import todoapp.domain.TodoId;
 import todoapp.domain.TodoPriority;
@@ -22,14 +27,23 @@ inline final DEFAULT_CONTROL_PATH = ".nextjshx";
 
 inline final RUNS_PATH = ".nextjshx/runs";
 inline final SEED_PATH = "data/seed.tsv";
-inline final HEADER = "id\tcompleted\tpriority\ttitle\tnote";
-inline final RECEIPT_HEADER = "operation\tmutation_id";
 var writeSequence = 0;
+
+typedef TodoReceipt = {
+	final operation:TodoMutationOperation;
+	final mutation_id:TodoMutationId;
+}
+
+/** `Derive` writes the header, the reader, and the writer of each file from its record type. */
+final todoTable:TextTable<Todo> = Derive.table();
+
+final receiptTable:TextTable<TodoReceipt> = Derive.table();
 
 function list():Array<Todo> {
 	final state = statePath();
-	final source = NodeFiles.existsSync(state) ? state : SEED_PATH;
-	return decode(NodeFiles.readFileSync(source, "utf8"));
+	final todos = read(NodeFiles.existsSync(state) ? state : SEED_PATH, todoTable);
+	accept(ListRules.unique(todos.map(todo -> todo.id), "ids"));
+	return todos;
 }
 
 /** Stable cache-key scope; every E2E run receives a separate value. */
@@ -39,7 +53,7 @@ function cacheScope():String {
 		return "default";
 	}
 	if (!~/^[a-z0-9]+(?:-[a-z0-9]+)*$/.match(runId)) {
-		return fail(0, "NEXTJSHX_TODO_RUN_ID must be a lowercase URL-safe slug");
+		throw new Error("NEXTJSHX_TODO_RUN_ID must be a lowercase URL-safe slug.");
 	}
 	return runId;
 }
@@ -49,8 +63,6 @@ function find(id:TodoId):Null<Todo> {
 }
 
 function create(title:String, note:String, priority:TodoPriority):Todo {
-	validateText(title, 120, "title", 0);
-	validateText(note, 240, "note", 0);
 	final todos = list();
 	final todo:Todo = {
 		id: nextId(title, todos),
@@ -113,12 +125,7 @@ function reorder(ids:Array<TodoId>):Bool {
 
 /** Whether this exact operation receipt was already committed. */
 function wasApplied(operation:TodoMutationOperation, mutationId:TodoMutationId):Bool {
-	final receipt = receiptPath();
-	if (!NodeFiles.existsSync(receipt)) {
-		return false;
-	}
-	final expected = '$operation\t$mutationId';
-	return decodeReceipts(NodeFiles.readFileSync(receipt, "utf8")).indexOf(expected) != -1;
+	return receipts().exists(receipt -> receipt.operation == operation && receipt.mutation_id == mutationId);
 }
 
 /**
@@ -129,84 +136,16 @@ function wasApplied(operation:TodoMutationOperation, mutationId:TodoMutationId):
  * one transaction; this sidecar is executable UX evidence, not that database.
  */
 function rememberApplied(operation:TodoMutationOperation, mutationId:TodoMutationId):Void {
-	final receipt = receiptPath();
-	final receipts = NodeFiles.existsSync(receipt) ? decodeReceipts(NodeFiles.readFileSync(receipt, "utf8")) : [];
-	final encoded = '$operation\t$mutationId';
-	if (receipts.indexOf(encoded) != -1) {
-		return;
+	if (!wasApplied(operation, mutationId)) {
+		write(receiptPath(), receiptTable, receipts().concat([{operation: operation, mutation_id: mutationId}]));
 	}
-	receipts.push(encoded);
-	persistReceipts(receipts);
 }
 
-/**
- * Parses the fixed TSV schema into closed Todo records.
- *
- * Every row is checked for field count, ID, boolean, priority, text bounds,
- * and duplicate identity before entering the application model. Errors name
- * the deterministic line instead of returning a partial repository.
- */
-function decode(raw:String):Array<Todo> {
-	final normalized = raw.replace("\r\n", "\n");
-	if (normalized.indexOf("\r") != -1) {
-		return fail(0, "state must use LF or CRLF line endings");
-	}
-	final lines = normalized.split("\n");
-	if (lines.length > 0 && lines[lines.length - 1] == "") {
-		lines.pop();
-	}
-	if (lines.length < 1 || lines[0] != HEADER) {
-		return fail(1, "state must contain the exact version-1 header");
-	}
-
-	final seen:Array<String> = [];
-	final todos:Array<Todo> = [];
-	for (index in 1...lines.length) {
-		final lineNumber = index + 1;
-		final line = lines[index];
-		if (line == "") {
-			return fail(lineNumber, "blank records are not allowed");
-		}
-		final fields = line.split("\t");
-		if (fields.length != 5) {
-			return fail(lineNumber, "record must contain exactly five tab-separated fields");
-		}
-
-		final id = TodoId.parse(fields[0]);
-		if (id == null) {
-			return fail(lineNumber, "id must be a lowercase URL-safe slug of at most 64 characters");
-		}
-		if (seen.indexOf(fields[0]) != -1) {
-			return fail(lineNumber, "ids must be unique");
-		}
-		seen.push(fields[0]);
-
-		final completed = switch fields[1] {
-			case "true": true;
-			case "false": false;
-			case _: return fail(lineNumber, "completed must be exactly true or false");
-		};
-		final priority = TodoPriority.parse(fields[2]);
-		if (priority == null) {
-			return fail(lineNumber, "priority must be exactly P0, P1, or P2");
-		}
-		validateText(fields[3], 120, "title", lineNumber);
-		validateText(fields[4], 240, "note", lineNumber);
-		todos.push({
-			id: id,
-			completed: completed,
-			priority: priority,
-			title: fields[3],
-			note: fields[4]
-		});
-	}
-	return todos;
-}
-
-function validateText(value:String, maximum:Int, label:String, lineNumber:Int):Void {
-	if (value == "" || value.trim() != value || value.length > maximum || value.indexOf("\t") != -1 || value.indexOf("\n") != -1 || value.indexOf("\r") != -1) {
-		fail(lineNumber, '$label must be non-empty, trimmed, single-line, and at most $maximum characters');
-	}
+function receipts():Array<TodoReceipt> {
+	final path = receiptPath();
+	final found = NodeFiles.existsSync(path) ? read(path, receiptTable) : [];
+	accept(ListRules.unique(found.map(receipt -> '${receipt.operation}\t${receipt.mutation_id}'), "receipts"));
+	return found;
 }
 
 /**
@@ -239,77 +178,31 @@ function nextId(title:String, todos:Array<Todo>):TodoId {
 		candidate = base + "-" + suffix;
 		suffix++;
 	}
-	final id = TodoId.parse(candidate);
-	return id == null ? fail(0, "generated id violated the TodoId invariant") : id;
+	return accept(Decode.orReject(TodoId.parse(candidate), "id", "expected a valid generated id"));
+}
+
+function persist(todos:Array<Todo>):Void {
+	write(statePath(), todoTable, todos);
+}
+
+/** A wrong line rejects the whole file, so the application never sees a part of it. */
+function read<T>(path:String, table:TextTable<T>):Array<T> {
+	return accept(table.decode(NodeFiles.readFileSync(path, "utf8")));
 }
 
 /**
  * Atomic replacement keeps test workers from observing a partial TSV file.
  * This remains a deterministic fixture store, not a concurrent production DB.
  */
-function persist(todos:Array<Todo>):Void {
-	final control = controlPath();
-	final state = statePath();
-	NodeFiles.mkdirSync(control, {recursive: true, mode: 0x1C0});
+function write<T>(path:String, table:TextTable<T>, records:Array<T>):Void {
+	final encoded = accept(table.encode(records));
+	NodeFiles.mkdirSync(controlPath(), {recursive: true, mode: 0x1C0});
 	writeSequence++;
-	final temporary = '$control/todoapp-state.${NodeProcess.pid}.$writeSequence.tmp';
-	final records = todos.map(todo -> [
-		todo.id,
-		todo.completed ? "true" : "false",
-		todo.priority.value(),
-		todo.title,
-		todo.note
-	].join("\t"));
-	final encoded = HEADER + "\n" + (records.length == 0 ? "" : records.join("\n") + "\n");
+	final temporary = '$path.${NodeProcess.pid}.$writeSequence.tmp';
 	NodeFiles.writeFileSync(temporary, encoded, {encoding: "utf8", mode: 0x180});
 	NodeFiles.chmodSync(temporary, 0x180);
-	NodeFiles.renameSync(temporary, state);
-	NodeFiles.chmodSync(state, 0x180);
-}
-
-/**
- * Parses replay receipts into a closed operation/mutation-ID set.
- *
- * Fixed headers and duplicate checks make a malformed receipt file fail as
- * a whole rather than silently disabling idempotency.
- */
-function decodeReceipts(raw:String):Array<String> {
-	final normalized = raw.replace("\r\n", "\n");
-	if (normalized.indexOf("\r") != -1) {
-		return fail(0, "mutation receipts must use LF or CRLF line endings");
-	}
-	final lines = normalized.split("\n");
-	if (lines.length > 0 && lines[lines.length - 1] == "") {
-		lines.pop();
-	}
-	if (lines.length < 1 || lines[0] != RECEIPT_HEADER) {
-		return fail(1, "mutation receipts must contain the exact version-1 header");
-	}
-	final receipts:Array<String> = [];
-	for (index in 1...lines.length) {
-		final fields = lines[index].split("\t");
-		if (fields.length != 2 || TodoMutationOperation.parse(fields[0]) == null || TodoMutationId.parse(fields[1]) == null) {
-			return fail(index + 1, "mutation receipt must contain a known operation and validated replay id");
-		}
-		if (receipts.indexOf(lines[index]) != -1) {
-			return fail(index + 1, "mutation receipts must be unique");
-		}
-		receipts.push(lines[index]);
-	}
-	return receipts;
-}
-
-function persistReceipts(receipts:Array<String>):Void {
-	final control = controlPath();
-	final receipt = receiptPath();
-	NodeFiles.mkdirSync(control, {recursive: true, mode: 0x1C0});
-	writeSequence++;
-	final temporary = '$control/todoapp-mutations.${NodeProcess.pid}.$writeSequence.tmp';
-	final encoded = RECEIPT_HEADER + "\n" + (receipts.length == 0 ? "" : receipts.join("\n") + "\n");
-	NodeFiles.writeFileSync(temporary, encoded, {encoding: "utf8", mode: 0x180});
-	NodeFiles.chmodSync(temporary, 0x180);
-	NodeFiles.renameSync(temporary, receipt);
-	NodeFiles.chmodSync(receipt, 0x180);
+	NodeFiles.renameSync(temporary, path);
+	NodeFiles.chmodSync(path, 0x180);
 }
 
 function controlPath():String {
@@ -325,6 +218,9 @@ function receiptPath():String {
 	return controlPath() + "/todoapp-mutations.tsv";
 }
 
-function fail<T>(lineNumber:Int, reason:String):T {
-	throw new Error('Invalid todo persistence at line $lineNumber: $reason.');
+function accept<T>(result:DecodeResult<T>):T {
+	return switch result {
+		case Decoded(value): value;
+		case Rejected(issues): throw new Error('Invalid todo persistence at ${issues[0].path}: ${issues[0].message}.');
+	};
 }

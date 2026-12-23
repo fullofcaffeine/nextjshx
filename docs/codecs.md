@@ -118,6 +118,7 @@ The declared type of the decoder says what to decode, so it is required.
 | `Derive.json()` | `Decoder<T>` | A JSON body, with `RequestDecoder.json` |
 | `Derive.form()` | `WebFormData->DecodeResult<T>` | A form body, with `RequestDecoder.form` |
 | `Derive.serverAction()` | `WebFormData->DecodeResult<T>` | A Server Function form; it ignores React's `$ACTION_*` fields |
+| `Derive.table()` | `TextTable<T>` | A tab-separated text file, for reading and writing |
 
 | Field type | Accepted value |
 | --- | --- |
@@ -135,6 +136,22 @@ and paths are the same. Unknown fields are rejected, and so are repeated form
 fields that are not a list. The wire name is the Haxe field name. The fields
 are read in the order of their positions in the source, and the first wrong
 field stops the decoder. There is no schema and no reflection at run time.
+
+`TextTable` reads and writes a text file with a header line and one record on
+each line. The columns are the fields of the type, in source order:
+
+```haxe
+final notes:TextTable<Note> = Derive.table();
+
+notes.decode(text); // DecodeResult<Array<Note>>
+notes.encode(records); // DecodeResult<String>
+```
+
+A wrong header or line rejects the whole file, and the path of the issue names
+the line and the column, for example `line 2.priority`. `encode` rejects a
+record that `decode` would not read back, such as a title with a tab. Each
+field must convert to `String` or be an `Int` or a `Bool`, and a list has no
+cell. If you rename or move a field of the type, the file format changes.
 
 Optional and nullable fields, nested objects and lists, and private types are
 not supported yet. They are

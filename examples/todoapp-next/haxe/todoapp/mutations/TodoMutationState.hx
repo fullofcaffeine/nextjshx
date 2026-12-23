@@ -16,16 +16,6 @@ enum abstract TodoMutationOperation(String) to String {
 	final Toggle = "toggle";
 	final Remove = "remove";
 	final Reorder = "reorder";
-
-	public static function parse(value:String):Null<TodoMutationOperation> {
-		return switch value {
-			case "create": Create;
-			case "toggle": Toggle;
-			case "remove": Remove;
-			case "reorder": Reorder;
-			case _: null;
-		};
-	}
 }
 
 /** Closed, React-serializable state shared by every todo mutation flow. */

@@ -12,6 +12,7 @@ private typedef DerivedField = {
 	final name:String;
 	final json:Expr;
 	final text:Expr;
+	final field:ClassField;
 }
 #end
 
@@ -31,6 +32,27 @@ class DeriveMacro {
 		final allowed = {expr: EArrayDecl(names(fields)), pos: Context.currentPos()};
 		final decode = serverAction ? macro nextjs.codec.FormDataDecoder.serverAction : macro nextjs.codec.FormDataDecoder.object;
 		return macro data -> $decode(data, $allowed, $build);
+	}
+
+	public static function table():Expr {
+		final fields = targetFields("TextTable<T>");
+		final build = buildObject(fields, field -> field.text);
+		final columns = {expr: EArrayDecl(names(fields)), pos: Context.currentPos()};
+		final cells = {expr: EArrayDecl(fields.map(cell)), pos: Context.currentPos()};
+		return macro new nextjs.codec.TextTable($columns, $build, record -> $cells);
+	}
+
+	/** The text of one field. A list has no single cell, and a closed type must say that it converts to String. */
+	static function cell(field:DerivedField):Expr {
+		final value = access(macro record, field.name);
+		return switch field.field.type.follow() {
+			case TAbstract(_.get() => {module: "StdTypes", name: "Int" | "Bool"}, []): macro Std.string($value);
+			case type if (type.unify(Context.getType("String"))): macro($value : String);
+			case type:
+				fail("NXHX-CODEC-DERIVE-FIELD-0002",
+					'Derive cannot write the field `${field.name}` of type ${type.toString()} to one text cell. Use a type that converts to String, Int, or Bool.',
+					field.field.pos);
+		};
 	}
 
 	static function names(fields:Array<DerivedField>):Array<Expr> {
@@ -74,6 +96,7 @@ class DeriveMacro {
 			case null: null;
 			case expected: switch expected.follow() {
 					case TFun(_, _.follow() => TEnum(_, [value])): value;
+					case TInst(_.get() => {module: "nextjs.codec.TextTable"}, [value]): value;
 					case _: null;
 				}
 		};
@@ -109,7 +132,12 @@ class DeriveMacro {
 						'`@:codec.nonEmpty` and `@:codec.unique` are rules for an Array field, and `$name` is ${type.toString()}.', field.pos);
 				}
 				final value = deriveValue(field, type);
-				{name: name, json: macro fields.required($v{name}, ${value.json}), text: macro fields.required($v{name}, ${value.text})};
+				{
+					field: field,
+					name: name,
+					json: macro fields.required($v{name}, ${value.json}),
+					text: macro fields.required($v{name}, ${value.text})
+				};
 		};
 	}
 
@@ -129,7 +157,12 @@ class DeriveMacro {
 				text = macro nextjs.codec.DecodeResultTools.flatMap($text, values -> $check(values, $v{'form.$name'}));
 			}
 		}
-		return {name: name, json: macro fields.required($v{name}, $json), text: text};
+		return {
+			field: field,
+			name: name,
+			json: macro fields.required($v{name}, $json),
+			text: text
+		};
 	}
 
 	static function checkRules(field:ClassField):Void {
@@ -139,7 +172,7 @@ class DeriveMacro {
 				case {name: ":codec.nonEmpty" | ":codec.unique", params: null | []}:
 				case {name: name} if (StringTools.startsWith(name, ":codec.")):
 					fail("NXHX-CODEC-DERIVE-RULE-0003",
-						'Derive does not know the rule `@$name` in this form. The field rules are `@:codec.text(120)`, `@:codec.nonEmpty`, and `@:codec.unique`.',
+						'Derive does not know the rule `@$name` written this way. The field rules are `@:codec.text(120)`, `@:codec.nonEmpty`, and `@:codec.unique`.',
 						entry.pos);
 				case _:
 			}

@@ -2,6 +2,7 @@ package codecs;
 
 import nextjs.codec.Decoder;
 import nextjs.codec.Derive;
+import nextjs.codec.TextTable;
 
 /** Not decodable: it has no `parse`. */
 abstract Opaque(String) {}
@@ -72,6 +73,10 @@ typedef Target = {
 	@:codec.unique(1) final ids:Array<Int>;
 	#elseif derive_nullable_item
 	final ids:Array<Null<Int>>;
+	#elseif derive_table_list
+	final ids:Array<Int>;
+	#elseif derive_table_text
+	final value:NoWidening;
 	#else
 	final done:Bool;
 	#end
@@ -83,6 +88,8 @@ class NegativeDerive {
 	static final decoder = Derive.json();
 	#elseif derive_scalar
 	static final decoder:Decoder<String> = Derive.json();
+	#elseif (derive_table_list || derive_table_text)
+	static final table:TextTable<Target> = Derive.table();
 	#else
 	static final decoder:Decoder<Target> = Derive.json();
 	#end
@@ -100,4 +107,9 @@ enum abstract OtherParse(String) {
 	public static function parse(value:String):OtherParse {
 		return Public;
 	}
+}
+
+/** Derive can read it, but it does not convert to String, so a table cannot write it. */
+enum abstract NoWidening(String) {
+	final Only = "only";
 }

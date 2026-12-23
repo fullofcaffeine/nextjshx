@@ -134,27 +134,29 @@ try {
   );
 
   for (const [define, position, expected] of [
-    ["derive_no_rule", "38: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
-    ["derive_wrong_rule", "40: characters 2-14", "[NXHX-CODEC-DERIVE-RULE-0003] `@:codec.text` is a rule for a String field, and `count` is Int."],
-    ["derive_zero_rule", "42: characters 18-37", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
-    ["derive_opaque", "44: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Opaque."],
-    ["derive_no_text", "46: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] `NoText` needs a text for its decode error"],
-    ["derive_optional", "48: characters 13-29", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
-    ["derive_nullable", "50: characters 2-24", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
-    ["derive_unknown_rule", "52: characters 2-13", "[NXHX-CODEC-DERIVE-RULE-0003] Derive does not know the rule `@:codec.min` in this form."],
-    ["derive_two_rules", "54: characters 34-53", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
-    ["derive_array", "56: characters 2-30", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `ids` of type Array<Array<Int>>."],
-    ["derive_nested", "58: characters 2-33", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `inner`"],
-    ["derive_private", "60: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value`"],
-    ["derive_number", "62: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Number."],
-    ["derive_repeated", "64: characters 2-23", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Repeated."],
-    ["derive_method", "66: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Method."],
-    ["derive_other_parse", "68: characters 2-25", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.OtherParse."],
-    ["derive_list_rule", "70: characters 17-33", "[NXHX-CODEC-DERIVE-RULE-0003] `@:codec.nonEmpty` and `@:codec.unique` are rules for an Array field"],
-    ["derive_rule_argument", "72: characters 2-16", "[NXHX-CODEC-DERIVE-RULE-0003] Derive does not know the rule `@:codec.unique` in this form."],
-    ["derive_nullable_item", "74: characters 2-29", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `ids` of type Array<Null<Int>>."],
-    ["derive_no_type", "83: characters 25-38", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
-    ["derive_scalar", "85: characters 41-54", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+    ["derive_no_rule", "39: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_wrong_rule", "41: characters 2-14", "[NXHX-CODEC-DERIVE-RULE-0003] `@:codec.text` is a rule for a String field, and `count` is Int."],
+    ["derive_zero_rule", "43: characters 18-37", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_opaque", "45: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Opaque."],
+    ["derive_no_text", "47: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] `NoText` needs a text for its decode error"],
+    ["derive_optional", "49: characters 13-29", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
+    ["derive_nullable", "51: characters 2-24", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
+    ["derive_unknown_rule", "53: characters 2-13", "[NXHX-CODEC-DERIVE-RULE-0003] Derive does not know the rule `@:codec.min` written this way."],
+    ["derive_two_rules", "55: characters 34-53", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_array", "57: characters 2-30", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `ids` of type Array<Array<Int>>."],
+    ["derive_nested", "59: characters 2-33", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `inner`"],
+    ["derive_private", "61: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value`"],
+    ["derive_number", "63: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Number."],
+    ["derive_repeated", "65: characters 2-23", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Repeated."],
+    ["derive_method", "67: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Method."],
+    ["derive_other_parse", "69: characters 2-25", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.OtherParse."],
+    ["derive_list_rule", "71: characters 17-33", "[NXHX-CODEC-DERIVE-RULE-0003] `@:codec.nonEmpty` and `@:codec.unique` are rules for an Array field"],
+    ["derive_rule_argument", "73: characters 2-16", "[NXHX-CODEC-DERIVE-RULE-0003] Derive does not know the rule `@:codec.unique` written this way."],
+    ["derive_nullable_item", "75: characters 2-29", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `ids` of type Array<Null<Int>>."],
+    ["derive_table_list", "77: characters 2-23", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot write the field `ids` of type Array<Int> to one text cell."],
+    ["derive_table_text", "79: characters 2-25", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot write the field `value` of type codecs.NoWidening to one text cell."],
+    ["derive_no_type", "88: characters 25-38", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+    ["derive_scalar", "90: characters 41-54", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
   ]) {
     const failure = normalize(run("haxe", ["tests/codecs/build-negative-derive.hxml", "-D", define], 1));
     assert(
@@ -166,7 +168,7 @@ try {
   run("haxe", ["tests/codecs/build-negative-derive.hxml"]);
 
   console.log(
-    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 23 compile failures",
+    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 25 compile failures",
   );
 } catch (error) {
   console.error(`[codecs] ERROR: ${error.message}`);

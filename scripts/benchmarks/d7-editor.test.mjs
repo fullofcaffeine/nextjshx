@@ -59,11 +59,11 @@ const range = (line, from, endLine, to) => ({ start: { line, character: from }, 
 
 // What plain Haxe answers on 2026-12-04 for `todo.title`, `(null : LinkComponentProps).href`, and
 // `TodoListPage.href`: the same symbols as the HXX questions, outside markup (shortened).
-const TITLE = fieldItem("title", STRING, TODO, 195, 214);
+const TITLE = fieldItem("title", STRING, TODO, 213, 232);
 const HREF = fieldItem("href", EITHER, LINK_PROPS, 1659, 1708);
 const ROUTE = named("RouteHref", [named("NextJsHxHrefPattern_4aead08b470c1f37")], "TAbstract");
 const PAGE_HREF = fieldItem("href", { kind: "TFun", args: { args: [], ret: ROUTE } }, "haxe/todoapp/app/TodoListPage.hx", 961, 972);
-const TITLE_LOCATION = [{ file: TODO, range: range(7, 7, 7, 12) }];
+const TITLE_LOCATION = [{ file: TODO, range: range(7, 25, 7, 30) }];
 
 test("offsets count code points, as Haxe display positions do", () => {
   const text = "a—b “c” d";
@@ -116,8 +116,8 @@ test("the report states exactly what each question expects", () => {
   assert.equal(expectedOf("hxx.hover.tag"), `Type \`Link\`: Class<nextjs.raw.components.Link>, declared at ${link}:15:8-19:1`);
   assert.equal(expectedOf("hxx.hover.prop"), `ClassField \`href\`: EitherType<String, LinkUrlObject>, declared at ${LINK_PROPS}:49:2-49:50`);
   assert.equal(expectedOf("hxx.completion.prop"), "a list with ClassField `recordTitle`");
-  assert.equal(expectedOf("hxx.definition.expr"), `${TODO}:8:8-8:12`);
-  assert.equal(expectedOf("control.definition.function"), "haxe/todoapp/persistence/TodoStore.hx:47:10-47:13");
+  assert.equal(expectedOf("hxx.definition.expr"), `${TODO}:8:26-8:30`);
+  assert.equal(expectedOf("control.definition.function"), "haxe/todoapp/persistence/TodoStore.hx:61:10-61:13");
   assert.equal(expectedOf("hxx.definition.local-tag"), "haxe/todoapp/app/TodoDetailPage.hx:74:9-74:20");
 });
 
@@ -171,7 +171,7 @@ test("hover works only with the expected type, kind, name, and declaration", () 
   const target = targetOf("hxx.hover.expr");
   assert.deepEqual(judgeHover(expect, { item: TITLE }, target), {
     works: true,
-    actual: `ClassField \`title\`: String, declared at ${TODO}:8:2-8:20`,
+    actual: `ClassField \`title\`: String, declared at ${TODO}:8:20-8:38`,
   });
   assert.deepEqual(judgeHover(expect, null, target), { works: false, actual: "null (no hover)" });
   // Look-alike: a hover on the markup string itself also has the type String.
@@ -180,7 +180,7 @@ test("hover works only with the expected type, kind, name, and declaration", () 
   assert.equal(verdict.works, false);
   assert.match(verdict.actual, /^Literal `"<main id=.{29}…`: String$/);
   // Look-alike: another String field, declared elsewhere.
-  assert.equal(judgeHover(expect, { item: fieldItem("note", STRING, TODO, 216, 234) }, target).works, false);
+  assert.equal(judgeHover(expect, { item: fieldItem("note", STRING, TODO, 252, 270) }, target).works, false);
   // The same name and type with another declaration.
   const moved = fieldItem("title", STRING, "haxe/todoapp/client/FailureRecoveryProbe.hx", 195, 214);
   assert.equal(judgeHover(expect, { item: moved }, target).works, false);
@@ -207,10 +207,10 @@ test("hover on the prop `href` rejects the generated `TodoListPage.href`", () =>
 test("definition works only at the expected file and range", () => {
   const target = targetOf("hxx.definition.expr");
   const at = (file, line, from, to) => [{ file, range: range(line, from, line, to) }];
-  assert.deepEqual(judgeDefinition(TITLE_LOCATION, target), { works: true, actual: `${TODO}:8:8-8:12` });
-  assert.equal(judgeDefinition(at(path.join(EXAMPLE, TODO), 7, 7, 12), target).works, true, "an absolute path");
-  assert.equal(judgeDefinition(at(TODO, 8, 7, 12), target).works, false, "another line");
-  assert.equal(judgeDefinition(at(TODO, 7, 1, 20), target).works, false, "the whole field");
+  assert.deepEqual(judgeDefinition(TITLE_LOCATION, target), { works: true, actual: `${TODO}:8:26-8:30` });
+  assert.equal(judgeDefinition(at(path.join(EXAMPLE, TODO), 7, 25, 30), target).works, true, "an absolute path");
+  assert.equal(judgeDefinition(at(TODO, 8, 25, 30), target).works, false, "another line");
+  assert.equal(judgeDefinition(at(TODO, 7, 19, 38), target).works, false, "the whole field");
   const probe = "haxe/todoapp/client/FailureRecoveryProbe.hx";
   assert.equal(judgeDefinition(at(probe, 7, 7, 12), target).works, false, "another file");
   assert.deepEqual(judgeDefinition([null], target), { works: false, actual: "no location ([null])" });
@@ -221,8 +221,8 @@ test("definition expects the declared name, not the wider range that genes-ts ca
   // `find`: genes-ts (Async) answers the whole function; the session without Async answers the name.
   const store = "haxe/todoapp/persistence/TodoStore.hx";
   const find = targetOf("control.definition.function");
-  assert.equal(judgeDefinition([{ file: store, range: range(46, 0, 48, 1) }], find).works, false);
-  assert.equal(judgeDefinition([{ file: store, range: range(46, 9, 46, 13) }], find).works, true);
+  assert.equal(judgeDefinition([{ file: store, range: range(60, 0, 62, 1) }], find).works, false);
+  assert.equal(judgeDefinition([{ file: store, range: range(60, 9, 60, 13) }], find).works, true);
   // A local variable: genes-ts answers the whole statement; a project without genes-ts answers the name.
   const detail = "haxe/todoapp/app/TodoDetailPage.hx";
   const probe = targetOf("hxx.definition.local-tag");
@@ -262,7 +262,7 @@ test("a recorded answer keeps what the verdicts read, with no local path", () =>
   assert.deepEqual(recorded.result.item.args, TITLE.args);
   const options = { target: targetOf(query.id) };
   assert.deepEqual(classify(query, answerOutput(recorded), options), classify(query, output, options));
-  const location = [{ file: path.join(EXAMPLE, TODO), range: range(7, 7, 7, 12) }];
+  const location = [{ file: path.join(EXAMPLE, TODO), range: range(7, 25, 7, 30) }];
   assert.deepEqual(recordAnswer(answer(location)), { result: TITLE_LOCATION });
   const local = { kind: "Local", args: { name: "todo", type: STRING, pos: { file: "?" } } };
   const completion = recordAnswer(answer({ items: [local], mode: { kind: 2 } }));
@@ -853,7 +853,7 @@ test("the recorded answers give 14 of 14 HXX questions and 6 of 6 controls in bo
     for (const mode of MODES) assert.equal(entry(id)[mode].works, true, `${mode} ${id}. ${again}`);
   }
   for (const mode of MODES) {
-    assert.equal(entry("control.definition.function")[mode].actual, "haxe/todoapp/persistence/TodoStore.hx:47:10-47:13", again);
+    assert.equal(entry("control.definition.function")[mode].actual, "haxe/todoapp/persistence/TodoStore.hx:61:10-61:13", again);
   }
   const hover = entry("control.hover.field");
   assert.equal(hover.cold.actual, `ClassField \`completed\`: Bool, declared at ${TODO}:6:2-6:22`, again);

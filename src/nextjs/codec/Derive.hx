@@ -37,4 +37,9 @@ class Derive {
 	public static macro function serverAction():Expr {
 		return nextjshx.codec.DeriveMacro.form(true);
 	}
+
+	/** A reader and writer of tab-separated text for the expected `TextTable<T>`. The columns are the fields of `T`, in source order. */
+	public static macro function table():Expr {
+		return nextjshx.codec.DeriveMacro.table();
+	}
 }

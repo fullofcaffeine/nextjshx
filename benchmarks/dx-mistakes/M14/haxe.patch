@@ -1,15 +1,49 @@
 diff --git a/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx b/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx
 --- a/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx
 +++ b/examples/todoapp-next/haxe/todoapp/persistence/TodoStore.hx
-@@ -186,10 +186,7 @@
- 			case "false": false;
- 			case _: return fail(lineNumber, "completed must be exactly true or false");
- 		};
--		final priority = TodoPriority.parse(fields[2]);
--		if (priority == null) {
--			return fail(lineNumber, "priority must be exactly P0, P1, or P2");
--		}
-+		final priority:TodoPriority = cast fields[2];
- 		validateText(fields[3], 120, "title", lineNumber);
- 		validateText(fields[4], 240, "note", lineNumber);
- 		todos.push({
+@@ -34,14 +34,28 @@ typedef TodoReceipt = {
+ 	final mutation_id:TodoMutationId;
+ }
+ 
++typedef StoredTodo = {
++	final id:TodoId;
++	final completed:Bool;
++	@:codec.text(2) final priority:String;
++	@:codec.text(120) final title:String;
++	@:codec.text(240) final note:String;
++}
++
+ /** `Derive` writes the header, the reader, and the writer of each file from its record type. */
+-final todoTable:TextTable<Todo> = Derive.table();
++final todoTable:TextTable<StoredTodo> = Derive.table();
+ 
+ final receiptTable:TextTable<TodoReceipt> = Derive.table();
+ 
+ function list():Array<Todo> {
+ 	final state = statePath();
+-	final todos = read(NodeFiles.existsSync(state) ? state : SEED_PATH, todoTable);
++	final todos = read(NodeFiles.existsSync(state) ? state : SEED_PATH, todoTable).map(todo -> ({
++		id: todo.id,
++		completed: todo.completed,
++		priority: cast todo.priority,
++		title: todo.title,
++		note: todo.note
++	} : Todo));
+ 	accept(ListRules.unique(todos.map(todo -> todo.id), "ids"));
+ 	return todos;
+ }
+@@ -182,7 +196,13 @@ function nextId(title:String, todos:Array<Todo>):TodoId {
+ }
+ 
+ function persist(todos:Array<Todo>):Void {
+-	write(statePath(), todoTable, todos);
++	write(statePath(), todoTable, todos.map(todo -> ({
++		id: todo.id,
++		completed: todo.completed,
++		priority: todo.priority,
++		title: todo.title,
++		note: todo.note
++	} : StoredTodo)));
+ }
+ 
+ /** A wrong line rejects the whole file, so the application never sees a part of it. */

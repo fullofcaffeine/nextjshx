@@ -5,6 +5,6 @@ typedef Todo = {
 	final id:TodoId;
 	final completed:Bool;
 	final priority:TodoPriority;
-	final title:String;
-	final note:String;
+	@:codec.text(120) final title:String;
+	@:codec.text(240) final note:String;
 }

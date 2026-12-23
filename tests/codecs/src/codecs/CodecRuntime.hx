@@ -142,6 +142,47 @@ class CodecRuntime {
 		expectRejected(DerivedFixture.orderForm(form), DecodeIssueCode.InvalidValue, "form.ids[2]");
 	}
 
+	/** A text table reads back what it writes, and rejects each kind of wrong line with its position. */
+	static function runDerivedTable():Void {
+		final header = "id\tdone\tcount\taudience\ttitle";
+		final table = DerivedFixture.recordTable;
+		final text = '$header\na\ttrue\t-2\tpublic\tone\nb\tfalse\t3\tpublic\ttwo\n';
+		final records = expectDecoded(table.decode(text));
+		assertEqual(records.length, 2, "text table records");
+		assertEqual(records[0].count, -2, "text table Int cell");
+		assertEqual(records[0].done, true, "text table Bool cell");
+		assertEqual(expectDecoded(table.encode(records)), text, "text table round trip");
+		assertEqual(expectDecoded(table.encode([])), header + "\n", "empty text table");
+		assertEqual(expectDecoded(table.decode(text.split("\n").join("\r\n"))).length, 2, "CRLF text table");
+		assertEqual(expectDecoded(table.decode(header)).length, 0, "header without a line end");
+		for (rejected in [
+			{text: "", code: DecodeIssueCode.InvalidValue, path: "line 1"},
+			{text: "id\tdone\n", code: DecodeIssueCode.InvalidValue, path: "line 1"},
+			{text: '$header\n\n', code: DecodeIssueCode.InvalidValue, path: "line 2"},
+			{text: '$header\na\ttrue\t1\tpublic\n', code: DecodeIssueCode.InvalidValue, path: "line 2"},
+			{text: '$header\na\ttrue\t1\tpublic\tone\tx\n', code: DecodeIssueCode.InvalidValue, path: "line 2"},
+			{text: '$header\na\ttrue\t1\tpublic\to\rn\n', code: DecodeIssueCode.InvalidValue, path: "line 2"},
+			{text: '$header\na\ttrue\t1\tpublic\tone\nb\tyes\t1\tpublic\tone\n', code: DecodeIssueCode.ExpectedBoolean, path: "line 3.done"},
+			{text: '$header\na\ttrue\t1\tP7\tone\n', code: DecodeIssueCode.InvalidValue, path: "line 2.audience"}
+		]) {
+			expectRejected(table.decode(rejected.text), rejected.code, rejected.path);
+		}
+
+		// The type of `title` is String, so the writer must check the text. The last title would add a complete second record.
+		for (title in ["", "longer", " one", "a\tb", "x\nb\ttrue\t1\tpublic\ty"]) {
+			expectRejected(table.encode([
+				records[0],
+				{
+					id: records[1].id,
+					done: false,
+					count: 3,
+					audience: records[1].audience,
+					title: title
+				}
+			]), DecodeIssueCode.InvalidValue, "line 3.title");
+		}
+	}
+
 	static function derivedForm():WebFormData {
 		final form = new WebFormData();
 		form.append("id", "abc");
@@ -162,6 +203,7 @@ class CodecRuntime {
 	static function run():Promise<Void> {
 		runDerived();
 		runDerivedLists();
+		runDerivedTable();
 		final validRequest = new WebRequest("https://example.test/api/todos", {
 			method: "POST",
 			headers: {"content-type": "application/json"},
