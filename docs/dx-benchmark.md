@@ -1520,6 +1520,21 @@ answers is the answer of the earlier recording, with the items of each of
 the 16 completion lists in the sorted order. Only those 16 lines, the date,
 and the description of the file changed.
 
+### D7 with genes-ts 2.8.0 (2026-12-23)
+
+**All questions work: 14 of 14 HXX questions and 6 of 6 controls, cold and
+warm.** This is the answer of the Haxe compiler. VS Code itself did not run,
+so this result alone does not meet D7. D7 also needs a setup that is
+documented and tested on the starter.
+
+Measured on top of commit `6671745`, with Haxe 4.3.7, genes-ts 2.8.0 (commit
+`8fe3cf0`, the new pin), and Node 20.19.3, with
+`npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json`.
+The questions did not change. genes-ts PR #335 answers completion, hover, and
+go-to-definition on a prop name, which removes cause 4. The three prop
+questions no longer name a blocker, and `npm run test:d7-editor` now fails
+when any question fails.
+
 ## D8 fixtures
 
 D8 measures fresh AI agents that do feature tasks on each side of a pair (see

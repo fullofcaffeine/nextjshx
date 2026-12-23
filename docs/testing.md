@@ -2346,12 +2346,10 @@ The server, the build, and their compilers must stop too. Last, it replays
 the recorded compiler answers of both modes in
 `benchmarks/d7-editor-answers.json` through the same code as the
 measurement, and through the report. In both modes, they
-must give 11 of 14 HXX questions and 6 of 6 controls. Only the three prop
-questions may fail, each with an empty answer (no list, no hover, no
-location), because a prop name has no Haxe expression of its own (cause 4
-in the DX benchmark). In each mode, a question must name a known blocker
-exactly when its recorded answer fails, and the three prop questions must
-name cause 4. The controls that genes-ts causes 5 and 6 blocked must
+must give 14 of 14 HXX questions and 6 of 6 controls, so no question may
+name a known blocker. The three prop questions must answer the declared
+prop; genes-ts 2.8.0 removed the defect that blocked them (cause 4 in the
+DX benchmark). The controls that genes-ts causes 5 and 6 blocked must
 answer the declared name, and each hover and definition inside markup must
 give the expected declaration. The marks that NextJsHx keeps on the page
 class have no position of their own, and `npm run test:compiler-server`

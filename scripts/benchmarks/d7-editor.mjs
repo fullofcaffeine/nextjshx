@@ -82,14 +82,6 @@ const LINK_PROPS = "../../src/nextjs/raw/components/LinkProps.hx";
 export class D7EditorFailure extends Error {}
 
 /**
- * The known defect of the three prop-name questions, cold and warm (cause 4 in
- * docs/dx-benchmark.md). genes-ts v2.7.1 removed causes 1, 2, 3, 5, and 6, so
- * no other question names a blocker now.
- */
-const PROP_NAME = "genes-ts cause 4, a prop name has no Haxe expression of its own (genes-bq8a)";
-const PROP_BLOCKER = Object.freeze({ cold: PROP_NAME, warm: PROP_NAME });
-
-/**
  * The questions. `at` is a text that occurs once in `file`; the cursor goes
  * `delta` code points after its start. `edit` replaces a text that occurs once
  * before the question.
@@ -218,7 +210,6 @@ export const QUERIES = Object.freeze([
     at: "recordTitle={todo.title}",
     delta: 3,
     expect: { kind: "ClassField", name: "recordTitle" },
-    blocker: PROP_BLOCKER,
   },
   {
     id: "hxx.completion.expr-field",
@@ -280,7 +271,6 @@ export const QUERIES = Object.freeze([
       name: "href",
       declaration: { file: LINK_PROPS, at: "final href:EitherType<RouteInfer, LinkUrlObject>;" },
     },
-    blocker: PROP_BLOCKER,
   },
   {
     id: "hxx.hover.expr",
@@ -328,7 +318,6 @@ export const QUERIES = Object.freeze([
     at: "recordTitle={todo.title}",
     delta: 3,
     expect: { location: { file: PROBE, at: "final recordTitle:String;", from: "recordTitle" } },
-    blocker: PROP_BLOCKER,
   },
   {
     id: "hxx.definition.expr",

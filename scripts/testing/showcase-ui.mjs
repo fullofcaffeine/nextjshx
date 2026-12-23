@@ -177,7 +177,7 @@ function verifyNegativeContracts() {
     ],
     [
       "hxx_unknown_component_prop",
-      /HxxNegative\.hx:34: characters 27-34 : \[GTS-HXX-PROP-001\].*does not declare a `heroic` property/,
+      /HxxNegative\.hx:34: characters 27-33 : \[GTS-HXX-PROP-001\].*does not declare a `heroic` property/,
     ],
     [
       "hxx_wrong_component_prop",

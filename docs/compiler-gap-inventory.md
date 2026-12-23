@@ -29,10 +29,10 @@ npm run test:compiler-gaps
 | `GENES-CAP-LOCAL-CONST-001` | — | Initialized Haxe locals with no rebinding were emitted as mutable `let` declarations. | genes-ts PR #46 derives one complete typed-tree write inventory and emits canonical `const` in TypeScript, TSX, and classic ES2015 output while keeping uncertain or mutable bindings as `let`. |
 | `GENES-CAP-MODULE-VALUE-001` | — | Genuine immutable Haxe module values retained a compiler-synthetic `_Fields_` class, so hosts could not consume an ordinary direct ESM binding. | genes-ts PR #145 adds explicit framework-neutral `@:genes.moduleValue`, typed TS/JS `const` output, direct imports, declarations, source maps, DCE neutrality, collision checks, and conservative initialization rules. NextJsHx derives it for validated App Router metadata without adding Next behavior to Genes. |
 | `GENES-GAP-AWAIT-SWITCH-001` | P1 | A `switch` on an awaited enum without arguments read `_hx_index` from the Promise, so the switch matched no case. | Resolved by genes-ts 2.7.3 (genes-ts PR #332; `nxhx-f34.2.9`). `npm run test:compiler-gaps` checks both profiles and runs the classic output. |
-| `GENES-GAP-IMPORT-LOCAL-001` | P1 | A local with the same name as an inferred named import hides that import in its own initializer. | Open on genes-ts 2.7.1 (`nxhx-f34.2.10`; genes `genes-pr5c`). Classic JavaScript gets no compile-time signal and throws at run time. Workaround: give the local a different name. |
-| `GENES-GAP-READONLY-001` | P2 | `haxe.ds.ReadOnlyArray<T>` is emitted as the mutable TypeScript type `T[]`. | Open on genes-ts 2.7.1 (`nxhx-f34.2.6`; genes `genes-g5nt`). Workaround: boundary props use `Array<T>`. |
-| `GENES-GAP-HXX-NESTED-NULL-001` | P3 | HXX rejects a literal `null` inside an inline object prop, even when the expected field is nullable. | Open on genes-ts 2.7.1 (`nxhx-f34.2.12`; genes `genes-zjgz`). Workaround: pass an annotated local. |
-| `GENES-GAP-HXX-CSS-001` | P2 | `genes.react.CSSProperties` is a small closed set, so HXX rejects common properties such as `boxShadow`. | Open on genes-ts 2.7.1 (`nxhx-f34.2.13`; genes `genes-7glk`). Workaround: use a class name and a stylesheet. |
+| `GENES-GAP-IMPORT-LOCAL-001` | P1 | A local with the same name as an inferred named import hides that import in its own initializer. | Resolved by genes-ts 2.8.0 (genes-ts PR #333; `nxhx-f34.2.10`). |
+| `GENES-GAP-READONLY-001` | P2 | `haxe.ds.ReadOnlyArray<T>` is emitted as the mutable TypeScript type `T[]`. | Open on genes-ts 2.8.0 (`nxhx-f34.2.6`; genes `genes-g5nt`). Workaround: boundary props use `Array<T>`. |
+| `GENES-GAP-HXX-NESTED-NULL-001` | P3 | HXX rejects a literal `null` inside an inline object prop, even when the expected field is nullable. | Open on genes-ts 2.8.0 (`nxhx-f34.2.12`; genes `genes-zjgz`). Workaround: pass an annotated local. |
+| `GENES-GAP-HXX-CSS-001` | P2 | `genes.react.CSSProperties` was a small closed set, so HXX rejected common properties such as `boxShadow`. | Resolved by genes-ts 2.8.0 (genes-ts PR #339; `nxhx-f34.2.13`). |
 | `GENES-CAP-HXX-NO-ANY-001` | — | Typed HXX conditionals and computed intrinsic attributes once lowered to TypeScript `any`. | Resolved; re-checked on genes-ts 2.7.1 (`nxhx-f34.2.8`). |
 | `GENES-CAP-JSX-ALIAS-001` | — | A JSX component used through a Haxe import alias once lost its identity. | Resolved by genes-ts 1.50.0; re-checked on genes-ts 2.7.1 (`nxhx-f34.2.7`). |
 
@@ -40,9 +40,11 @@ npm run test:compiler-gaps
 
 On 2026-12-16 each gap in this section was compiled again with genes-ts 2.7.1
 (commit `5fa1a48`) and Haxe 4.3.7, in the TypeScript profile and the classic
-profile. Of these gaps, the current pin, 2.7.3, changes only
-`GENES-GAP-AWAIT-SWITCH-001`. The same fix also groups an awaited value before
-an enum argument read and before a call.
+profile. genes-ts 2.7.3 resolved `GENES-GAP-AWAIT-SWITCH-001`. The same fix
+also groups an awaited value before an enum argument read and before a call.
+On 2026-12-23 the four gaps that were still open were compiled again with the
+current pin, 2.8.0. It resolves `GENES-GAP-IMPORT-LOCAL-001` and
+`GENES-GAP-HXX-CSS-001`. The other two stay open.
 Each reduction is small and has no Next.js names. The HXX reductions use only
 `genes.react`. Only the resolved `GENES-GAP-AWAIT-SWITCH-001` is in
 `npm run test:compiler-gaps`. The others are not: that lane does not allow
@@ -83,7 +85,7 @@ the resolved enum.
 local before it switches. The local is correct with every genes-ts release,
 so it stays.
 
-### `GENES-GAP-IMPORT-LOCAL-001`: local with the name of an import (open)
+### `GENES-GAP-IMPORT-LOCAL-001`: local with the name of an import (resolved)
 
 ```haxe
 extern class Store {
@@ -94,19 +96,18 @@ extern class Store {
 final jar = await(Store.jar());
 ```
 
-Both profiles emit `import {jar} from "./store-module.js"` and then
-`const jar = await jar();`. The local hides the import in its own
-initializer. Strict TypeScript reports TS2448 and TS2349. At run time the
-call throws `ReferenceError: Cannot access 'jar' before initialization`. A
-local with the same name inside a nested closure fails in the same way, and
-so does a plain synchronous initializer such as `final label =
-Store.label();`: the gap needs neither `await` nor a closure.
+genes-ts 2.7.1 emitted `import {jar} from "./store-module.js"` and then
+`const jar = await jar();` in both profiles. The local hid the import in its
+own initializer. Strict TypeScript reported TS2448 and TS2349. At run time the
+call threw `ReferenceError: Cannot access 'jar' before initialization`. A
+plain synchronous initializer such as `final label = Store.label();` failed in
+the same way.
 
-The expected output gives the local or the import binding a different name,
-so that the import stays visible.
+genes-ts 2.8.0 gives the local a different name: it emits
+`const jar_1 = await jar();`. The classic output of the reduction runs.
 
-Workaround: Haxe code that calls `Headers.cookies()` names its local
-`cookieStore`, not `cookies`.
+Haxe code that calls `Headers.cookies()` still names its local `cookieStore`.
+That name is correct with every genes-ts release, so it stays.
 
 ### `GENES-GAP-READONLY-001`: read-only arrays (open)
 
@@ -164,24 +165,25 @@ at the nested field when the field is not nullable.
 Workaround: annotate a local and pass the local, as the Client Components
 fixture does with `final details:CounterDetails = {...}`.
 
-### `GENES-GAP-HXX-CSS-001`: CSS properties in HXX style objects (open)
+### `GENES-GAP-HXX-CSS-001`: CSS properties in HXX style objects (resolved)
 
 ```haxe
 <div style={{boxShadow: "0 1px 2px rgba(0, 0, 0, 0.2)", color: "red"}}>card</div>
 ```
 
-Haxe reports this error:
+With genes-ts 2.7.1, Haxe reported this error:
 
 ```text
 [GTS-HXX-PROP-002] <div> property `style` expects `genes.react.CSSProperties` but received `{ color : String, boxShadow : String }`.
 ```
 
-In genes-ts 2.7.1, `genes.react.CSSProperties` has 39 fields. HXX should
-accept the standard React CSS properties with value types like React's, keep
-rejecting misspelled names and wrong values, and have a stated rule for CSS
-custom properties. It must not add a catch-all string map.
+In that release, `genes.react.CSSProperties` had 39 fields. genes-ts 2.8.0
+accepts the style object above. It still rejects a misspelled name such as
+`boxShadw`, at the position of the object:
 
-Workaround: use a class name and a stylesheet for properties outside the set.
+```text
+[GTS-HXX-PROP-002] <div> property `style` has the field `boxShadw`, which `genes.react.CSSProperties` does not declare.
+```
 
 ### `GENES-CAP-HXX-NO-ANY-001`: no `any` from HXX conditionals and attributes (resolved)
 

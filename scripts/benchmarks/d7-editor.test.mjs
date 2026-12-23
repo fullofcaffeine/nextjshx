@@ -803,7 +803,7 @@ test("the local-path check finds a path anywhere in a string", () => {
   assert.deepEqual(localPaths(relative), []);
 });
 
-test("the recorded answers give 11 of 14 HXX questions and 6 of 6 controls in both modes", async () => {
+test("the recorded answers give 14 of 14 HXX questions and 6 of 6 controls in both modes", async () => {
   const again = "Field Ledger, genes-ts, the NextJsHx macros, or the questions changed; run `npm run benchmark:d7-editor -- --record benchmarks/d7-editor-answers.json` again";
   const text = fs.readFileSync(RECORDING, "utf8");
   const recording = JSON.parse(text);
@@ -829,32 +829,23 @@ test("the recorded answers give 11 of 14 HXX questions and 6 of 6 controls in bo
     hxml: recording.hxml,
   });
   const table = formatReport(report);
-  const counts = "\ncontrol: cold 6 of 6 work, warm 6 of 6 work\n\nhxx: cold 11 of 14 work, warm 11 of 14 work\n";
+  const counts = "\ncontrol: cold 6 of 6 work, warm 6 of 6 work\n\nhxx: cold 14 of 14 work, warm 14 of 14 work\n";
   assert.ok(table.endsWith(counts), `${again}\n${table}`);
-  const failing = (mode) => report.results.filter((entry) => !entry[mode].works).map((entry) => entry.id);
   const entry = (id) => report.results.find((result) => result.id === id);
 
-  // In both modes, only the three prop questions fail. A prop name has no Haxe expression of its own, so the
-  // compiler has nothing to complete, hover, or define there (cause 4 in docs/dx-benchmark.md). The answers are
-  // empty, not errors: no list, no hover, and no location.
-  const props = ["hxx.completion.prop", "hxx.hover.prop", "hxx.definition.prop"];
-  const empty = ["no completion items", "null (no hover)", "no location (null)"];
+  // Every question works in both modes, and none names a known blocker, so a label cannot outlive its defect: the
+  // labels of causes 5 and 6 stayed on three controls after genes-ts v2.7.1 had removed both (nxhx-s8y.2.18).
   for (const mode of MODES) {
-    assert.deepEqual(failing(mode), props, `${mode}. ${again}`);
-    assert.deepEqual(props.map((id) => entry(id)[mode].actual), empty, `${mode}. ${again}`);
+    assert.deepEqual(report.results.filter((result) => !result[mode].works).map((result) => result.id), [], `${mode}. ${again}`);
+    const named = report.results.filter((result) => result[mode].blocker !== null).map((result) => result.id);
+    assert.deepEqual(named, [], `${mode}: no question fails, so none may name a blocker. Update the blocker labels in QUERIES`);
   }
 
-  // A question names a known blocker for a mode exactly when its recorded answer fails in that mode, so a
-  // label cannot outlive its defect: the labels of causes 5 and 6 stayed on three controls after genes-ts
-  // v2.7.1 had removed both causes (nxhx-s8y.2.18). The three prop questions wait for genes-bq8a.
+  // A prop name had no Haxe expression of its own, so these three gave empty answers until genes-ts v2.8.0
+  // (cause 4 in docs/dx-benchmark.md).
   for (const mode of MODES) {
-    const named = report.results.filter((result) => result[mode].blocker !== null).map((result) => result.id);
-    assert.deepEqual(named, failing(mode), `${mode}: the questions that name a blocker. Update the blocker labels in QUERIES`);
-    for (const id of props) {
-      assert.equal(entry(id)[mode].blocker, "genes-ts cause 4, a prop name has no Haxe expression of its own (genes-bq8a)");
-    }
+    assert.match(entry("hxx.completion.prop")[mode].actual, /^3 items \(ClassField\); includes ClassField `recordTitle`$/, `${mode}. ${again}`);
   }
-  assert.ok(table.includes("| no completion items (known blocker: genes-ts cause 4, a prop name"), table);
 
   // The controls that genes-ts cause 5 (cold) and cause 6 (warm) blocked now answer the name of the declaration
   // in both modes, the same as plain Haxe without the genes-ts macros.
@@ -871,7 +862,7 @@ test("the recorded answers give 11 of 14 HXX questions and 6 of 6 controls in bo
   // Inside markup, a hover and a definition give the declaration of the symbol at the cursor, in both modes.
   // Before, a cold question stopped with "jsx() expects a string literal", and a warm one with "Markup literals
   // must be processed by a macro" (causes 1 and 6).
-  for (const id of ["hxx.hover.tag", "hxx.hover.expr", "hxx.definition.tag", "hxx.definition.local-tag", "hxx.definition.expr"]) {
+  for (const id of ["hxx.hover.tag", "hxx.hover.prop", "hxx.hover.expr", "hxx.definition.tag", "hxx.definition.local-tag", "hxx.definition.prop", "hxx.definition.expr"]) {
     for (const mode of MODES) assert.equal(entry(id)[mode].actual, entry(id).expected, `${mode} ${id}. ${again}`);
   }
 });
