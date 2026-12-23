@@ -205,11 +205,12 @@ is version 0.1.0: production-quality, with an API that may still change.
   release. Relicense to MIT. Slim the process. Get CI green.
 - **M1, catch up.** Move genes-ts and the tooling to current releases. Reset
   the tracker. Send compiler gaps upstream.
-- **Bet gate.** Freeze the benchmarks first. Tag the last commit before the
-  slice as the baseline commit. Name the bet-test slice in Beads before work
-  starts. The slice can start before the D8 baseline runs (owner decision of
-  2026-12-23). The baseline then runs on the Field Ledger of the tagged commit,
-  before the gate measurement, with the same models and the same host. After M1
+- **Bet gate.** Freeze the benchmarks first. Name the bet-test
+  slice in Beads before work starts. Tag the last commit before the slice as
+  the baseline commit. The slice can start before the D8 baseline runs (owner
+  decision of 2026-12-23). The baseline then runs on the Field Ledger of the
+  tagged commit, before the gate measurement. It uses the models and the host
+  of the gate measurement. After M1
   and the slice, the design reviewer measures D1, D2, D4, and D8 once and
   reports to the owner. The owner decides: continue, narrow the claim, keep
   NextJsHx as the genes-ts proving ground, or stop. The report recommends

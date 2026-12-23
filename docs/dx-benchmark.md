@@ -928,8 +928,8 @@ test. Apart from the witnesses, the runner imports only
   that it ships. The fixture script makes no measurement. It checks the twin
   and `benchmarks/d8/` against this manifest, and its provenance record keeps
   the hash of each fixture and of the shipped docs. The D8 baseline records
-  those hashes, and a later change to a shipped page needs sign-off
-  (nxhx-s8y.6.12).
+  those hashes, and a change to a shipped page after the baseline commit
+  needs sign-off (nxhx-s8y.6.12).
 - Tool versions: Node, the root `typescript` package that the counter uses,
   Next, Playwright, and the browser. The D1 baseline and the D4 result record
   the Node and Next versions. The D4 runner uses the Chromium that the root
@@ -1659,8 +1659,9 @@ Next.js ships its docs in `node_modules/next/dist/docs/` on both sides. So
 the packed Haxe library ships the NextJsHx user guides, unchanged, in
 `docs/`, and the Field Ledger fixture has them in `vendor/nextjshx-haxe/docs/`
 (design-reviewer ruling, nxhx-s8y.6.12). The baseline records their hash, the
-`docs` entry of the provenance record. A later change to a shipped page needs
-design-reviewer sign-off.
+`docs` entry of the provenance record. A change to a shipped page after the
+baseline commit needs design-reviewer sign-off. The gate report lists the
+shipped pages that differ between the baseline commit and the gate commit.
 
 `SHIPPED_DOCS` in `scripts/benchmarks/d8-fixtures.mjs` lists each page that
 ships: the guides, the references, and the ADRs that the guides cite.
@@ -2415,6 +2416,28 @@ The bet gate also needs both values to improve on the D8 baseline. The report
 does not compare with a baseline. The one-sided reading of "at 90%
 confidence" is the runner's reading, for the design reviewer to confirm.
 
+### A baseline of an earlier commit
+
+The bet-test slice can start before the D8 baseline runs, so the baseline
+measures an earlier commit. That commit has a tag, and its full hash is
+recorded here and in nxhx-s8y.6.4 before the slice starts.
+
+The fixture script and the runner use only their own checkout, and the runner
+refuses fixtures that another freeze manifest made. So the baseline runs from
+a branch that starts at the tagged commit:
+
+1. Make the branch from the recorded hash, not from the tag name.
+2. Add only the changes that a measured pass needs: the harness, the signed
+   freeze manifest, the hash of the sealed set, and the listener baseline.
+3. Check that the Field Ledger, its twin, the library, and the shipped docs
+   are the same as in the tagged commit. Record the check with the result.
+4. Use the Node version, the models, and the host of the gate measurement.
+
+A seed patch of a bug-fix task must apply to the tagged tree and to the tree
+of the gate. If it does not, the sealed set needs a second hash that the
+owner approves. No one has tried this route yet (nxhx-s8y.6.33). The trial comes before
+the first slice change to Field Ledger.
+
 ### The report
 
 A pass writes these files in `--out`:
@@ -3071,8 +3094,8 @@ set with its new digest again.
 - **The second pair.** The Learn dashboard port (nxhx-s8y.3.19) does not
   exist, so today only the Field Ledger block can be written.
   `docs/vision.md` asks for a baseline on the Field Ledger of a tagged commit
-  before the bet gate, and it puts the port after the gate. The owner decides how the
-  baseline and the gate handle that. If both blocks run on Field Ledger
+  before the bet gate, and it puts the port after the gate. The owner decides
+  how the baseline and the gate handle that. If both blocks run on Field Ledger
   until the port exists, each block still meets the rules above, and the
   block draw above, made before the first run, says which block stays when a
   Learn dashboard block replaces the other for the release.
