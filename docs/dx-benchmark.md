@@ -3070,8 +3070,8 @@ set with its new digest again.
 
 - **The second pair.** The Learn dashboard port (nxhx-s8y.3.19) does not
   exist, so today only the Field Ledger block can be written.
-  `docs/vision.md` asks for a baseline on today's Field Ledger before the
-  bet gate, and it puts the port after the gate. The owner decides how the
+  `docs/vision.md` asks for a baseline on the Field Ledger of a tagged commit
+  before the bet gate, and it puts the port after the gate. The owner decides how the
   baseline and the gate handle that. If both blocks run on Field Ledger
   until the port exists, each block still meets the rules above, and the
   block draw above, made before the first run, says which block stays when a
