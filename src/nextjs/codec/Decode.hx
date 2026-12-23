@@ -34,6 +34,11 @@ class Decode {
 		return Rejected([{code: code, path: path, message: message}]);
 	}
 
+	/** Accepts the value of a check that gives null for an invalid value, such as a domain `parse` function. */
+	public static function orReject<T>(value:Null<T>, path:String, message:String):DecodeResult<T> {
+		return value == null ? reject(DecodeIssueCode.InvalidValue, path, message) : Decoded(genes.ts.Present.require(value));
+	}
+
 	public static function rejected<T>(issues:Array<DecodeIssue>):DecodeResult<T> {
 		return Rejected(issues);
 	}

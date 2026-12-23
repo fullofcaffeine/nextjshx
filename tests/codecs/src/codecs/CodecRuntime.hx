@@ -50,16 +50,28 @@ class CodecRuntime {
 			{body: '{"title":" a","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
 			{body: '{"title":"a\\nb","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
 			{body: '{"title":"longer","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":"a ","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":" ","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":"a\\tb","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":"a\\rb","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":"a\\u00a0","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":" ","priority":"P9"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
 			{body: '{"title":"Ship","priority":"P3"}', code: DecodeIssueCode.InvalidValue, path: "$.priority"},
 			{body: '{"title":"Ship","priority":"P1","admin":true}', code: DecodeIssueCode.UnexpectedField, path: "$.admin"}
 		]) {
 			expectRejected(DerivedFixture.draftJson(json(rejected.body), "$"), rejected.code, rejected.path);
 		}
 
+		for (title in ["a", "a b", "12345"]) {
+			assertEqual(expectDecoded(DerivedFixture.draftJson(json('{"priority":"P1","title":"' + title + '"}'), "$")).title, title, "accepted text");
+		}
+
 		// JSON keeps its own number and boolean types. A form has only text.
-		final created = expectDecoded(DerivedFixture.createJson(json('{"id":"abc","done":true,"fields":3,"title":"Ship","priority":"P0"}'), "$"));
+		final created = expectDecoded(DerivedFixture.createJson(json('{"id":"abc","done":true,"fields":3,"nextjs":true,"codecs":"public","title":"Ship","priority":"P0"}'),
+			"$"));
 		assertEqual(created.fields, 3, "derived JSON integer");
-		expectRejected(DerivedFixture.createJson(json('{"id":"abc","done":"true","fields":3,"title":"Ship","priority":"P0"}'), "$"),
+		expectRejected(DerivedFixture.createJson(json('{"id":"abc","done":"true","fields":3,"nextjs":true,"codecs":"public","title":"Ship","priority":"P0"}'),
+			"$"),
 			DecodeIssueCode.ExpectedBoolean, "$.done");
 
 		final form = derivedForm();
@@ -80,6 +92,15 @@ class CodecRuntime {
 		final wrongId = derivedForm();
 		wrongId.set("id", "ABC");
 		expectRejected(DerivedFixture.createAction(wrongId), DecodeIssueCode.InvalidValue, "form.id");
+		for (wrong in [
+			{name: "title", value: "longer"},
+			{name: "priority", value: "P3"},
+			{name: "codecs", value: "internal"}
+		]) {
+			final wrongForm = derivedForm();
+			wrongForm.set(wrong.name, wrong.value);
+			expectRejected(DerivedFixture.createAction(wrongForm), DecodeIssueCode.InvalidValue, "form." + wrong.name);
+		}
 		switch DerivedFixture.createAction(wrongId) {
 			case Rejected([issue]):
 				assertEqual(issue.message, "expected a lowercase id", "derived domain message");
@@ -93,6 +114,8 @@ class CodecRuntime {
 		form.append("id", "abc");
 		form.append("done", "true");
 		form.append("fields", "3");
+		form.append("nextjs", "true");
+		form.append("codecs", "public");
 		form.append("title", "Ship");
 		form.append("priority", "P1");
 		return form;

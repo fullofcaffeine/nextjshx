@@ -17,7 +17,7 @@ enum abstract DerivedPriority(String) {
 }
 
 /** A domain identity that owns its own check. */
-@:expected("a lowercase id")
+@:codec.expected("a lowercase id")
 abstract DerivedId(String) to String {
 	private inline function new(value:String) {
 		this = value;
@@ -28,20 +28,33 @@ abstract DerivedId(String) to String {
 	}
 }
 
+/** Its own `parse` accepts less than all the values, so Derive must use it. */
+@:codec.expected("public")
+enum abstract DerivedAudience(String) {
+	final Public = "public";
+	final Internal = "internal";
+
+	public static function parse(value:String):Null<DerivedAudience> {
+		return value == "public" ? Public : null;
+	}
+}
+
 typedef DerivedDraft = {
-	@:text(5) final title:String;
+	@:codec.text(5) final title:String;
 	final priority:DerivedPriority;
 }
 
-/** A form that adds fields to a shared draft. A field can have the name of the reader that Derive writes. */
+/** A form that adds fields to a shared draft. Fields can have a name that the generated code also uses. */
 typedef DerivedCreate = {
 	final id:DerivedId;
 	final done:Bool;
 	final fields:Int;
+	final nextjs:Bool;
+	final codecs:DerivedAudience;
 } &
 	DerivedDraft;
 
 @:keep final draftJson:Decoder<DerivedDraft> = Derive.json();
 @:keep final createJson:Decoder<DerivedCreate> = Derive.json();
 @:keep final createForm:WebFormData->DecodeResult<DerivedCreate> = Derive.form();
-@:keep final createAction:WebFormData->DecodeResult<DerivedCreate> = Derive.action();
+@:keep final createAction:WebFormData->DecodeResult<DerivedCreate> = Derive.serverAction();

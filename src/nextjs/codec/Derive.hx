@@ -10,12 +10,12 @@ import haxe.macro.Expr;
  *
  * ```haxe
  * typedef Draft = {
- *   @:text(120) final title:String;
+ *   @:codec.text(120) final title:String;
  *   final priority:Priority;
  * }
  *
  * final draftJson:Decoder<Draft> = Derive.json();
- * final draftForm:WebFormData->DecodeResult<Draft> = Derive.action();
+ * final draftForm:WebFormData->DecodeResult<Draft> = Derive.serverAction();
  * ```
  *
  * The result is the same code as a decoder written by hand with `Decoders` or
@@ -34,7 +34,7 @@ class Derive {
 	}
 
 	/** Like `form`, for a Server Function: React's own `$ACTION_*` fields are ignored. */
-	public static macro function action():Expr {
+	public static macro function serverAction():Expr {
 		return nextjshx.codec.DeriveMacro.form(true);
 	}
 }

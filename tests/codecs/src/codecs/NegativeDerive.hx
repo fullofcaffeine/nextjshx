@@ -13,13 +13,33 @@ abstract NoText(String) {
 	}
 }
 
+private enum abstract Hidden(String) {
+	final One = "one";
+}
+
+enum abstract Number(Int) {
+	final One = 1;
+}
+
+enum abstract Repeated(String) {
+	final One = "one";
+	final Same = "one";
+}
+
+/** This `parse` works on a value that exists already, so it cannot check a text. */
+abstract Method(String) {
+	public function parse():Null<Method> {
+		return null;
+	}
+}
+
 typedef Target = {
 	#if derive_no_rule
 	final title:String;
 	#elseif derive_wrong_rule
-	@:text(5) final count:Int;
+	@:codec.text(5) final count:Int;
 	#elseif derive_zero_rule
-	@:text(0) final title:String;
+	@:codec.text(0) final title:String;
 	#elseif derive_opaque
 	final value:Opaque;
 	#elseif derive_no_text
@@ -28,6 +48,22 @@ typedef Target = {
 	@:optional final done:Bool;
 	#elseif derive_nullable
 	final done:Null<Bool>;
+	#elseif derive_unknown_rule
+	@:codec.min(1) final count:Int;
+	#elseif derive_two_rules
+	@:codec.text(5) @:codec.text(6) final title:String;
+	#elseif derive_array
+	final ids:Array<Int>;
+	#elseif derive_nested
+	final inner:{final done:Bool;};
+	#elseif derive_private
+	final value:Hidden;
+	#elseif derive_number
+	final value:Number;
+	#elseif derive_repeated
+	final value:Repeated;
+	#elseif derive_method
+	final value:Method;
 	#else
 	final done:Bool;
 	#end

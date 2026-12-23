@@ -89,7 +89,7 @@ import nextjs.codec.Decoder;
 import nextjs.codec.Derive;
 import nextjs.raw.server.WebFormData;
 
-@:expected("a lowercase id")
+@:codec.expected("a lowercase id")
 abstract RequestId(String) to String {
   private inline function new(value:String) this = value;
 
@@ -99,7 +99,7 @@ abstract RequestId(String) to String {
 }
 
 typedef Draft = {
-  @:text(120) final title:String;
+  @:codec.text(120) final title:String;
   final priority:Priority;
 }
 
@@ -108,7 +108,7 @@ typedef CreateDraft = {
 } & Draft;
 
 final draftJson:Decoder<Draft> = Derive.json();
-final createDraft:WebFormData->DecodeResult<CreateDraft> = Derive.action();
+final createDraft:WebFormData->DecodeResult<CreateDraft> = Derive.serverAction();
 ```
 
 The declared type of the decoder says what to decode, so it is required.
@@ -117,21 +117,23 @@ The declared type of the decoder says what to decode, so it is required.
 | --- | --- | --- |
 | `Derive.json()` | `Decoder<T>` | A JSON body, with `RequestDecoder.json` |
 | `Derive.form()` | `WebFormData->DecodeResult<T>` | A form body, with `RequestDecoder.form` |
-| `Derive.action()` | `WebFormData->DecodeResult<T>` | A Server Function form; it ignores React's `$ACTION_*` fields |
+| `Derive.serverAction()` | `WebFormData->DecodeResult<T>` | A Server Function form; it ignores React's `$ACTION_*` fields |
 
 | Field type | Accepted value |
 | --- | --- |
-| `String` with `@:text(n)` | Non-empty text of at most `n` characters, on one line, with no space at the start or the end. The rule is required. |
+| `String` with `@:codec.text(n)` | Non-empty text of at most `n` UTF-16 units, with no tab, CR, or LF, and no white space at the start or the end. The rule is required. |
 | `Int`, `Bool` | In JSON, a number or a boolean. In a form, the same text as `TextDecoders.int32` and `TextDecoders.bool`. |
-| An enum abstract over `String` | Exactly one of its values. |
-| An abstract with `public static function parse(value:String):Null<T>` | Each text for which `parse` does not return null. `@:expected("...")` on the abstract gives the text of the error. |
+| An abstract with `public static function parse(value:String):Null<T>` | Each text for which `parse` does not return null. `@:codec.expected("...")` on the abstract gives the text of the error. |
+| An enum abstract over `String` with no such `parse` | Exactly one of its values. |
 
 The macro writes the same calls that you would write by hand, so issue codes
-and paths are the same. Unknown and repeated fields are rejected. The fields
+and paths are the same. Unknown fields are rejected, and so are repeated form
+fields. The wire name is the Haxe field name. The fields
 are read in the order of their positions in the source, and the first wrong
 field stops the decoder. There is no schema and no reflection at run time.
 
-Optional, nullable, array, and nested fields are not supported yet. They are
+Optional, nullable, array, and nested fields and private types are not
+supported yet. They are
 Haxe errors at the field, never a decoder that checks less. Write such a
 decoder by hand, as the next section shows.
 

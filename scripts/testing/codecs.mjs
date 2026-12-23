@@ -134,15 +134,23 @@ try {
   );
 
   for (const [define, position, expected] of [
-    ["derive_no_rule", "18: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
-    ["derive_wrong_rule", "20: characters 2-8", "[NXHX-CODEC-DERIVE-RULE-0003] `@:text` is a rule for a String field, and `count` is Int."],
-    ["derive_zero_rule", "22: characters 12-31", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
-    ["derive_opaque", "24: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Opaque."],
-    ["derive_no_text", "26: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] `NoText` needs a text for its decode error"],
-    ["derive_optional", "28: characters 13-29", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
-    ["derive_nullable", "30: characters 2-24", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
-    ["derive_no_type", "39: characters 25-38", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
-    ["derive_scalar", "41: characters 41-54", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+    ["derive_no_rule", "38: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_wrong_rule", "40: characters 2-14", "[NXHX-CODEC-DERIVE-RULE-0003] `@:codec.text` is a rule for a String field, and `count` is Int."],
+    ["derive_zero_rule", "42: characters 18-37", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_opaque", "44: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Opaque."],
+    ["derive_no_text", "46: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] `NoText` needs a text for its decode error"],
+    ["derive_optional", "48: characters 13-29", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
+    ["derive_nullable", "50: characters 2-24", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
+    ["derive_unknown_rule", "52: characters 2-13", "[NXHX-CODEC-DERIVE-RULE-0003] Derive does not know the rule `@:codec.min`."],
+    ["derive_two_rules", "54: characters 34-53", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_array", "56: characters 2-23", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `ids` of type Array<Int>."],
+    ["derive_nested", "58: characters 2-33", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `inner`"],
+    ["derive_private", "60: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value`"],
+    ["derive_number", "62: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Number."],
+    ["derive_repeated", "64: characters 2-23", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Repeated."],
+    ["derive_method", "66: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Method."],
+    ["derive_no_type", "75: characters 25-38", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+    ["derive_scalar", "77: characters 41-54", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
   ]) {
     const failure = normalize(run("haxe", ["tests/codecs/build-negative-derive.hxml", "-D", define], 1));
     assert(
@@ -154,7 +162,7 @@ try {
   run("haxe", ["tests/codecs/build-negative-derive.hxml"]);
 
   console.log(
-    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 11 compile failures",
+    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 19 compile failures",
   );
 } catch (error) {
   console.error(`[codecs] ERROR: ${error.message}`);
