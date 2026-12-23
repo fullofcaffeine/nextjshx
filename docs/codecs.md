@@ -125,15 +125,19 @@ The declared type of the decoder says what to decode, so it is required.
 | `Int`, `Bool` | In JSON, a number or a boolean. In a form, the same text as `TextDecoders.int32` and `TextDecoders.bool`. |
 | An abstract with `public static function parse(value:String):Null<T>` | Each text for which `parse` does not return null. `@:codec.expected("...")` on the abstract gives the text of the error. |
 | An enum abstract over `String` with no `parse` | Exactly one of its values. |
+| `Array` of one of the types above | A JSON array, or a form field that occurs any number of times. A form field that does not occur is an empty list. `@:codec.text` applies to each item. |
+
+A list can have two more rules. `@:codec.nonEmpty` rejects an empty list, and
+`@:codec.unique` rejects a value that occurs a second time.
 
 The macro writes the same calls that you would write by hand, so issue codes
 and paths are the same. Unknown fields are rejected, and so are repeated form
-fields. The wire name is the Haxe field name. The fields
+fields that are not a list. The wire name is the Haxe field name. The fields
 are read in the order of their positions in the source, and the first wrong
 field stops the decoder. There is no schema and no reflection at run time.
 
-Optional, nullable, array, and nested fields and private types are not
-supported yet. They are
+Optional and nullable fields, nested objects and lists, and private types are
+not supported yet. They are
 Haxe errors at the field, never a decoder that checks less. Write such a
 decoder by hand, as the next section shows.
 

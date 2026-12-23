@@ -54,6 +54,14 @@ typedef DerivedCreate = {
 } &
 	DerivedDraft;
 
+typedef DerivedOrder = {
+	@:codec.nonEmpty @:codec.unique final ids:Array<DerivedId>;
+	final priorities:Array<DerivedPriority>;
+	@:codec.text(5) final tags:Array<String>;
+}
+
+@:keep final orderJson:Decoder<DerivedOrder> = Derive.json();
+@:keep final orderForm:WebFormData->DecodeResult<DerivedOrder> = Derive.form();
 @:keep final draftJson:Decoder<DerivedDraft> = Derive.json();
 @:keep final createJson:Decoder<DerivedCreate> = Derive.json();
 @:keep final createForm:WebFormData->DecodeResult<DerivedCreate> = Derive.form();

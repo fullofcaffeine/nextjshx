@@ -7,7 +7,7 @@ import haxe.macro.Type;
 
 using haxe.macro.TypeTools;
 
-/** One field of the decoded type, with a decoder for each transport. */
+/** One field of the decoded type, with the expression that reads it from `fields` for each transport. */
 private typedef DerivedField = {
 	final name:String;
 	final json:Expr;
@@ -38,21 +38,21 @@ class DeriveMacro {
 	}
 
 	/** A callback that reads the fields in order and stops at the first rejected one, like a decoder written by hand. */
-	static function buildObject(fields:Array<DerivedField>, decoder:DerivedField->Expr):Expr {
+	static function buildObject(fields:Array<DerivedField>, read:DerivedField->Expr):Expr {
 		final object:Expr = {
 			expr: EObjectDecl([for (field in fields) {field: field.name, expr: macro $i{local(field)}}]),
 			pos: Context.currentPos()
 		};
 		var index = fields.length - 1;
-		var result = readField(fields[index], decoder, macro nextjs.codec.DecodeResultTools.map, object);
+		var result = readField(fields[index], read, macro nextjs.codec.DecodeResultTools.map, object);
 		while (--index >= 0) {
-			result = readField(fields[index], decoder, macro nextjs.codec.DecodeResultTools.flatMap, result);
+			result = readField(fields[index], read, macro nextjs.codec.DecodeResultTools.flatMap, result);
 		}
 		return arrow("fields", result);
 	}
 
-	static function readField(field:DerivedField, decoder:DerivedField->Expr, compose:Expr, next:Expr):Expr {
-		return macro $compose(fields.required($v{field.name}, ${decoder(field)}), ${arrow(local(field), next)});
+	static function readField(field:DerivedField, read:DerivedField->Expr, compose:Expr, next:Expr):Expr {
+		return macro $compose(${read(field)}, ${arrow(local(field), next)});
 	}
 
 	/** A field can have the name of a package or of the reader, so its local gets another name. */
@@ -99,30 +99,73 @@ class DeriveMacro {
 			fail("NXHX-CODEC-DERIVE-FIELD-0002",
 				'Derive does not decode the optional or nullable field `${field.name}`. Write this decoder with Decoders or FormDataDecoder.', field.pos);
 		}
-		final rule = field.meta.extract(":codec.text");
-		for (entry in field.meta.get()) {
-			if (StringTools.startsWith(entry.name, ":codec.") && entry.name != ":codec.text") {
-				fail("NXHX-CODEC-DERIVE-RULE-0003", 'Derive does not know the rule `@${entry.name}`. The field rule is `@:codec.text(120)`.', entry.pos);
+		checkRules(field);
+		final name = field.name;
+		return switch field.type.follow() {
+			case TInst(_.get() => {pack: [], name: "Array"}, [item]): deriveList(field, item);
+			case type:
+				if (field.meta.has(":codec.nonEmpty") || field.meta.has(":codec.unique")) {
+					fail("NXHX-CODEC-DERIVE-RULE-0003",
+						'`@:codec.nonEmpty` and `@:codec.unique` are rules for an Array field, and `$name` is ${type.toString()}.', field.pos);
+				}
+				final value = deriveValue(field, type);
+				{name: name, json: macro fields.required($v{name}, ${value.json}), text: macro fields.required($v{name}, ${value.text})};
+		};
+	}
+
+	/** A JSON array, or a form field that occurs any number of times. */
+	static function deriveList(field:ClassField, item:Type):DerivedField {
+		if (isNullable(item)) {
+			unsupported(field);
+		}
+		final name = field.name;
+		final value = deriveValue(field, item.follow());
+		var json = macro nextjs.codec.Decoders.array(${value.json});
+		var text = macro fields.many($v{name}, ${value.text});
+		for (rule in [":codec.nonEmpty", ":codec.unique"]) {
+			if (field.meta.has(rule)) {
+				final check = access(macro nextjs.codec.ListRules, rule == ":codec.unique" ? "unique" : "nonEmpty");
+				json = macro nextjs.codec.ListRules.checked($json, $check);
+				text = macro nextjs.codec.DecodeResultTools.flatMap($text, values -> $check(values, $v{'form.$name'}));
 			}
 		}
-		final type = field.type.follow();
+		return {name: name, json: macro fields.required($v{name}, $json), text: text};
+	}
+
+	static function checkRules(field:ClassField):Void {
+		for (entry in field.meta.get()) {
+			switch entry {
+				case {name: ":codec.text"}:
+				case {name: ":codec.nonEmpty" | ":codec.unique", params: null | []}:
+				case {name: name} if (StringTools.startsWith(name, ":codec.")):
+					fail("NXHX-CODEC-DERIVE-RULE-0003",
+						'Derive does not know the rule `@$name` in this form. The field rules are `@:codec.text(120)`, `@:codec.nonEmpty`, and `@:codec.unique`.',
+						entry.pos);
+				case _:
+			}
+		}
+	}
+
+	/** The JSON and the text decoder of one value: a field, or an item of a list. */
+	static function deriveValue(field:ClassField, type:Type):{json:Expr, text:Expr} {
+		final rule = field.meta.extract(":codec.text");
 		final text = switch type {
 			case TInst(_.get() => {pack: [], name: "String"}, []): singleLine(field, rule);
 			case _ if (rule.length > 0):
 				fail("NXHX-CODEC-DERIVE-RULE-0003", '`@:codec.text` is a rule for a String field, and `${field.name}` is ${field.type.toString()}.',
 					rule[0].pos);
 			case TAbstract(_.get() => {module: "StdTypes", name: "Int"}, []):
-				return {name: field.name, json: macro nextjs.codec.Decoders.int32, text: macro nextjs.codec.TextDecoders.int32};
+				return {json: macro nextjs.codec.Decoders.int32, text: macro nextjs.codec.TextDecoders.int32};
 			case TAbstract(_.get() => {module: "StdTypes", name: "Bool"}, []):
-				return {name: field.name, json: macro nextjs.codec.Decoders.bool, text: macro nextjs.codec.TextDecoders.bool};
+				return {json: macro nextjs.codec.Decoders.bool, text: macro nextjs.codec.TextDecoders.bool};
 			case TAbstract(_.get() => definition, []) if (definition.isPrivate):
 				unsupported(field);
 			// An enum abstract can also have a `parse` that accepts less than all its values, so `parse` comes first.
 			case TAbstract(_.get() => definition, []) if (hasParse(field, definition)): parsedText(field, definition);
-			case TAbstract(_.get() => definition, []) if (definition.meta.has(":enum")): closedText(field, definition);
+			case TAbstract(_.get() => definition, []) if (definition.meta.has(":enum")): closedText(field, type, definition);
 			case _: unsupported(field);
 		};
-		return {name: field.name, json: macro nextjs.codec.Decoders.text($text), text: text};
+		return {json: macro nextjs.codec.Decoders.text($text), text: text};
 	}
 
 	/** `follow()` drops `Null<T>`, so this looks at each alias step. */
@@ -145,7 +188,7 @@ class DeriveMacro {
 	}
 
 	/** Accepts exactly the values of an enum abstract over String. */
-	static function closedText(field:ClassField, definition:AbstractType):Expr {
+	static function closedText(field:ClassField, type:Type, definition:AbstractType):Expr {
 		if (definition.type.toString() != "String" || definition.impl == null) {
 			unsupported(field);
 		}
@@ -164,7 +207,7 @@ class DeriveMacro {
 		}
 		final message = "expected exactly " + sentenceList(values);
 		final known:Expr = {expr: ESwitch(macro text, cases, macro null), pos: Context.currentPos()};
-		final valueType = field.type.toComplexType();
+		final valueType = type.toComplexType();
 		return macro(text, path) -> {
 			final value:Null<$valueType> = $known;
 			return nextjs.codec.Decode.orReject(value, path, $v{message});
@@ -237,7 +280,7 @@ class DeriveMacro {
 
 	static function unsupported<T>(field:ClassField):T {
 		return fail("NXHX-CODEC-DERIVE-FIELD-0002",
-			'Derive cannot decode the field `${field.name}` of type ${field.type.toString()}. Use String with `@:codec.text`, Int, Bool, a public enum abstract over String, or a public abstract with `public static function parse(value:String):Null<T>`; or write this decoder with Decoders or FormDataDecoder.',
+			'Derive cannot decode the field `${field.name}` of type ${field.type.toString()}. Use String with `@:codec.text`, Int, Bool, a public enum abstract over String, or a public abstract with `public static function parse(value:String):Null<T>`, or an Array of one of these; or write this decoder with Decoders or FormDataDecoder.',
 			field.pos);
 	}
 

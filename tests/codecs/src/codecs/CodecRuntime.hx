@@ -89,6 +89,11 @@ class CodecRuntime {
 		final repeated = derivedForm();
 		repeated.append("title", "Again");
 		expectRejected(DerivedFixture.createAction(repeated), DecodeIssueCode.ExpectedSingleValue, "form.title");
+		// The form type adds fields to a shared type that comes first in the file, so its fields come first.
+		final wrongTwice = derivedForm();
+		wrongTwice.set("id", "ABC");
+		wrongTwice.set("title", "longer");
+		expectRejected(DerivedFixture.createAction(wrongTwice), DecodeIssueCode.InvalidValue, "form.title");
 		final wrongId = derivedForm();
 		wrongId.set("id", "ABC");
 		expectRejected(DerivedFixture.createAction(wrongId), DecodeIssueCode.InvalidValue, "form.id");
@@ -107,6 +112,34 @@ class CodecRuntime {
 			case _:
 				throw new Error("expected one issue");
 		}
+	}
+
+	/** Lists in JSON and in a form: order, empty lists, both rules, and the index in the path. */
+	static function runDerivedLists():Void {
+		final order = expectDecoded(DerivedFixture.orderJson(json('{"ids":["b","a"],"priorities":["P1","P1"],"tags":[]}'), "$"));
+		assertEqual(order.ids.join(","), "b,a", "derived JSON list");
+		assertEqual(order.priorities.length, 2, "a list without the unique rule");
+		for (rejected in [
+			{body: '{"ids":[],"priorities":[],"tags":[]}', code: DecodeIssueCode.MissingField, path: "$.ids"},
+			{body: '{"priorities":[],"tags":[]}', code: DecodeIssueCode.MissingField, path: "$.ids"},
+			{body: '{"ids":"a","priorities":[],"tags":[]}', code: DecodeIssueCode.ExpectedArray, path: "$.ids"},
+			{body: '{"ids":["a","b","a"],"priorities":[],"tags":[]}', code: DecodeIssueCode.InvalidValue, path: "$.ids[2]"},
+			{body: '{"ids":["a","B"],"priorities":[],"tags":[]}', code: DecodeIssueCode.InvalidValue, path: "$.ids[1]"},
+			{body: '{"ids":["a"],"priorities":["P9"],"tags":[]}', code: DecodeIssueCode.InvalidValue, path: "$.priorities[0]"},
+			{body: '{"ids":["a"],"priorities":[],"tags":["longer"]}', code: DecodeIssueCode.InvalidValue, path: "$.tags[0]"}
+		]) {
+			expectRejected(DerivedFixture.orderJson(json(rejected.body), "$"), rejected.code, rejected.path);
+		}
+
+		final form = new WebFormData();
+		expectRejected(DerivedFixture.orderForm(form), DecodeIssueCode.MissingField, "form.ids");
+		form.append("ids", "b");
+		form.append("ids", "a");
+		final decoded = expectDecoded(DerivedFixture.orderForm(form));
+		assertEqual(decoded.ids.join(","), "b,a", "derived form list");
+		assertEqual(decoded.tags.length, 0, "an absent form list is empty");
+		form.append("ids", "b");
+		expectRejected(DerivedFixture.orderForm(form), DecodeIssueCode.InvalidValue, "form.ids[2]");
 	}
 
 	static function derivedForm():WebFormData {
@@ -128,6 +161,7 @@ class CodecRuntime {
 	@:async
 	static function run():Promise<Void> {
 		runDerived();
+		runDerivedLists();
 		final validRequest = new WebRequest("https://example.test/api/todos", {
 			method: "POST",
 			headers: {"content-type": "application/json"},

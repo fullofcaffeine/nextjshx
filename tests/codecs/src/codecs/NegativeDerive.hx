@@ -53,7 +53,7 @@ typedef Target = {
 	#elseif derive_two_rules
 	@:codec.text(5) @:codec.text(6) final title:String;
 	#elseif derive_array
-	final ids:Array<Int>;
+	final ids:Array<Array<Int>>;
 	#elseif derive_nested
 	final inner:{final done:Bool;};
 	#elseif derive_private
@@ -66,6 +66,12 @@ typedef Target = {
 	final value:Method;
 	#elseif derive_other_parse
 	final value:OtherParse;
+	#elseif derive_list_rule
+	@:codec.unique final count:Int;
+	#elseif derive_rule_argument
+	@:codec.unique(1) final ids:Array<Int>;
+	#elseif derive_nullable_item
+	final ids:Array<Null<Int>>;
 	#else
 	final done:Bool;
 	#end
