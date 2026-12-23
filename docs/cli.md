@@ -866,7 +866,9 @@ nextjshx build [--json] [--config <path>] [-- <Next build flags>]
 `build` is the complete production gate. It deliberately calls the real
 framework commands instead of emulating Next.js:
 
-1. run the complete doctor and stop on any failing prerequisite;
+1. run the complete doctor and stop on any failing prerequisite. When the
+   Haxe code does not compile, the error has the Haxe output with its files
+   and lines;
 2. inspect the entire configured Haxe generated root, then remove it only when
    it is a dedicated real tree with no symlink, special, shared-writable,
    protected, or authored-looking entry;

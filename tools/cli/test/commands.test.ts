@@ -3206,9 +3206,14 @@ test("build fails closed across Haxe, ownership, strict TypeScript, and Next pro
           assert(error instanceof CliDiagnosticError);
           assert.equal(error.diagnostic.code, "NXHX-CLI-BUILD-0009");
           assert.match(error.diagnostic.actual, /NXHX-DOCTOR-PLAN-0010/);
+          assert.match(error.diagnostic.actual, /fixture Haxe failure/);
           return true;
         },
       );
+      const doctor = await runDoctorCommand({ start: root, runtime: runtimeFor(state) });
+      const plan = doctor.checks.find((check) => check.code === "NXHX-DOCTOR-PLAN-0010");
+      assert.equal(plan?.status, "fail");
+      assert.match(plan?.actual ?? "", /NXHX-CLI-HAXE-0003.*\nexit 2: fixture Haxe failure/);
       assert.equal(
         state.requests.some((request) => request.source === "next-build"),
         false,

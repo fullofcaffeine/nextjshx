@@ -3959,7 +3959,12 @@ function planDoctorChecks(
         "NXHX-DOCTOR-PLAN-0010",
         "fail",
         "Haxe adapter plan",
-        error instanceof Error ? error.message : "unknown Haxe/plan failure",
+        // The message alone says only that Haxe failed. The raw output has the file, line, and reason.
+        error instanceof CliDiagnosticError
+          ? `${error.message}\n${error.diagnostic.actual}`
+          : error instanceof Error
+            ? error.message
+            : "unknown Haxe/plan failure",
         "Fix Haxe diagnostics, duplicate claims, or unsupported route syntax.",
       ),
     ]);
@@ -4241,13 +4246,13 @@ export async function runBuildCommand(
   if (!doctor.ok) {
     const failed = doctor.checks
       .filter((check) => check.status === "fail")
-      .map((check) => `${check.code}:${check.subject}`);
+      .map((check) => `${check.code}:${check.subject}: ${check.actual}`);
     cliFailure(
       "NXHX-CLI-BUILD-0009",
       "Production build stopped because doctor found a failing prerequisite.",
       "doctor",
       "no failing environment, configuration, ownership, or plan checks",
-      failed.join(", "),
+      failed.join("\n"),
       "Resolve every failing doctor check, then restart the production build from the beginning.",
     );
   }
