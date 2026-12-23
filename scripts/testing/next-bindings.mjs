@@ -214,10 +214,10 @@ try {
   assert.equal(ir.packages.next.version, NEXT_VERSION);
   assert.equal(ir.packages.typescript.name, "@typescript/typescript6");
   assert.equal(ir.packages.typescript.version, "6.0.2");
-  assert.equal(ir.exports.length, 68, "reviewed export count drifted");
+  assert.equal(ir.exports.length, 69, "reviewed export count drifted");
   assert.equal(
     ir.exports.reduce((total, candidate) => total + candidate.declarations.length, 0),
-    78,
+    79,
     "selected declaration-node count drifted",
   );
   assert.equal(ir.generatedExterns.length, 1, "bootstrap must generate exactly one Haxe extern");
@@ -228,7 +228,7 @@ try {
     counts[candidate.generation.status] = (counts[candidate.generation.status] ?? 0) + 1;
     return counts;
   }, {});
-  assert.deepEqual(generationCounts, { curated: 67, generated: 1 });
+  assert.deepEqual(generationCounts, { curated: 68, generated: 1 });
   assert.equal(ir.curatedExterns.length, 17, "B03-B05 must record 17 curated binding groups");
   assert.equal(
     ir.curatedExterns.reduce((count, group) => count + group.outputs.length, 0),
@@ -325,7 +325,7 @@ try {
       (count, implementation) => count + implementation.symbols.length,
       0,
     ),
-    67,
+    68,
   );
   const overrideSnapshot = {
     snapshotVersion: 1,
@@ -338,13 +338,13 @@ try {
     readJson(OVERRIDE_SNAPSHOT),
     "reviewed override snapshot drifted; inspect every exception before updating it",
   );
-  assert.equal(overrides.safetyOverrides.length, 8, "the safety exception set must stay small");
+  assert.equal(overrides.safetyOverrides.length, 9, "the safety exception set must stay small");
 
   const unsafeExports = ir.exports.filter(
     (candidate) =>
       candidate.safety.anyOccurrences > 0 || candidate.safety.unknownOccurrences > 0,
   );
-  assert.equal(unsafeExports.length, 8, "unsafe declaration boundary count drifted");
+  assert.equal(unsafeExports.length, 9, "unsafe declaration boundary count drifted");
   for (const candidate of ir.exports) {
     const safety = candidate.safety;
     if (safety.anyOccurrences > 0) {
@@ -778,7 +778,7 @@ try {
   assert.match(ciUpdate.stderr, /binding updates are disabled in CI/);
 
   console.log(
-    "[next-bindings-test] OK: 68 exports, 78 declarations, 67 curated B03-B05 symbols, 8 reviewed safety overrides, deterministic generation, fail-closed parsing, and classified drift including referenced types",
+    "[next-bindings-test] OK: 69 exports, 79 declarations, 68 curated B03-B05 symbols, 9 reviewed safety overrides, deterministic generation, fail-closed parsing, and classified drift including referenced types",
   );
 } finally {
   fs.rmSync(temporaryRoot, { recursive: true, force: true });

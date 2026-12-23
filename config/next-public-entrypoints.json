@@ -278,6 +278,15 @@
           "exposure": "raw-and-semantic"
         },
         {
+          "name": "unstable_rethrow",
+          "kind": "function",
+          "stability": "unstable",
+          "signatureHash": "sha256:7eab2d8bb2e1d8688d94e691104048b422bb869f268a7699c1fb9d09c0d59620",
+          "haxeTypePath": "nextjs.raw.Navigation",
+          "haxeMember": "unstable_rethrow",
+          "exposure": "raw-and-semantic"
+        },
+        {
           "name": "useParams",
           "kind": "function",
           "stability": "stable",

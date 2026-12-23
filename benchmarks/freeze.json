@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
   "date": "2026-12-23",
-  "madeFrom": "bf712885eff52ad28b545c1b9132390553cc14dc",
+  "madeFrom": "e968187bf1ae663f571ed9d82035dcd3b518a6bc",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -250,11 +250,11 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M07/haxe.patch",
-      "sha256": "9e559fc7a357ab7d6b0833ba26d760a355e5299e91079662c999351f9474ee89"
+      "sha256": "aa2aff98e6a96fb23b54b6a0c7d744dfe91e8c62138cada0be04807787c5ff59"
     },
     {
       "path": "benchmarks/dx-mistakes/M07/meta.json",
-      "sha256": "7948e1793877e2e59768d675317ba7fa39e7567843a6bb559170fdd4ab611ced"
+      "sha256": "909010df43122932705b9d1eb537ad9f8645895ed7fa0b6c0cf704f710b5cd22"
     },
     {
       "path": "benchmarks/dx-mistakes/M07/ts.patch",
@@ -282,11 +282,11 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M09/haxe.patch",
-      "sha256": "b36abe689b2bcac513fbd3272c6ab41f4568865f7aa6b7e6bf248c778ccfa9d7"
+      "sha256": "2b665f98335475a0b179580488511e9695382fc386016423e60240643ae99685"
     },
     {
       "path": "benchmarks/dx-mistakes/M09/meta.json",
-      "sha256": "16321da285cbe6d064252fb9fafe36213e12d43cfd92c6cb499098edda2fe08b"
+      "sha256": "649d3714c45b5ac5fdc1ea0ab68a687ea4833a90edd4f75ab5d29df5c8709825"
     },
     {
       "path": "benchmarks/dx-mistakes/M09/ts.patch",
@@ -294,7 +294,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M09/witness.mjs",
-      "sha256": "28dbf2b2ac40c53d86608a5fc4cb0e2ec9bbc856244260b326725038071468fd"
+      "sha256": "912b3f9c476197d433f39e2a43bf07405e3868b2ce8e98444671d3fa090dbe7c"
     },
     {
       "path": "benchmarks/dx-mistakes/M10/haxe.patch",
@@ -458,11 +458,11 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M19/haxe.patch",
-      "sha256": "2a21cc7f89e80d53584b0927467c8fdb390f57ff42d1f63c438a603878aac25c"
+      "sha256": "e22727beab22a161d206435d1c0b5100701def43bee7368b88551a563052f142"
     },
     {
       "path": "benchmarks/dx-mistakes/M19/meta.json",
-      "sha256": "527dc65c6846009e878fe1ffaff2c78d08b6f48f84ef7c8b8b4f07cb093c6564"
+      "sha256": "d64d21d9ff13d346bd2ecedbbb943dfac869bd42724c563797773a21555322d0"
     },
     {
       "path": "benchmarks/dx-mistakes/M19/ts.patch",
@@ -474,11 +474,11 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M20/haxe.patch",
-      "sha256": "8be8a1b527a50b81227f0a139afc21304624cfc14a000305e34fd28a47fb5ad5"
+      "sha256": "dafee5a52a249491023a6934bc9f4df6834ac5fb791a8521217b624d091b4cb9"
     },
     {
       "path": "benchmarks/dx-mistakes/M20/meta.json",
-      "sha256": "550b58e91b4631b9995561339de1559b0a09e320be134cdf330a8cc9cb87a4ef"
+      "sha256": "1169820c12d53af9a37b3b7ca032635c1230ad65d1554e3d4b3faa30606b715d"
     },
     {
       "path": "benchmarks/dx-mistakes/M20/ts.patch",
@@ -666,7 +666,7 @@
     },
     {
       "path": "docs/dx-mistake-catalogue.md",
-      "sha256": "46a776a327360f2c7d3a76bded738f14c04c616353fed2ac192d09c75b1b53f3"
+      "sha256": "62e914a38dfb722ea67ab0f085fd293034f86f719592ebdea29e4d4a9bcb3dce"
     },
     {
       "path": "playwright.config.mjs",

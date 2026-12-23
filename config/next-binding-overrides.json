@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-overrides.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:7436a38cea0932c56355aa6c375825fc26bec7c6c1432c9e44e8cca4de819f77",
+  "reviewedSurfaceHash": "sha256:acc11a4a39591da06991bfbb7123baa0d08ae4b12b77a026731d842b6e78fa7d",
   "bootstrapReview": {
     "bead": "nxhx-f34.3.2",
     "reason": "Bootstrap the declaration IR and one mechanically provable literal-union binding before the broader B03-B05 binding work.",
@@ -57,6 +57,16 @@
       "expectedOccurrences": 2,
       "reason": "The default Link component repeats the open route generic in its callable declarations; both sites require the same explicit Unknown policy as LinkProps.",
       "owningBead": "nxhx-f34.3.4"
+    },
+    {
+      "id": "unstable-rethrow-unknown",
+      "module": "next/navigation",
+      "export": "unstable_rethrow",
+      "expectedSignatureHash": "sha256:7eab2d8bb2e1d8688d94e691104048b422bb869f268a7699c1fb9d09c0d59620",
+      "action": "allow-external-unknown",
+      "expectedOccurrences": 1,
+      "reason": "The parameter is the error of a caught rejection, which can be any value. Haxe passes it as genes.ts.Unknown, so a caller cannot read it without a check.",
+      "owningBead": "nxhx-f34.3.3"
     },
     {
       "id": "next-response-unknown",
@@ -373,6 +383,16 @@
       ],
       "bead": "nxhx-s8y.2.14",
       "reason": "Type PrefetchOptions.kind as an optional PrefetchKind with @:ts.optional, like onInvalidate, instead of Undefinable<PrefetchKind>. genes-ts 2.7.3 emitted a PrefetchKind variable as T | null, which strict TypeScript rejects for this field; genes-ts 2.8.0 emits the plain value. The accepted kinds and the output for a PrefetchKind value stay the same. The breaking finding is the changed digest of the curated Haxe source; the installed Next package, every export signature, referenced type, safety override, generator, and the other curated digests do not change."
+    },
+    {
+      "fromIrHash": "sha256:62fe0674ce2c36e6a82bcce0cd1026ecbd3f74acef985e26fce01eef3cf80c13",
+      "toIrHash": "sha256:0b8ec6c09e89d1f6bdfd94f9301048029cc54f05aa5b577d6e6e65a49d336ef3",
+      "classifications": [
+        "additive",
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.3.8",
+      "reason": "Bind next/navigation.unstable_rethrow, a documented public export, for nextjs.client.ActionHook. Next reports a redirect or notFound() in a Server Function as a rejected call in the browser, so a Hook that turns a rejection into a state must first throw Next's own errors again. The Haxe signature takes genes.ts.Unknown and returns Void, as Next declares (error: unknown): void, with one signature-pinned exception for that unknown. The strict navigation fixture calls it, and the client-components browser test proves that a redirect is not shown as a failed call. The digests of the curated navigation sources change; no other export signature or generator changes."
     }
   ]
 }

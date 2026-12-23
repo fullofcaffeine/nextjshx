@@ -261,7 +261,7 @@ try {
 
   run(["check"]);
   console.log(
-    `[next-surface-test] OK: 17 entrypoints, 68 exports, ${manifest.internalSupportingDeclarations.length} separated internal origins, deterministic and fail-closed`,
+    `[next-surface-test] OK: 17 entrypoints, 69 exports, ${manifest.internalSupportingDeclarations.length} separated internal origins, deterministic and fail-closed`,
   );
 } catch (error) {
   console.error(`[next-surface-test] ERROR: ${error.message}`);

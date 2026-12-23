@@ -1,5 +1,6 @@
 package nextjs.raw;
 
+import genes.ts.Unknown;
 import nextjs.raw.navigation.AppRouterInstance;
 import nextjs.raw.navigation.Never;
 import nextjs.raw.navigation.ReadonlyURLSearchParams;
@@ -20,6 +21,9 @@ extern class Navigation {
 	@:overload(function(url:String, type:RedirectType):Never {})
 	static function redirect(url:String, ?type:RedirectRuntimeType):Never;
 	static function unauthorized():Never;
+
+	/** Throws an error again when it belongs to Next, such as a redirect. It returns for any other error. */
+	static function unstable_rethrow(error:Unknown):Void;
 
 	/**
 	 * Reads route params, inferring a fixed Haxe record from the assignment target

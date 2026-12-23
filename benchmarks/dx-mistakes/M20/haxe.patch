@@ -1,18 +1,26 @@
 diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 --- a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 +++ b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
-@@ -100,11 +100,13 @@
- 			}
- 			active.current = true;
- 			final submission = cloneFormData(saved);
-+			sequence.current += 1;
-+			submission.set("mutationId", '$operation:$instanceId:${sequence.current}');
- 			startTransition(() -> {
- 				optimistic(cloneFormData(submission));
- 				dispatch(submission);
- 			});
--		}, deps(dispatch, online, optimistic, pending, state.retryable));
-+		}, deps(dispatch, instanceId, online, operation, optimistic, pending, state.retryable));
- 		return {
- 			state: state,
- 			action: actionSubmission,
+@@ -73,7 +73,9 @@
+ 			unconfirmed: TodoMutationStates.transportFailure(operation),
+ 			optimistic: optimistic
+ 		});
++		final last = RawReact.useRef((null : Null<WebFormData>));
+ 		final submit = (formData:WebFormData) -> {
++			last.current = formData;
+ 			formData.set("mutationId", '$operation:${WebCrypto.randomUUID()}');
+ 			mutation.submit(formData);
+ 		};
+@@ -81,7 +83,11 @@
+ 			state: mutation.state,
+ 			action: submit,
+ 			submit: submit,
+-			retry: mutation.retry,
++			retry: () -> {
++				if (last.current != null) {
++					submit(last.current);
++				}
++			},
+ 			pending: mutation.pending,
+ 			online: online,
+ 			canRetry: mutation.state.retryable && online && !mutation.pending};

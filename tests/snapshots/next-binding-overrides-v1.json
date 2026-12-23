@@ -1,6 +1,6 @@
 {
   "snapshotVersion": 1,
-  "reviewedSurfaceHash": "sha256:7436a38cea0932c56355aa6c375825fc26bec7c6c1432c9e44e8cca4de819f77",
+  "reviewedSurfaceHash": "sha256:acc11a4a39591da06991bfbb7123baa0d08ae4b12b77a026731d842b6e78fa7d",
   "safetyOverrides": [
     {
       "id": "dom-response-any",
@@ -51,6 +51,16 @@
       "expectedOccurrences": 2,
       "reason": "The default Link component repeats the open route generic in its callable declarations; both sites require the same explicit Unknown policy as LinkProps.",
       "owningBead": "nxhx-f34.3.4"
+    },
+    {
+      "id": "unstable-rethrow-unknown",
+      "module": "next/navigation",
+      "export": "unstable_rethrow",
+      "expectedSignatureHash": "sha256:7eab2d8bb2e1d8688d94e691104048b422bb869f268a7699c1fb9d09c0d59620",
+      "action": "allow-external-unknown",
+      "expectedOccurrences": 1,
+      "reason": "The parameter is the error of a caught rejection, which can be any value. Haxe passes it as genes.ts.Unknown, so a caller cannot read it without a check.",
+      "owningBead": "nxhx-f34.3.3"
     },
     {
       "id": "next-response-unknown",

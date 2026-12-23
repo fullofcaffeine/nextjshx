@@ -23,7 +23,7 @@
       "version": "6.0.2"
     }
   },
-  "surfaceHash": "sha256:7436a38cea0932c56355aa6c375825fc26bec7c6c1432c9e44e8cca4de819f77",
+  "surfaceHash": "sha256:acc11a4a39591da06991bfbb7123baa0d08ae4b12b77a026731d842b6e78fa7d",
   "exports": [
     {
       "module": "globalThis",
@@ -1728,6 +1728,54 @@
         "anyOccurrences": 0,
         "unknownOccurrences": 0,
         "appliedOverrides": []
+      },
+      "generation": {
+        "status": "curated",
+        "implementation": "b03-navigation",
+        "strategy": "curated-public-module-extern",
+        "owningBead": "nxhx-f34.3.3",
+        "fixture": "tests/next-core-navigation"
+      }
+    },
+    {
+      "module": "next/navigation",
+      "name": "unstable_rethrow",
+      "priority": "P0",
+      "kind": "function",
+      "stability": "unstable",
+      "signatureHash": "sha256:7eab2d8bb2e1d8688d94e691104048b422bb869f268a7699c1fb9d09c0d59620",
+      "haxeTypePath": "nextjs.raw.Navigation",
+      "haxeMember": "unstable_rethrow",
+      "exposure": "raw-and-semantic",
+      "fixture": "tests/next-surface/fixtures.json#p0-navigation",
+      "declarations": [
+        {
+          "package": "next",
+          "path": "dist/client/components/unstable-rethrow.d.ts",
+          "syntaxKind": "FunctionDeclaration",
+          "declaredName": "unstable_rethrow",
+          "declarationHash": "sha256:cd4c447c3bbcd45f2383ebcad1b9097487aa5f7af81a1a0fb1ad708e01251473",
+          "documentationHash": "sha256:e9c5b508cde508342fe1b34e10563a87ef28e91542f08117258d216dd1d86e33",
+          "normalizedText": "export declare function unstable_rethrow(error: unknown): void;",
+          "typeConstructs": [
+            "UnknownKeyword",
+            "VoidKeyword"
+          ],
+          "internal": true
+        }
+      ],
+      "safety": {
+        "anyOccurrences": 0,
+        "unknownOccurrences": 1,
+        "appliedOverrides": [
+          {
+            "id": "unstable-rethrow-unknown",
+            "action": "allow-external-unknown",
+            "occurrences": 1,
+            "target": "genes.ts.Unknown",
+            "owningBead": "nxhx-f34.3.3"
+          }
+        ]
       },
       "generation": {
         "status": "curated",
@@ -10598,6 +10646,7 @@
         "permanentRedirect",
         "redirect",
         "unauthorized",
+        "unstable_rethrow",
         "useParams",
         "usePathname",
         "useRouter",
@@ -10611,7 +10660,7 @@
       "outputs": [
         {
           "path": "src/nextjs/raw/Navigation.hx",
-          "sha256": "sha256:a50f541d357dcf6313ed13f6eff3caa8e7f72a142a4c5d9692df4a80ca4edfd5"
+          "sha256": "sha256:bf941608cab268317ecd7d71f2d660c32696429d1bbe68b3e824353babd75462"
         },
         {
           "path": "src/nextjs/raw/navigation/AppRouterInstance.hx",
@@ -11030,5 +11079,5 @@
       ]
     }
   ],
-  "irHash": "sha256:62fe0674ce2c36e6a82bcce0cd1026ecbd3f74acef985e26fce01eef3cf80c13"
+  "irHash": "sha256:0b8ec6c09e89d1f6bdfd94f9301048029cc54f05aa5b577d6e6e65a49d336ef3"
 }

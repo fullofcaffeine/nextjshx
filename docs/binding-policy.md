@@ -28,7 +28,7 @@ is intentionally narrower than every export Next happens to ship.
 | P0 | `next/link` | default component, `LinkProps`, `useLinkStatus` |
 | P0 | `next/image` | default component, `getImageProps`, `ImageLoaderProps`, `ImageProps`, `StaticImageData` |
 | P0 | `next/form` | default component, `FormProps` |
-| P0 | `next/navigation` | documented App Router hooks, `ReadonlyURLSearchParams`, `RedirectType`, redirects, and not-found/error interrupts |
+| P0 | `next/navigation` | documented App Router hooks, `ReadonlyURLSearchParams`, `RedirectType`, redirects, not-found/error interrupts, and `unstable_rethrow` |
 | P0 | `next/headers` | `cookies`, `draftMode`, `headers` |
 | P0 | `next/cache` | stable cache/revalidation functions and the named `unstable_*` compatibility functions |
 | P0 | `next/server` | request/response, proxy/middleware contracts, user-agent helpers, `URLPattern`, `after`, and `connection` |
@@ -112,7 +112,7 @@ unchanged.
 The allowlist manifest is the compatibility input; the checked
 [binding IR](../surface/next-binding-ir.json) is the generator input. Running
 `npm run bindings:next:check` resolves every one of the 78 declaration nodes
-behind the 68 reviewed exports from the exact installed packages. A node must
+behind the 69 reviewed exports from the exact installed packages. A node must
 match its package-relative path, syntax kind, declared name, and declaration
 hash before it can enter the IR. The output records the pinned Next version, TypeScript
 6.0.2, normalized declaration text, documentation hashes, type constructs,
@@ -307,7 +307,7 @@ application APIs.
 
 B05 implements all 27 reviewed P0 exports across 21 Haxe source files. Together
 with B03-B04, the P2 `next/og` and `next/web-vitals` bindings, and the generated
-`ServerRuntime`, the checked IR now records 67 curated exports, one generated
+`ServerRuntime`, the checked IR now records 68 curated exports, one generated
 export, 60 curated source outputs, and no pending export. This work was needed while building the first
 Route Handler-shaped consumer: Next's runtime APIs are direct and useful, but
 their declaration shapes do not by themselves express cookie mutation context
@@ -360,7 +360,7 @@ trust boundary.
 
 [config/next-binding-overrides.json](../config/next-binding-overrides.json) is
 a closed, signature-pinned exception set, not a general escape hatch. It is
-limited by schema to eight safety entries and snapshot-tested at
+limited by schema to nine safety entries and snapshot-tested at
 `tests/snapshots/next-binding-overrides-v1.json`. Each entry states the exact
 export signature, expected occurrence count, translation action, reason, and
 owning Bead. A missing, unused, wrong-count, or signature-stale override fails

@@ -12,26 +12,26 @@
       "kind": "server-function",
       "source": {
         "typeName": "client_components.actions.FlightActions",
-        "fieldName": "ping",
+        "fieldName": "leave",
         "typePosition": {
           "file": "tests/client-components/next-app/haxe/client_components/actions/FlightActions.hx",
-          "startLine": 5,
+          "startLine": 8,
           "startCharacter": 1,
-          "endLine": 11,
+          "endLine": 22,
           "endCharacter": 2
         },
         "fieldPosition": {
           "file": "tests/client-components/next-app/haxe/client_components/actions/FlightActions.hx",
-          "startLine": 8,
+          "startLine": 18,
           "startCharacter": 2,
-          "endLine": 10,
+          "endLine": 21,
           "endCharacter": 3
         },
         "metadataPosition": {
           "file": "tests/client-components/next-app/haxe/client_components/actions/FlightActions.hx",
-          "startLine": 4,
+          "startLine": 7,
           "startCharacter": 1,
-          "endLine": 4,
+          "endLine": 7,
           "endCharacter": 23
         }
       },
@@ -54,9 +54,74 @@
       "exports": [
         {
           "kind": "named",
+          "name": "leave",
+          "sourceField": "leave",
+          "signature": "(...args: Parameters<typeof FlightActions.leave>) => Promise<Awaited<ReturnType<typeof FlightActions.leave>>>"
+        },
+        {
+          "kind": "named",
           "name": "ping",
           "sourceField": "ping",
           "signature": "(...args: Parameters<typeof FlightActions.ping>) => Promise<Awaited<ReturnType<typeof FlightActions.ping>>>"
+        }
+      ],
+      "config": []
+    },
+    {
+      "kind": "client-component",
+      "source": {
+        "typeName": "client_components.client.ActionPanel",
+        "fieldName": "render",
+        "typePosition": {
+          "file": "tests/client-components/next-app/haxe/client_components/client/ActionPanel.hx",
+          "startLine": 17,
+          "startCharacter": 1,
+          "endLine": 58,
+          "endCharacter": 2
+        },
+        "fieldPosition": {
+          "file": "tests/client-components/next-app/haxe/client_components/client/ActionPanel.hx",
+          "startLine": 21,
+          "startCharacter": 2,
+          "endLine": 38,
+          "endCharacter": 3
+        },
+        "metadataPosition": {
+          "file": "tests/client-components/next-app/haxe/client_components/client/ActionPanel.hx",
+          "startLine": 16,
+          "startCharacter": 1,
+          "endLine": 16,
+          "endCharacter": 23
+        }
+      },
+      "segmentPath": "_nextjshx/client/063ddfec5b34",
+      "targetPath": "_nextjshx/client/063ddfec5b34/ActionPanel.tsx",
+      "implementation": {
+        "modulePath": "../../../../../.tmp/typescript/client_components/client/ActionPanel",
+        "symbol": "ActionPanel"
+      },
+      "sideEffectImports": [],
+      "imports": [
+        {
+          "modulePath": "../../../../../.tmp/typescript/client_components/client/ActionPanel",
+          "symbol": "ActionPanel",
+          "alias": null,
+          "typeOnly": false
+        },
+        {
+          "modulePath": "react",
+          "symbol": "ComponentType",
+          "alias": null,
+          "typeOnly": true
+        }
+      ],
+      "directives": ["use client"],
+      "exports": [
+        {
+          "kind": "default",
+          "name": "default",
+          "sourceField": "render",
+          "signature": "ComponentType<Parameters<typeof ActionPanel.render>[0]>"
         }
       ],
       "config": []
@@ -522,23 +587,23 @@
         "fieldName": "render",
         "typePosition": {
           "file": "tests/client-components/next-app/haxe/client_components/app/HomePage.hx",
-          "startLine": 44,
+          "startLine": 45,
           "startCharacter": 1,
-          "endLine": 114,
+          "endLine": 117,
           "endCharacter": 2
         },
         "fieldPosition": {
           "file": "tests/client-components/next-app/haxe/client_components/app/HomePage.hx",
-          "startLine": 46,
+          "startLine": 47,
           "startCharacter": 2,
-          "endLine": 113,
+          "endLine": 116,
           "endCharacter": 3
         },
         "metadataPosition": {
           "file": "tests/client-components/next-app/haxe/client_components/app/HomePage.hx",
-          "startLine": 43,
+          "startLine": 44,
           "startCharacter": 1,
-          "endLine": 43,
+          "endLine": 44,
           "endCharacter": 12
         }
       },

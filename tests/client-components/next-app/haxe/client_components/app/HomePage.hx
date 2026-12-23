@@ -1,6 +1,7 @@
 package client_components.app;
 
 import client_components.actions.FlightActions;
+import client_components.client.ActionPanel;
 import client_components.client.FlightBoundary;
 import client_components.client.FlightErrorBoundary;
 import client_components.client.InteractiveCounter;
@@ -49,6 +50,7 @@ class HomePage {
 		final Flight = FlightBoundary.client();
 		final RejectedFlight = RejectedFlightBoundary.client();
 		final Query = QueryPanel.client();
+		final Actions = ActionPanel.client();
 		final details:CounterDetails = {
 			ratio: 1.25,
 			enabled: true,
@@ -104,6 +106,7 @@ class HomePage {
 					<RejectedFlight resource={FlightResources.rejected} />
 				</Suspense>
 			</FlightErrorBoundary>
+			<Actions title="Action Hook" />
 			<Suspense fallback={queryFallback}>
 				<NuqsAdapter defaultOptions={{history: QueryHistory.Push}}>
 					<Query />

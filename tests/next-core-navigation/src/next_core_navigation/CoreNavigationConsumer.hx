@@ -172,5 +172,11 @@ class CoreNavigationConsumer {
 		return Navigation.unauthorized();
 	}
 
+	/** The error of a caught rejection is unknown, and a call that returns lets the caller continue. */
+	public static function rethrow(error:Unknown):Bool {
+		Navigation.unstable_rethrow(error);
+		return true;
+	}
+
 	static function consume<T>(_:T):Void {}
 }

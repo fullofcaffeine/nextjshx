@@ -909,6 +909,25 @@
           ]
         },
         {
+          "name": "unstable_rethrow",
+          "kind": "function",
+          "stability": "unstable",
+          "signatureHash": "sha256:7eab2d8bb2e1d8688d94e691104048b422bb869f268a7699c1fb9d09c0d59620",
+          "haxeTypePath": "nextjs.raw.Navigation",
+          "haxeMember": "unstable_rethrow",
+          "exposure": "raw-and-semantic",
+          "declarations": [
+            {
+              "package": "next",
+              "path": "dist/client/components/unstable-rethrow.d.ts",
+              "syntaxKind": "FunctionDeclaration",
+              "declaredName": "unstable_rethrow",
+              "declarationHash": "sha256:cd4c447c3bbcd45f2383ebcad1b9097487aa5f7af81a1a0fb1ad708e01251473",
+              "internal": true
+            }
+          ]
+        },
+        {
           "name": "useParams",
           "kind": "function",
           "stability": "stable",
@@ -1852,6 +1871,21 @@
     },
     {
       "package": "next",
+      "path": "dist/client/components/unstable-rethrow.d.ts",
+      "syntaxKind": "FunctionDeclaration",
+      "declaredName": "unstable_rethrow",
+      "declarationHash": "sha256:cd4c447c3bbcd45f2383ebcad1b9097487aa5f7af81a1a0fb1ad708e01251473",
+      "compatibilityPromise": false,
+      "runtimeImportAllowed": false,
+      "supports": [
+        {
+          "module": "next/navigation",
+          "export": "unstable_rethrow"
+        }
+      ]
+    },
+    {
+      "package": "next",
       "path": "dist/client/form-shared.d.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "declaredName": "FormProps",
@@ -2570,5 +2604,5 @@
       "reason": "The Pages Router singleton is not App Router core; native code remains the explicit compatibility escape hatch."
     }
   ],
-  "surfaceHash": "sha256:7436a38cea0932c56355aa6c375825fc26bec7c6c1432c9e44e8cca4de819f77"
+  "surfaceHash": "sha256:acc11a4a39591da06991bfbb7123baa0d08ae4b12b77a026731d842b6e78fa7d"
 }

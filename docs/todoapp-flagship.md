@@ -48,7 +48,7 @@ Haxe domain and application source
 | Todo IDs, priorities, records, projections, mutation phases, and decoder results | Haxe application | Closed values and exhaustive switches make invalid states fail before output exists. |
 | Page, layout, route, special-file, Client Component, Server Function, and cache intent | NextJsHx semantic Haxe API | Haxe supplies earlier diagnostics and generated references while retaining Next's runtime model. |
 | Faithful Next, React, Web, and package contracts | `nextjs.raw.*` | Exact interop remains available when the semantic layer would hide relevant host behavior. |
-| `useActionState`/router refresh and the deliberate error trigger | Haxe-authored Hooks over closed raw and semantic bindings | Haxe checks the action tuple, retry transitions, online subscription, refs, callbacks, router refresh, and recovery behavior before generating analyzer-visible TSX. |
+| Server Function calls and the deliberate error trigger | Haxe-authored Hooks over closed raw and semantic bindings | `nextjs.client.ActionHook` owns the call, the lock, and the retry; the app owns the replay identity, the online subscription, and the messages. |
 | shadcn-style presentation | Source-owned TSX in `@nextjshx/showcase-ui` | shadcn components are application source; Haxe consumes their exact closed prop facades. |
 | dnd-kit, nuqs, cmdk, Radix, and Recharts runtime behavior | Exact pinned npm packages | NextJsHx adds checked raw or semantic surfaces without copying the package runtime. |
 | App Router filenames, directives, and exports | Generated TypeScript/TSX adapters | Next conventions remain canonical, reviewable, deterministic, and collision checked. |
@@ -154,8 +154,9 @@ authorize in a real product.
 The flagship keeps its application behavior in Haxe while consuming
 source-owned ecosystem components through exact checked facades:
 
-- `todoapp.client.MutationHook` authors React 19 action state, transitions,
-  online subscription, optimistic replay, retry, and router refresh in Haxe.
+- `todoapp.client.MutationHook` adds a replay identity and the online status to
+  `nextjs.client.ActionHook`, which calls the Server Function with React's
+  `useActionState`.
 - `todoapp.client.FailureRecoveryHook` authors the deliberate one-shot
   error-boundary exercise through semantic Haxe state.
 - source-owned shadcn/cmdk TSX components are consumed in HXX through exact

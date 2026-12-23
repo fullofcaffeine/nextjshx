@@ -17,7 +17,7 @@
   },
   "baseCommit": "98afdfc",
   "notes": {
-    "haxe": "The mutation Hook reads OnlineNavigator.onLine directly; the now-unused subscribe and snapshot functions are removed.",
+    "haxe": "The mutation Hook reads OnlineNavigator.onLine directly; the now-unused subscribe and snapshot functions and their imports are removed.",
     "ts": "useOnline() returns navigator.onLine directly; the now-unused subscribe function and import are removed, so the patch adds no unused-code warning. Injectability confirmed: on Node 20 `navigator` is not defined during server rendering."
   }
 }

@@ -973,15 +973,15 @@ normative selection and update policy is documented in
 drift reports twice and requires byte-for-byte equality with the checked
 files. It independently recomputes canonical IR, generated-file,
 curated-source, and report hashes; verifies exact pinned Next and TypeScript
-6.0.2 identities; and accounts for all 68 exports and 78 selected declaration
+6.0.2 identities; and accounts for all 69 exports and 79 selected declaration
 nodes without install-tree or machine-local paths. The checked implementation
-manifest must account for the exact 38 B03-B04 exports and 35 source outputs;
+manifest must account for the exact 39 B03-B04 exports and 35 source outputs;
 the B05 manifest must then account for 27 more P0 exports, the P2 `next/og` and
-`next/web-vitals` exports, and 25 more source outputs. The final state is 67
+`next/web-vitals` exports, and 25 more source outputs. The final state is 68
 curated exports, one generated export, and no pending export.
 
 The safety matrix requires all upstream `any` and `unknown` occurrences to
-have one signature-pinned reviewed action and compares the complete eight-entry
+have one signature-pinned reviewed action and compares the complete nine-entry
 exception set to a checked snapshot. A supported literal-union probe succeeds;
 a mapped-type probe must report the construct and stop before Haxe emission.
 The generated positive Haxe fixture accepts the three Next runtime literals

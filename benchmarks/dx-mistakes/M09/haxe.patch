@@ -1,12 +1,27 @@
 diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 --- a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 +++ b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
-@@ -104,7 +104,7 @@
- 				optimistic(cloneFormData(submission));
- 				dispatch(submission);
- 			});
--		}, deps(dispatch, online, optimistic, pending, state.retryable));
-+		}, deps(dispatch, online, optimistic, pending));
+@@ -2,6 +2,8 @@
+ 
+ import js.Browser;
+ import js.lib.Promise;
++import genes.react.React.useCallback;
++import genes.react.React.deps;
+ import nextjs.client.ActionHook;
+ import nextjs.raw.react.React as RawReact;
+ import nextjs.raw.server.WebFormData;
+@@ -73,10 +75,11 @@
+ 			unconfirmed: TodoMutationStates.transportFailure(operation),
+ 			optimistic: optimistic
+ 		});
+-		final submit = (formData:WebFormData) -> {
++		final send = mutation.submit;
++		final submit = useCallback((formData:WebFormData) -> {
+ 			formData.set("mutationId", '$operation:${WebCrypto.randomUUID()}');
+-			mutation.submit(formData);
+-		};
++			send(formData);
++		}, deps(send));
  		return {
- 			state: state,
- 			action: actionSubmission,
+ 			state: mutation.state,
+ 			action: submit,

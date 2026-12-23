@@ -45,6 +45,7 @@ const CLI = path.join(ROOT, "tools/cli/.tmp/src/cli.js");
 const NEXT = path.join(ROOT, "node_modules/next/dist/bin/next");
 const GENERATED_ADAPTERS = [
   "app/_nextjshx/actions/flight.ts",
+  "app/_nextjshx/client/063ddfec5b34/ActionPanel.tsx",
   "app/_nextjshx/client/15df5be7865a/FlightBoundary.tsx",
   "app/_nextjshx/client/608bef9587b3/InteractiveCounter.tsx",
   "app/_nextjshx/client/81f1eb774589/QueryPanel.tsx",
@@ -519,6 +520,7 @@ function verifyPlanAndDeterminism() {
     plan.intents.map((intent) => [intent.kind, intent.targetPath]),
     [
       ["server-function", "_nextjshx/actions/flight.ts"],
+      ["client-component", "_nextjshx/client/063ddfec5b34/ActionPanel.tsx"],
       ["client-component", "_nextjshx/client/15df5be7865a/FlightBoundary.tsx"],
       ["client-component", "_nextjshx/client/608bef9587b3/InteractiveCounter.tsx"],
       ["client-component", "_nextjshx/client/81f1eb774589/QueryPanel.tsx"],
@@ -535,7 +537,7 @@ function verifyPlanAndDeterminism() {
   );
   assert(flightAction);
   assert.deepEqual(flightAction.directives, ["use server"]);
-  assert.equal(flightAction.exports[0].name, "ping");
+  assert.deepEqual(flightAction.exports.map((entry) => entry.name), ["leave", "ping"]);
   const flightClient = plan.intents.find(
     (intent) => intent.source.typeName === "client_components.client.FlightBoundary",
   );
@@ -1269,7 +1271,7 @@ function verifyProductionBuild() {
     crypto.createHash("sha256").update(fs.readFileSync(path.join(NEXT_APP, relative))).digest("hex"),
   );
   const regenerate = run(process.execPath, [CLI, "generate"], { cwd: NEXT_APP });
-  assert(regenerate.includes("unchanged (10)"));
+  assert(regenerate.includes(`unchanged (${GENERATED_ADAPTERS.length})`));
   assert.deepEqual(treeDigest(path.join(NEXT_APP, "src-gen")), generatedBefore);
   assert.deepEqual(
     GENERATED_ADAPTERS.map((relative) =>
@@ -1527,6 +1529,37 @@ async function verifyHydration(viewport, verifyAllInteractions) {
         );
         await expectQueryParam(page, "nativeLabel", null);
 
+        const actionState = async (expected) => {
+          await page.waitForFunction(
+            (text) =>
+              document.querySelector("#action-state")?.textContent === text &&
+              document.querySelector("#action-pending")?.textContent === "idle",
+            expected,
+          );
+        };
+        // Nothing failed yet, so a retry must not send anything.
+        await page.locator("#action-retry").click();
+        // Two submits in one event: only the first one may reach the action.
+        await page.locator("#action-twice").click();
+        await actionState("a");
+        // The action throws before a request starts. The retry sends the same form, and the lock is free.
+        await page.locator("#action-throw").click();
+        await actionState("unconfirmed");
+        await page.locator("#action-retry").click();
+        await actionState("a,c,c");
+        await page.locator("#action-retry").click();
+        // A rejected call, then a new form: the retry sends the new form, not the old one.
+        await page.locator("#action-reject").click();
+        await actionState("unconfirmed");
+        await page.locator("#action-new").click();
+        await page.waitForFunction(() => document.querySelector("#action-pending")?.textContent === "idle");
+        await page.locator("#action-retry").click();
+        await actionState("a,c,c,d,e,e");
+        // A redirect rejects the call too, but it is not a failed call.
+        await page.locator("#action-redirect").click();
+        await expectQueryParam(page, "left", "yes");
+        assert.notEqual(await page.locator("#action-redirect-state").textContent(), "unconfirmed");
+
         await page.locator("#client-counter-button").click();
         await page.waitForFunction(
           () => document.querySelector("#client-counter-value")?.textContent === "3",
@@ -1540,8 +1573,9 @@ async function verifyHydration(viewport, verifyAllInteractions) {
       );
       assert.equal(
         expectedFlightRejections.length,
-        1,
-        `expected one sanitized rejected-Flight console report; got ${consoleErrors.join(" | ")}`,
+        // The redirect at the end renders the page again, and with it the rejected value.
+        verifyAllInteractions ? 2 : 1,
+        `expected one sanitized rejected-Flight console report for each page render; got ${consoleErrors.join(" | ")}`,
       );
       assert.deepEqual(
         consoleErrors.filter((message) => !expectedFlightRejections.includes(message)),

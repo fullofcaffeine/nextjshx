@@ -387,19 +387,14 @@ export default nextConfig;
     "utf8",
   );
   assertNoHaxeEscape("haxe/todoapp/client/MutationHook.hx", mutationHook);
-  assert(mutationHook.includes("RawReact.useActionState"), "todo mutation hook lost its React 19 action state");
+  assert(mutationHook.includes("ActionHook.useAction("), "todo mutations lost the shared Server Function Hook");
   assert(mutationHook.includes("RawReact.useSyncExternalStore"), "todo mutation hook lost browser online/offline subscription");
-  assert(mutationHook.includes("startTransition("), "imperative todo mutations lost their React Action transition");
-  assert(mutationHook.includes("active.current"), "todo mutation hook lost its synchronous duplicate-submit guard");
-  assert(mutationHook.includes('submission.set("mutationId"'), "todo mutation hook lost its replay identity");
-  assert(mutationHook.includes("lastSubmission.current"), "todo mutation hook lost its retryable closed FormData snapshot");
+  assert(mutationHook.includes('formData.set("mutationId"'), "todo mutation hook lost its replay identity");
   assert(
-    mutationHook.includes("Promise.resolve(true).then(_ready -> action(previous, formData))") &&
-      mutationHook.includes("_error -> {"),
-    "todo transport failures must share a redacted Promise rejection path",
+    mutationHook.includes("unconfirmed: TodoMutationStates.transportFailure(operation)"),
+    "todo mutation hook lost its state for a failed call",
   );
   assert(!mutationHook.includes("NEXTJSHX_TODO_MUTATION_"), "test fault controls leaked into the production mutation hook");
-  assert(mutationHook.includes("router.refresh()"), "successful todo mutations lost their server-view refresh");
   assert(
     mutationHook.includes("previous:TodoMutationState") && mutationHook.includes("formData:WebFormData"),
     "todo mutation hook widened its action signature",
@@ -948,18 +943,18 @@ async function verifyGeneratedOutput() {
     "utf8",
   );
   assertNoTypeScriptEscape("todoapp/client/MutationHook.tsx", mutationHookOutput);
-  for (const fragment of [
-    "function useTodoMutation(",
-    "useActionState(execute, initialState)",
-    "useSyncExternalStore(",
-    "useCallback(",
-    "startTransition(",
-    "active.current",
-    'submission.set("mutationId"',
-    "lastSubmission.current",
-    "router.refresh()",
-  ]) {
+  for (const fragment of ["function useTodoMutation(", "useAction", "useSyncExternalStore(", 'formData.set("mutationId"']) {
     assert(mutationHookOutput.includes(fragment), `generated Todo mutation Hook lost ${fragment}`);
+  }
+  const actionHookOutput = await fs.readFile(path.join(GENERATED, "nextjs/client/ActionHook.tsx"), "utf8");
+  assertNoTypeScriptEscape("nextjs/client/ActionHook.tsx", actionHookOutput, { allowDecodedUnknown: true });
+  assert.equal(
+    actionHookOutput.match(/\bunknown\b/g)?.length ?? 0,
+    1,
+    "ActionHook widened beyond the one error of a rejected call",
+  );
+  for (const fragment of ["useActionState(", "startTransition(", "active.current", "saved.current", "unstable_rethrow(error)"]) {
+    assert(actionHookOutput.includes(fragment), `generated ActionHook lost ${fragment}`);
   }
   assert(
     !mutationHookOutput.includes("nextjshx-todoapp-example/mutation-hook"),

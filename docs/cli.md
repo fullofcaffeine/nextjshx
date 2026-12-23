@@ -655,12 +655,13 @@ a variable. Write the list in the call, for example `[value]`.
 Positive example: in `examples/todoapp-next`, `typecheck` prints
 `React Hooks lint: passed`.
 
-Negative control: remove `state.retryable` from the `deps(...)` list in
-`haxe/todoapp/client/MutationHook.hx`. Haxe and TypeScript still accept the
-file, but `typecheck` stops:
+Negative control: in `haxe/todoapp/client/MutationHook.hx`, put the `submit`
+function in `useCallback(..., deps(send))`, where `final send = mutation.submit`.
+The function also uses `operation`, which the list does not name. Haxe and
+TypeScript still accept the file, but `typecheck` stops:
 
 ```text
-src-gen/todoapp/client/MutationHook.tsx:75:5 react-hooks/exhaustive-deps: React Hook useCallback has a missing dependency: 'state.retryable'. Either include it or remove the dependency array. (from haxe/todoapp/client/MutationHook.hx)
+src-gen/todoapp/client/MutationHook.tsx:27:5 react-hooks/exhaustive-deps: React Hook useCallback has a missing dependency: 'operation'. Either include it or remove the dependency array. (from haxe/todoapp/client/MutationHook.hx)
 ```
 
 ### `typecheck` examples

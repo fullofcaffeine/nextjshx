@@ -118,6 +118,41 @@ The wrapper is deliberately small, but it is necessary. Without it, the class
 method is neither a module-level named export nor a guaranteed actual `async`
 function in a correctly placed `"use server"` module.
 
+## Call an action from a Client Component
+
+`ActionHook.useAction` calls a Server Function with React's `useActionState`.
+It adds three things that React leaves to the application:
+
+- One call at a time. A second `submit` in the same event does nothing.
+- A state for a call that failed. The server can have applied the change or
+  not, so `unconfirmed` must not say that nothing happened.
+- A `retry` that sends the same form again. It does nothing unless the last
+  call failed.
+
+```haxe
+final saving = ActionHook.useAction(ServerFunction.ref(NoteActions.save), {
+	initial: NoteStates.ready(),
+	unconfirmed: NoteStates.unconfirmed(),
+	optimistic: formData -> preview.apply(formData)
+});
+final submit = (formData:WebFormData) -> {
+	formData.set("requestId", WebCrypto.randomUUID());
+	saving.submit(formData);
+};
+```
+
+Set an idempotency key before `submit`, as in this example, and let the action
+apply each key once. `retry` keeps the key. A new `submit` with the old values
+makes a new key, so the server can apply the change twice. Do not change the
+form after `submit`: a retry sends the same object.
+
+A redirect or `notFound()` in the action also rejects the call in the browser.
+The Hook gives that error back to Next, so a redirect does not show as a
+failed call.
+
+`submit` is a browser function, so the form works only after hydration. If a
+form must work before that, give the action itself to the form.
+
 ## Closed action-value contract
 
 The current validator intentionally supports a smaller, proven subset than

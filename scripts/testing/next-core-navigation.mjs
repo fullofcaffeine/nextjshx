@@ -66,6 +66,7 @@ function verifyPositiveOutput() {
     "Navigation.notFound()",
     "Navigation.forbidden()",
     "Navigation.unauthorized()",
+    "Navigation.unstable_rethrow(error)",
     "Router.useRouter()",
   ]) {
     assert(consumer.includes(call), `strict parity consumer did not call ${call}`);

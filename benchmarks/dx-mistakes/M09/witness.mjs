@@ -14,7 +14,7 @@ export default async function witness({ page, baseURL, side }) {
     );
     return { defect: !closed, detail: closed ? "a second cmd-K closes the desk" : "a second cmd-K leaves the desk open" };
   }
-  // Field Ledger: `retry` omits `state.retryable`. Its `optimistic` dependency is a new function on
-  // every render, so the callback is rebuilt on every render and no runtime scenario sees a stale value.
+  // Field Ledger: `submit` omits `operation`. Its `send` dependency is a new function on every render,
+  // so the callback is rebuilt on every render and no runtime scenario sees a stale value.
   return { defect: false, detail: "no runtime scenario can observe the missing dependency in Field Ledger" };
 }

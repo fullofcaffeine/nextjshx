@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/next-binding-implementations.schema.json",
   "schemaVersion": 1,
-  "reviewedSurfaceHash": "sha256:7436a38cea0932c56355aa6c375825fc26bec7c6c1432c9e44e8cca4de819f77",
+  "reviewedSurfaceHash": "sha256:acc11a4a39591da06991bfbb7123baa0d08ae4b12b77a026731d842b6e78fa7d",
   "implementations": [
     {
       "id": "b03-compat-router",
@@ -89,6 +89,10 @@
         {
           "export": "unauthorized",
           "expectedSignatureHash": "sha256:de1bf382555a3df17350ceb7013f2ddece1f34ed26815ae170af3d85702dd659"
+        },
+        {
+          "export": "unstable_rethrow",
+          "expectedSignatureHash": "sha256:7eab2d8bb2e1d8688d94e691104048b422bb869f268a7699c1fb9d09c0d59620"
         },
         {
           "export": "useParams",
