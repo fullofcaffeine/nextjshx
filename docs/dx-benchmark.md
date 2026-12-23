@@ -2437,8 +2437,9 @@ confidence" is the runner's reading, for the design reviewer to confirm.
 ### A baseline of an earlier commit
 
 The bet-test slice can start before the D8 baseline runs, so the baseline
-measures an earlier commit. That commit has a tag, and its full hash is
-recorded here and in nxhx-s8y.6.4 before the slice starts.
+measures an earlier commit. It is
+`d321cdc8435b6daa9efecb4d60ffcbd8966918b0`, with the tag
+`d8-baseline`. The hash is also in nxhx-s8y.6.4.
 
 The fixture script and the runner use only their own checkout, and the runner
 refuses fixtures that another freeze manifest made. So the baseline runs from
@@ -2453,8 +2454,12 @@ a branch that starts at the tagged commit:
 
 A seed patch of a bug-fix task must apply to the tagged tree and to the tree
 of the gate. If it does not, the sealed set needs a second hash that the
-owner approves. No one has tried this route yet (nxhx-s8y.6.33). The trial comes before
-the first slice change to Field Ledger.
+owner approves.
+
+A trial of this route on 2026-12-23 passed (nxhx-s8y.6.33). The fixture proof
+passed on this commit. The fixtures from a branch with only harness changes
+were the same, except for the commit and tree ids. The trial used a stub agent,
+not a model, and it did not compare the seed patches.
 
 ### The report
 
