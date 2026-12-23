@@ -1,6 +1,7 @@
 package codecs;
 
 import genes.js.Async.await;
+import genes.ts.Unknown;
 import js.lib.Error;
 import js.lib.Promise;
 import nextjs.codec.DecodeIssueCode;
@@ -35,8 +36,75 @@ class CodecRuntime {
 		}
 	}
 
+	/** The derived decoders: one valid value, then one case for each way to reject. */
+	static function runDerived():Void {
+		final draft = expectDecoded(DerivedFixture.draftJson(json('{"priority":"P1","title":"Ship"}'), "$"));
+		assertEqual(draft.title, "Ship", "derived JSON text");
+		assertEqual(draft.priority.value(), "P1", "derived JSON closed value");
+		for (rejected in [
+			{body: '[]', code: DecodeIssueCode.ExpectedObject, path: "$"},
+			{body: '{"title":"Ship"}', code: DecodeIssueCode.MissingField, path: "$.priority"},
+			{body: '{"title":7,"priority":"P1"}', code: DecodeIssueCode.ExpectedString, path: "$.title"},
+			{body: '{"title":null,"priority":"P1"}', code: DecodeIssueCode.ExpectedString, path: "$.title"},
+			{body: '{"title":"","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":" a","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":"a\\nb","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":"longer","priority":"P1"}', code: DecodeIssueCode.InvalidValue, path: "$.title"},
+			{body: '{"title":"Ship","priority":"P3"}', code: DecodeIssueCode.InvalidValue, path: "$.priority"},
+			{body: '{"title":"Ship","priority":"P1","admin":true}', code: DecodeIssueCode.UnexpectedField, path: "$.admin"}
+		]) {
+			expectRejected(DerivedFixture.draftJson(json(rejected.body), "$"), rejected.code, rejected.path);
+		}
+
+		// JSON keeps its own number and boolean types. A form has only text.
+		final created = expectDecoded(DerivedFixture.createJson(json('{"id":"abc","done":true,"fields":3,"title":"Ship","priority":"P0"}'), "$"));
+		assertEqual(created.fields, 3, "derived JSON integer");
+		expectRejected(DerivedFixture.createJson(json('{"id":"abc","done":"true","fields":3,"title":"Ship","priority":"P0"}'), "$"),
+			DecodeIssueCode.ExpectedBoolean, "$.done");
+
+		final form = derivedForm();
+		final decoded = expectDecoded(DerivedFixture.createForm(form));
+		final id:String = decoded.id;
+		assertEqual(id, "abc", "derived form domain value");
+		assertEqual(decoded.done, true, "derived form boolean");
+		assertEqual(decoded.fields, 3, "derived form integer");
+		form.append("$ACTION_ID_fixture", "");
+		expectDecoded(DerivedFixture.createAction(form));
+		expectRejected(DerivedFixture.createForm(form), DecodeIssueCode.UnexpectedField, "form.$ACTION_ID_fixture");
+		form.append("admin", "true");
+		expectRejected(DerivedFixture.createAction(form), DecodeIssueCode.UnexpectedField, "form.admin");
+
+		final repeated = derivedForm();
+		repeated.append("title", "Again");
+		expectRejected(DerivedFixture.createAction(repeated), DecodeIssueCode.ExpectedSingleValue, "form.title");
+		final wrongId = derivedForm();
+		wrongId.set("id", "ABC");
+		expectRejected(DerivedFixture.createAction(wrongId), DecodeIssueCode.InvalidValue, "form.id");
+		switch DerivedFixture.createAction(wrongId) {
+			case Rejected([issue]):
+				assertEqual(issue.message, "expected a lowercase id", "derived domain message");
+			case _:
+				throw new Error("expected one issue");
+		}
+	}
+
+	static function derivedForm():WebFormData {
+		final form = new WebFormData();
+		form.append("id", "abc");
+		form.append("done", "true");
+		form.append("fields", "3");
+		form.append("title", "Ship");
+		form.append("priority", "P1");
+		return form;
+	}
+
+	static function json(text:String):Unknown {
+		return Unknown.fromBoundary(haxe.Json.parse(text));
+	}
+
 	@:async
 	static function run():Promise<Void> {
+		runDerived();
 		final validRequest = new WebRequest("https://example.test/api/todos", {
 			method: "POST",
 			headers: {"content-type": "application/json"},

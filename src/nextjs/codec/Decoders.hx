@@ -11,6 +11,14 @@ class Decoders {
 		return decoded == null ? Decode.reject(DecodeIssueCode.ExpectedString, path, "expected a string") : Decoded(decoded);
 	}
 
+	/** A JSON string that a text decoder then checks, so a form and a JSON body share one rule. */
+	public static function text<T>(decoder:TextDecoder<T>):Decoder<T> {
+		return (value, path) -> switch string(value, path) {
+			case Decoded(decoded): decoder(decoded, path);
+			case Rejected(issues): Rejected(issues);
+		};
+	}
+
 	public static function bool(value:Unknown, path:String):DecodeResult<Bool> {
 		final decoded = UnknownNarrow.bool(value);
 		return decoded == null ? Decode.reject(DecodeIssueCode.ExpectedBoolean, path, "expected a boolean") : Decoded(decoded);

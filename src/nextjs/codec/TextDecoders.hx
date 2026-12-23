@@ -19,6 +19,22 @@ class TextDecoders {
 					'expected non-empty trimmed text of at most $maximumLength characters') : Decoded(value);
 	}
 
+	/** Like `nonEmpty`, and also without a tab or a line break. */
+	public static function singleLine(maximumLength:Int):TextDecoder<String> {
+		if (maximumLength < 1) {
+			throw new js.lib.Error("singleLine maximumLength must be positive");
+		}
+		return (value,
+			path) -> value.length > maximumLength
+				|| !~/^\S(?:[^\t\n\r]*\S)?$/.match(value) ? Decode.reject(DecodeIssueCode.InvalidValue, path,
+					'expected non-empty trimmed single-line text of at most $maximumLength characters') : Decoded(value);
+	}
+
+	/** The result of a check that gives null for an invalid value, such as a domain `parse` function. */
+	public static function parsed<T>(value:Null<T>, path:String, message:String):DecodeResult<T> {
+		return value == null ? Decode.reject(DecodeIssueCode.InvalidValue, path, message) : Decoded(genes.ts.Present.require(value));
+	}
+
 	public static function int32(value:String, path:String):DecodeResult<Int> {
 		if (!~/^-?(?:0|[1-9][0-9]*)$/.match(value)) {
 			return Decode.reject(DecodeIssueCode.ExpectedInteger, path, "expected a signed 32-bit integer");

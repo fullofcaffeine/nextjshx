@@ -78,6 +78,63 @@ so the result remains `DecodeResult<"P0" | "P1">` instead of widening to
 only after the branch or decoder has established the value; it does not turn an
 untrusted string into a domain value by itself.
 
+## Write the decoder from the type
+
+`Derive` writes a decoder from a typedef, so each field name and each rule is
+written once:
+
+```haxe
+import nextjs.codec.DecodeResult;
+import nextjs.codec.Decoder;
+import nextjs.codec.Derive;
+import nextjs.raw.server.WebFormData;
+
+@:expected("a lowercase id")
+abstract RequestId(String) to String {
+  private inline function new(value:String) this = value;
+
+  public static function parse(value:String):Null<RequestId> {
+    return ~/^[a-z]+$/.match(value) ? new RequestId(value) : null;
+  }
+}
+
+typedef Draft = {
+  @:text(120) final title:String;
+  final priority:Priority;
+}
+
+typedef CreateDraft = {
+  final requestId:RequestId;
+} & Draft;
+
+final draftJson:Decoder<Draft> = Derive.json();
+final createDraft:WebFormData->DecodeResult<CreateDraft> = Derive.action();
+```
+
+The declared type of the decoder says what to decode, so it is required.
+
+| Call | Declared type | Use |
+| --- | --- | --- |
+| `Derive.json()` | `Decoder<T>` | A JSON body, with `RequestDecoder.json` |
+| `Derive.form()` | `WebFormData->DecodeResult<T>` | A form body, with `RequestDecoder.form` |
+| `Derive.action()` | `WebFormData->DecodeResult<T>` | A Server Function form; it ignores React's `$ACTION_*` fields |
+
+| Field type | Accepted value |
+| --- | --- |
+| `String` with `@:text(n)` | Non-empty text of at most `n` characters, on one line, with no space at the start or the end. The rule is required. |
+| `Int`, `Bool` | In JSON, a number or a boolean. In a form, the same text as `TextDecoders.int32` and `TextDecoders.bool`. |
+| An enum abstract over `String` | Exactly one of its values. |
+| An abstract with `public static function parse(value:String):Null<T>` | Each text for which `parse` does not return null. `@:expected("...")` on the abstract gives the text of the error. |
+
+The macro writes the same calls that you would write by hand, so issue codes
+and paths are the same. Unknown and repeated fields are rejected. The fields
+are read in the order of their positions in the source, and the first wrong
+field stops the decoder. There is no schema and no reflection at run time.
+
+Optional, nullable, array, and nested fields are not supported yet. They are
+Haxe errors at the field, never a decoder that checks less. Write such a
+decoder by hand, as the next section shows.
+
 ## Positive: decode once into a domain value
 
 The only broad value is the explicit `genes.ts.Unknown` parameter at the

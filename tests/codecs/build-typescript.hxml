@@ -2,6 +2,7 @@
 -cp src
 -cp tests/codecs/src
 -main codecs.CodecFixture
+codecs.DerivedFixture
 -js tests/codecs/.tmp/typescript/index.ts
 -D genes.ts
 -D genes.ts.no_extension

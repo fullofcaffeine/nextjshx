@@ -1,0 +1,9 @@
+-lib genes-ts
+-cp src
+-cp tests/codecs/src
+-main codecs.NegativeDerive
+-js tests/codecs/.tmp/negative-derive.ts
+-D genes.ts
+-D genes.ts.no_extension
+-D js-es=6
+-dce full

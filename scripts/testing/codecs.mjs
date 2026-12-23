@@ -92,6 +92,10 @@ function verifyGeneratedOutput() {
   ]) {
     assert(fixture.includes(evidence), `generated fixture lost ${evidence}`);
   }
+  const derived = fs.readFileSync(path.join(TYPESCRIPT_OUTPUT, "codecs/DerivedFixture.ts"), "utf8");
+  assert(!/\bany\b|unsafeCast/.test(derived), "a derived decoder widened its type");
+  assert.match(derived, /priority: "P0" \| "P1" \| "P2"/, "a derived decoder lost its closed values");
+
   assert.match(
     fixture,
     /const responseBody: \{[\s\S]*completed: boolean,[\s\S]*ok: boolean,[\s\S]*title: string[\s\S]*\}/,
@@ -129,8 +133,28 @@ try {
     `unknown boundary diagnostic drifted:\n${boundaryFailure}`,
   );
 
+  for (const [define, position, expected] of [
+    ["derive_no_rule", "18: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_wrong_rule", "20: characters 2-8", "[NXHX-CODEC-DERIVE-RULE-0003] `@:text` is a rule for a String field, and `count` is Int."],
+    ["derive_zero_rule", "22: characters 12-31", "[NXHX-CODEC-DERIVE-RULE-0003] The String field `title` needs one length rule"],
+    ["derive_opaque", "24: characters 2-21", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive cannot decode the field `value` of type codecs.Opaque."],
+    ["derive_no_text", "26: characters 2-21", "[NXHX-CODEC-DERIVE-RULE-0003] `NoText` needs a text for its decode error"],
+    ["derive_optional", "28: characters 13-29", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
+    ["derive_nullable", "30: characters 2-24", "[NXHX-CODEC-DERIVE-FIELD-0002] Derive does not decode the optional or nullable field `done`."],
+    ["derive_no_type", "39: characters 25-38", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+    ["derive_scalar", "41: characters 41-54", "[NXHX-CODEC-DERIVE-TARGET-0001] Derive needs a declared type Decoder<T>"],
+  ]) {
+    const failure = normalize(run("haxe", ["tests/codecs/build-negative-derive.hxml", "-D", define], 1));
+    assert(
+      failure.includes(`NegativeDerive.hx:${position} : ${expected}`),
+      `${define} diagnostic drifted:\n${failure}`,
+    );
+  }
+  // Control: the same fixture compiles without a define, so each failure above comes from its own case.
+  run("haxe", ["tests/codecs/build-negative-derive.hxml"]);
+
   console.log(
-    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, and 2 compile failures",
+    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 11 compile failures",
   );
 } catch (error) {
   console.error(`[codecs] ERROR: ${error.message}`);
