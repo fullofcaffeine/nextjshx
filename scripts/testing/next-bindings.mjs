@@ -254,7 +254,7 @@ try {
   const b03Exports = ir.exports.filter(
     (candidate) => candidate.generation.owningBead === "nxhx-f34.3.3",
   );
-  assert.equal(b03Exports.length, 21);
+  assert.equal(b03Exports.length, 22);
   assert.equal(
     b03Exports.filter((candidate) => candidate.generation.status === "pending").length,
     0,

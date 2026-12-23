@@ -128,7 +128,7 @@ try {
   assert.equal(manifest.publicEntrypoints.length, 17, "PRD entrypoint count drifted");
   assert.equal(
     manifest.publicEntrypoints.reduce((total, candidate) => total + candidate.exports.length, 0),
-    68,
+    69,
     "reviewed export count drifted",
   );
   for (const [priority, modules] of Object.entries(EXPECTED_MODULES)) {
