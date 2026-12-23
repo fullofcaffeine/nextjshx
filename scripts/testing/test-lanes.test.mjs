@@ -626,12 +626,9 @@ test("Server Function, cache, and codec changes select focused production eviden
     "todo.build",
     "todo.e2e",
   ]);
-  requireIds("src/nextjs/codec/FormDataDecoder.hx", [
-    "codecs",
-    "server.functions",
-    "route.handlers",
-    "todo.e2e",
-  ]);
+  for (const file of ["src/nextjs/codec/FormDataDecoder.hx", "src/nextjshx/codec/DeriveMacro.hx"]) {
+    requireIds(file, ["codecs", "server.functions", "route.handlers", "todo.e2e"]);
+  }
 });
 
 test("CLI publication and dev-loop changes expand beyond unit tests", () => {

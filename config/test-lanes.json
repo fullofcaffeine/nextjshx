@@ -869,7 +869,7 @@
       "description": "Own exact JSON, form, query, request, and response decoding plus strict output and runtime controls.",
       "npmScript": "test:codecs",
       "owners": ["closed codecs"],
-      "paths": ["src/nextjs/codec/**", "tests/codecs/**", "scripts/testing/codecs.mjs"],
+      "paths": ["src/nextjs/codec/**", "src/nextjshx/codec/**", "tests/codecs/**", "scripts/testing/codecs.mjs"],
       "reverseDependencies": ["server.functions", "route.handlers", "showcase.field-atlas", "todo.e2e"],
       "ring": "R1",
       "costClass": "medium",
