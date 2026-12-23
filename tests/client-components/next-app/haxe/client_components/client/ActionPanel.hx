@@ -12,14 +12,14 @@ typedef ActionPanelProps = {
 	final title:String;
 }
 
-/** Browser evidence for `ActionHook`: the lock, the retry, a call that throws, and a redirect. */
+/** Browser evidence for `ActionHook`: the lock, the retry, a call or a preview that throws, and a redirect. */
 @:next.clientComponent
 class ActionPanel {
 	/** Each call that reached the action, as its key. */
 	static final calls:Array<String> = [];
 
 	public static function render(props:ActionPanelProps):Element {
-		final local = ActionHook.useAction(record, {initial: "ready", unconfirmed: "unconfirmed"});
+		final local = ActionHook.useAction(record, {initial: "ready", unconfirmed: "unconfirmed", optimistic: preview});
 		final server = ActionHook.useAction(ServerFunction.ref(FlightActions.leave), {initial: "ready", unconfirmed: "unconfirmed"});
 		return <section id="action-panel" aria-label={props.title}>
 			<output id="action-state">{local.state}</output>
@@ -31,6 +31,7 @@ class ActionPanel {
 			}}>Submit twice</button>
 			<button type="button" id="action-throw" onClick={_ -> local.submit(form("c", "throw-once"))}>Submit a call that throws once</button>
 			<button type="button" id="action-reject" onClick={_ -> local.submit(form("d", "reject"))}>Submit a call that rejects</button>
+			<button type="button" id="action-preview" onClick={_ -> local.submit(form("x", "no-preview"))}>Submit a form that has no preview</button>
 			<button type="button" id="action-new" onClick={_ -> local.submit(form("e", "throw-once"))}>Submit a new form</button>
 			<button type="button" id="action-retry" onClick={_ -> local.retry()}>Retry</button>
 			<button type="button" id="action-redirect" onClick={_ -> server.submit(new WebFormData())}>Redirect</button>
@@ -42,6 +43,13 @@ class ActionPanel {
 		data.set("key", key);
 		data.set("mode", mode);
 		return data;
+	}
+
+	/** Fails before the form is sent. */
+	static function preview(data:WebFormData):Void {
+		if ('${data.get("mode")}' == "no-preview") {
+			throw new Error("The preview failed.");
+		}
 	}
 
 	/** Runs in the browser, so a test can throw before any request starts. */

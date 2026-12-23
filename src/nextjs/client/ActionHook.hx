@@ -72,7 +72,9 @@ class ActionHook {
 			if (options.optimistic != null) {
 				options.optimistic(formData);
 			}
+			// After `optimistic`: a form that it rejects is not sent, and must not replace the saved one.
 			active.current = true;
+			saved.current = formData;
 			result.second(formData);
 		});
 		return {
@@ -80,7 +82,6 @@ class ActionHook {
 			pending: result.third,
 			submit: formData -> {
 				if (!active.current) {
-					saved.current = formData;
 					send(formData);
 				}
 			},

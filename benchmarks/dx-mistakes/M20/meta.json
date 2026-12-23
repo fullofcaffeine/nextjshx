@@ -17,7 +17,7 @@
   },
   "baseCommit": "98afdfc",
   "notes": {
-    "haxe": "The app's retry sends the last form through `submit`, which sets a new mutationId, and does not use the retry of ActionHook.",
+    "haxe": "The app's retry sends the last form through `submit`, which sets a new mutationId, and does not use the retry of ActionHook. ActionHook sends the saved form unchanged, so no option of it can make this mistake.",
     "ts": "The create form's retry button calls action.execute(withMutationId(action.input)) instead of retry(action); the now-unused import goes. The shared retry() helper is generic over its input and cannot set a key without a cast."
   }
 }

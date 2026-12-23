@@ -123,7 +123,8 @@ function in a correctly placed `"use server"` module.
 `ActionHook.useAction` calls a Server Function with React's `useActionState`.
 It adds three things that React leaves to the application:
 
-- One call at a time. A second `submit` in the same event does nothing.
+- One call at a time. A `submit` does nothing while a call is in flight, also in the
+  same event.
 - A state for a call that failed. The server can have applied the change or
   not, so `unconfirmed` must not say that nothing happened.
 - A `retry` that sends the same form again. It does nothing unless the last
@@ -136,15 +137,17 @@ final saving = ActionHook.useAction(ServerFunction.ref(NoteActions.save), {
 	optimistic: formData -> preview.apply(formData)
 });
 final submit = (formData:WebFormData) -> {
-	formData.set("requestId", WebCrypto.randomUUID());
+	formData.set("requestId", newRequestId());
 	saving.submit(formData);
 };
 ```
 
 Set an idempotency key before `submit`, as in this example, and let the action
-apply each key once. `retry` keeps the key. A new `submit` with the old values
+apply each key once. Here `newRequestId` is a function of the application that
+returns a new random id. `retry` keeps the key. A new `submit` with the old values
 makes a new key, so the server can apply the change twice. Do not change the
-form after `submit`: a retry sends the same object.
+form after `submit`: a retry sends the same object. A component that leaves the
+page loses its saved form, so its call cannot be sent again.
 
 A redirect or `notFound()` in the action also rejects the call in the browser.
 The Hook gives that error back to Next, so a redirect does not show as a

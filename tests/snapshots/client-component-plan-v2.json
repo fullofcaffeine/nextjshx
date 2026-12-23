@@ -76,14 +76,14 @@
           "file": "tests/client-components/next-app/haxe/client_components/client/ActionPanel.hx",
           "startLine": 17,
           "startCharacter": 1,
-          "endLine": 58,
+          "endLine": 66,
           "endCharacter": 2
         },
         "fieldPosition": {
           "file": "tests/client-components/next-app/haxe/client_components/client/ActionPanel.hx",
           "startLine": 21,
           "startCharacter": 2,
-          "endLine": 38,
+          "endLine": 39,
           "endCharacter": 3
         },
         "metadataPosition": {

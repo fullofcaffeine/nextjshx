@@ -1551,14 +1551,26 @@ async function verifyHydration(viewport, verifyAllInteractions) {
         // A rejected call, then a new form: the retry sends the new form, not the old one.
         await page.locator("#action-reject").click();
         await actionState("unconfirmed");
+        // The preview of this form throws, so it is not sent, and the retry still sends the old form.
+        await page.locator("#action-preview").click();
+        await page.locator("#action-retry").click();
+        await page.waitForFunction(() => document.querySelector("#action-pending")?.textContent === "idle");
         await page.locator("#action-new").click();
         await page.waitForFunction(() => document.querySelector("#action-pending")?.textContent === "idle");
         await page.locator("#action-retry").click();
-        await actionState("a,c,c,d,e,e");
+        await actionState("a,c,c,d,d,e,e");
         // A redirect rejects the call too, but it is not a failed call.
+        await page.evaluate(() => {
+          window.sawUnconfirmed = false;
+          new MutationObserver(() => {
+            window.sawUnconfirmed ||=
+              document.querySelector("#action-redirect-state")?.textContent === "unconfirmed";
+          }).observe(document.body, { childList: true, characterData: true, subtree: true });
+        });
         await page.locator("#action-redirect").click();
         await expectQueryParam(page, "left", "yes");
-        assert.notEqual(await page.locator("#action-redirect-state").textContent(), "unconfirmed");
+        await page.waitForTimeout(1_000);
+        assert.equal(await page.evaluate(() => window.sawUnconfirmed), false, "a redirect showed as a failed call");
 
         await page.locator("#client-counter-button").click();
         await page.waitForFunction(
@@ -1566,7 +1578,7 @@ async function verifyHydration(viewport, verifyAllInteractions) {
         );
         assert.equal(await value.textContent(), "3");
       }
-      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(pageErrors, verifyAllInteractions ? ["The preview failed."] : []);
       const expectedFlightRejections = consoleErrors.filter((message) =>
         message.includes(SANITIZED_FLIGHT_REJECTION) ||
         message === MINIFIED_FLIGHT_REJECTION,
