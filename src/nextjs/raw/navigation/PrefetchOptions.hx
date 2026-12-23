@@ -1,7 +1,5 @@
 package nextjs.raw.navigation;
 
-import genes.ts.Undefinable;
-
 /**
  * How much of a route `router.prefetch` loads.
  *
@@ -31,14 +29,12 @@ enum abstract PrefetchKind(String) to String {
  * `onInvalidate` runs when the prefetched data becomes stale.
  *
  * Next types both fields as optional, which allows `undefined` but not
- * `null`. `kind` is therefore `Undefinable`: a `PrefetchKind` value converts
- * to it implicitly, and TypeScript never sees a `null` kind. This works around
- * a genes-ts gap (nxhx-s8y.2.14): with `@:ts.optional`, genes asserts a
- * `PrefetchKind` variable to `T | null`, which strict TypeScript rejects.
+ * `null`, so both have `@:ts.optional`.
  */
 @:ts.type("NonNullable<Parameters<ReturnType<typeof import('next/navigation').useRouter>['prefetch']>[1]>")
 typedef PrefetchOptions = {
-	@:optional var kind:Undefinable<PrefetchKind>;
+	@:ts.optional
+	@:optional var kind:PrefetchKind;
 	@:ts.optional
 	@:optional var onInvalidate:Void->Void;
 }
