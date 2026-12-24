@@ -83,7 +83,9 @@ may use parent segments only while remaining inside the discovered workspace,
 which permits an application package to consume a reviewed sibling Haxe
 package. Setup rejects missing roots, symlinks, workspace escapes, empty Haxe
 files, and default-package application modules that cannot be included
-safely. It derives the compiler HXML, entry point, planner installation,
+safely. A shared `import.hx` file is accepted: Haxe adds its imports to every
+module of its folder and below, and it has no package declaration. Setup
+derives the compiler HXML, entry point, planner installation,
 package includes, genes defines, output extension, and pinned toolchain
 identities into the manifest-owned `.nextjshx/toolchain/` tree. Those are not
 user configuration.

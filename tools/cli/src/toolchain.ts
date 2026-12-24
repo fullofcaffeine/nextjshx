@@ -186,6 +186,11 @@ function haxePackages(
           "Write the module in the file, or delete the file, then run the command again.",
         );
       }
+      if (entry.name === "import.hx") {
+        // Haxe adds this file's imports to every module of its folder and
+        // below. It is not a module: it has no package and gives no root.
+        continue;
+      }
       const match = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;/m.exec(source);
       if (match === null) {
         if (

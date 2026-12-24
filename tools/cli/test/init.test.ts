@@ -1701,6 +1701,35 @@ test("setup refuses modified compiler-owned toolchain bytes", () => {
   }
 });
 
+test("setup accepts a shared import.hx, which is not a module and has no package", () => {
+  const root = fixtureRoot();
+  try {
+    runInitCommand({ start: root, command: "setup", runtime: runtime([]) });
+    const hxml = path.join(root, ".nextjshx/toolchain/nextjshx.hxml");
+    const before = readFileSync(hxml, "utf8");
+    const preludePath = path.join(root, "haxe/import.hx");
+    const setup = (): unknown =>
+      runInitCommand({ start: root, command: "setup", runtime: runtime([]) });
+    writeFileSync(preludePath, "import haxe.ds.Option;\n", "utf8");
+    setup();
+    assert.equal(readFileSync(hxml, "utf8"), before);
+
+    // An empty file is the state of a save, so it is still refused.
+    writeFileSync(preludePath, "", "utf8");
+    assert.throws(setup, /empty/);
+    // Only the exact name is special: another file needs its package.
+    rmSync(preludePath);
+    writeFileSync(
+      path.join(root, "haxe/imports.hx"),
+      "import haxe.ds.Option;\n",
+      "utf8",
+    );
+    assert.throws(setup, /default-package Haxe module/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("setup refuses unowned entries inside the compiler-owned toolchain", () => {
   const root = fixtureRoot();
   try {

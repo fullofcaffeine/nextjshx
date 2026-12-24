@@ -565,7 +565,8 @@ function haxePackage(file) {
 
 // Returns a check for whether a source names an excluded code file: by its
 // Haxe module path, by its bare type name from a module that sees the package
-// (the same package, or a wildcard import of it), by its package export, or by
+// (the same package, or a wildcard import of it), by a wildcard import of its
+// package in an import.hx, by its package export, or by
 // a relative import of its file name. The bare-name check reads identifier
 // tokens, so a comment or string that mentions the name does not count.
 function referenceCheck(file, root) {
@@ -578,6 +579,9 @@ function referenceCheck(file, root) {
       if (pkg === null || !counted.endsWith(".hx")) return false;
       const texts = lexHaxe(text).map((token) => token.text);
       const wildcard = texts.join(" ").includes(`import ${pkg.split(".").join(" . ")} . * ;`);
+      // An import.hx gives its imports to every module of its package and below,
+      // so a wildcard there can hide a use in another file. Name each module.
+      if (wildcard && path.basename(counted) === "import.hx") return true;
       return (haxePackage(counted) === pkg || wildcard) && texts.includes(name);
     };
   }

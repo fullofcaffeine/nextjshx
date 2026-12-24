@@ -388,6 +388,9 @@ test("the excluded-code check finds Haxe, bare same-package, package, and relati
       // Another package sees the bare name through a wildcard import, and not without one.
       "app/haxe/app/Wild.hx": "package app;\n\nimport x.ui.*;\n\nvar sheet:Sheet;\n",
       "app/haxe/app/Other.hx": "package app;\n\nvar sheet:Sheet;\n",
+      // A wildcard in an import.hx reaches other files, so it is a finding without a bare name.
+      "app/haxe/app/import.hx": "import x.ui.*;\n",
+      "app/haxe/app/named/import.hx": "import x.ui.Button;\n",
     };
     for (const [file, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -400,6 +403,7 @@ test("the excluded-code check finds Haxe, bare same-package, package, and relati
       files: [
         ...entries("a", ["ui/src/command.tsx", "app/Page.hx", "app/page.tsx", "app/Clean.hx"]),
         ...entries("a", ["ui/haxe/x/ui/Button.hx", "ui/haxe/x/ui/Card.hx", "app/haxe/app/Wild.hx", "app/haxe/app/Other.hx"]),
+        ...entries("a", ["app/haxe/app/import.hx", "app/haxe/app/named/import.hx"]),
         ...entries("b", ["ui/src/sheet.tsx", "ui/haxe/x/ui/Sheet.hx", "app/Page.hx"]),
       ],
     };
@@ -409,6 +413,7 @@ test("the excluded-code check finds Haxe, bare same-package, package, and relati
       "a: app/Page.hx -> ui/haxe/x/ui/Sheet.hx",
       "a: ui/haxe/x/ui/Button.hx -> ui/haxe/x/ui/Sheet.hx",
       "a: app/haxe/app/Wild.hx -> ui/haxe/x/ui/Sheet.hx",
+      "a: app/haxe/app/import.hx -> ui/haxe/x/ui/Sheet.hx",
     ]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

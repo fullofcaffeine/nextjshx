@@ -369,8 +369,7 @@ export default nextConfig;
     "utf8",
   );
   for (const fragment of [
-    "import todoapp.client.TodoPlanning.project;",
-    "final planning = project(projection.visible);",
+    "final planning = TodoPlanning.project(projection.visible);",
     "<BarChart",
     "<CartesianGrid",
     "<XAxis",
@@ -657,12 +656,14 @@ async function verifyGeneratedOutput() {
   for (const boardFragment of [
     "TodoDiscovery.boardLanes(projection.visible)",
     'className="board-grid" role="group" aria-label="Todo status board"',
-    'data-board-lane="open" aria-labelledby="board-open-title"',
-    'data-board-lane="completed" aria-labelledby="board-completed-title"',
+    'SortableTodoList.boardLane("open", ',
+    'SortableTodoList.boardLane("completed", ',
+    'data-board-lane={lane} aria-labelledby={"board-" + lane + "-title"}',
     'data-sortable-list="open-field-notes"',
     'data-sortable-list="completed-field-notes"',
-    "reorder(openIds, event)",
-    "reorder(completedIds, event)",
+    "sortable(lanes.open, ",
+    "sortable(lanes.completed, ",
+    "reorder(ids, event)",
   ]) {
     assert(
       sortableList.includes(boardFragment),
@@ -671,8 +672,8 @@ async function verifyGeneratedOutput() {
   }
   assert.equal(
     sortableList.split("<DragDropProvider onDragEnd=").length - 1,
-    3,
-    "sortable workbench must keep one list provider and one provider per status lane",
+    1,
+    "sortable workbench must render the list and both status lanes through one provider helper",
   );
   assert(
     sortableList.includes('import {BarChart, CartesianGrid, XAxis, YAxis, Bar} from "recharts"'),

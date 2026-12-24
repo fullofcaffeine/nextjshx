@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
-  "date": "2026-12-23",
-  "madeFrom": "2c5545b137f7a91c53b9d4832b65ee24c01d7022",
+  "date": "2026-12-24",
+  "madeFrom": "95392f1dd075c1a5ae9bb9fbbd9fcac03818c04c",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -266,7 +266,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M08/haxe.patch",
-      "sha256": "a36cf04e9c9a6fd221965f5de7fa40cce5a1462d7d0e5d6e793dd915c3cf0d79"
+      "sha256": "8fdf5a5e4f40553784c57030f5330926b750867f3b3b881ae73f518fd15de1b8"
     },
     {
       "path": "benchmarks/dx-mistakes/M08/meta.json",
@@ -298,7 +298,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M10/haxe.patch",
-      "sha256": "5dcda12c6fd730c7ade716dba7b559f04b7419e745a3d96b8f0edebab870de45"
+      "sha256": "b833c79e8162ae8372ba7c9fdf3dcd5a49cb7f6c746a969f839f63ec3919c01b"
     },
     {
       "path": "benchmarks/dx-mistakes/M10/meta.json",
@@ -314,7 +314,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M11/haxe.patch",
-      "sha256": "9defa294fe53653478adba20ac4642592e25a1d6463bec9e9af31b0d04dec304"
+      "sha256": "6b732def1d019490108d97ac683c553742c96bbc970e713faf613e84a99ed860"
     },
     {
       "path": "benchmarks/dx-mistakes/M11/meta.json",
@@ -678,7 +678,7 @@
     },
     {
       "path": "scripts/benchmarks/dx-tokens.mjs",
-      "sha256": "e87f88078c87a8f6ec98063b3f11551c3f6405a9d3e48707211affb6b63ce6f6"
+      "sha256": "1428e82e006e514b1b41765ef640711dc3a537bbae21c9296bde850a8ebaa2be"
     },
     {
       "path": "scripts/testing/bounded-browser.mjs",
