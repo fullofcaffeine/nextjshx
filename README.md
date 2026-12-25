@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
-    <img src="docs/assets/logo-light.svg" alt="NextJsHx" width="420" />
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg" />
+    <img src=".github/assets/logo-light.svg" alt="NextJsHx" width="420" />
   </picture>
 </h1>
 
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="examples/todoapp-next"><img src="docs/assets/field-ledger.gif" alt="Field Ledger, a sample app: the command dialog finds the board command, the list becomes a board, and a priority filter changes the planning chart" width="820" /></a>
+  <a href="examples/todoapp-next"><img src=".github/assets/field-ledger.gif" alt="Field Ledger, a sample app: the command dialog finds the board command, the list becomes a board, and a priority filter changes the planning chart" width="820" /></a>
 </p>
 
 <p align="center">
@@ -186,12 +186,12 @@ fictional.
 
 <table>
   <tr>
-    <td width="50%"><a href="examples/showcase-landing"><img src="docs/assets/showcase-landing.webp" alt="Pelagic Signal, a landing page for a marine instrument" /></a><br /><strong>Pelagic Signal</strong>: a landing page with an interactive tide dial</td>
-    <td width="50%"><a href="examples/showcase-commerce"><img src="docs/assets/showcase-commerce.webp" alt="Common Ground, a store for growing plants in small spaces" /></a><br /><strong>Common Ground</strong>: a store with filters and a cart</td>
+    <td width="50%"><a href="examples/showcase-landing"><img src=".github/assets/showcase-landing.webp" alt="Pelagic Signal, a landing page for a marine instrument" /></a><br /><strong>Pelagic Signal</strong>: a landing page with an interactive tide dial</td>
+    <td width="50%"><a href="examples/showcase-commerce"><img src=".github/assets/showcase-commerce.webp" alt="Common Ground, a store for growing plants in small spaces" /></a><br /><strong>Common Ground</strong>: a store with filters and a cart</td>
   </tr>
   <tr>
-    <td width="50%"><a href="examples/showcase-field-atlas"><img src="docs/assets/showcase-field-atlas.webp" alt="Field Atlas, an ecological research site" /></a><br /><strong>Field Atlas</strong>: a research site with MDX and charts</td>
-    <td width="50%"><a href="examples/showcase-blog"><img src="docs/assets/showcase-blog.webp" alt="Moraine, a field journal" /></a><br /><strong>Moraine</strong>: a journal with typed article routes</td>
+    <td width="50%"><a href="examples/showcase-field-atlas"><img src=".github/assets/showcase-field-atlas.webp" alt="Field Atlas, an ecological research site" /></a><br /><strong>Field Atlas</strong>: a research site with MDX and charts</td>
+    <td width="50%"><a href="examples/showcase-blog"><img src=".github/assets/showcase-blog.webp" alt="Moraine, a field journal" /></a><br /><strong>Moraine</strong>: a journal with typed article routes</td>
   </tr>
 </table>
 
