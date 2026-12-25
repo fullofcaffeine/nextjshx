@@ -23,8 +23,8 @@ typedef TodoPlanningSnapshot = {
  */
 function project(todos:Array<Todo>):TodoPlanningSnapshot {
 	final priorities:Array<TodoPriority> = [Critical, Important, Routine];
-	final rows = priorities.map(priority -> {
-		final matching = todos.filter(todo -> todo.priority == priority);
+	final rows = priorities.mapWithIndex((priority, index) -> {
+		final matching = todos.filter(todo -> rowIndex(todo.priority) == index);
 		final completed = matching.filter(todo -> todo.completed).length;
 		return StackedBars.row(priority, matching.length - completed, completed);
 	});
@@ -37,5 +37,14 @@ function project(todos:Array<Todo>):TodoPlanningSnapshot {
 		completionPercent: total == 0 ? 0 : Math.round(completed / total * 100),
 		urgentOpen: rows[0].primary,
 		rows: rows
+	};
+}
+
+/** The chart row of a priority. A new priority does not compile until it has a row here. */
+private function rowIndex(priority:TodoPriority):Int {
+	return switch priority {
+		case Critical: 0;
+		case Important: 1;
+		case Routine: 2;
 	};
 }

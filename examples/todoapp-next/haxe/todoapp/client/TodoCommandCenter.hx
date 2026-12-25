@@ -229,11 +229,14 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 function commandItem(command:TodoCommand, select:Void->Void):Element {
 	// cmdk searches `value` and `keywords`, not the children. So the keywords
 	// also hold the text that the user can read.
+	final value = command.value;
+	final keywords = [command.label, command.description].concat(command.keywords);
+	final focus = command.focus ?? Trigger;
 	return <UiCommandItem
-		key={command.value}
-		value={command.value}
-		keywords={[command.label, command.description].concat(command.keywords)}
-		focusTargetId={command.focus ?? Trigger}
+		key={value}
+		value={value}
+		keywords={keywords}
+		focusTargetId={focus}
 		onSelect={_ -> select()}
 	>
 		<span className="command-item-code" aria-hidden="true">{command.code}</span>
@@ -243,11 +246,17 @@ function commandItem(command:TodoCommand, select:Void->Void):Element {
 
 /** Builds the dialog row that opens one visible Todo record. */
 function todoCommandItem(todo:Todo, props:TodoCommandCenterProps):Element {
-	final itemValue = 'todo:open:${todo.id}';
+	final value = 'todo:open:${todo.id}';
+	final keywords = [
+		todo.title,
+		todo.note,
+		todo.priority.value(),
+		todo.completed ? "complete" : "open"
+	];
 	return <UiCommandItem
-		key={itemValue}
-		value={itemValue}
-		keywords={[todo.title, todo.note, todo.priority.value(), todo.completed ? "complete" : "open"]}
+		key={value}
+		value={value}
+		keywords={keywords}
 		onSelect={_ -> {
 			props.setOpen(false);
 			props.router.push(TodoDetailPage.href({id: todo.id}));

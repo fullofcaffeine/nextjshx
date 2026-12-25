@@ -80,17 +80,14 @@ Slot is available when a source-owned component is not needed:
 
 Command follows the same source-ownership rule but keeps application intent out
 of the TSX wrapper. The native component composes cmdk and Radix dialog
-behavior; Haxe supplies exact props and a closed command identity:
+behavior; Haxe supplies exact props and one typed record for each
+command:
 
 ```haxe
-final commandLabel = label(command);
-final commandKeywords = [commandLabel].concat(keywords(command));
-final select = function(_value:String):Void {
-	execute(command, props);
-};
+final keywords = [command.label, command.description].concat(command.keywords);
 
-<UiCommandItem value={value(command)} keywords={commandKeywords} onSelect={select}>
-	{commandLabel}
+<UiCommandItem value={command.value} keywords={keywords} onSelect={_ -> select()}>
+	{command.label}
 </UiCommandItem>
 ```
 

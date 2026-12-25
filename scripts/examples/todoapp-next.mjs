@@ -356,6 +356,9 @@ export default nextConfig;
   for (const fragment of [
     "final priorities:Array<TodoPriority> = [Critical, Important, Routine];",
     "StackedBars.row(priority, matching.length - completed, completed)",
+    "case Critical: 0;",
+    "case Important: 1;",
+    "case Routine: 2;",
   ]) {
     assert(planning.includes(fragment), `typed Todo planning source lost ${fragment}`);
   }

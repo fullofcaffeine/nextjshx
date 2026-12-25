@@ -1,7 +1,7 @@
 # Typed command surfaces with cmdk
 
 NextJsHx uses `cmdk` as the headless interaction engine for searchable command
-surfaces while keeping application commands closed and exhaustive in Haxe. The
+surfaces while keeping application commands typed and complete in Haxe. The
 package owns filtering, keyboard traversal, selection, and its Radix-backed
 dialog behavior. The Haxe application owns command identity, payloads, URL and
 navigation intents, and the decision to open or close the controlled dialog.
@@ -11,7 +11,7 @@ The application already had typed URL-backed discovery, typed route hrefs, and
 focusable create/search controls, but no keyboard-first way to compose those
 intents. Sending cmdk's search `String` directly into application dispatch
 would have made every command stringly typed. The reviewed boundary instead
-uses cmdk only to select an item and lets Haxe dispatch a closed command.
+uses cmdk only to select an item and lets Haxe run a typed command.
 
 ## Reviewed package contract
 
@@ -49,46 +49,60 @@ in [`config/package-integrations.json`](../config/package-integrations.json).
 | Faithful raw Haxe layer | `src/nextjs/raw/integrations/cmdk/Command.hx` | Exact supported public props, callback arguments, and direct package imports |
 | Source-owned shadcn layer | `examples/showcase-ui/src/components/ui/command.tsx` | Editable visual structure, opt-in Mod+K shortcut, and deterministic post-close focus policy |
 | Haxe UI facade | `examples/showcase-ui/haxe/showcase/ui/Command.hx` | HXX identities for the source-owned components with exact local extension props |
-| Application semantic layer | `TodoCommandCenter.hx` | Closed commands, checked Todo payloads, exhaustive intent dispatch, typed hrefs, and URL-state operations |
+| Application semantic layer | `TodoCommandCenter.hx` | Complete command records, checked Todo payloads, typed actions, typed hrefs, and URL-state operations |
 
 The source-owned TSX is intentional: shadcn components belong to the
 application and remain editable in their normal ecosystem language. Haxe
 consumes those components through exact externs, so existing TSX and Haxe HXX
 can use one component implementation and one React identity.
 
-## Closed application commands
+## Typed application commands
 
 cmdk calls `onSelect` with an item value string because that is its faithful
 host contract. Application code must not switch on that string. Field Ledger
-captures the already-checked command when it creates each item and ignores the
-host search value:
+describes each command with one record, which also holds the action. The item
+runs that action and ignores the host search value:
 
 ```haxe
-private enum abstract TodoCommand(String) {
-	final FocusCreate = "focus-create";
-	final StatusOpen = "status-open";
-	final ViewBoard = "view-board";
+private typedef TodoCommand = {
+	final value:String;
+	final code:String;
+	final label:String;
+	final description:String;
+	final keywords:Array<String>;
+	final ?focus:TodoFocusTarget;
+	final run:Void->Void;
 }
 
-final commandLabel = label(command);
-final commandDescription = description(command);
-final commandKeywords = [commandLabel, commandDescription].concat(keywords(command));
-final select = function(_value:String):Void {
-	execute(command, props);
-};
+function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
+	return [
+		{
+			value: "lens:status:open",
+			code: "O",
+			label: "Show open work",
+			description: "Write the chosen status to the shareable URL.",
+			keywords: ["status", "active", "unfinished"],
+			run: () -> discovery.selectStatus(Open)
+		}
+		// ...
+	];
+}
+
+final keywords = [command.label, command.description].concat(command.keywords);
 
 <UiCommandItem
-	value={value(command)}
-	keywords={commandKeywords}
-	onSelect={select}
+	value={command.value}
+	keywords={keywords}
+	onSelect={_ -> select()}
 >
-	{commandLabel}
+	{command.label}
 </UiCommandItem>
 ```
 
-`execute` exhaustively handles `TodoCommand` and calls existing typed APIs such
-as `selectStatus(TodoStatusFilter.Open)` and `selectView(TodoView.Board)`. Adding
-a command without updating the dispatcher is therefore a Haxe error. Opening a
+`select` calls `command.run()` and then closes the dialog. Each field without
+`?` is required, so a command without a label or an action is a Haxe error.
+The actions call typed APIs such as `selectStatus` and `selectView`, so a value
+outside the closed filter types is an error too. Opening a
 visible Todo uses a separate function whose parameter is the closed `Todo`
 model and whose destination is produced by `TodoDetailPage.href({id: todo.id})`.
 Because an explicit cmdk value replaces text-derived search, the checked label
@@ -102,8 +116,8 @@ The rejected alternative is string dispatch:
 <UiCommandItem onSelect={value -> dispatchByString(value)} />
 ```
 
-That form can represent misspelled, stale, or payload-free commands and turns
-an exhaustive Haxe decision into a runtime convention.
+That form can represent misspelled, stale, or payload-free commands. An
+unknown text then fails only at run time.
 
 ## HXX checks before TypeScript
 
