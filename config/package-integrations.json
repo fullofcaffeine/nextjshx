@@ -43,6 +43,7 @@
         "examples/showcase-ui/haxe/showcase/ui/Command.hx",
         "examples/todoapp-next/haxe/todoapp/client/TodoCommandCenter.hx",
         "src/nextjs/raw/integrations/cmdk/Command.hx",
+        "tests/showcase-ui/src/showcase_ui/CmdkConsumer.hx",
         "tests/showcase-ui/src/showcase_ui/HxxNegative.hx",
         "tests/showcase-ui/src/showcase_ui/SurfaceConsumer.hx"
       ],
@@ -460,7 +461,6 @@
         }
       ],
       "haxeSources": [
-        "examples/showcase-ui/haxe/showcase/ui/Aria.hx",
         "examples/showcase-ui/haxe/showcase/ui/Badge.hx",
         "examples/showcase-ui/haxe/showcase/ui/Button.hx",
         "examples/showcase-ui/haxe/showcase/ui/Slot.hx"

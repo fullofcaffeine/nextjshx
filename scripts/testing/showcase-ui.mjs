@@ -84,7 +84,7 @@ function verifyHaxeSurfaceSource() {
     "enum abstract InputType",
     "enum abstract SeparatorOrientation",
     "enum abstract SheetSide",
-    "enum abstract AriaHasPopup",
+    "enum abstract ButtonAriaHasPopup",
     "extern class Slot",
     "extern class SlottedBadge",
     "extern class SlottedButton",
@@ -93,8 +93,8 @@ function verifyHaxeSurfaceSource() {
     "extern class UiCommand",
     "extern class UiCommandDialog",
     "extern class UiCommandItem",
-    "typedef UiCommandDialogProps",
-    "typedef UiCommandItemProps",
+    "typedef CommandDialogProps",
+    "typedef CommandItemProps",
     "typedef TextareaProps",
   ]) {
     assert(sources.includes(required), `shared Haxe UI surface lost ${required}`);
@@ -154,6 +154,13 @@ function verifyEmittedTsx() {
     ),
     "source TSX collapsed HXX child-before-parent component evaluation order",
   );
+}
+
+function verifyDirectCmdk() {
+  const emitted = fs.readFileSync(path.join(OUTPUT, "showcase_ui/CmdkConsumer.tsx"), "utf8");
+  assert.match(emitted, /import \{[^}]*CommandRoot[^}]*\} from "cmdk"/, "the cmdk bindings lost their package import");
+  assert.match(emitted, /const input: CommandInputProps = /, "strict TypeScript must see the typed cmdk props");
+  assert(!/\bany\b/.test(emitted), "the cmdk bindings widened emitted TypeScript to any");
 }
 
 function verifyNegativeContracts() {
@@ -303,6 +310,7 @@ try {
   await verifyReactLint();
   run("haxe", ["tests/showcase-ui/build-positive.hxml"]);
   verifyEmittedTsx();
+  verifyDirectCmdk();
   run(TSC, ["--project", "tests/showcase-ui/tsconfig.json", "--pretty", "false"]);
   verifyNegativeContracts();
   console.log(

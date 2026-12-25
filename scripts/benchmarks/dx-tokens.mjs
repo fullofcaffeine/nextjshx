@@ -379,7 +379,9 @@ export function authoredLines(src, tokens) {
 
 // ---------------------------------------------------------- area map
 
-const AREA_KINDS = new Set(["feature", "support", "styles", "config"]);
+// CI writes the files of a "generated" area again and compares the bytes. They
+// have their own row and stay out of Code, as the D1 rules say.
+const AREA_KINDS = new Set(["feature", "support", "generated", "styles", "config"]);
 // D1 reads only the measured pairs, the ones that docs/vision.md names. A
 // supplementary pair is counted for context.
 const PAIR_ROLES = new Set(["measured", "supplementary"]);
@@ -661,8 +663,12 @@ export function measure({ root = ROOT, map = JSON.parse(fs.readFileSync(path.joi
   const label = (areas) => areas.map((area) => area.title.split(" ")[0]).join(", ");
   const code = map.areas.filter((area) => area.kind === "feature" || area.kind === "support");
   const boundary = map.areas.filter((area) => area.boundary === true);
+  const generated = map.areas.filter((area) => area.kind === "generated");
   const groups = [
     ["code", `Code: areas ${label(code)}`, code],
+    ...(generated.length === 0
+      ? []
+      : [["codeAndGenerated", `Code and generated: also ${label(generated)}`, [...code, ...generated]]]),
     ["boundary", `Boundary: areas ${label(boundary)}`, boundary],
     ["all", `All: areas ${label(map.areas)}`, map.areas],
   ];

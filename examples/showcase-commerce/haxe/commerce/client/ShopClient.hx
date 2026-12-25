@@ -67,7 +67,7 @@ class ShopClient {
 		final cards = visible.map(product -> renderProduct(product, cart));
 		final trigger:ButtonProps = {
 			variant: ButtonVariant.Outline,
-			size: ButtonSize.Large,
+			size: ButtonSize.Lg,
 			type: ButtonType.Button,
 			className: "cart-trigger"
 		};
@@ -150,7 +150,7 @@ class ShopClient {
 	static function renderCartLine(line:CartLine, cart:CartModel):Element {
 		final remove:ButtonProps = {
 			variant: ButtonVariant.Ghost,
-			size: ButtonSize.IconSmall,
+			size: ButtonSize.IconSm,
 			type: ButtonType.Button,
 			className: "line-remove",
 			ariaLabel: "Remove one " + line.product.name,
@@ -158,7 +158,7 @@ class ShopClient {
 		};
 		final add:ButtonProps = {
 			variant: ButtonVariant.Ghost,
-			size: ButtonSize.IconSmall,
+			size: ButtonSize.IconSm,
 			type: ButtonType.Button,
 			className: "line-add",
 			ariaLabel: "Add one " + line.product.name,

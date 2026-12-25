@@ -36,9 +36,9 @@ const buttonVariants = cva(
 );
 
 type HaxeAriaButtonProps = {
-  ariaLabel?: React.AriaAttributes["aria-label"];
-  ariaHasPopup?: React.AriaAttributes["aria-haspopup"];
-  ariaPressed?: React.AriaAttributes["aria-pressed"];
+  ariaLabel?: string;
+  ariaHasPopup?: "dialog" | "grid" | "listbox" | "menu" | "tree";
+  ariaPressed?: boolean;
 };
 
 function Button({

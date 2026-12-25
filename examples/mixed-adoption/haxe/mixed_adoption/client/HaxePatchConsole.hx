@@ -49,9 +49,9 @@ class HaxePatchConsole {
 				<small>{band} / closed native module result</small>
 			</div>
 			<div className="console-actions">
-				<UiButton type={ButtonType.Button} size={ButtonSize.Small} variant={ButtonVariant.Outline} onClick={_ -> reading.lower()}>− 04</UiButton>
-				<UiButton type={ButtonType.Button} size={ButtonSize.Small} onClick={_ -> reading.raise()}>+ 04</UiButton>
-				<UiButton type={ButtonType.Button} size={ButtonSize.Small} variant={ButtonVariant.Ghost} onClick={_ -> reading.toggleMode()}>switch mode</UiButton>
+				<UiButton type={ButtonType.Button} size={ButtonSize.Sm} variant={ButtonVariant.Outline} onClick={_ -> reading.lower()}>− 04</UiButton>
+				<UiButton type={ButtonType.Button} size={ButtonSize.Sm} onClick={_ -> reading.raise()}>+ 04</UiButton>
+				<UiButton type={ButtonType.Button} size={ButtonSize.Sm} variant={ButtonVariant.Ghost} onClick={_ -> reading.toggleMode()}>switch mode</UiButton>
 			</div>
 			<NativeSignalCard channel={NativeSignalChannel.Alpha} label="Native component inside Haxe HXX" reading={formatted} band={band} onCalibrate={reading.raise}>
 				<p className="interop-caption">Typed Haxe children cross into source-owned TSX.</p>

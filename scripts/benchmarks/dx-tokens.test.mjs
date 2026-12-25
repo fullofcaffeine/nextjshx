@@ -271,6 +271,41 @@ test("a shared Haxe file counts once in each pair, and the combined total is the
   }
 });
 
+test("a generated area has its own row and total, and stays out of Code", () => {
+  const { root, listFiles } = smallTree({
+    "hx/Button.hx": "extern class Button {}\n",
+    "hx/Page.hx": "function a() return 1;\n",
+    "ts/page.ts": "export const a = 1;\n",
+  });
+  try {
+    const map = {
+      areas: [AREAS[0], { id: "generated", title: "7c Generated", kind: "generated" }],
+      pairs: [
+        {
+          id: "a",
+          title: "A",
+          role: "measured",
+          haxe: {
+            roots: ["hx"],
+            exclude: [],
+            rules: [
+              { area: "generated", paths: ["hx/Button.hx"] },
+              { area: "routes", paths: ["hx/Page.hx"] },
+            ],
+          },
+          twin: { roots: ["ts"], exclude: [], rules: [{ area: "routes", paths: ["ts/**"] }] },
+        },
+      ],
+    };
+    const [pair] = measure({ root, map, listFiles }).pairs;
+    const tokens = Object.fromEntries(pair.groups.map((group) => [group.id, group.haxe.tokens]));
+    assert.deepEqual(tokens, { code: 7, codeAndGenerated: 12, boundary: 7, all: 12 });
+    assert.equal(pair.groups[1].title, "Code and generated: also 7c");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("each pair fails closed on its own files and patterns", () => {
   const { root, listFiles } = smallTree({
     "hx-a/Page.hx": "function a() return 1;\n",
@@ -341,7 +376,9 @@ test("the excluded-code check is per pair: commerce uses the Sheet that Field Le
   const map = JSON.parse(fs.readFileSync(path.join(ROOT, AREA_MAP), "utf8"));
   const sheet = "examples/showcase-ui/haxe/showcase/ui/Sheet.hx";
   assert(map.pairs.find((pair) => pair.id === "field-ledger").haxe.exclude.some((entry) => entry.paths.includes(sheet)));
-  map.pairs.find((pair) => pair.id === "commerce").haxe.exclude.push({ paths: [sheet], reason: "Negative control." });
+  const { haxe } = map.pairs.find((pair) => pair.id === "commerce");
+  haxe.rules = haxe.rules.map((rule) => ({ ...rule, paths: rule.paths.filter((file) => file !== sheet) }));
+  haxe.exclude.push({ paths: [sheet], reason: "Negative control." });
   // measure() itself fails closed and names the file, so the rule lives in the frozen script.
   assert.throws(
     () => measure({ map }),

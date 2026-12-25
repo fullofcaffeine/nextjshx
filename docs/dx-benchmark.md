@@ -107,8 +107,9 @@ The Field Ledger pair (measured):
 | 4 | Data store: the persistence store | `persistence/` | `lib/todos/store.ts` |
 | 5 | Client components and Hooks | `client/` | `components/`, `lib/mutation-feedback.ts`, `lib/todos/lens.ts` |
 | 6 | API Route Handler | `routes/` | `app/api/` |
-| 7a | App-owned externs and bindings | `persistence/NodeFiles.hx`, `persistence/NodeProcess.hx`, the Haxe UI bindings | none |
+| 7a | App-owned externs and bindings | `persistence/NodeFiles.hx`, `persistence/NodeProcess.hx`, `showcase-ui/ui-externs.json` | none |
 | 7b | shadcn primitives | `showcase-ui/src/components/ui/`, `showcase-ui/src/lib/` | `components/ui/`, `lib/utils.ts` |
+| 7c | Generated externs | Badge, Button, Card, Command, Input, and Textarea in `showcase-ui/haxe/showcase/ui/` | none |
 | 8 | Styles | `ui/TodoStyles.hx`, `examples/todoapp-next/styles/*.css`, `showcase-ui/src/styles/*.css` | `app/**/*.css` |
 | 9 | Config | in `examples/todoapp-next/`: `next.config.mjs`, `nextjshx.config.json`, `package.json`, `tsconfig.json`, `app/environment.d.ts`; in `showcase-ui/`: `components.json`, `package.json` | `next.config.ts`, `package.json`, `tsconfig.json`, `eslint.config.mjs`, `postcss.config.mjs`, `components.json` |
 
@@ -126,8 +127,9 @@ The commerce pair (supplementary):
 | 4 | Data store: the product catalogue | `domain/ProductCatalog.hx` | `lib/catalog.ts` |
 | 5 | Client components and Hooks | `client/`: the storefront and the cart Hook | `components/shop.tsx`, `hooks/` |
 | 6 | API Route Handler | none | none |
-| 7a | App-owned externs and bindings | the Haxe UI bindings it uses (Aria, Badge, Button, Card, Icons, Sheet), `showcase-ui/src/icons.ts` | none |
+| 7a | App-owned externs and bindings | the Haxe UI bindings that people write (Icons, Sheet), `showcase-ui/src/icons.ts`, `showcase-ui/ui-externs.json` | none |
 | 7b | shadcn primitives | badge, button, card, and sheet in `showcase-ui/src/components/ui/`, `showcase-ui/src/lib/` | `components/ui/`, `lib/utils.ts` |
+| 7c | Generated externs | Badge, Button, and Card in `showcase-ui/haxe/showcase/ui/` | none |
 | 8 | Styles | `examples/showcase-commerce/styles/app.css`, `showcase-ui/src/styles/theme.css` | `app/commerce.css`, `app/globals.css` |
 | 9 | Config | in `examples/showcase-commerce/`: `next.config.mjs`, `nextjshx.config.json`, `package.json`, `tsconfig.json`, `app/environment.d.ts`; in `showcase-ui/`: `components.json`, `package.json` | `next.config.ts`, `package.json`, `tsconfig.json`, `eslint.config.mjs`, `postcss.config.mjs`, `components.json` |
 
@@ -149,6 +151,11 @@ paths are under `benchmarks/commerce-ts/`. Notes on the commerce map:
 The groups that D1 uses:
 
 - **Code** is areas 1 to 7b. This is the D1 "overall" value.
+- **Code and generated** also counts area 7c. Nobody writes these files: a
+  script reads the declarations (`.d.ts`) that TypeScript emits for the
+  components, and CI (`npm run test:ui-externs`) writes the files again and
+  compares the bytes. So the D1 rules leave them out of Code. The settings of
+  that script, `ui-externs.json`, count in area 7a.
 - **Boundary** is areas 2, 3, and 6: Server Actions, codecs and validation, and
   Route Handlers.
 - **Feature areas** are areas 1 to 6, one by one.
@@ -350,7 +357,7 @@ review. The import columns are only its raw data.
 
 #### Current value after the density work
 
-**No D1 target is met today.** Field Ledger in Haxe needs 1.40 times the
+**No D1 target is met today.** Field Ledger in Haxe needs 1.29 times the
 twin's code tokens. The twin did not change (12,422 code tokens).
 
 | After | Code | Ratio | Client (area 5) | Boundary | Imports in code |
@@ -359,10 +366,20 @@ twin's code tokens. The twin did not change (12,422 code tokens).
 | nxhx-s8y.3.8: derived decoders and tables, and the action Hook | 19,348 | 1.56 | 10,214 | 2,258 (1.77) | 287 |
 | nxhx-s8y.3.5, first file: `SortableTodoList.hx` and a shared `client/import.hx` | 18,758 | 1.51 | 9,624 | 2,258 (1.77) | 278 |
 | nxhx-s8y.3.5, the other files of `client/` | 17,390 | 1.40 | 8,256 | 2,258 (1.77) | 237 |
+| nxhx-s8y.3.26: UI externs generated from TypeScript | 15,990 | 1.29 | 8,256 | 2,258 (1.77) | 222 |
 
 - **Text tables in nxhx-s8y.3.8.** About 737 of its 2,046 saved tokens moved
   into NextJsHx code that has no npm package on the twin's side. D1 does not
-  count that code as free. With it, the ratio today is about 1.46.
+  count that code as free. With it, the ratio today is about 1.35.
+- **What nxhx-s8y.3.26 changed.** A script now writes the Haxe description of
+  six UI modules, which had 1,490 tokens. Its settings add 107, and simpler
+  types in the components remove 17. The projection was a saving of about
+  1,420 tokens, and the result is 1,400.
+- **Only this repository can run that script today.** An app that starts from
+  NextJsHx cannot, until the command of nxhx-s8y.6.34 exists. If such an app
+  writes the six files by hand, as this app did before, its ratio is about
+  1.40. The generated files are longer than the old ones, because they list
+  more props: 4,635 tokens, which gives 1.66 for Code and generated.
 - **What nxhx-s8y.3.5 changed first.** `SortableTodoList.hx` now uses `map`, short enum names,
   and small helper functions. The projection was a saving of 597 to 895
   tokens, and the result is 590, so it missed by 7 tokens. The first version
@@ -540,7 +557,7 @@ times in the boundary areas.
 
 The bet gate in the vision uses softer limits: at most 1.2 times overall, and
 at most 0.80 times in the boundary areas. The D1 targets and the bet-gate
-limits read only the measured pairs. Today that is Field Ledger: 1.40 overall
+limits read only the measured pairs. Today that is Field Ledger: 1.29 overall
 and 1.77 in the boundary areas (see
 [the current value](#current-value-after-the-density-work)). The Learn dashboard pair joins them when its
 port exists. The supplementary commerce pair and the combined total never
@@ -1083,6 +1100,7 @@ says more.
 | 2026-12-23 | `2636460beaa24a39f9ab11ce04056cdcf886e7300e40f121233fe0411bd7206b` | `2c5545b` | Mistakes M07, M09, M19, and M20 moved to the new mutation Hook of Field Ledger (nxhx-s8y.3.8). `ActionHook` of NextJsHx now owns the Server Function call, the lock, and the retry, and the app keeps the online status, the replay id, and the messages. All four patches stay in `client/MutationHook.hx`. M07 is the same edit. M09 memoizes `submit` and leaves out `operation`, because the app has no other dependency list. M19 gives the ready state as the state for a failed call, which has the effect of the twin's patch. M20 retries through `submit`, which makes a new id. The catalogue rows of M09 and M19, the four `meta.json` files, and a comment in the witness of M09 follow. The mistake sentences, the witness checks, the twin, and the stage rules did not change. A run of the four on both sides gave four ties in the same bands as before. No row needs stage 0. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved 73a4435a4e4732d81290f3c7532f9081f686ded6 by claude-fable-5-2 |
 | 2026-12-24 | `e783b6cf7ef4bd1b983a9236b3218a0dce278a47763053fdc4f855f517ee682d` | `95392f1` | The patches of mistakes M08, M10, and M11 follow the shorter `client/SortableTodoList.hx` of Field Ledger (nxhx-s8y.3.5). The context lines changed, and in M10 the changed line has a short enum name. Each mistake is the same edit at the same place. `scripts/benchmarks/dx-tokens.mjs` now also refuses a wildcard import, in an `import.hx`, of a package that holds an excluded file, because such an import can hide a use in another file. No count of any file changed with this rule. A run of the three on both sides gave the recorded stages and three ties. No witness, twin, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved 6181ae3e4c2dca52d14cc8e1a141b464a9a8b783 by claude-fable-5-2 |
 | 2026-12-25 | `881d2aeacb29742464018e111225a97d48bc9779dd92adbea8abc8e0a573d2a9` | `a077b8a` | The patches of mistakes M02, M04, M05, M06, and M15 follow the shorter client files of Field Ledger (nxhx-s8y.3.5). The context lines changed. In M02, M04, and M15 the changed line also has shorter local names (`todo.id`, `state.phase`). Each mistake is the same edit at the same place. A run of the five on both sides gave the recorded stages and five ties. No witness, twin, script, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved 267f205bd542b34350a73ece183fb6c8d7e90c80 by claude-opus-5-6 |
+| 2026-12-25 | `3a15193f38c2d65d9f0d4424c8cb062d27740bafc9d72bc9a9e9d0b721468a18` | `bcca36f` | Generated UI externs (nxhx-s8y.3.26). `dx-tokens.mjs` has a new kind of area, `generated`, with its own row and total outside Code. `dx-areas.json` puts six Haxe UI files (three for commerce) in the new area 7c by exact name, and the settings of the generator in area 7a. `d7-editor-answers.json` is recorded again, because names such as `Small` changed; all 14 questions and 6 controls still work. No twin, witness, patch, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | pending review |
 
 ## D7 editor support
 

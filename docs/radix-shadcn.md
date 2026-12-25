@@ -18,7 +18,7 @@ contract directly.
 | --- | --- | --- |
 | Radix/runtime packages | `@radix-ui/react-slot` 1.3.0, `@radix-ui/react-dialog` 1.1.19, and `cmdk` 1.1.1 | Slot prop merging, Dialog/Sheet state, command filtering and selection, portal, overlay, focus trap, Escape dismissal, and focus restoration |
 | Source-owned shadcn | `examples/showcase-ui/src/components/ui/*.tsx` | Editable visual composition, Tailwind classes, CVA variants, and the normal shadcn update boundary |
-| Haxe facade | `examples/showcase-ui/haxe/showcase/ui/*.hx` | Closed variants, exact props and callbacks, and separate plain versus `asChild` component identities |
+| Haxe facade | `examples/showcase-ui/haxe/showcase/ui/*.hx`, most of it [generated from the TSX types](../examples/showcase-ui/README.md#change-a-component) | Closed variants, exact props and callbacks, and separate plain versus `asChild` component identities |
 | HXX checker | pinned `genes-ts` compiler | Resolves tags and spreads and rejects invalid props or children at the authored Haxe span |
 | Independent parity checks | strict TypeScript, Next, and Chromium | Validate the emitted native module graph and real runtime behavior |
 

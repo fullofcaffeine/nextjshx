@@ -3,6 +3,7 @@
 This private workspace is the design system shared by the examples. The shadcn,
 Radix, cmdk, CVA, Tailwind, and Lucide implementations remain ordinary source
 TSX. The parallel `haxe/showcase/ui` tree describes their precise Haxe surface.
+A script generates most of it from the TypeScript types.
 
 ## Why this split?
 
@@ -21,6 +22,24 @@ There is no wrapper component at runtime.
 In a vanilla Next app, application TSX imports these components directly. HXX
 does the same after Haxe validates the markup, so emitted code still looks like
 handwritten `<Button>`, `<SheetTrigger>`, or `<CommandItem>`.
+
+## Change a component
+
+1. Change the `.tsx` file.
+2. Run `npm run bindings:ui:update` in the root folder. It writes the Haxe file
+   of the component again.
+3. Read the diff. Then run the tests below.
+
+CI runs the generator again and compares the bytes, so the Haxe files always
+match the components. The generator does not guess: it stops on a type that it
+does not know and names the prop. Then make the type simpler in the component,
+or name the prop under `omit` in [`ui-externs.json`](ui-externs.json) with a
+reason. That file also lists the Haxe files that people still write by hand:
+`Icons.hx`, `Separator.hx`, `Sheet.hx`, and `Slot.hx`.
+
+React gives about 280 DOM props to each component. A generated type holds the
+props of the component, the props of its HTML element, and a short list of
+common DOM props such as `id`, `title`, and `onClick`.
 
 ## The same component contract in vanilla TSX
 
@@ -45,7 +64,9 @@ The Haxe side is a zero-runtime declaration, not another component:
 
 ```haxe
 typedef SlottedButtonProps = {
-	> ButtonAppearanceProps,
+	@:ts.optional
+	final ?variant:ButtonVariant;
+	// ...
 	final asChild:Bool;
 	final children:Element;
 }
@@ -70,7 +91,7 @@ checks canonical TSX, and runs the native TypeScript and React lint contracts.
 
 ## Gotchas
 
-- Update native shadcn source and its Haxe declaration together.
+- Do not change a generated Haxe file by hand. Change the component.
 - `Slot`-backed components accept one React element, not arbitrary text or
   multiple children.
 - Search text from cmdk is not automatically a trusted application command.

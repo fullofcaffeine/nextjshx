@@ -1,0 +1,18 @@
+{
+  "source": "src/components/ui",
+  "output": "haxe/showcase/ui",
+  "package": "showcase.ui",
+  "importPath": "@nextjshx/showcase-ui",
+  "modules": ["badge", "button", "card", "command", "input", "textarea"],
+  "handwritten": ["Icons", "Separator", "Sheet", "Slot"],
+  "prefix": { "button": "Ui", "command": "Ui", "input": "Ui" },
+  "childless": ["CommandSeparator"],
+  "values": { "Input.type": ["email", "number", "search", "text"] },
+  "omit": {
+    "command/asChild": "Some cmdk parts fail when a child replaces their element.",
+    "command/container": "The dialog always uses the document body.",
+    "command/filter": "A custom search order is not in use.",
+    "command/capture": "Only a file input uses it.",
+    "input/capture": "Only a file input uses it."
+  }
+}

@@ -51,6 +51,7 @@ import showcase.ui.Textarea.Textarea;
  */
 class SurfaceConsumer {
 	public static function main():Void {
+		CmdkConsumer.render();
 		render();
 	}
 
@@ -94,8 +95,8 @@ class SurfaceConsumer {
 				</CardHeader>
 				<CardContent {...part}><UiInput {...input} /><Textarea {...textarea} /></CardContent>
 				<CardFooter {...part}>
-					<UiButton variant={ButtonVariant.Outline} size={ButtonSize.Small} type={ButtonType.Button} onClick={event -> event.preventDefault()}>Continue</UiButton>
-					<SlottedButton variant={ButtonVariant.Link} size={ButtonSize.Small} asChild><a href="#contract-button">Open work</a></SlottedButton>
+					<UiButton variant={ButtonVariant.Outline} size={ButtonSize.Sm} type={ButtonType.Button} onClick={event -> event.preventDefault()}>Continue</UiButton>
+					<SlottedButton variant={ButtonVariant.Link} size={ButtonSize.Sm} asChild><a href="#contract-button">Open work</a></SlottedButton>
 				</CardFooter>
 			</Card>
 			<Separator orientation={SeparatorOrientation.Horizontal} decorative />

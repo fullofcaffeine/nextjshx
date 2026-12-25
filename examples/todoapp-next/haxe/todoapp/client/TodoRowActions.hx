@@ -49,8 +49,8 @@ class TodoRowActions {
 		final statusMessage = !(toggle.online && remove.online) ? "Offline. Reconnect before changing this note." : pending ? "Saving optimistic change…" : status.message;
 		return <div className="row-actions" data-optimistic-completed={optimisticCompleted} data-optimistic-visible={optimisticVisible} aria-busy={pending}>
 			<div className="row-action-buttons">
-					<NextForm action={toggle.action} className="row-action-form"><input type="hidden" name="id" value={props.id} /><UiButton variant={Outline} size={Small} type={Submit} disabled={locked || !toggle.online} className="row-action toggle-action" ariaLabel={(props.completed ? "Reopen " : "Complete ") + props.title}>{toggle.pending ? "Updating…" : optimisticCompleted ? "Reopen" : "Complete"}</UiButton></NextForm>
-					<NextForm action={remove.action} className="row-action-form"><input type="hidden" name="id" value={props.id} /><UiButton variant={Destructive} size={Small} type={Submit} disabled={locked || !remove.online} className="row-action remove-action" ariaLabel={"Delete " + props.title}>{remove.pending ? "Removing…" : "Delete"}</UiButton></NextForm>
+					<NextForm action={toggle.action} className="row-action-form"><input type="hidden" name="id" value={props.id} /><UiButton variant={Outline} size={Sm} type={Submit} disabled={locked || !toggle.online} className="row-action toggle-action" ariaLabel={(props.completed ? "Reopen " : "Complete ") + props.title}>{toggle.pending ? "Updating…" : optimisticCompleted ? "Reopen" : "Complete"}</UiButton></NextForm>
+					<NextForm action={remove.action} className="row-action-form"><input type="hidden" name="id" value={props.id} /><UiButton variant={Destructive} size={Sm} type={Submit} disabled={locked || !remove.online} className="row-action remove-action" ariaLabel={"Delete " + props.title}>{remove.pending ? "Removing…" : "Delete"}</UiButton></NextForm>
 			</div>
 			<div className="row-action-feedback">
 				<p className={failed ? "row-action-status is-error" : "row-action-status"} data-phase={status.phase} aria-live="polite">{statusMessage}</p>

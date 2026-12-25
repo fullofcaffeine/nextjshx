@@ -3,7 +3,7 @@ package todoapp.client;
 import nextjs.raw.navigation.AppRouterInstance;
 import showcase.ui.Button.ButtonType;
 import showcase.ui.Button.ButtonVariant;
-import showcase.ui.Aria.AriaHasPopup;
+import showcase.ui.Button.ButtonAriaHasPopup;
 import showcase.ui.Command.UiCommandDialog;
 import showcase.ui.Command.UiCommandEmpty;
 import showcase.ui.Command.UiCommandGroup;

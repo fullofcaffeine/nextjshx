@@ -133,12 +133,8 @@ const CODE_USES = [
   { lane: "next.components", use: /\bnextjs\.(?:raw\.)?(?:components|font)\./ },
   { lane: "integration.dnd-kit", use: /\bnextjs\.(?:raw\.)?integrations\.dndkit\./ },
   { lane: "integration.recharts", use: /\bnextjs\.(?:raw\.)?integrations\.recharts\./ },
-  // The shared UI uses cmdk, so every app that compiles the shared UI does.
-  {
-    lane: "integrations.runtime",
-    files: ["src/nextjs/raw/integrations/cmdk/**"],
-    use: /\bnextjs\.raw\.integrations\.cmdk\./,
-  },
+  // No app uses the cmdk bindings of src/. The showcase.ui lane compiles them
+  // and checks them against the package.
   {
     lane: "integrations.runtime",
     files: ["src/nextjs/integrations/nuqs/**", "src/nextjs/raw/integrations/nuqs/**"],

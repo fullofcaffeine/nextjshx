@@ -48,7 +48,7 @@ in [`config/package-integrations.json`](../config/package-integrations.json).
 | Package runtime | `cmdk` 1.1.1 | Search, ordered keyboard selection, list/group semantics, and Radix-backed dialog behavior |
 | Faithful raw Haxe layer | `src/nextjs/raw/integrations/cmdk/Command.hx` | Exact supported public props, callback arguments, and direct package imports |
 | Source-owned shadcn layer | `examples/showcase-ui/src/components/ui/command.tsx` | Editable visual structure, opt-in Mod+K shortcut, and deterministic post-close focus policy |
-| Haxe UI facade | `examples/showcase-ui/haxe/showcase/ui/Command.hx` | HXX identities for the source-owned components with exact local extension props |
+| Haxe UI facade | `examples/showcase-ui/haxe/showcase/ui/Command.hx` | HXX identities for the source-owned components, generated from their TypeScript types |
 | Application semantic layer | `TodoCommandCenter.hx` | Complete command records, checked Todo payloads, typed actions, typed hrefs, and URL-state operations |
 
 The source-owned TSX is intentional: shadcn components belong to the

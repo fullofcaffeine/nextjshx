@@ -60,8 +60,8 @@ class HomePage {
 					<h1>Read the coast<br /><em>before it changes.</em></h1>
 					<p className="hero-summary">Pelagic Signal turns live buoys, tidal models, and field observations into one calm operating picture for ports and coastal teams.</p>
 					<div className="hero-actions">
-						<SlottedButton size={ButtonSize.Large} className="hero-action" asChild><a href="#network">Explore the network <ArrowRight {...icon} /></a></SlottedButton>
-						<SlottedButton size={ButtonSize.Large} variant={ButtonVariant.Outline} className="hero-action secondary-action" asChild><a href="#contact">Request a field brief</a></SlottedButton>
+						<SlottedButton size={ButtonSize.Lg} className="hero-action" asChild><a href="#network">Explore the network <ArrowRight {...icon} /></a></SlottedButton>
+						<SlottedButton size={ButtonSize.Lg} variant={ButtonVariant.Outline} className="hero-action secondary-action" asChild><a href="#contact">Request a field brief</a></SlottedButton>
 					</div>
 				</div>
 				<div className="hero-instrument">

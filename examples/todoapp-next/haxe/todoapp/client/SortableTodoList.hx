@@ -158,7 +158,7 @@ class SortableTodoList {
 				</div>
 				<div className="discovery-foot">
 					<p id="todo-count" aria-live="polite">{'${projection.visible.length} shown / ${projection.open} open / ${projection.total} total'}</p>
-					<UiButton type={Button} variant={Outline} size={Small} disabled={!discovery.filtered} className="reset-lens" onClick={_ -> discovery.resetFilters()}>Reset lens</UiButton>
+					<UiButton type={Button} variant={Outline} size={Sm} disabled={!discovery.filtered} className="reset-lens" onClick={_ -> discovery.resetFilters()}>Reset lens</UiButton>
 				</div>
 			</section>
 			<section className="planning-insight" aria-labelledby="planning-title" data-planning-scope={contentFiltered ? "filtered" : "all"}>
@@ -243,7 +243,7 @@ class SortableTodoList {
 			key={(option.value : String)}
 			type={Button}
 			variant={option.value == selected ? Default : Ghost}
-			size={Small}
+			size={Sm}
 			className="lens-option"
 			ariaPressed={option.value == selected}
 			onClick={_ -> select(option.value)}

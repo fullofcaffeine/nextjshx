@@ -1,5 +1,5 @@
 {
-  "description": "Area map for the D1 token count (npm run benchmark:dx-tokens; see docs/dx-benchmark.md). Each pair compares one Haxe app with its TypeScript twin. A pair's role is measured (a pair that docs/vision.md names, so D1 reads it) or supplementary (counted for context, not a D1 measure). Each side of a pair lists its files with git under its roots; the first Haxe root is the app, and the twin has one root. Exclusions are checked first, then the rules in order, and the first matching pattern decides. In each pair, a file that nothing covers fails the run, and so does a pattern that covers no file. A shared Haxe file counts once in each pair that counts it, and it must have the same area in each of them. Config files are named one by one, so a new top-level file such as proxy.ts must get an area by hand. Patterns use the path syntax of config/test-lanes.json: * stays inside one folder and ** crosses folders.",
+  "description": "Area map for the D1 token count (npm run benchmark:dx-tokens; see docs/dx-benchmark.md). Each pair compares one Haxe app with its TypeScript twin. A pair's role is measured (a pair that docs/vision.md names, so D1 reads it) or supplementary (counted for context, not a D1 measure). Each side of a pair lists its files with git under its roots; the first Haxe root is the app, and the twin has one root. Exclusions are checked first, then the rules in order, and the first matching pattern decides. In each pair, a file that nothing covers fails the run, and so does a pattern that covers no file. CI generates the files of the generated area again and compares the bytes (npm run test:ui-externs), so they have their own row outside Code; each one is named exactly. A shared Haxe file counts once in each pair that counts it, and it must have the same area in each of them. Config files are named one by one, so a new top-level file such as proxy.ts must get an area by hand. Patterns use the path syntax of config/test-lanes.json: * stays inside one folder and ** crosses folders.",
   "areas": [
     { "id": "routes", "title": "1 Routes, pages, cached reads", "kind": "feature" },
     { "id": "actions", "title": "2 Server Actions and result states", "kind": "feature", "boundary": true },
@@ -9,6 +9,7 @@
     { "id": "api", "title": "6 API Route Handler", "kind": "feature", "boundary": true },
     { "id": "externs", "title": "7a App-owned externs and bindings", "kind": "support" },
     { "id": "ui", "title": "7b shadcn primitives", "kind": "support" },
+    { "id": "generated", "title": "7c Generated externs", "kind": "generated" },
     { "id": "styles", "title": "8 Styles (CSS)", "kind": "styles" },
     { "id": "config", "title": "9 Config", "kind": "config" }
   ],
@@ -74,11 +75,22 @@
             ]
           },
           {
+            "area": "generated",
+            "paths": [
+              "examples/showcase-ui/haxe/showcase/ui/Badge.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Button.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Card.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Command.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Input.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Textarea.hx"
+            ]
+          },
+          {
             "area": "externs",
             "paths": [
               "examples/todoapp-next/haxe/todoapp/persistence/NodeFiles.hx",
               "examples/todoapp-next/haxe/todoapp/persistence/NodeProcess.hx",
-              "examples/showcase-ui/haxe/**"
+              "examples/showcase-ui/ui-externs.json"
             ]
           },
           { "area": "store", "paths": ["examples/todoapp-next/haxe/todoapp/persistence/**"] },
@@ -206,8 +218,21 @@
           { "area": "codecs", "paths": ["examples/showcase-commerce/haxe/commerce/domain/**"] },
           { "area": "client", "paths": ["examples/showcase-commerce/haxe/commerce/client/**"] },
           {
+            "area": "generated",
+            "paths": [
+              "examples/showcase-ui/haxe/showcase/ui/Badge.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Button.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Card.hx"
+            ]
+          },
+          {
             "area": "externs",
-            "paths": ["examples/showcase-ui/haxe/**", "examples/showcase-ui/src/icons.ts"]
+            "paths": [
+              "examples/showcase-ui/haxe/showcase/ui/Icons.hx",
+              "examples/showcase-ui/haxe/showcase/ui/Sheet.hx",
+              "examples/showcase-ui/src/icons.ts",
+              "examples/showcase-ui/ui-externs.json"
+            ]
           },
           {
             "area": "ui",

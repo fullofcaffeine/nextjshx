@@ -3,7 +3,7 @@ import * as React from "react";
 import { cn } from "../../lib/utils";
 
 type HaxeAriaTextareaProps = {
-  ariaInvalid?: React.AriaAttributes["aria-invalid"];
+  ariaInvalid?: boolean;
 };
 
 function Textarea({
