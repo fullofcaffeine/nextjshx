@@ -1,14 +1,18 @@
 package showcase_ui;
 
 import genes.react.Element;
+import showcase.ui.Badge.SlottedBadge;
 import showcase.ui.Button.SlottedButton;
 import showcase.ui.Button.UiButton;
 import showcase.ui.Command.UiCommandDialog;
 import showcase.ui.Command.UiCommandItem;
+import showcase.ui.Command.UiCommandSeparator;
+import showcase.ui.Input.UiInput;
 import showcase.ui.Separator.Separator;
 import showcase.ui.Sheet.Sheet;
 import showcase.ui.Sheet.SlottedSheetTrigger;
 import showcase.ui.Slot;
+import showcase.ui.Textarea.Textarea;
 
 typedef RequiredLabelProps = {
 	final label:String;
@@ -61,6 +65,20 @@ class HxxNegative {
 		final value = <UiCommandItem keywords={[1, 2]}>Wrong keywords</UiCommandItem>;
 		#elseif hxx_command_wrong_shortcut
 		final value = <UiCommandDialog modKShortcut="yes" />;
+		#elseif hxx_input_child
+		final value = <UiInput>not allowed</UiInput>;
+		#elseif hxx_textarea_child
+		final value = <Textarea>not allowed</Textarea>;
+		#elseif hxx_command_separator_child
+		final value = <UiCommandSeparator>not allowed</UiCommandSeparator>;
+		#elseif hxx_slotted_button_disabled
+		final value = <SlottedButton asChild disabled><a href="#slotted">Not a button</a></SlottedButton>;
+		#elseif hxx_slotted_badge_multiple_children
+		final value = <SlottedBadge asChild><a href="#one">One</a><span>Two</span></SlottedBadge>;
+		#elseif hxx_textarea_fraction_rows
+		final value = <Textarea rows={1.5} />;
+		#elseif hxx_unknown_input_type
+		final value = <UiInput type="serach" />;
 		#end
 		trace(value);
 	}

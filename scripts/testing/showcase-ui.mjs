@@ -133,6 +133,8 @@ function verifyEmittedTsx() {
     /<CommandItem value="open-contract" keywords=\{\["open", "contract"\]\} focusTargetId="contract-trigger" onSelect=/,
     /<CommandShortcutLabel>⌘K<\/CommandShortcutLabel>/,
     /<CommandDialog \{\.\.\.commandDialog\} modKShortcut returnFocusId="contract-trigger">/,
+    /const again: ButtonProps = \{"type": "button", "disabled": true\};/,
+    /<Button \{\.\.\.again\}>Again<\/Button>/,
   ]) {
     assert.match(emitted, expected, `emitted shared UI contract drifted: ${expected}`);
   }
@@ -169,71 +171,99 @@ function verifyNegativeContracts() {
   const hxxCases = [
     [
       "hxx_unknown_intrinsic",
-      /HxxNegative\.hx:30: characters 18-23 : \[GTS-HXX-TAG-001\] Unknown intrinsic tag `<buton>`/,
+      /HxxNegative\.hx:34: characters 18-23 : \[GTS-HXX-TAG-001\] Unknown intrinsic tag `<buton>`/,
     ],
     [
       "hxx_missing_required",
-      /HxxNegative\.hx:32: characters 18-31 : \[GTS-HXX-PROP-004\] component `RequiredLabel` is missing required property `label`/,
+      /HxxNegative\.hx:36: characters 18-31 : \[GTS-HXX-PROP-004\] component `RequiredLabel` is missing required property `label`/,
     ],
     [
       "hxx_unknown_component_prop",
-      /HxxNegative\.hx:34: characters 27-33 : \[GTS-HXX-PROP-001\].*does not declare a `heroic` property/,
+      /HxxNegative\.hx:38: characters 27-33 : \[GTS-HXX-PROP-001\].*does not declare a `heroic` property/,
     ],
     [
       "hxx_wrong_component_prop",
-      /HxxNegative\.hx:36: characters 33-36 : \[GTS-HXX-PROP-002\].*property `size` expects `showcase\.ui\.ButtonSize` but received `Int`/,
+      /HxxNegative\.hx:40: characters 33-36 : \[GTS-HXX-PROP-002\].*property `size` expects `showcase\.ui\.ButtonSize` but received `Int`/,
     ],
     [
       "hxx_invalid_component_child",
-      /HxxNegative\.hx:38: characters 28-39 : \[GTS-HXX-CHILD-001\].*does not accept nested children/,
+      /HxxNegative\.hx:42: characters 28-39 : \[GTS-HXX-CHILD-001\].*does not accept nested children/,
     ],
     [
       "hxx_invalid_spread",
-      /HxxNegative\.hx:41: characters 31-36 : \[GTS-HXX-SPREAD-003\].*spread contains unknown property `heroic`/,
+      /HxxNegative\.hx:45: characters 31-36 : \[GTS-HXX-SPREAD-003\].*spread contains unknown property `heroic`/,
     ],
     [
       "hxx_invalid_handler",
-      /HxxNegative\.hx:43: characters 25-48 : \[GTS-HXX-PROP-002\] <button> property `onClick` expects .* but received `String`/,
+      /HxxNegative\.hx:47: characters 25-48 : \[GTS-HXX-PROP-002\] <button> property `onClick` expects .* but received `String`/,
     ],
     [
       "hxx_slot_text_child",
-      /HxxNegative\.hx:45: characters 23-37 : \[GTS-HXX-CHILD-003\] component `Slot` child expects `genes\.react\.Element` but received `String`/,
+      /HxxNegative\.hx:49: characters 23-37 : \[GTS-HXX-CHILD-003\] component `Slot` child expects `genes\.react\.Element` but received `String`/,
     ],
     [
       "hxx_slot_multiple_children",
-      /HxxNegative\.hx:47: characters 43-63 : \[GTS-HXX-CHILD-003\] component `Slot` accepts one child of type `genes\.react\.Element`, not 2 children/,
+      /HxxNegative\.hx:51: characters 43-63 : \[GTS-HXX-CHILD-003\] component `Slot` accepts one child of type `genes\.react\.Element`, not 2 children/,
     ],
     [
       "hxx_slotted_button_multiple_children",
-      /HxxNegative\.hx:49: characters 62-78 : \[GTS-HXX-CHILD-003\] component `SlottedButton` accepts one child of type `genes\.react\.Element`, not 2 children/,
+      /HxxNegative\.hx:53: characters 62-78 : \[GTS-HXX-CHILD-003\] component `SlottedButton` accepts one child of type `genes\.react\.Element`, not 2 children/,
     ],
     [
       "hxx_sheet_trigger_missing_child",
-      /HxxNegative\.hx:51: characters 18-37 : \[GTS-HXX-CHILD-002\] component `SlottedSheetTrigger` requires a child compatible with `genes\.react\.Element`/,
+      /HxxNegative\.hx:55: characters 18-37 : \[GTS-HXX-CHILD-002\] component `SlottedSheetTrigger` requires a child compatible with `genes\.react\.Element`/,
     ],
     [
       "hxx_sheet_wrong_callback",
-      /HxxNegative\.hx:53: characters 38-69 : \[GTS-HXX-PROP-002\] component `Sheet` property `onOpenChange` expects `Bool -> Void` but received `\(_value : String\) -> Void`/,
+      /HxxNegative\.hx:57: characters 38-69 : \[GTS-HXX-PROP-002\] component `Sheet` property `onOpenChange` expects `Bool -> Void` but received `\(_value : String\) -> Void`/,
     ],
     [
       "hxx_plain_button_as_child",
-      /HxxNegative\.hx:55: characters 27-34 : \[GTS-HXX-PROP-001\] component `UiButton` does not declare a `asChild` property/,
+      /HxxNegative\.hx:59: characters 27-34 : \[GTS-HXX-PROP-001\] component `UiButton` does not declare a `asChild` property/,
     ],
     [
       "hxx_slotted_button_missing_flag",
-      /HxxNegative\.hx:57: characters 18-31 : \[GTS-HXX-PROP-004\] component `SlottedButton` is missing required property `asChild`/,
+      /HxxNegative\.hx:61: characters 18-31 : \[GTS-HXX-PROP-004\] component `SlottedButton` is missing required property `asChild`/,
     ],
     [
       "hxx_command_wrong_select",
-      /HxxNegative\.hx:59: characters 42-70 : \[GTS-HXX-PROP-002\] component `UiCommandItem` property `onSelect` expects `String -> Void` but received `\(_value : Int\) -> Void`/,
+      /HxxNegative\.hx:63: characters 42-70 : \[GTS-HXX-PROP-002\] component `UiCommandItem` property `onSelect` expects `String -> Void` but received `\(_value : Int\) -> Void`/,
     ],
     [
       "hxx_command_wrong_keywords",
-      /HxxNegative\.hx:61: characters 42-48 : \[GTS-HXX-PROP-002\] component `UiCommandItem` property `keywords` expects `Array<String>` but received `Array<Int>`/,
+      /HxxNegative\.hx:65: characters 42-48 : \[GTS-HXX-PROP-002\] component `UiCommandItem` property `keywords` expects `Array<String>` but received `Array<Int>`/,
     ],
     [
       "hxx_command_wrong_shortcut",
-      /HxxNegative\.hx:63: characters 34-52 : \[GTS-HXX-PROP-002\] component `UiCommandDialog` property `modKShortcut` expects `Bool` but received `String`/,
+      /HxxNegative\.hx:67: characters 34-52 : \[GTS-HXX-PROP-002\] component `UiCommandDialog` property `modKShortcut` expects `Bool` but received `String`/,
+    ],
+    [
+      "hxx_input_child",
+      /HxxNegative\.hx:69: characters 26-37 : \[GTS-HXX-CHILD-001\] component `UiInput` does not accept nested children/,
+    ],
+    [
+      "hxx_textarea_child",
+      /HxxNegative\.hx:71: characters 27-38 : \[GTS-HXX-CHILD-001\] component `Textarea` does not accept nested children/,
+    ],
+    [
+      "hxx_command_separator_child",
+      /HxxNegative\.hx:73: characters 37-48 : \[GTS-HXX-CHILD-001\] component `UiCommandSeparator` does not accept nested children/,
+    ],
+    [
+      "hxx_slotted_button_disabled",
+      /HxxNegative\.hx:75: characters 40-48 : \[GTS-HXX-PROP-001\] component `SlottedButton` does not declare a `disabled` property/,
+    ],
+    [
+      "hxx_slotted_badge_multiple_children",
+      /HxxNegative\.hx:77: characters 61-77 : \[GTS-HXX-CHILD-003\] component `SlottedBadge` accepts one child of type `genes\.react\.Element`, not 2 children/,
+    ],
+    [
+      "hxx_textarea_fraction_rows",
+      /HxxNegative\.hx:79: characters 33-36 : \[GTS-HXX-PROP-002\] component `Textarea` property `rows` expects `Int` but received `Float`/,
+    ],
+    [
+      "hxx_unknown_input_type",
+      /HxxNegative\.hx:81: characters 26-39 : \[GTS-HXX-PROP-002\] component `UiInput` property `type` expects `showcase\.ui\.InputType` but received `String`/,
     ],
   ];
 
@@ -276,7 +306,7 @@ try {
   run(TSC, ["--project", "tests/showcase-ui/tsconfig.json", "--pretty", "false"]);
   verifyNegativeContracts();
   console.log(
-    "[showcase-ui] OK: source-owned shadcn/Radix/cmdk packages, official React lint, exact component props, canonical TSX, and 19 negative contracts",
+    "[showcase-ui] OK: source-owned shadcn/Radix/cmdk packages, official React lint, exact component props, canonical TSX, and 26 negative contracts",
   );
 } catch (error) {
   console.error(`[showcase-ui] ERROR: ${error.message}`);

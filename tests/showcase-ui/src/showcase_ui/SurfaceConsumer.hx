@@ -4,6 +4,7 @@ import genes.react.Element;
 import showcase.ui.Badge;
 import showcase.ui.Badge.BadgeVariant;
 import showcase.ui.Badge.SlottedBadge;
+import showcase.ui.Button.ButtonProps;
 import showcase.ui.Button.ButtonSize;
 import showcase.ui.Button.ButtonType;
 import showcase.ui.Button.ButtonVariant;
@@ -77,6 +78,9 @@ class SurfaceConsumer {
 			onOpenChange: function(_open:Bool):Void {},
 			label: "Compiler command contract"
 		};
+		// A typed record prints its whole type, so strict TypeScript checks each
+		// optional prop of the binding against the real component.
+		final again:ButtonProps = {type: ButtonType.Button, disabled: true};
 
 		return <main>
 			<Badge variant={BadgeVariant.Secondary}>Checked</Badge>
@@ -121,6 +125,7 @@ class SurfaceConsumer {
 				<UiCommandInput placeholder="Search dialog commands" autoFocus />
 				<UiCommandList><UiCommandEmpty>Nothing here.</UiCommandEmpty></UiCommandList>
 			</UiCommandDialog>
+			<UiButton {...again}>Again</UiButton>
 		</main>;
 	}
 }
