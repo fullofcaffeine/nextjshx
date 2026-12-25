@@ -224,7 +224,12 @@ class TodoHandlers {
 The success expression retains the exact body type through
 `NextResponseBody<{ok:Bool, title:String, completed:Bool}>`. The macro checks
 that the body is JSON-compatible before emitting the ordinary native
-`NextResponse.json` call.
+`NextResponse.json` call. An abstract over text, a number, or Bool, such as an id
+type or an `enum abstract`, is accepted, because it is a plain value at run time.
+
+A response that uses a domain type shows each of its fields. A field that you add
+to that type later is public too. Declare a separate response type when the
+domain type has, or can get, fields that a caller must not see.
 
 ## Negative: unchecked input and non-JSON output fail
 
@@ -245,8 +250,8 @@ Response bodies are checked too:
 ResponseJson.ok(() -> "functions are not JSON");
 ```
 
-That fails with `Json.value expects a JSON-compatible value`; no response code
-is emitted. This prevents a locally precise generic from merely describing an
+That fails with ``ResponseJson expects a JSON-compatible value, but `body` is
+() -> String``; no response code is emitted. This prevents a locally precise generic from merely describing an
 invalid runtime body.
 
 Malformed transport data becomes a typed result rather than an exception. For

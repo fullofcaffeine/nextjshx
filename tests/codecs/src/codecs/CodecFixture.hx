@@ -38,6 +38,16 @@ enum abstract EvidencePriority(String) {
 	}
 }
 
+abstract EvidenceId(String) from String {}
+
+/** A record that contains itself, with closed text values and a `Null` field. */
+typedef EvidenceNote = {
+	final id:EvidenceId;
+	final priority:EvidencePriority;
+	final parent:Null<EvidenceNote>;
+	final replies:Array<EvidenceNote>;
+}
+
 /** Runtime and strict-TypeScript evidence for the semantic codec boundary. */
 class CodecFixture {
 	public static function decodePriority(value:String):DecodeResult<EvidencePriority> {
@@ -190,6 +200,15 @@ class CodecFixture {
 		final createdBody = await(createdResponse.json());
 		assertEqual(createdResponse.status, 201, "typed created response status");
 		assertEqual(createdBody.title, todo.title, "typed created response body");
+
+		final note:EvidenceNote = {
+			id: "note-1",
+			priority: Important,
+			parent: null,
+			replies: []
+		};
+		final noteText = await(ResponseJson.ok(note).text());
+		assertEqual(noteText, '{"id":"note-1","priority":"P1","parent":null,"replies":[]}', "closed text values in a response");
 
 		final invalidResponse = ResponseJson.invalid(wrongTypeIssues, 422);
 		final invalidBody = await(invalidResponse.json());

@@ -10,6 +10,7 @@ import todoapp.domain.TodoId;
 import todoapp.input.TodoInputCodecs.draftMutationForm;
 import todoapp.input.TodoInputCodecs.idMutationForm;
 import todoapp.input.TodoInputCodecs.orderMutationForm;
+import todoapp.mutations.TodoMutationId;
 import todoapp.mutations.TodoMutationState;
 import todoapp.mutations.TodoMutationState.TodoMutationOperation;
 import todoapp.mutations.TodoMutationState.TodoMutationStates;
@@ -43,57 +44,24 @@ class TodoActions {
 	@:next.action
 	@:async
 	public static function create(_previous:TodoMutationState, formData:WebFormData):Promise<TodoMutationState> {
-		return switch draftMutationForm(formData) {
-			case Decoded(input):
-				if (wasApplied(Create, input.mutationId)) {
-					replayed(Create);
-				} else {
-					final created = createTodo(input.title, input.note, input.priority);
-					rememberApplied(Create, input.mutationId);
-					Cache.updateTag(current());
-					TodoMutationStates.completed(Create, 'Filed "${created.title}" as ${created.id}.');
-				}
-			case Rejected(issues):
-				TodoMutationStates.rejected(Create, "Review the marked intake fields.", issues);
-		};
+		return applyOnce(Create, draftMutationForm(formData), "Review the marked intake fields.", input -> {
+			final created = createTodo(input.title, input.note, input.priority);
+			return TodoMutationStates.completed(Create, 'Filed "${created.title}" as ${created.id}.');
+		});
 	}
 
 	@:next.action
 	@:async
 	public static function toggle(_previous:TodoMutationState, formData:WebFormData):Promise<TodoMutationState> {
-		return switch idMutationForm(formData) {
-			case Decoded(input):
-				if (wasApplied(Toggle, input.mutationId)) {
-					replayed(Toggle);
-				} else if (!toggleTodo(input.id)) {
-					missing(Toggle, input.id);
-				} else {
-					rememberApplied(Toggle, input.mutationId);
-					Cache.updateTag(current());
-					TodoMutationStates.completed(Toggle, "Status updated in the shared ledger.");
-				}
-			case Rejected(issues):
-				TodoMutationStates.rejected(Toggle, "The status request was rejected.", issues);
-		};
+		return applyOnce(Toggle, idMutationForm(formData), "The status request was rejected.",
+			input -> toggleTodo(input.id) ? TodoMutationStates.completed(Toggle, "Status updated in the shared ledger.") : missing(Toggle, input.id));
 	}
 
 	@:next.action
 	@:async
 	public static function remove(_previous:TodoMutationState, formData:WebFormData):Promise<TodoMutationState> {
-		return switch idMutationForm(formData) {
-			case Decoded(input):
-				if (wasApplied(Remove, input.mutationId)) {
-					replayed(Remove);
-				} else if (!removeTodo(input.id)) {
-					missing(Remove, input.id);
-				} else {
-					rememberApplied(Remove, input.mutationId);
-					Cache.updateTag(current());
-					TodoMutationStates.completed(Remove, "Record removed from the shared ledger.");
-				}
-			case Rejected(issues):
-				TodoMutationStates.rejected(Remove, "The removal request was rejected.", issues);
-		};
+		return applyOnce(Remove, idMutationForm(formData), "The removal request was rejected.",
+			input -> removeTodo(input.id) ? TodoMutationStates.completed(Remove, "Record removed from the shared ledger.") : missing(Remove, input.id));
 	}
 
 	/**
@@ -107,40 +75,43 @@ class TodoActions {
 	@:next.action
 	@:async
 	public static function reorder(_previous:TodoMutationState, formData:WebFormData):Promise<TodoMutationState> {
-		return switch orderMutationForm(formData) {
+		return applyOnce(Reorder, orderMutationForm(formData), "The reorder request was rejected.", input -> {
+			return if (reorderTodos(input.id)) {
+				TodoMutationStates.completed(Reorder, "Ledger order committed.");
+			} else {
+				invalidId(Reorder, "The ledger changed before this order could be saved.", "ordered ids must be an exact permutation of the current ledger");
+			};
+		});
+	}
+
+	/**
+	 * Runs `change` at most once for each mutation id. Only a change that
+	 * succeeded leaves a receipt and refreshes the shared ledger.
+	 */
+	static function applyOnce<Input:{final mutationId:TodoMutationId;}>(operation:TodoMutationOperation, decoded:DecodeResult<Input>, invalid:String,
+			change:Input->TodoMutationState):TodoMutationState {
+		return switch decoded {
 			case Decoded(input):
-				if (wasApplied(Reorder, input.mutationId)) {
-					replayed(Reorder);
-				} else if (!reorderTodos(input.id)) {
-					TodoMutationStates.rejected(Reorder, "The ledger changed before this order could be saved.", [
-						{
-							code: DecodeIssueCode.InvalidValue,
-							path: "form.id",
-							message: "ordered ids must be an exact permutation of the current ledger"
-						}
-					]);
+				final state = if (wasApplied(operation, input.mutationId)) {
+					TodoMutationStates.completed(operation, "Already committed; refreshed from the shared ledger.");
 				} else {
-					rememberApplied(Reorder, input.mutationId);
+					change(input);
+				};
+				if (state.phase == Succeeded) {
+					rememberApplied(operation, input.mutationId);
 					Cache.updateTag(current());
-					TodoMutationStates.completed(Reorder, "Ledger order committed.");
 				}
+				state;
 			case Rejected(issues):
-				TodoMutationStates.rejected(Reorder, "The reorder request was rejected.", issues);
+				TodoMutationStates.rejected(operation, invalid, issues);
 		};
 	}
 
-	static function replayed(operation:TodoMutationOperation):TodoMutationState {
-		Cache.updateTag(current());
-		return TodoMutationStates.completed(operation, "Already committed; refreshed from the shared ledger.");
+	static function missing(operation:TodoMutationOperation, id:TodoId):TodoMutationState {
+		return invalidId(operation, "The record no longer exists.", 'todo "$id" was not found');
 	}
 
-	static function missing(operation:TodoMutationOperation, id:TodoId):TodoMutationState {
-		return TodoMutationStates.rejected(operation, "The record no longer exists.", [
-			{
-				code: DecodeIssueCode.InvalidValue,
-				path: "form.id",
-				message: 'todo "$id" was not found'
-			}
-		]);
+	static function invalidId(operation:TodoMutationOperation, summary:String, message:String):TodoMutationState {
+		return TodoMutationStates.rejected(operation, summary, [{code: DecodeIssueCode.InvalidValue, path: "form.id", message: message}]);
 	}
 }

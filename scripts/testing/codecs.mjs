@@ -117,13 +117,19 @@ try {
     "codecs-runtime: OK: JSON, form, and query boundaries",
   );
 
-  const responseFailure = normalize(
-    run("haxe", ["tests/codecs/build-negative-response.hxml"], 1),
-  );
-  assert(
-    responseFailure.includes("Json.value expects a JSON-compatible value"),
-    `checked response diagnostic drifted:\n${responseFailure}`,
-  );
+  for (const [define, expected] of [
+    ["response_function", "`body` is () -> String."],
+    ["response_abstract", "`body.items[].run` is codecs.Handler."],
+    ["response_undefinable", "`body.note` is genes.ts.Undefinable<String>."],
+    ["response_date", "`body.created` is js.lib.Date."],
+    ["response_unknown", "`body.value` is genes.ts.Unknown."],
+  ]) {
+    const failure = normalize(run("haxe", ["tests/codecs/build-negative-response.hxml", "-D", define], 1));
+    assert(
+      failure.includes(`ResponseJson expects a JSON-compatible value, but ${expected}`),
+      `${define} diagnostic drifted:\n${failure}`,
+    );
+  }
 
   const boundaryFailure = normalize(
     run("haxe", ["tests/codecs/build-negative-boundary.hxml"], 1),
@@ -168,7 +174,7 @@ try {
   run("haxe", ["tests/codecs/build-negative-derive.hxml"]);
 
   console.log(
-    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 25 compile failures",
+    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 29 compile failures",
   );
 } catch (error) {
   console.error(`[codecs] ERROR: ${error.message}`);

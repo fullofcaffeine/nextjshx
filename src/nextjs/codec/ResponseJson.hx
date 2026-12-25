@@ -1,7 +1,6 @@
 package nextjs.codec;
 
 #if macro
-import haxe.macro.Context;
 import haxe.macro.Expr;
 #else
 import nextjs.raw.server.NextResponse;
@@ -22,12 +21,12 @@ typedef DecodeErrorBody = {
 /** Precise native Next JSON responses with compile-time JSON compatibility. */
 class ResponseJson {
 	public static macro function ok(body:Expr):Expr {
-		Context.typeExpr(macro @:pos(body.pos) genes.ts.Json.value($body));
+		nextjshx.codec.ResponseJsonMacro.check(body);
 		return macro @:pos(body.pos) nextjs.raw.server.NextResponse.json($body);
 	}
 
 	public static macro function withStatus(body:Expr, status:Expr):Expr {
-		Context.typeExpr(macro @:pos(body.pos) genes.ts.Json.value($body));
+		nextjshx.codec.ResponseJsonMacro.check(body);
 		return macro @:pos(body.pos) nextjs.raw.server.NextResponse.json($body, {status: $status});
 	}
 
