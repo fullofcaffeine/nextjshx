@@ -1,20 +1,20 @@
 diff --git a/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx b/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx
 --- a/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx
 +++ b/examples/todoapp-next/haxe/todoapp/client/SortableTodoRow.hx
-@@ -4,7 +4,6 @@
+@@ -2,7 +2,6 @@
+ 
  import nextjs.integrations.dndkit.DndKit;
  import nextjs.raw.components.Link;
- import nextjs.raw.integrations.dndkit.Sortable.SortableElementRef;
 -import todoapp.app.TodoDetailPage;
- import todoapp.domain.Todo;
  
- using nextjs.client.ClientComponent;
-@@ -53,7 +52,7 @@
- 			</button>
- 			<span className="sequence">{sequence}</span>
+ using StringTools;
+ 
+@@ -32,7 +31,7 @@
+ 			<button ref={sortable.handleRef} type="button" className="drag-handle" aria-label={"Reorder " + todo.title}><span aria-hidden="true">↕</span></button>
+ 			<span className="sequence">{'${props.index + 1}'.lpad("0", 2)}</span>
  			<div>
--				<Link className="todo-link" href={TodoDetailPage.href({id: props.todo.id})} prefetch={false}>{props.todo.title}</Link>
-+				<Link className="todo-link" href={'/todo/${props.todo.id}'} prefetch={false}>{props.todo.title}</Link>
- 				<p className="todo-note">{props.todo.note}</p>
+-				<Link className="todo-link" href={TodoDetailPage.href({id: todo.id})} prefetch={false}>{todo.title}</Link>
++				<Link className="todo-link" href={'/todo/${todo.id}'} prefetch={false}>{todo.title}</Link>
+ 				<p className="todo-note">{todo.note}</p>
  			</div>
- 			<span className="stamp" aria-label={stateLabel}>{props.todo.priority.value()}</span>
+ 			<span className="stamp" aria-label={todo.completed ? "Complete" : "Open"}>{todo.priority.value()}</span>

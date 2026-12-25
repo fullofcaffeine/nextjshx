@@ -3,9 +3,8 @@ package todoapp.client;
 import nextjs.integrations.nuqs.Nuqs;
 import nextjs.integrations.nuqs.Parsers;
 import nextjs.raw.integrations.nuqs.QueryOptions;
-import nextjs.raw.integrations.nuqs.QueryOptions.QueryHistory;
-import todoapp.domain.Todo;
-import todoapp.domain.TodoPriority;
+
+using StringTools;
 
 enum abstract TodoStatusFilter(String) to String {
 	final All = "all";
@@ -68,76 +67,42 @@ class TodoDiscovery {
 	 */
 	@:genes.reactHook
 	public static function useTodoDiscovery():TodoDiscoveryModel {
-		final status = Nuqs.useQueryState("status",
-			Parsers.stringLiteral([TodoStatusFilter.All, TodoStatusFilter.Open, TodoStatusFilter.Done], TodoStatusFilter.All));
-		final priority = Nuqs.useQueryState("priority", Parsers.stringLiteral([
-			TodoPriorityFilter.All,
-			TodoPriorityFilter.Critical,
-			TodoPriorityFilter.Important,
-			TodoPriorityFilter.Routine
-		], TodoPriorityFilter.All));
-		final view = Nuqs.useQueryState("view", Parsers.stringLiteral([TodoView.List, TodoView.Board], TodoView.List));
+		final status = Nuqs.useQueryState("status", Parsers.stringLiteral([TodoStatusFilter.All, Open, Done], TodoStatusFilter.All));
+		final priority = Nuqs.useQueryState("priority", Parsers.stringLiteral([All, Critical, Important, Routine], TodoPriorityFilter.All));
+		final view = Nuqs.useQueryState("view", Parsers.stringLiteral([List, Board], TodoView.List));
 		final search = Nuqs.useQueryState("search", Parsers.string(""));
-		final replaceHistory:QueryOptions = {history: QueryHistory.Replace};
-		final selectStatus = function(next:TodoStatusFilter):Void {
-			status.set(next);
-		};
-		final selectPriority = function(next:TodoPriorityFilter):Void {
-			priority.set(next);
-		};
-		final selectView = function(next:TodoView):Void {
-			view.set(next);
-		};
-		final setSearch = function(next:String):Void {
-			if (next.length == 0) {
-				search.clearWithOptions(replaceHistory);
-			} else {
-				search.setWithOptions(next, replaceHistory);
-			}
-		};
-		final resetFilters = function():Void {
-			status.clear();
-			priority.clear();
-			view.clear();
-			search.clear();
-		};
+		final replaceHistory:QueryOptions = {history: Replace};
 		return {
 			status: status.value,
 			priority: priority.value,
 			view: view.value,
 			search: search.value,
-			filtered: status.value != TodoStatusFilter.All
-			|| priority.value != TodoPriorityFilter.All
-			|| view.value != TodoView.List
-			|| search.value.length > 0,
-			selectStatus: selectStatus,
-			selectPriority: selectPriority,
-			selectView: selectView,
-			setSearch: setSearch,
-			resetFilters: resetFilters
+			filtered: status.value != All || priority.value != All || view.value != List || search.value.length > 0,
+			selectStatus: next -> status.set(next),
+			selectPriority: next -> priority.set(next),
+			selectView: next -> view.set(next),
+			setSearch: next -> if (next.length == 0) search.clearWithOptions(replaceHistory) else search.setWithOptions(next, replaceHistory),
+			resetFilters: () -> {
+				status.clear();
+				priority.clear();
+				view.clear();
+				search.clear();
+			}
 		};
 	}
 
 	/** Preserves authored/server order while deriving a filter-only projection. */
 	public static function project(orderedIds:Array<String>, todos:Array<Todo>, status:TodoStatusFilter, priority:TodoPriorityFilter,
 			search:String):TodoProjection {
-		final visible:Array<Todo> = [];
-		var open = 0;
-		for (todo in todos) {
-			if (!todo.completed) {
-				open++;
-			}
-		}
-		final normalizedSearch = StringTools.trim(search).toLowerCase();
-		for (id in orderedIds) {
-			for (todo in todos) {
-				if (todo.id == id && matches(todo, status, priority, normalizedSearch)) {
-					visible.push(todo);
-				}
-			}
-		}
+		final query = search.trim().toLowerCase();
+		final open = todos.filter(todo -> !todo.completed).length;
 		return {
-			visible: visible,
+			visible: [
+				for (id in orderedIds)
+					for (todo in todos)
+						if (todo.id == id && matches(todo, status, priority, query))
+							todo
+			],
 			total: todos.length,
 			open: open,
 			done: todos.length - open
@@ -146,16 +111,7 @@ class TodoDiscovery {
 
 	/** Partitions visible records without copying them into synchronized state. */
 	public static function boardLanes(visible:Array<Todo>):TodoBoardLanes {
-		final open:Array<Todo> = [];
-		final completed:Array<Todo> = [];
-		for (todo in visible) {
-			if (todo.completed) {
-				completed.push(todo);
-			} else {
-				open.push(todo);
-			}
-		}
-		return {open: open, completed: completed};
+		return {open: visible.filter(todo -> !todo.completed), completed: visible.filter(todo -> todo.completed)};
 	}
 
 	/**
@@ -163,34 +119,22 @@ class TodoDiscovery {
 	 * positions, so changing a filter never silently moves server-owned work.
 	 */
 	public static function mergeVisibleOrder(current:Array<String>, movedVisible:Array<String>):Array<String> {
-		final merged:Array<String> = [];
-		var visibleIndex = 0;
-		for (id in current) {
-			if (movedVisible.indexOf(id) == -1) {
-				merged.push(id);
-			} else {
-				merged.push(movedVisible[visibleIndex]);
-				visibleIndex++;
-			}
-		}
-		return merged;
+		var slot = 0;
+		return current.map(id -> movedVisible.contains(id) ? movedVisible[slot++] : id);
 	}
 
-	static function matches(todo:Todo, status:TodoStatusFilter, priority:TodoPriorityFilter, normalizedSearch:String):Bool {
+	static function matches(todo:Todo, status:TodoStatusFilter, priority:TodoPriorityFilter, query:String):Bool {
 		final statusMatches = switch status {
-			case TodoStatusFilter.All: true;
-			case TodoStatusFilter.Open: !todo.completed;
-			case TodoStatusFilter.Done: todo.completed;
+			case All: true;
+			case Open: !todo.completed;
+			case Done: todo.completed;
 		};
 		final priorityMatches = switch priority {
-			case TodoPriorityFilter.All: true;
-			case TodoPriorityFilter.Critical: todo.priority == TodoPriority.Critical;
-			case TodoPriorityFilter.Important: todo.priority == TodoPriority.Important;
-			case TodoPriorityFilter.Routine: todo.priority == TodoPriority.Routine;
+			case All: true;
+			case Critical: todo.priority == Critical;
+			case Important: todo.priority == Important;
+			case Routine: todo.priority == Routine;
 		};
-		final searchMatches = normalizedSearch.length == 0
-			|| todo.title.toLowerCase().indexOf(normalizedSearch) != -1
-			|| todo.note.toLowerCase().indexOf(normalizedSearch) != -1;
-		return statusMatches && priorityMatches && searchMatches;
+		return statusMatches && priorityMatches && (todo.title.toLowerCase().contains(query) || todo.note.toLowerCase().contains(query));
 	}
 }

@@ -1,7 +1,7 @@
 {
   "description": "Frozen DX benchmark inputs (docs/dx-benchmark.md#freeze). D4 is exactly the list in docs/dx-mistake-catalogue.md, 'What the freeze hashes for D4'. D1 is the twins, the counting script, and the area map that docs/dx-benchmark.md names. D8 is the AGENTS.md template and its two filled copies that the D8 fixtures get, and the Field Ledger twin that one fixture copies. A path that ends in / is a folder: every file under it that Git does not ignore is frozen, and a new file there fails the check. npm run benchmark:freeze:check compares the files with these SHA-256 hashes. A change needs design-reviewer sign-off and takes two commits. The first holds the change, this manifest as npm run benchmark:freeze:update writes it, and a row for the new manifest SHA-256 with 'pending review' in the Freeze table of docs/dx-benchmark.md. After the design reviewer approves that commit, the second commit puts the verdict in that row. date and madeFrom say when, and on top of which commit, update last wrote this file.",
-  "date": "2026-12-24",
-  "madeFrom": "95392f1dd075c1a5ae9bb9fbbd9fcac03818c04c",
+  "date": "2026-12-25",
+  "madeFrom": "a077b8a492ea42f670fc1abeaf2d275ad0cd5560",
   "frozen": {
     "D1": [
       "benchmarks/commerce-ts/",
@@ -170,7 +170,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M02/haxe.patch",
-      "sha256": "b4619dd5b3ba6624fad665ace8286b2a03112f810389af7408a1c017fab41f63"
+      "sha256": "dac5fbaf77e8bb74e428084bdc08cb6910bf25f5a15cf808b5ae5af88a630885"
     },
     {
       "path": "benchmarks/dx-mistakes/M02/meta.json",
@@ -202,7 +202,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M04/haxe.patch",
-      "sha256": "46817cf4d5ee21c26e884ff6f2a89d58ccd9ee854bc43c849ab4b660239f67f5"
+      "sha256": "c267b7d0901897be941ba5701bcfe1deb27dff144db2c38bdd548eb2bd622bc4"
     },
     {
       "path": "benchmarks/dx-mistakes/M04/meta.json",
@@ -218,7 +218,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M05/haxe.patch",
-      "sha256": "25edeb92ce4b274277c325eae90ad878d2420efe2054cdc81aaa4bee3d3dabfb"
+      "sha256": "d8c50d9a891c652389676dbe7dc180861d7fc30d70a089cff92acf4ef30357bc"
     },
     {
       "path": "benchmarks/dx-mistakes/M05/meta.json",
@@ -234,7 +234,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M06/haxe.patch",
-      "sha256": "ad513dfc94b2dd623bdfcdbe9a533be1601c3e9a804e57fc4dc8ba52b950dcc5"
+      "sha256": "e97701119b618fe2995e4dc6ebb9efe22aa7b49d5fd2ed02766de757263c9fb3"
     },
     {
       "path": "benchmarks/dx-mistakes/M06/meta.json",
@@ -394,7 +394,7 @@
     },
     {
       "path": "benchmarks/dx-mistakes/M15/haxe.patch",
-      "sha256": "f92cabe9bda3fc9b33fe5f8091e6516cde9c214cbc5a2edf9a94ad262acf9635"
+      "sha256": "9915b60bffe1d3407ff5d4a2f15806091adc1a283e3bb1a6f9fd2974d20188d7"
     },
     {
       "path": "benchmarks/dx-mistakes/M15/meta.json",

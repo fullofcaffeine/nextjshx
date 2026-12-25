@@ -334,33 +334,28 @@ export default nextConfig;
     "utf8",
   );
   for (const fragment of [
-    "private enum abstract TodoCommand(String)",
-    "final select = function(_value:String):Void",
-    "execute(command, props);",
-    "openTodo(todo, props);",
-    "onSelect={select}",
-    "props.discovery.selectStatus(TodoStatusFilter.Open)",
-    "props.discovery.selectPriority(TodoPriorityFilter.Critical)",
-    "props.discovery.selectView(TodoView.Board)",
+    "private typedef TodoCommand = {",
+    "final run:Void->Void;",
+    "command.run();",
+    "onSelect={_ -> select()}",
+    "run: () -> discovery.selectStatus(Open)",
+    "run: () -> discovery.selectPriority(Critical)",
+    "run: () -> discovery.selectView(Board)",
     "props.router.push(TodoDetailPage.href({id: todo.id}))",
   ]) {
     assert(commandCenter.includes(fragment), `typed Todo command source lost ${fragment}`);
   }
   assert(
-    !/onSelect=\{(?:value|commandValue)\s*->/.test(commandCenter),
-    "Todo command dispatch must capture a closed Haxe identity instead of switching on cmdk text",
+    !/onSelect=\{(?!_ ->)/.test(commandCenter),
+    "Todo command dispatch must run the typed command and ignore the cmdk text",
   );
   const planning = await fs.readFile(
     path.join(EXAMPLE, "haxe/todoapp/client/TodoPlanning.hx"),
     "utf8",
   );
   for (const fragment of [
-    "case TodoPriority.Critical:",
-    "case TodoPriority.Important:",
-    "case TodoPriority.Routine:",
-    'StackedBars.row("P0", p0Open, p0Completed)',
-    'StackedBars.row("P1", p1Open, p1Completed)',
-    'StackedBars.row("P2", p2Open, p2Completed)',
+    "final priorities:Array<TodoPriority> = [Critical, Important, Routine];",
+    "StackedBars.row(priority, matching.length - completed, completed)",
   ]) {
     assert(planning.includes(fragment), `typed Todo planning source lost ${fragment}`);
   }
@@ -702,9 +697,8 @@ async function verifyGeneratedOutput() {
     path.join(GENERATED, "todoapp/client/TodoPlanning.tsx"),
     "utf8",
   );
-  assert(planningOutput.includes('StackedBars.row("P0", p0Open, p0Completed)'));
-  assert(planningOutput.includes('StackedBars.row("P1", p1Open, p1Completed)'));
-  assert(planningOutput.includes('StackedBars.row("P2", p2Open, p2Completed)'));
+  assert(planningOutput.includes('const priorities: ("P0" | "P1" | "P2")[] = ["P0", "P1", "P2"]'));
+  assert(planningOutput.includes("StackedBars.row(priority, matching.length - completed, completed)"));
 
   const commandCenter = await fs.readFile(
     path.join(GENERATED, "todoapp/client/TodoCommandCenter.tsx"),
@@ -715,17 +709,16 @@ async function verifyGeneratedOutput() {
     "Todo command center lost its direct source-owned component import",
   );
   assert(
-    commandCenter.includes('command: "focus-create" | "focus-search"') &&
-      commandCenter.includes('"view-board" | "view-list"'),
-    "Todo command center widened its closed command identity",
+    commandCenter.includes('focus?: "todo-command-trigger" | "todo-search" | "todo-title" | null') &&
+      commandCenter.includes("run: () => void"),
+    "Todo command center widened its closed focus target or lost its typed action",
   );
   assert(
     commandCenter.includes("static todoCommandItem(todo: Todo"),
     "Todo command center widened its contextual Todo payload",
   );
   assert(
-    commandCenter.includes(".execute(command, props)") &&
-      !commandCenter.includes(".execute(_value, props)"),
+    commandCenter.includes("command.run();") && commandCenter.includes('discovery.selectPriority("P0");'),
     "Todo command center dispatches cmdk search text instead of its checked Haxe command",
   );
   assert(
@@ -744,7 +737,7 @@ async function verifyGeneratedOutput() {
   );
   assert(sortableRow.includes('import {useSortable} from "@dnd-kit/react/sortable"'));
   assert(sortableRow.includes('useSortable({"id": props.todo.id, "index": props.index})'));
-  assert(sortableRow.includes("<li {...rowProps} data-sortable-item=\"true\">"));
+  assert(sortableRow.includes('<li ref={rowRef} className={stateClass} data-sortable-item="true">'));
   assert(sortableRow.includes("ref={sortable.handleRef}"));
   assert(!sortableRow.includes("__genesJsxPropName"));
 

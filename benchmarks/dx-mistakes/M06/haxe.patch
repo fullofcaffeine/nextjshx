@@ -13,7 +13,7 @@ diff --git a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx b/examples
 diff --git a/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx b/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
 --- a/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
 +++ b/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx
-@@ -8,6 +8,7 @@
+@@ -5,6 +5,7 @@
  
  typedef FailureRecoveryProbeProps = {
  	final recordTitle:String;
@@ -21,12 +21,12 @@ diff --git a/examples/todoapp-next/haxe/todoapp/client/FailureRecoveryProbe.hx b
  }
  
  /** Haxe-owned client drill that lets E2E prove Next's typed error reset contract. */
-@@ -24,7 +25,7 @@
+@@ -15,7 +16,7 @@
  		return <aside className="failure-proof" aria-labelledby="failure-proof-title">
  			<p className="eyebrow">Recovery drill / opt-in</p>
  			<h3 id="failure-proof-title">Test this route's safety net.</h3>
 -			<p>Trigger one deliberate render fault for “{props.recordTitle}”. The Haxe error view will keep the route recoverable through Next's native reset callback.</p>
 +			<p>Trigger one deliberate render fault for “{props.formatTitle(props.recordTitle)}”. The Haxe error view will keep the route recoverable through Next's native reset callback.</p>
- 			<UiButton {...trigger}>Trigger recoverable fault</UiButton>
+ 			<UiButton variant={Outline} type={Button} className="failure-proof-trigger" onClick={_ -> recovery.trigger()}>Trigger recoverable fault</UiButton>
  		</aside>;
  	}
