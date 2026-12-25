@@ -1,26 +1,13 @@
 package todoapp.app;
 
-import genes.js.Async.await;
-import genes.react.Element;
-import js.lib.Error;
-import js.lib.Promise;
 import nextjs.app.PageMetadataProps;
-import nextjs.app.PageProps;
-import nextjs.app.SegmentConfig;
 import nextjs.raw.Navigation;
-import nextjs.raw.Server;
-import nextjs.raw.components.Link;
-import nextjs.raw.metadata.Metadata;
 import nextjs.raw.metadata.ResolvingMetadata;
-import nextjs.route.SearchParams;
 import todoapp.client.FailureRecoveryProbe;
 import todoapp.domain.Todo;
 import todoapp.domain.TodoId;
 import todoapp.persistence.TodoStore.find;
 import todoapp.persistence.TodoStore.list;
-
-using nextjs.client.ClientComponent;
-
 import todoapp.persistence.TodoRuntime.waitForDetail;
 
 typedef TodoDetailParams = {
@@ -41,8 +28,7 @@ class TodoDetailPage {
 	@:async
 	public static function generateMetadata(props:PageMetadataProps<TodoDetailParams, SearchParams>, _parent:ResolvingMetadata):Promise<Metadata> {
 		await(Server.connection());
-		final params = await(props.params);
-		final todo = find(params.id);
+		final todo = find(await(props.params).id);
 		final value:Metadata = todo == null ? {
 			title: "Missing field note — Field Ledger"
 		} : {
@@ -56,17 +42,8 @@ class TodoDetailPage {
 	public static function render(props:PageProps<TodoDetailParams, SearchParams>):Promise<Element> {
 		await(Server.connection());
 		await(waitForDetail());
-		final params = await(props.params);
-		final todo = find(params.id);
-		return switch todo {
-			case null: missing();
-			case value: renderTodo(value);
-		};
-	}
-
-	static function missing():Element {
-		Navigation.notFound();
-		throw new Error("next/navigation.notFound returned instead of interrupting control flow");
+		final todo = find(await(props.params).id);
+		return todo == null ? Navigation.notFound() : renderTodo(todo);
 	}
 
 	static function renderTodo(todo:Todo):Element {

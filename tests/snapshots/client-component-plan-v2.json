@@ -17,14 +17,14 @@
           "file": "tests/client-components/next-app/haxe/client_components/actions/FlightActions.hx",
           "startLine": 8,
           "startCharacter": 1,
-          "endLine": 22,
+          "endLine": 21,
           "endCharacter": 2
         },
         "fieldPosition": {
           "file": "tests/client-components/next-app/haxe/client_components/actions/FlightActions.hx",
           "startLine": 18,
           "startCharacter": 2,
-          "endLine": 21,
+          "endLine": 20,
           "endCharacter": 3
         },
         "metadataPosition": {

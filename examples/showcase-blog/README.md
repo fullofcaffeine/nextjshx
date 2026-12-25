@@ -79,7 +79,7 @@ idiomatic Next.js modules:
 function render(props:PageProps<ArticleParams, SearchParams>):Promise<Element> {
 	return props.params.then(params -> {
 		final post = find(params.slug);
-		return post == null ? missing() : renderArticle(post);
+		return post == null ? Navigation.notFound() : renderArticle(post);
 	});
 }
 

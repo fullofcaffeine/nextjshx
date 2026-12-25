@@ -1,21 +1,15 @@
 diff --git a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
 --- a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
 +++ b/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx
-@@ -57,11 +57,17 @@
+@@ -42,8 +42,14 @@ class TodoDetailPage {
+ 	public static function render(props:PageProps<TodoDetailParams, SearchParams>):Promise<Element> {
  		await(Server.connection());
  		await(waitForDetail());
- 		final params = await(props.params);
--		final todo = find(params.id);
--		return switch todo {
--			case null: missing();
--			case value: renderTodo(value);
--		};
+-		final todo = find(await(props.params).id);
+-		return todo == null ? Navigation.notFound() : renderTodo(todo);
 +		try {
-+			final todo = find(params.id);
-+			return switch todo {
-+				case null: missing();
-+				case value: renderTodo(value);
-+			};
++			final todo = find(await(props.params).id);
++			return todo == null ? Navigation.notFound() : renderTodo(todo);
 +		} catch (_:haxe.Exception) {
 +			return <main id="todo-detail-page" className="page detail">
 +				<p className="detail-note">This field note could not be loaded.</p>
@@ -23,4 +17,4 @@ diff --git a/examples/todoapp-next/haxe/todoapp/app/TodoDetailPage.hx b/examples
 +		}
  	}
  
- 	static function missing():Element {
+ 	static function renderTodo(todo:Todo):Element {

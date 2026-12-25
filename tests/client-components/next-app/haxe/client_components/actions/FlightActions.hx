@@ -16,7 +16,6 @@ class FlightActions {
 	@:next.action
 	@:async
 	public static function leave(_previous:String, _formData:WebFormData):js.lib.Promise<String> {
-		Navigation.redirect("/?left=yes");
-		return js.lib.Promise.resolve("not reached");
+		return Navigation.redirect("/?left=yes");
 	}
 }

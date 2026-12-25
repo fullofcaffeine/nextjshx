@@ -179,7 +179,7 @@ The raw coverage is:
 | `useParams` | default string-keyed `RouteParams` or a target-inferred fixed Haxe record | let Haxe provide named fields while Next's public generic constraint independently validates the emitted record |
 | `useRouter`, `usePathname`, selected segments | public-hook-derived types | expose stable router operations and nullable segment results without importing an internal interface |
 | `useSearchParams` | read-only query API with precise iterators | omit inherited mutation methods that throw at runtime, turning a runtime trap into a Haxe compile error |
-| redirects and error interrupts | `Never`, emitted exactly as TypeScript `never` | model control-flow interruption as closely as Haxe and genes-ts permit instead of falsely returning `Void` |
+| redirects and error interrupts | a generic return type; `Never`, emitted exactly as TypeScript `never`, for a function that only interrupts | the call fits every return type, as `never` does in TypeScript, instead of falsely returning `Void` |
 | `RedirectType` | closed `Push`/`Replace` enum abstract plus exact runtime `Navigation.RedirectType.push/replace` values | reject arbitrary strings in Haxe while preserving Next's real runtime export with no cast |
 | `next/compat/router.useRouter` | nullable migration-only router | require the readiness/null check that mixed Pages/App Router applications need |
 
@@ -590,7 +590,14 @@ function leave():Never {
 ```
 
 The emitted call is still checked against `next/navigation`, and `leave`
-emits as TypeScript `never`. The same namespace also accepts the exact runtime
+emits as TypeScript `never`. A call that never returns also fits any other return
+type, in a normal and in an async method:
+
+```haxe
+return product == null ? Navigation.notFound() : renderProduct(product);
+```
+
+The same namespace also accepts the exact runtime
 value `Navigation.RedirectType.replace` without an assertion.
 
 Core/navigation negative: `Navigation.useSearchParams().set("page", "2")`

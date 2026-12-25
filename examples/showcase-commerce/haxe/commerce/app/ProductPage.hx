@@ -6,7 +6,6 @@ import commerce.domain.ProductCatalog.all;
 import commerce.domain.ProductCatalog.find;
 import genes.js.Async.await;
 import genes.react.Element;
-import js.lib.Error;
 import js.lib.Promise;
 import nextjs.app.PageMetadataProps;
 import nextjs.app.PageProps;
@@ -62,12 +61,7 @@ class ProductPage {
 	public static function render(props:PageProps<ProductParams, SearchParams>):Promise<Element> {
 		final params = await(props.params);
 		final product = find(params.slug);
-		return product == null ? missing() : renderProduct(product);
-	}
-
-	static function missing():Element {
-		Navigation.notFound();
-		throw new Error("next/navigation.notFound returned instead of interrupting control flow");
+		return product == null ? Navigation.notFound() : renderProduct(product);
 	}
 
 	/**

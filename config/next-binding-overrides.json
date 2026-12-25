@@ -393,6 +393,15 @@
       ],
       "bead": "nxhx-s8y.3.8",
       "reason": "Bind next/navigation.unstable_rethrow, a documented public export, for nextjs.client.ActionHook. Next reports a redirect or notFound() in a Server Function as a rejected call in the browser, so a Hook that turns a rejection into a state must first throw Next's own errors again. The Haxe signature takes genes.ts.Unknown and returns Void, as Next declares (error: unknown): void, with one signature-pinned exception for that unknown. The strict navigation fixture calls it, and the client-components browser test proves that a redirect is not shown as a failed call. The digests of the curated navigation sources change; no other export signature or generator changes."
+    },
+    {
+      "fromIrHash": "sha256:0b8ec6c09e89d1f6bdfd94f9301048029cc54f05aa5b577d6e6e65a49d336ef3",
+      "toIrHash": "sha256:bb9d4b1253a2fad7d8e414f25fc1b954309ad0fa877c410ed8321262e8a0f7eb",
+      "classifications": [
+        "breaking"
+      ],
+      "bead": "nxhx-s8y.9",
+      "reason": "Declare redirect, permanentRedirect, notFound, forbidden, and unauthorized of next/navigation with a generic return type instead of the class Never. In TypeScript never fits every return type, but Haxe has no such type, so `return Navigation.notFound()` compiled only in a function that returns Never, and applications wrote a helper that threw a second error. The call now takes the return type of its function, and a function can still return Never. The emitted calls stay the same, and TypeScript checks them against Next's own never. The strict navigation fixture returns them from functions with String, Int, and Promise<String>. The breaking finding is the changed digest of the curated Haxe source; the installed Next package, every upstream export signature, safety override, and generator do not change."
     }
   ]
 }

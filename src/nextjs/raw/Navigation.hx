@@ -2,7 +2,6 @@ package nextjs.raw;
 
 import genes.ts.Unknown;
 import nextjs.raw.navigation.AppRouterInstance;
-import nextjs.raw.navigation.Never;
 import nextjs.raw.navigation.ReadonlyURLSearchParams;
 import nextjs.raw.navigation.RedirectType;
 import nextjs.raw.navigation.RedirectType.RedirectRuntimeType;
@@ -14,13 +13,18 @@ extern class Navigation {
 	/** Runtime literal object exported by Next for redirect history behavior. */
 	static final RedirectType:RedirectTypes;
 
-	static function forbidden():Never;
-	static function notFound():Never;
-	@:overload(function(url:String, type:RedirectType):Never {})
-	static function permanentRedirect(url:String, ?type:RedirectRuntimeType):Never;
-	@:overload(function(url:String, type:RedirectType):Never {})
-	static function redirect(url:String, ?type:RedirectRuntimeType):Never;
-	static function unauthorized():Never;
+	/*
+	 * The next five functions never return: they throw an error that Next
+	 * handles. TypeScript's `never` fits every return type. Haxe has no such
+	 * type, so each call takes the type that its place needs.
+	 */
+	static function forbidden<T>():T;
+	static function notFound<T>():T;
+	@:overload(function<T>(url:String, type:RedirectType):T {})
+	static function permanentRedirect<T>(url:String, ?type:RedirectRuntimeType):T;
+	@:overload(function<T>(url:String, type:RedirectType):T {})
+	static function redirect<T>(url:String, ?type:RedirectRuntimeType):T;
+	static function unauthorized<T>():T;
 
 	/** Throws an error again when it belongs to Next, such as a redirect. It returns for any other error. */
 	static function unstable_rethrow(error:Unknown):Void;

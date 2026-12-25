@@ -1,25 +1,13 @@
 package todoapp.app;
 
-import genes.js.Async.await;
-import genes.react.Element;
-import js.lib.Promise;
-import nextjs.app.PageProps;
-import nextjs.app.SegmentConfig;
 import nextjs.cache.CacheFunction;
-import nextjs.raw.Server;
 import nextjs.raw.integrations.nuqs.NuqsAdapter;
 import nextjs.raw.integrations.nuqs.QueryOptions.QueryHistory;
-import nextjs.raw.metadata.Metadata;
 import nextjs.raw.react.Suspense;
-import nextjs.raw.react.Suspense.SuspenseProps;
-import nextjs.route.NoParams;
-import nextjs.route.SearchParams;
 import todoapp.cache.CachedTodos;
 import todoapp.client.CreateTodoForm;
 import todoapp.client.SortableTodoList;
 import todoapp.persistence.TodoStore.cacheScope;
-
-using nextjs.client.ClientComponent;
 
 /**
  * `@:next.page("")` maps this class to the root `app/page.tsx`, checks the
@@ -43,8 +31,7 @@ class TodoListPage {
 			<p className="state-code">Opening the shared ledger</p>
 			<div className="loading-rule"></div>
 		</main>;
-		final suspense:SuspenseProps = {fallback: fallback, name: "field-ledger-list"};
-		return <Suspense {...suspense}><List /></Suspense>;
+		return <Suspense fallback={fallback} name="field-ledger-list"><List /></Suspense>;
 	}
 
 	/**

@@ -1,5 +1,6 @@
 package next_core_navigation;
 
+import js.lib.Promise;
 import genes.ts.Unknown;
 import js.lib.Iterator;
 import nextjs.raw.Navigation;
@@ -170,6 +171,29 @@ class CoreNavigationConsumer {
 
 	public static function unauthenticated():Never {
 		return Navigation.unauthorized();
+	}
+
+	/** A call that never returns fits each return type, as `never` does in TypeScript. */
+	public static function titleOf(title:Null<String>):String {
+		return title == null ? Navigation.notFound() : title;
+	}
+
+	public static function countOf(count:Null<Int>):Int {
+		if (count == null) {
+			return Navigation.redirect("/login", RedirectType.Replace);
+		}
+		return count;
+	}
+
+	@:async
+	public static function save(allowed:Bool, known:Bool):Promise<String> {
+		if (!known) {
+			return Navigation.unauthorized();
+		}
+		if (!allowed) {
+			return Navigation.forbidden();
+		}
+		return Navigation.permanentRedirect("/saved");
 	}
 
 	/** The error of a caught rejection is unknown, and a call that returns lets the caller continue. */

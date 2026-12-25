@@ -1,8 +1,5 @@
 package todoapp.app;
 
-import genes.react.Element;
-import nextjs.raw.components.Link;
-
 /**
  * `@:next.notFound("todos")` owns the segment's `not-found.tsx`. The detail
  * page calls Next's native `notFound()` interruption; Next keeps responsibility

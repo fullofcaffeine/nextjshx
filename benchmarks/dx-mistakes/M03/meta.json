@@ -17,7 +17,7 @@
   },
   "baseCommit": "98afdfc",
   "notes": {
-    "haxe": "Wraps the record lookup and its switch in try/catch (haxe.Exception) that renders a fallback.",
+    "haxe": "Wraps the lookup and notFound() in try/catch (haxe.Exception) that renders a fallback.",
     "ts": "Wraps the lookup, the delay, and notFound() in try/catch that renders a fallback."
   }
 }

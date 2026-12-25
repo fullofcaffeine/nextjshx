@@ -358,7 +358,7 @@ review. The import columns are only its raw data.
 
 #### Current value after the density work
 
-**No D1 target is met today.** Field Ledger in Haxe needs 1.27 times the
+**No D1 target is met today.** Field Ledger in Haxe needs 1.25 times the
 twin's code tokens. The twin did not change (12,422 code tokens).
 
 | After | Code | Ratio | Client (area 5) | Boundary | Imports in code |
@@ -369,10 +369,11 @@ twin's code tokens. The twin did not change (12,422 code tokens).
 | nxhx-s8y.3.5, the other files of `client/` | 17,390 | 1.40 | 8,256 | 2,258 (1.77) | 237 |
 | nxhx-s8y.3.26: UI externs generated from TypeScript | 15,990 | 1.29 | 8,256 | 2,258 (1.77) | 222 |
 | nxhx-s8y.3.22: one shared path for the Server Actions, and domain types in the API | 15,717 | 1.27 | 8,256 | 1,985 (1.56) | 224 |
+| nxhx-s8y.3.37: shorter pages, and `notFound()` with any return type | 15,504 | 1.25 | 8,256 | 1,985 (1.56) | 204 |
 
 - **Text tables in nxhx-s8y.3.8.** About 737 of its 2,046 saved tokens moved
   into NextJsHx code that has no npm package on the twin's side. D1 does not
-  count that code as free. With it, the ratio today is about 1.32.
+  count that code as free. With it, the ratio today is about 1.31.
 - **What nxhx-s8y.3.26 changed.** A script now writes the Haxe description of
   six UI modules, which had 1,490 tokens. Its settings add 107, and simpler
   types in the components remove 17. The projection was a saving of about
@@ -380,8 +381,8 @@ twin's code tokens. The twin did not change (12,422 code tokens).
 - **Only this repository can run that script today.** An app that starts from
   NextJsHx cannot, until the command of nxhx-s8y.6.34 exists. If such an app
   writes the six files by hand, as this app did before, its ratio is about
-  1.38. The generated files are longer than the old ones, because they list
-  more props: 4,655 tokens, which gives 1.64 for Code and generated.
+  1.36. The generated files are longer than the old ones, because they list
+  more props: 4,655 tokens, which gives 1.62 for Code and generated.
 - **What nxhx-s8y.3.22 changed.** The four Server Actions share one function
   for the replay check, the receipt, and the cache update. The API Route
   Handler answers with `Todo` and `DecodeIssue`, as the twin does, and not with
@@ -390,8 +391,17 @@ twin's code tokens. The twin did not change (12,422 code tokens).
   273: a clearer layout of two expressions costs 20. A design where the action
   gets decoded input was counted as a sketch. It would save about 169 more, so
   it was not built.
+- **What nxhx-s8y.3.37 changed.** The pages share their common imports in
+  `app/import.hx`, and write props in the markup. `return
+  Navigation.notFound()` now compiles with any return type, so the pages need
+  no helper for it. The projection was a saving of 191 tokens, and the result
+  is 213. A shared loader for the detail page is not used: the compiler finds
+  a missing loading file only when `render` itself calls `connection()`. The
+  published Node library `hxnodejs` does not replace `NodeFiles.hx`: its
+  `mkdirSync` has no `recursive` option, and `nextjshx.config.json` has no
+  setting that adds a Haxe library to an application.
 - **The commerce pair.** Its table below is the baseline. Today its code is
-  7,187 tokens (1.63), and 8,660 (1.96) with the generated files.
+  7,160 tokens (1.62), and 8,633 (1.96) with the generated files.
 - **What nxhx-s8y.3.5 changed first.** `SortableTodoList.hx` now uses `map`, short enum names,
   and small helper functions. The projection was a saving of 597 to 895
   tokens, and the result is 590, so it missed by 7 tokens. The first version
@@ -1114,6 +1124,7 @@ says more.
 | 2026-12-25 | `881d2aeacb29742464018e111225a97d48bc9779dd92adbea8abc8e0a573d2a9` | `a077b8a` | The patches of mistakes M02, M04, M05, M06, and M15 follow the shorter client files of Field Ledger (nxhx-s8y.3.5). The context lines changed. In M02, M04, and M15 the changed line also has shorter local names (`todo.id`, `state.phase`). Each mistake is the same edit at the same place. A run of the five on both sides gave the recorded stages and five ties. No witness, twin, script, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved 267f205bd542b34350a73ece183fb6c8d7e90c80 by claude-opus-5-6 |
 | 2026-12-25 | `3a15193f38c2d65d9f0d4424c8cb062d27740bafc9d72bc9a9e9d0b721468a18` | `bcca36f` | Generated UI externs (nxhx-s8y.3.26). `dx-tokens.mjs` has a new kind of area, `generated`, with its own row and total outside Code. `dx-areas.json` puts six Haxe UI files (three for commerce) in the new area 7c by exact name, and the settings of the generator in area 7a. `d7-editor-answers.json` is recorded again, because the names of some UI types changed, for example `AriaHasPopup` to `ButtonAriaHasPopup`; all 14 questions and 6 controls still work. No twin, witness, patch, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved bc245ae64ec14330d61b02d8643328389cc1ea2b by claude-opus-5-6 |
 | 2026-12-25 | `63d891aa4e9fbe54068df6df019c8f0b55bac8cdedcf911e3dc608249c3a4b6b` | `e753a98` | The patches of mistakes M12 and M12c follow the shared path of the Server Actions in Field Ledger (nxhx-s8y.3.22). The toggle action still sends the raw form values past the decoder. It now builds a `TodoTarget` from them, so the compiler names the raw types as the reason, and not a difference between the two record types. `d7-editor-answers.json` is recorded again, because the types `TodoApiItem` and `TodoApiIssue` are gone; all 14 questions and 6 controls still work. A run of both mistakes on both sides gave the recorded stages. No witness, twin, script, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved bffb65fe6f47ee166116907824260ac7f4e6b967 by claude-fable-5-2 |
+| 2026-12-25 | `72ba9240741e2240b3c7be6027d729e65062b58c1e26e1b8ba7e0f19c667cb70` | `4a3664a` | The Haxe patch of mistake M03 follows the shorter `app/TodoDetailPage.hx` of Field Ledger (nxhx-s8y.3.37), and the Haxe note in its `meta.json` describes it: the `try/catch` holds the lookup and `notFound()`, as before. `d7-editor-answers.json` is recorded again, because the page changed; one control asks at a new place (see [D7 with genes-ts 2.8.0](#d7-with-genes-ts-280-2026-12-23)), and all 14 questions and 6 controls work. A run of M01, M03, M06, M13, and M18, whose patches touch these pages, on both sides gave the recorded stages. No witness, twin, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | pending review |
 
 ## D7 editor support
 
@@ -1606,6 +1617,14 @@ field `title` to the right, and new types in `TodoStore.hx` moved `find` down.
 All 20 questions still work, cold and warm. The positions in four answers moved,
 and the warm top-level lists changed from 2515 to 2517 items: the names of the
 derived decoders and tables replaced the names of the old helper functions.
+
+**Recorded again on 2026-12-25 (nxhx-s8y.3.37).** The detail page became
+shorter. `control.completion.toplevel` now asks at `todo == null` and expects
+the local variable `props`, because the texts `switch todo` and `params` are
+gone. The other questions ask for the same symbols at their new positions. All
+20 questions work, cold and warm. The recording work also found a defect that
+no question covers: in an `@:async` function, go-to-definition on the call in
+`return find(...)` gives no answer (genes-562s.21).
 
 ## D8 fixtures
 

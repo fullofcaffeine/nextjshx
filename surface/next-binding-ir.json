@@ -10660,7 +10660,7 @@
       "outputs": [
         {
           "path": "src/nextjs/raw/Navigation.hx",
-          "sha256": "sha256:bf941608cab268317ecd7d71f2d660c32696429d1bbe68b3e824353babd75462"
+          "sha256": "sha256:95aa43215674451aa349498e300bdc121b52776eb29510aeac58a8e602ab0197"
         },
         {
           "path": "src/nextjs/raw/navigation/AppRouterInstance.hx",
@@ -11079,5 +11079,5 @@
       ]
     }
   ],
-  "irHash": "sha256:0b8ec6c09e89d1f6bdfd94f9301048029cc54f05aa5b577d6e6e65a49d336ef3"
+  "irHash": "sha256:bb9d4b1253a2fad7d8e414f25fc1b954309ad0fa877c410ed8321262e8a0f7eb"
 }

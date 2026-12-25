@@ -8,7 +8,6 @@ import blog.domain.PostCatalog.find;
 import blog.domain.PostCatalog.nextAfter;
 import genes.js.Async.await;
 import genes.react.Element;
-import js.lib.Error;
 import js.lib.Promise;
 import nextjs.app.PageMetadataProps;
 import nextjs.app.PageProps;
@@ -66,17 +65,8 @@ function generateMetadata(props:PageMetadataProps<ArticleParams, SearchParams>):
 function render(props:PageProps<ArticleParams, SearchParams>):Promise<Element> {
 	return props.params.then(params -> {
 		final post = find(params.slug);
-		return post == null ? missing() : renderArticle(post);
+		return post == null ? Navigation.notFound() : renderArticle(post);
 	});
-}
-
-/**
- * Narrows Next's interrupting `notFound()` control flow to an `Element` result
- * for the page branch while retaining the native 404 mechanism.
- */
-private function missing():Element {
-	Navigation.notFound();
-	throw new Error("next/navigation.notFound returned instead of interrupting control flow");
 }
 
 /**

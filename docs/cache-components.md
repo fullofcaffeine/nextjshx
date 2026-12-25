@@ -196,7 +196,7 @@ and do the request-time work in its child component.
 NextJsHx reports a page without either boundary at the call, before Next runs:
 
 ```text
-TodoDetailPage.hx:57: characters 9-28 : [NXHX-CACHE-SUSPENSE-0008]
+TodoDetailPage.hx:43: characters 9-28 : [NXHX-CACHE-SUSPENSE-0008]
 todoapp.app.TodoDetailPage.render calls nextjs.raw.Server.connection outside a
 Suspense boundary of its own segment (route "/todos/[id]"). ...
 Add @:next.loading("todos/[id]"), or return <Suspense> and call

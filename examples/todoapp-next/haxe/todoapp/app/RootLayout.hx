@@ -1,10 +1,6 @@
 package todoapp.app;
 
-import genes.react.Element;
 import nextjs.app.LayoutProps;
-import nextjs.raw.components.Link;
-import nextjs.raw.metadata.Metadata;
-import nextjs.route.NoParams;
 import todoapp.ui.TodoStyles.css;
 
 /**

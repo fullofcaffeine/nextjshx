@@ -627,7 +627,10 @@ async function verifyGeneratedOutput() {
     "todo list lost its generated sortable-list ref",
   );
   assert(list.includes('import {Suspense} from "react"'), "todo list lost its direct typed Suspense boundary");
-  assert(list.includes("<Suspense {...suspense}>"), "todo list lost its Haxe-typed Suspense props spread");
+  assert(
+    /<Suspense fallback=\{\w+\} name="field-ledger-list">/.test(list),
+    "todo list lost its Haxe-typed Suspense props",
+  );
   assert(
     list.includes("app/_nextjshx/cache/todos/list"),
     "todo list bypassed its generated cached-function ref",

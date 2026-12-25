@@ -1,7 +1,5 @@
 package todoapp.app;
 
-import genes.react.Element;
-
 /**
  * `@:next.loading("todos/[id]")` owns `app/todos/[id]/loading.tsx`. Next shows
  * this fallback while the detail page streams; the Haxe layer only checks the

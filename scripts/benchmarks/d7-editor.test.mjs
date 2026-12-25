@@ -118,7 +118,7 @@ test("the report states exactly what each question expects", () => {
   assert.equal(expectedOf("hxx.completion.prop"), "a list with ClassField `recordTitle`");
   assert.equal(expectedOf("hxx.definition.expr"), `${TODO}:8:26-8:30`);
   assert.equal(expectedOf("control.definition.function"), "haxe/todoapp/persistence/TodoStore.hx:61:10-61:13");
-  assert.equal(expectedOf("hxx.definition.local-tag"), "haxe/todoapp/app/TodoDetailPage.hx:74:9-74:20");
+  assert.equal(expectedOf("hxx.definition.local-tag"), "haxe/todoapp/app/TodoDetailPage.hx:51:9-51:20");
 });
 
 test("an edited buffer goes in `contents`, with the cursor in the edited text", () => {
@@ -226,8 +226,8 @@ test("definition expects the declared name, not the wider range that genes-ts ca
   // A local variable: genes-ts answers the whole statement; a project without genes-ts answers the name.
   const detail = "haxe/todoapp/app/TodoDetailPage.hx";
   const probe = targetOf("hxx.definition.local-tag");
-  assert.equal(judgeDefinition([{ file: detail, range: range(73, 2, 73, 53) }], probe).works, false);
-  assert.equal(judgeDefinition([{ file: detail, range: range(73, 8, 73, 20) }], probe).works, true);
+  assert.equal(judgeDefinition([{ file: detail, range: range(50, 2, 50, 53) }], probe).works, false);
+  assert.equal(judgeDefinition([{ file: detail, range: range(50, 8, 50, 20) }], probe).works, true);
 });
 
 test("a compiler error is a failure, with the message relative to the example", () => {
