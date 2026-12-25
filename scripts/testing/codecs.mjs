@@ -123,6 +123,9 @@ try {
     ["response_undefinable", "`body.note` is genes.ts.Undefinable<String>."],
     ["response_date", "`body.created` is js.lib.Date."],
     ["response_unknown", "`body.value` is genes.ts.Unknown."],
+    ["response_core_type", "`body.value` is EnumValue."],
+    ["response_growing", "`body.next.next"],
+    ["response_class", "`body` is "],
   ]) {
     const failure = normalize(run("haxe", ["tests/codecs/build-negative-response.hxml", "-D", define], 1));
     assert(
@@ -174,7 +177,7 @@ try {
   run("haxe", ["tests/codecs/build-negative-derive.hxml"]);
 
   console.log(
-    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 29 compile failures",
+    "codecs: OK: exact JSON/form/query decoding, typed response bodies, 9 malformed runtime controls, signed 32-bit edges, decoders written from a type, and 32 compile failures",
   );
 } catch (error) {
   console.error(`[codecs] ERROR: ${error.message}`);

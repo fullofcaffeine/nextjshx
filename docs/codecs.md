@@ -228,7 +228,8 @@ that the body is JSON-compatible before emitting the ordinary native
 type or an `enum abstract`, is accepted, because it is a plain value at run time.
 
 A response that uses a domain type shows each of its fields. A field that you add
-to that type later is public too. Declare a separate response type when the
+to that type later is public too. JSON also sends a field that the value has at
+run time but its type does not name. Declare a separate response type when the
 domain type has, or can get, fields that a caller must not see.
 
 ## Negative: unchecked input and non-JSON output fail

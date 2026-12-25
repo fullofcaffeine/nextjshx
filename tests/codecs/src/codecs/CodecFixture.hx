@@ -38,11 +38,11 @@ enum abstract EvidencePriority(String) {
 	}
 }
 
-abstract EvidenceId(String) from String {}
+abstract EvidenceId<Owner>(String) from String {}
 
 /** A record that contains itself, with closed text values and a `Null` field. */
 typedef EvidenceNote = {
-	final id:EvidenceId;
+	final id:EvidenceId<EvidenceNote>;
 	final priority:EvidencePriority;
 	final parent:Null<EvidenceNote>;
 	final replies:Array<EvidenceNote>;
