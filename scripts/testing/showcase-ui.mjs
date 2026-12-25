@@ -129,7 +129,7 @@ function verifyEmittedTsx() {
     /const tmp7: JSX\.Element = <ArrowUpRight \{\.\.\.icon\} \/>;\s+const tmp8: JSX\.Element = <CardAction>\{tmp7\}<\/CardAction>/,
     /const tmp19: JSX\.Element = <Button>Open<\/Button>;\s+const tmp20: JSX\.Element = <SheetTrigger asChild>\{tmp19\}<\/SheetTrigger>/,
     /const tmp24: JSX\.Element = <Button>Close<\/Button>;\s+const tmp25: JSX\.Element = <SheetClose asChild>\{tmp24\}<\/SheetClose>/,
-    /<Command label="Inline compiler commands" loop>/,
+    /<Command label="Inline compiler commands" loop defaultValue="open-contract">/,
     /<CommandItem value="open-contract" keywords=\{\["open", "contract"\]\} focusTargetId="contract-trigger" onSelect=/,
     /<CommandShortcutLabel>⌘K<\/CommandShortcutLabel>/,
     /<CommandDialog \{\.\.\.commandDialog\} modKShortcut returnFocusId="contract-trigger">/,

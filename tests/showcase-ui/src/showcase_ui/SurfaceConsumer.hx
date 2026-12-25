@@ -110,7 +110,7 @@ class SurfaceConsumer {
 					<SheetFooter {...part}><SlottedSheetClose asChild><UiButton>Close</UiButton></SlottedSheetClose></SheetFooter>
 				</SheetContent>
 			</Sheet>
-			<UiCommand label="Inline compiler commands" loop>
+			<UiCommand label="Inline compiler commands" loop defaultValue="open-contract">
 				<UiCommandInput placeholder="Search commands" />
 				<UiCommandList label="Compiler commands">
 					<UiCommandEmpty>No command found.</UiCommandEmpty>

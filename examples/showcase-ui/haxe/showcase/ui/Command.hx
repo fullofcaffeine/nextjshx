@@ -12,6 +12,8 @@ import nextjs.raw.react.ReactNode;
 
 typedef CommandProps = {
 	@:ts.optional
+	final ?defaultValue:String;
+	@:ts.optional
 	final ?disablePointerSelection:Bool;
 	@:ts.optional
 	final ?label:String;
@@ -54,6 +56,8 @@ typedef CommandDialogProps = {
 	final ?contentClassName:String;
 	@:ts.optional
 	final ?defaultOpen:Bool;
+	@:ts.optional
+	final ?defaultValue:String;
 	@:ts.optional
 	final ?disablePointerSelection:Bool;
 	@:ts.optional

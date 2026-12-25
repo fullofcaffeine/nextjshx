@@ -186,7 +186,9 @@ Haxe prop/callback checks and strict TypeScript/Next build.
 
 1. Update the exact direct dependency and lockfile.
 2. Review Radix's public declaration and shadcn's source diff.
-3. Update only the facade fields justified by that public surface.
+3. Run `npm run bindings:ui:update` and read the diff of the generated Haxe
+   files. Update `Icons.hx`, `Separator.hx`, `Sheet.hx`, and `Slot.hx` by hand,
+   and only as that public surface needs.
 4. Refresh the reviewed integrity and declaration digest.
 5. Run the focused Haxe negatives, strict TypeScript, production Next build,
    and browser focus/keyboard flow.

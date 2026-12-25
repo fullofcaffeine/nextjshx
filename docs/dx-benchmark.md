@@ -231,10 +231,11 @@ Why this rule:
   keeps each pair's table complete, and it needs no test for when two twin
   files are "the same".
 
-The report lists the shared files. Today there are 11 Haxe files with 1,986
-tokens: the Aria, Badge, Button, and Card bindings, `badge.tsx`, `button.tsx`,
-`card.tsx`, `utils.ts` (1,571 code tokens), `theme.css`, and the shared UI
-`components.json` and `package.json`.
+The report lists the shared files. Today there are 11 Haxe files with 2,820
+tokens: the generated Badge, Button, and Card bindings (1,473 tokens, not in
+Code), `ui-externs.json`, `badge.tsx`, `button.tsx`, `card.tsx`, and `utils.ts`
+(932 code tokens), `theme.css`, and the shared UI `components.json` and
+`package.json`.
 
 ## Reproduce the numbers
 
@@ -379,7 +380,9 @@ twin's code tokens. The twin did not change (12,422 code tokens).
   NextJsHx cannot, until the command of nxhx-s8y.6.34 exists. If such an app
   writes the six files by hand, as this app did before, its ratio is about
   1.40. The generated files are longer than the old ones, because they list
-  more props: 4,635 tokens, which gives 1.66 for Code and generated.
+  more props: 4,655 tokens, which gives 1.66 for Code and generated.
+- **The commerce pair.** Its table below is the baseline. Today its code is
+  7,187 tokens (1.63), and 8,660 (1.96) with the generated files.
 - **What nxhx-s8y.3.5 changed first.** `SortableTodoList.hx` now uses `map`, short enum names,
   and small helper functions. The projection was a saving of 597 to 895
   tokens, and the result is 590, so it missed by 7 tokens. The first version
@@ -1100,7 +1103,7 @@ says more.
 | 2026-12-23 | `2636460beaa24a39f9ab11ce04056cdcf886e7300e40f121233fe0411bd7206b` | `2c5545b` | Mistakes M07, M09, M19, and M20 moved to the new mutation Hook of Field Ledger (nxhx-s8y.3.8). `ActionHook` of NextJsHx now owns the Server Function call, the lock, and the retry, and the app keeps the online status, the replay id, and the messages. All four patches stay in `client/MutationHook.hx`. M07 is the same edit. M09 memoizes `submit` and leaves out `operation`, because the app has no other dependency list. M19 gives the ready state as the state for a failed call, which has the effect of the twin's patch. M20 retries through `submit`, which makes a new id. The catalogue rows of M09 and M19, the four `meta.json` files, and a comment in the witness of M09 follow. The mistake sentences, the witness checks, the twin, and the stage rules did not change. A run of the four on both sides gave four ties in the same bands as before. No row needs stage 0. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved 73a4435a4e4732d81290f3c7532f9081f686ded6 by claude-fable-5-2 |
 | 2026-12-24 | `e783b6cf7ef4bd1b983a9236b3218a0dce278a47763053fdc4f855f517ee682d` | `95392f1` | The patches of mistakes M08, M10, and M11 follow the shorter `client/SortableTodoList.hx` of Field Ledger (nxhx-s8y.3.5). The context lines changed, and in M10 the changed line has a short enum name. Each mistake is the same edit at the same place. `scripts/benchmarks/dx-tokens.mjs` now also refuses a wildcard import, in an `import.hx`, of a package that holds an excluded file, because such an import can hide a use in another file. No count of any file changed with this rule. A run of the three on both sides gave the recorded stages and three ties. No witness, twin, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved 6181ae3e4c2dca52d14cc8e1a141b464a9a8b783 by claude-fable-5-2 |
 | 2026-12-25 | `881d2aeacb29742464018e111225a97d48bc9779dd92adbea8abc8e0a573d2a9` | `a077b8a` | The patches of mistakes M02, M04, M05, M06, and M15 follow the shorter client files of Field Ledger (nxhx-s8y.3.5). The context lines changed. In M02, M04, and M15 the changed line also has shorter local names (`todo.id`, `state.phase`). Each mistake is the same edit at the same place. A run of the five on both sides gave the recorded stages and five ties. No witness, twin, script, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | Verdict: approved 267f205bd542b34350a73ece183fb6c8d7e90c80 by claude-opus-5-6 |
-| 2026-12-25 | `3a15193f38c2d65d9f0d4424c8cb062d27740bafc9d72bc9a9e9d0b721468a18` | `bcca36f` | Generated UI externs (nxhx-s8y.3.26). `dx-tokens.mjs` has a new kind of area, `generated`, with its own row and total outside Code. `dx-areas.json` puts six Haxe UI files (three for commerce) in the new area 7c by exact name, and the settings of the generator in area 7a. `d7-editor-answers.json` is recorded again, because names such as `Small` changed; all 14 questions and 6 controls still work. No twin, witness, patch, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | pending review |
+| 2026-12-25 | `3a15193f38c2d65d9f0d4424c8cb062d27740bafc9d72bc9a9e9d0b721468a18` | `bcca36f` | Generated UI externs (nxhx-s8y.3.26). `dx-tokens.mjs` has a new kind of area, `generated`, with its own row and total outside Code. `dx-areas.json` puts six Haxe UI files (three for commerce) in the new area 7c by exact name, and the settings of the generator in area 7a. `d7-editor-answers.json` is recorded again, because the names of some UI types changed, for example `AriaHasPopup` to `ButtonAriaHasPopup`; all 14 questions and 6 controls still work. No twin, witness, patch, or stage rule changed. No counting run exists, so ruling 7 measures no row again. 166 files. | pending review |
 
 ## D7 editor support
 

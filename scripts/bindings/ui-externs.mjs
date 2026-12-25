@@ -17,7 +17,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const CONFIG_PATH = path.join(ROOT, "examples/showcase-ui/ui-externs.json");
+export const CONFIG_PATH = path.join(ROOT, "examples/showcase-ui/ui-externs.json");
 const ts = createRequire(import.meta.url)("typescript");
 
 export class UiExternFailure extends Error {}
@@ -38,11 +38,17 @@ const COMMON_PROPS = [
 ];
 // React declares these for all elements, but they have a use only in a field.
 const FIELD_PROPS = ["autoFocus", "defaultValue"];
-const FIELD_ELEMENTS = new Set(["HTMLInputElement", "HTMLTextAreaElement"]);
+const FIELD_OWNERS = new Set(["InputHTMLAttributes", "TextareaHTMLAttributes"]);
 // TypeScript has one number type. These props take whole numbers.
 const INT_PROPS = new Set(["cols", "maxLength", "minLength", "rows", "size", "tabIndex"]);
 const EVENTS = new Set(["ChangeEvent", "FocusEvent", "KeyboardEvent", "MouseEvent", "SyntheticEvent"]);
-const HAXE_KEYWORDS = new Set(["default", "class", "function", "switch", "new", "package"]);
+const HAXE_KEYWORDS = new Set(
+  (
+    "abstract break case cast catch class continue default do dynamic else enum extends extern false final for " +
+    "function if implements import in inline interface macro new null operator overload override package private " +
+    "public return static super switch this throw true try typedef untyped using var while"
+  ).split(" "),
+);
 
 const pascal = (text) =>
   text
@@ -50,6 +56,20 @@ const pascal = (text) =>
     .filter(Boolean)
     .map((part) => part[0].toUpperCase() + part.slice(1))
     .join("");
+
+/** A compiler host that parses each package file once, because two programs read the same ones. */
+const parsedPackageFiles = new Map();
+function compilerHost(options) {
+  const host = ts.createCompilerHost(options);
+  const { getSourceFile } = host;
+  host.getSourceFile = (file, version, ...rest) => {
+    if (!file.includes("/node_modules/")) return getSourceFile(file, version, ...rest);
+    const key = JSON.stringify([file, version]);
+    if (!parsedPackageFiles.has(key)) parsedPackageFiles.set(key, getSourceFile(file, version, ...rest));
+    return parsedPackageFiles.get(key);
+  };
+  return host;
+}
 
 /** Emits the declarations in memory and returns a program that reads them. */
 function declarationProgram(tsconfigPath, sources) {
@@ -70,7 +90,7 @@ function declarationProgram(tsconfigPath, sources) {
     tsBuildInfoFile: undefined,
   };
   const emitted = new Map();
-  const source = ts.createProgram(sources, options);
+  const source = ts.createProgram(sources, options, compilerHost(options));
   const result = source.emit(
     undefined,
     (file, text) => emitted.set(path.resolve(file), text),
@@ -80,7 +100,7 @@ function declarationProgram(tsconfigPath, sources) {
   stopOnDiagnostics([...ts.getPreEmitDiagnostics(source), ...result.diagnostics]);
 
   const readOptions = { ...options, emitDeclarationOnly: false, noEmit: true };
-  const host = ts.createCompilerHost(readOptions);
+  const host = compilerHost(readOptions);
   const { fileExists, getSourceFile, readFile } = host;
   host.fileExists = (file) => emitted.has(path.resolve(file)) || fileExists(file);
   host.readFile = (file) => emitted.get(path.resolve(file)) ?? readFile(file);
@@ -109,25 +129,36 @@ function stopOnDiagnostics(diagnostics) {
 }
 
 /** Reads the props of each exported component of one module. */
-function readComponents(program, file) {
+function readComponents({ config, module, program, file, use }) {
   const checker = program.getTypeChecker();
   const source = program.getSourceFile(file);
   const components = [];
   for (const symbol of checker.getExportsOfModule(checker.getSymbolAtLocation(source))) {
-    if (!/^[A-Z]/.test(symbol.name)) continue;
-    const [signature] = checker.getTypeOfSymbolAtLocation(symbol, source).getCallSignatures();
-    if (signature === undefined) continue;
-    const parameter = signature.parameters[0];
-    const props =
-      parameter === undefined
-        ? []
-        : checker.getTypeOfSymbolAtLocation(parameter, source).getProperties();
+    const stop = (reason) => {
+      throw new UiExternFailure(
+        `${module}: ${symbol.name}: ${reason}. Change the component, or name it under \`omit\` in ui-externs.json with a reason.`,
+      );
+    };
+    const target = (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
+    // JSX reads a lowercase name as an HTML tag, so only the others are components.
+    const isTag = /^[a-z]/.test(symbol.name) && symbol.name !== "default";
+    if (isTag || (target.flags & ts.SymbolFlags.Value) === 0) continue;
+    if (config.omit[symbol.name] !== undefined) {
+      use(`omit ${symbol.name}`);
+      continue;
+    }
+    if (symbol.name === "default") stop("this script binds only named exports");
+    const signatures = checker.getTypeOfSymbolAtLocation(symbol, source).getCallSignatures();
+    if (signatures.length !== 1) stop("it is not a function component with one signature");
+    const [parameter] = signatures[0].parameters;
+    const type = parameter && checker.getTypeOfSymbolAtLocation(parameter, source);
+    if (type?.isUnion()) stop("its props are a union of types");
     components.push({
       name: symbol.name,
-      props: props.map((prop) => ({
+      props: (type?.getProperties() ?? []).map((prop) => ({
         name: prop.name,
         optional: (prop.flags & ts.SymbolFlags.Optional) !== 0,
-        origin: originOf(prop, source),
+        ...originOf(prop, source),
         type: checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(prop, source)),
       })),
     });
@@ -135,21 +166,26 @@ function readComponents(program, file) {
   return { checker, components };
 }
 
-/** Tells who declares a prop: the module, a package, one HTML element, or all of React's DOM. */
+const isReact = (node) => node.getSourceFile().fileName.includes("/@types/react/");
+
+/**
+ * Tells who declares a prop: the component ("own", with the module or a
+ * package as the source), one HTML element, or all of React's DOM. A component
+ * can declare a name that React has too, so each declaration counts.
+ */
 function originOf(prop, source) {
-  const declaration = prop.declarations?.[0];
-  if (declaration === undefined) return "package";
-  const file = declaration.getSourceFile();
-  if (file === source) return "module";
-  if (!file.fileName.includes("/@types/react/")) return "package";
-  const owner = declaration.parent;
-  const name = ts.isInterfaceDeclaration(owner) ? owner.name.text : "";
-  return /.HTMLAttributes$/.test(name) && name !== "AllHTMLAttributes" ? "element" : "shared";
+  const declarations = prop.declarations ?? [];
+  if (declarations.some((node) => node.getSourceFile() === source)) return { origin: "own", inModule: true };
+  if (declarations.length === 0 || !declarations.every(isReact)) return { origin: "own", inModule: false };
+  const owners = declarations.map((node) => (ts.isInterfaceDeclaration(node.parent) ? node.parent.name.text : ""));
+  const owner = owners.find((name) => /.HTMLAttributes$/.test(name) && name !== "AllHTMLAttributes");
+  return owner === undefined ? { origin: "shared" } : { origin: "element", owner };
 }
 
 /** Generates the text of one Haxe module. `use` marks an entry of the config as needed. */
 function generateModule({ checker, components, config, module, use }) {
   const imports = new Set();
+  const names = new Map();
   const enums = new Map();
   const typedefs = new Map();
   const externs = [];
@@ -163,8 +199,17 @@ function generateModule({ checker, components, config, module, use }) {
     );
   }
 
+  /** Two different things must not get one name. `owner` says what the name is for. */
+  function claim(name, owner) {
+    if ((names.get(name) ?? owner) !== owner) {
+      throw new UiExternFailure(`${module}: ${owner} and ${names.get(name)} both give the Haxe name ${name}`);
+    }
+    names.set(name, owner);
+  }
+
   function enumOf(component, prop, values) {
     const name = component + pascal(prop.name);
+    claim(name, `the values of ${component}.${prop.name}`);
     const lines = [...values].sort().map((value) => {
       const field = pascal(value);
       if (!/^[A-Z]/.test(field)) fail(component, prop, `"${value}" gives no Haxe name`);
@@ -177,29 +222,38 @@ function generateModule({ checker, components, config, module, use }) {
     return name;
   }
 
+  /**
+   * The type of a callback parameter. The component gives this value to Haxe,
+   * so the type must be exact: a narrower type would hide some values.
+   */
   function parameterType(component, prop, type) {
     const event = type.symbol?.name;
-    if (EVENTS.has(event)) {
+    if (EVENTS.has(event) && type.symbol.declarations.some(isReact)) {
+      const element = checker.getTypeArguments(type)[0]?.symbol?.name ?? "";
+      if (!/^HTML\w*Element$/.test(element)) fail(component, prop, "the event has no HTML element");
       imports.add(`genes.react.${event}`);
-      return `${event}<${elementOf(checker.getTypeArguments(type)[0])}>`;
+      return `${event}<js.html.${element.replace(/^HTML/, "")}>`;
     }
-    return haxeType(component, prop, type);
+    if ((type.flags & ts.TypeFlags.Boolean) !== 0) return "Bool";
+    if ((type.flags & ts.TypeFlags.String) !== 0) return "String";
+    if ((type.flags & ts.TypeFlags.Number) !== 0) return "Float";
+    return fail(component, prop, "this script does not know the type of a callback parameter");
   }
 
   function haxeType(component, prop, type) {
     const parts = type.isUnion() ? type.types : [type];
-    if (parts.some((part) => part.symbol?.name === "ReactPortal")) {
+    if (isReactNode(prop)) {
       imports.add("nextjs.raw.react.ReactNode");
       return "ReactNode";
     }
-    if (parts.every((part) => (part.flags & ts.TypeFlags.BooleanLike) !== 0)) return "Bool";
+    if ((type.flags & ts.TypeFlags.Boolean) !== 0) return "Bool";
     // A prop that takes any text, and maybe more, takes a String. That is
     // narrower than the component, so it is safe.
     if (parts.some((part) => (part.flags & ts.TypeFlags.String) !== 0 || isOpenString(part))) {
       return "String";
     }
     if (parts.some((part) => (part.flags & ts.TypeFlags.BooleanLike) !== 0)) {
-      fail(component, prop, "it mixes a boolean with other types");
+      fail(component, prop, "it takes some boolean values, or a boolean and other types");
     }
     if (parts.every((part) => part.isStringLiteral())) {
       return enumOf(component, prop, parts.map((part) => part.value));
@@ -209,8 +263,9 @@ function generateModule({ checker, components, config, module, use }) {
     if (checker.isArrayType(type)) {
       return `Array<${haxeType(component, prop, checker.getTypeArguments(type)[0])}>`;
     }
-    const [signature] = type.getCallSignatures();
+    const [signature, overload] = type.getCallSignatures();
     if (signature !== undefined && type.getProperties().length === 0) {
+      if (overload !== undefined) fail(component, prop, "the function has more than one signature");
       if ((signature.getReturnType().flags & ts.TypeFlags.Void) === 0) {
         fail(component, prop, "the function returns a value");
       }
@@ -222,6 +277,11 @@ function generateModule({ checker, components, config, module, use }) {
         : `${parameters[0] ?? "Void"}->Void`;
     }
     return fail(component, prop, "this script does not know this type");
+  }
+
+  /** The full ReactNode type is the only one here with a portal. */
+  function isReactNode(prop) {
+    return prop.type.isUnion() && prop.type.types.some((part) => part.symbol?.name === "ReactPortal");
   }
 
   /** `string & {}` keeps known values in the editor, but takes any text. */
@@ -245,7 +305,9 @@ function generateModule({ checker, components, config, module, use }) {
       if (unknown.length > 0) fail(component, prop, `it does not have the value ${unknown.join(", ")}`);
       type = enumOf(component, prop, values);
     }
-    if (HAXE_KEYWORDS.has(prop.name)) fail(component, prop, "the name is a Haxe keyword");
+    if (!/^[A-Za-z_]\w*$/.test(prop.name) || HAXE_KEYWORDS.has(prop.name)) {
+      fail(component, prop, "Haxe cannot use this name for a field");
+    }
     return prop.optional
       ? `\t@:ts.optional\n\tfinal ?${prop.name}:${type};`
       : `\tfinal ${prop.name}:${type};`;
@@ -254,7 +316,11 @@ function generateModule({ checker, components, config, module, use }) {
   /** Adds an extern. Components with the same props share one typedef. */
   function addExtern(comment, name, component, typedefName, fields) {
     const body = fields.join("\n");
-    if (!typedefs.has(body)) typedefs.set(body, typedefName);
+    if (!typedefs.has(body)) {
+      claim(typedefName, `the props of ${name}`);
+      typedefs.set(body, typedefName);
+    }
+    claim(name, `the component ${name}`);
     externs.push(
       [
         `/** ${comment} */`,
@@ -273,23 +339,11 @@ function generateModule({ checker, components, config, module, use }) {
         return true;
       });
     const kept = props.filter((prop) => !omitted(prop)).sort((a, b) => (a.name < b.name ? -1 : 1));
-    const click = props.find((prop) => prop.name === "onClick");
-    const element =
-      click === undefined
-        ? undefined
-        : checker.getTypeArguments(
-            checker.getTypeOfSymbol(click.type.getCallSignatures()[0].parameters[0]),
-          )[0].symbol.name;
-    const isField = FIELD_ELEMENTS.has(element);
+    const isField = props.some((prop) => FIELD_OWNERS.has(prop.owner));
     const childless = config.childless.includes(name);
     if (childless) use(`childless ${name}`);
 
-    const own = kept.filter(
-      (prop) =>
-        (prop.origin === "module" || prop.origin === "package") &&
-        prop.name !== "children" &&
-        prop.name !== "asChild",
-    );
+    const own = kept.filter((prop) => prop.origin === "own" && prop.name !== "children" && prop.name !== "asChild");
     const elementProps = kept.filter((prop) => prop.origin === "element");
     const common = kept.filter(
       (prop) =>
@@ -299,22 +353,25 @@ function generateModule({ checker, components, config, module, use }) {
     const fields = (list) => list.map((prop) => fieldOf(name, prop));
 
     const plain = fields([...own, ...elementProps, ...common]);
-    if (!isField && !childless && kept.some((prop) => prop.name === "children")) {
-      imports.add("nextjs.raw.react.ReactNode");
-      plain.push("\t@:ts.optional\n\tfinal ?children:ReactNode;");
+    // React gives `children` to each element, but a field takes none. If the
+    // component declares its own children, their type must be the full ReactNode.
+    const children = kept.find((prop) => prop.name === "children");
+    if (children !== undefined && !childless && (!isField || children.origin === "own")) {
+      if (!isReactNode(children)) fail(name, children, "this script knows only children of the type ReactNode");
+      plain.push(fieldOf(name, children));
     }
     addExtern(`The \`${name}\` component.`, prefix + name, name, `${name}Props`, plain);
 
     const asChild = kept.find((prop) => prop.name === "asChild");
     if (asChild === undefined) continue;
-    if (asChild.origin !== "module") {
+    if (!asChild.inModule) {
       fail(name, asChild, "a package declares it, so the module does not promise that one child works");
     }
     // With asChild, the child element replaces the element of the component. So
     // this view takes exactly one element, and no props of the replaced one.
     imports.add("genes.react.Element");
     const slotted = fields([...own, ...common]).map((field) =>
-      field.replace(/Event<js\.html\.\w+>/, "Event<js.html.Element>"),
+      field.replace(/Event<js\.html\.\w+>/g, "Event<js.html.Element>"),
     );
     addExtern(
       `The \`${name}\` component with \`asChild\`: exactly one child element, which replaces the element of the component.`,
@@ -340,12 +397,6 @@ function generateModule({ checker, components, config, module, use }) {
   ].join("\n\n")}\n`;
 }
 
-/** `HTMLButtonElement` is `js.html.ButtonElement` in Haxe. */
-function elementOf(type) {
-  const name = type.symbol.name.replace(/^HTML/, "");
-  return `js.html.${name}`;
-}
-
 /** Returns the text of each generated file by its path. */
 export function generateUiExterns(configPath) {
   const directory = path.dirname(configPath);
@@ -366,10 +417,11 @@ export function generateUiExterns(configPath) {
   ]);
   const files = new Map();
   config.modules.forEach((module, index) => {
-    const { checker, components } = readComponents(program, roots[index]);
+    const use = (key) => unused.delete(key);
+    const { checker, components } = readComponents({ config, module, program, file: roots[index], use });
     files.set(
       path.join(directory, config.output, `${pascal(module)}.hx`),
-      generateModule({ checker, components, config, module, use: (key) => unused.delete(key) }),
+      generateModule({ checker, components, config, module, use }),
     );
   });
   if (unused.size > 0) {
