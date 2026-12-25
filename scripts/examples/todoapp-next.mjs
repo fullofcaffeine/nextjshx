@@ -701,7 +701,7 @@ async function verifyGeneratedOutput() {
     "utf8",
   );
   assert(planningOutput.includes('const priorities: ("P0" | "P1" | "P2")[] = ["P0", "P1", "P2"]'));
-  assert(planningOutput.includes("StackedBars.row(priority, matching.length - completed, completed)"));
+  assert(planningOutput.includes("StackedBars.row(priorities[index]!, matching.length - completed, completed)"));
 
   const commandCenter = await fs.readFile(
     path.join(GENERATED, "todoapp/client/TodoCommandCenter.tsx"),
