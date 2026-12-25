@@ -1,6 +1,7 @@
 package todoapp.client;
 
 import nextjs.integrations.dndkit.DndKit;
+import nextjs.integrations.nuqs.QueryState.DefaultQueryState;
 import nextjs.integrations.recharts.StackedBars;
 import nextjs.raw.Navigation;
 import nextjs.raw.integrations.dndkit.DragDropProvider;
@@ -17,7 +18,6 @@ import showcase.ui.Button.ButtonType;
 import showcase.ui.Button.ButtonVariant;
 import showcase.ui.Input.InputType;
 import todoapp.client.TodoCommandCenter.render as renderCommandCenter;
-import todoapp.client.TodoDiscovery.TodoView;
 import todoapp.input.TodoInputCodecs.orderMutationForm;
 
 typedef SortableTodoListProps = {
@@ -56,18 +56,18 @@ class SortableTodoList {
 				case Rejected(_): {}
 			});
 		final announcement = useState(reorderHint);
-		final discovery = TodoDiscovery.useTodoDiscovery();
+		final lens = TodoDiscovery.useLens();
 		final commandOpen = useState(false);
 		final router = Navigation.useRouter();
 		final currentIds = mergeCurrentIds(order.value, props.todos);
-		final projection = TodoDiscovery.project(currentIds, props.todos, discovery.status, discovery.priority, discovery.search);
+		final projection = TodoDiscovery.project(currentIds, props.todos, lens);
 		final planning = TodoPlanning.project(projection.visible);
 		final chart = StackedBars.create(planning.rows, "Open", "var(--planning-open)", "Filed", "var(--planning-filed)");
 		final planningRows = planning.rows.map(planningRow);
-		final contentFiltered = discovery.status != All || discovery.priority != All || StringTools.trim(discovery.search).length > 0;
+		final contentFiltered = TodoDiscovery.filtersContent(lens);
 		final planningScope = contentFiltered ? "Current lens" : "All work";
 		final planningMessage = planning.total == 0 ? "No field notes are visible in this lens." : planning.urgentOpen == 0 ? "No urgent P0 work remains in this lens." : planning.urgentOpen == 1 ? "1 urgent P0 field note remains." : '${planning.urgentOpen} urgent P0 field notes remain.';
-		final board = discovery.view == Board;
+		final board = lens.view.value == Board;
 		final Row = SortableTodoRow.client();
 
 		function reorder(scopeIds:Array<String>, event:DragEndEvent) {
@@ -99,20 +99,20 @@ class SortableTodoList {
 			</DragDropProvider>;
 		}
 
-		final reorderFailed = mutation.state.phase == Rejected || mutation.state.phase == TransportFailure;
 		final reorderMessage = !mutation.online ? "Offline. Reconnect to retry a saved order." : mutation.pending
 			|| mutation.state.phase == Ready ? announcement.value : mutation.state.message;
 		final workbenchClass = board ? "workbench is-board" : "workbench is-list";
-		final view = discovery.view;
+		final view = lens.view.value;
 		final pending = mutation.pending;
 		var workspace:Element;
 		if (board) {
-			final lanes = TodoDiscovery.boardLanes(projection.visible);
+			final open = projection.visible.filter(todo -> !todo.completed);
+			final completed = projection.visible.filter(todo -> todo.completed);
 			workspace = <div className="board-grid" role="group" aria-label="Todo status board">
-				{boardLane("open", "Active register", "Open work", lanes.open.length, sortable(lanes.open,
+				{boardLane("open", "Active register", "Open work", open.length, sortable(open,
 					emptyLane("No open notes in this lens.", "Change a filter or capture new work above."), rows ->
 						<ol className="todo-list board-list" aria-label="Open field notes" data-sortable-list="open-field-notes">{rows}</ol>))}
-				{boardLane("completed", "Filed archive", "Complete", lanes.completed.length, sortable(lanes.completed,
+				{boardLane("completed", "Filed archive", "Complete", completed.length, sortable(completed,
 					emptyLane("Nothing is filed in this lens.", "Complete a note to move it into the archive."), rows ->
 						<ol className="todo-list board-list" aria-label="Completed field notes" data-sortable-list="completed-field-notes">{rows}</ol>))}
 			</div>;
@@ -121,7 +121,7 @@ class SortableTodoList {
 				<p className="eyebrow">Nothing in this lens</p>
 				<h3>{projection.total == 0 ? "The field desk is clear." : "No notes match these coordinates."}</h3>
 				<p>{projection.total == 0 ? "File the first piece of work above." : "Reset the URL-backed filters, or leave this exact view ready to share."}</p>
-				<UiButton type={Button} variant={Outline} disabled={!discovery.filtered} onClick={_ -> discovery.resetFilters()}>Reset the lens</UiButton>
+				<UiButton type={Button} variant={Outline} disabled={!TodoDiscovery.isActive(lens)} onClick={_ -> TodoDiscovery.reset(lens)}>Reset the lens</UiButton>
 			</div>, rows -> <ol className="todo-list" data-sortable-list="field-notes">{rows}</ol>);
 		}
 
@@ -129,7 +129,7 @@ class SortableTodoList {
 			{renderCommandCenter({
 				open: commandOpen.value,
 				setOpen: next -> commandOpen.set(next),
-				discovery: discovery,
+				lens: lens,
 				visibleTodos: projection.visible,
 				router: router
 			})}
@@ -141,24 +141,24 @@ class SortableTodoList {
 				<div className="discovery-grid">
 					<div className="discovery-search">
 						<label htmlFor="todo-search">Search title or note</label>
-						<UiInput id="todo-search" type={Search} value={discovery.search} placeholder="Try “production”" autoComplete="off" maxLength={80} className="ledger-input discovery-input" onChange={event -> discovery.setSearch(event.currentTarget.value)} />
+						<UiInput id="todo-search" type={Search} value={lens.search.value} placeholder="Try “production”" autoComplete="off" maxLength={80} className="ledger-input discovery-input" onChange={event -> lens.search.setWithOptions(event.currentTarget.value, {history: Replace})} />
 					</div>
-					{choices("Status", "lens-group", discovery.status, discovery.selectStatus, [
+					{choices("Status", "lens-group", lens.status, [
 						{label: "All work", value: All},
 						{label: "Open", value: Open},
 						{label: "Complete", value: Done}
 					])}
-					{choices("Priority", "lens-group", discovery.priority, discovery.selectPriority, [
+					{choices("Priority", "lens-group", lens.priority, [
 						{label: "All levels", value: All},
 						{label: "P0", value: Critical},
 						{label: "P1", value: Important},
 						{label: "P2", value: Routine}
 					])}
-					{choices("View", "lens-group lens-view", discovery.view, discovery.selectView, [{label: "List", value: List}, {label: "Board", value: Board}])}
+					{choices("View", "lens-group lens-view", lens.view, [{label: "List", value: List}, {label: "Board", value: Board}])}
 				</div>
 				<div className="discovery-foot">
 					<p id="todo-count" aria-live="polite">{'${projection.visible.length} shown / ${projection.open} open / ${projection.total} total'}</p>
-					<UiButton type={Button} variant={Outline} size={Sm} disabled={!discovery.filtered} className="reset-lens" onClick={_ -> discovery.resetFilters()}>Reset lens</UiButton>
+					<UiButton type={Button} variant={Outline} size={Sm} disabled={!TodoDiscovery.isActive(lens)} className="reset-lens" onClick={_ -> TodoDiscovery.reset(lens)}>Reset lens</UiButton>
 				</div>
 			</section>
 			<section className="planning-insight" aria-labelledby="planning-title" data-planning-scope={contentFiltered ? "filtered" : "all"}>
@@ -196,8 +196,8 @@ class SortableTodoList {
 			<div className={workbenchClass} data-view={view} aria-busy={pending}>
 				{workspace}
 				<div className="reorder-feedback">
-					<p id="reorder-status" className={reorderFailed ? "reorder-status is-error" : "reorder-status"} data-phase={mutation.state.phase} aria-live="polite">{reorderMessage}</p>
-					<button type="button" className="mutation-retry" hidden={!mutation.state.retryable} disabled={!mutation.canRetry} onClick={_ -> mutation.retry()}>Retry saved order</button>
+					<p id="reorder-status" className={mutation.failed ? "reorder-status is-error" : "reorder-status"} data-phase={mutation.state.phase} aria-live="polite">{reorderMessage}</p>
+					{MutationHook.retryButton(mutation, "Retry saved order")}
 				</div>
 			</div>
 		</div>;
@@ -235,18 +235,18 @@ class SortableTodoList {
 	/**
 	 * Renders one group of lens buttons. The buttons are a list, so React needs
 	 * a stable `key`. The filter value names each button of a group once, so it
-	 * is the key. `T` gives the options, the selected value, and `select` one
-	 * closed type, so a status button cannot select a priority.
+	 * is the key. `T` gives the options and the query state one closed type, so
+	 * a status button cannot select a priority.
 	 */
-	static function choices<T:String>(legend:String, className:String, selected:T, select:T->Void, options:Array<Choice<T>>):Element {
+	static function choices<T:String>(legend:String, className:String, query:DefaultQueryState<T>, options:Array<Choice<T>>):Element {
 		return <fieldset className={className}><legend>{legend}</legend><div>{options.map(option -> <UiButton
 			key={(option.value : String)}
 			type={Button}
-			variant={option.value == selected ? Default : Ghost}
+			variant={option.value == query.value ? Default : Ghost}
 			size={Sm}
 			className="lens-option"
-			ariaPressed={option.value == selected}
-			onClick={_ -> select(option.value)}
+			ariaPressed={option.value == query.value}
+			onClick={_ -> query.set(option.value)}
 		>{option.label}</UiButton>)}</div></fieldset>;
 	}
 

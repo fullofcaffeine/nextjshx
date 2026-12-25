@@ -2,7 +2,7 @@ package todoapp.client;
 
 import nextjs.integrations.nuqs.Nuqs;
 import nextjs.integrations.nuqs.Parsers;
-import nextjs.raw.integrations.nuqs.QueryOptions;
+import nextjs.integrations.nuqs.QueryState.DefaultQueryState;
 
 using StringTools;
 
@@ -24,30 +24,18 @@ enum abstract TodoView(String) to String {
 	final Board = "board";
 }
 
-typedef TodoDiscoveryModel = {
-	final status:TodoStatusFilter;
-	final priority:TodoPriorityFilter;
-	final view:TodoView;
-	final search:String;
-	final filtered:Bool;
-	final selectStatus:TodoStatusFilter->Void;
-	final selectPriority:TodoPriorityFilter->Void;
-	final selectView:TodoView->Void;
-	final setSearch:String->Void;
-	final resetFilters:Void->Void;
+/** The four filters of the URL. Each one holds its value and writes a new one. */
+typedef TodoLens = {
+	final status:DefaultQueryState<TodoStatusFilter>;
+	final priority:DefaultQueryState<TodoPriorityFilter>;
+	final view:DefaultQueryState<TodoView>;
+	final search:DefaultQueryState<String>;
 }
 
 typedef TodoProjection = {
 	final visible:Array<Todo>;
 	final total:Int;
 	final open:Int;
-	final done:Int;
-}
-
-/** Closed status lanes derived from one filtered, server-owned projection. */
-typedef TodoBoardLanes = {
-	final open:Array<Todo>;
-	final completed:Array<Todo>;
 }
 
 /**
@@ -61,57 +49,50 @@ typedef TodoBoardLanes = {
  */
 class TodoDiscovery {
 	/**
-	 * One reviewed Hook turns nuqs's four tuples into a closed application model.
-	 * Invalid URL strings never enter the model: each literal parser resolves
-	 * them to its declared default before this function receives the value.
+	 * Reads the four query states of the URL and returns them as one record.
+	 * Invalid URL strings never enter it: each literal parser resolves them to
+	 * its declared default before this function receives the value.
 	 */
 	@:genes.reactHook
-	public static function useTodoDiscovery():TodoDiscoveryModel {
-		final status = Nuqs.useQueryState("status", Parsers.stringLiteral([TodoStatusFilter.All, Open, Done], TodoStatusFilter.All));
-		final priority = Nuqs.useQueryState("priority", Parsers.stringLiteral([All, Critical, Important, Routine], TodoPriorityFilter.All));
-		final view = Nuqs.useQueryState("view", Parsers.stringLiteral([List, Board], TodoView.List));
-		final search = Nuqs.useQueryState("search", Parsers.string(""));
-		final replaceHistory:QueryOptions = {history: Replace};
+	public static function useLens():TodoLens {
 		return {
-			status: status.value,
-			priority: priority.value,
-			view: view.value,
-			search: search.value,
-			filtered: status.value != All || priority.value != All || view.value != List || search.value.length > 0,
-			selectStatus: next -> status.set(next),
-			selectPriority: next -> priority.set(next),
-			selectView: next -> view.set(next),
-			setSearch: next -> if (next.length == 0) search.clearWithOptions(replaceHistory) else search.setWithOptions(next, replaceHistory),
-			resetFilters: () -> {
-				status.clear();
-				priority.clear();
-				view.clear();
-				search.clear();
-			}
+			status: Nuqs.useQueryState("status", Parsers.stringLiteral([TodoStatusFilter.All, Open, Done], TodoStatusFilter.All)),
+			priority: Nuqs.useQueryState("priority", Parsers.stringLiteral([All, Critical, Important, Routine], TodoPriorityFilter.All)),
+			view: Nuqs.useQueryState("view", Parsers.stringLiteral([List, Board], TodoView.List)),
+			search: Nuqs.useQueryState("search", Parsers.string(""))
 		};
 	}
 
+	/** The board view does not hide a record, so it does not count here. */
+	public static function filtersContent(lens:TodoLens):Bool {
+		return lens.status.value != All || lens.priority.value != All || lens.search.value.trim() != "";
+	}
+
+	public static function isActive(lens:TodoLens):Bool {
+		return filtersContent(lens) || lens.view.value != List;
+	}
+
+	public static function reset(lens:TodoLens) {
+		lens.status.clear();
+		lens.priority.clear();
+		lens.view.clear();
+		lens.search.clear();
+	}
+
 	/** Preserves authored/server order while deriving a filter-only projection. */
-	public static function project(orderedIds:Array<String>, todos:Array<Todo>, status:TodoStatusFilter, priority:TodoPriorityFilter,
-			search:String):TodoProjection {
-		final query = search.trim().toLowerCase();
+	public static function project(orderedIds:Array<String>, todos:Array<Todo>, lens:TodoLens):TodoProjection {
+		final query = lens.search.value.trim().toLowerCase();
 		final open = todos.filter(todo -> !todo.completed).length;
 		return {
 			visible: [
 				for (id in orderedIds)
 					for (todo in todos)
-						if (todo.id == id && matches(todo, status, priority, query))
+						if (todo.id == id && matches(todo, lens, query))
 							todo
 			],
 			total: todos.length,
-			open: open,
-			done: todos.length - open
+			open: open
 		};
-	}
-
-	/** Partitions visible records without copying them into synchronized state. */
-	public static function boardLanes(visible:Array<Todo>):TodoBoardLanes {
-		return {open: visible.filter(todo -> !todo.completed), completed: visible.filter(todo -> todo.completed)};
 	}
 
 	/**
@@ -123,13 +104,13 @@ class TodoDiscovery {
 		return current.map(id -> movedVisible.contains(id) ? movedVisible[slot++] : id);
 	}
 
-	static function matches(todo:Todo, status:TodoStatusFilter, priority:TodoPriorityFilter, query:String):Bool {
-		final statusMatches = switch status {
+	static function matches(todo:Todo, lens:TodoLens, query:String):Bool {
+		final statusMatches = switch lens.status.value {
 			case All: true;
 			case Open: !todo.completed;
 			case Done: todo.completed;
 		};
-		final priorityMatches = switch priority {
+		final priorityMatches = switch lens.priority.value {
 			case All: true;
 			case Critical: todo.priority == Critical;
 			case Important: todo.priority == Important;

@@ -338,9 +338,9 @@ export default nextConfig;
     "final run:Void->Void;",
     "command.run();",
     "onSelect={_ -> select()}",
-    "run: () -> discovery.selectStatus(Open)",
-    "run: () -> discovery.selectPriority(Critical)",
-    "run: () -> discovery.selectView(Board)",
+    "run: () -> lens.status.set(Open)",
+    "run: () -> lens.priority.set(Critical)",
+    "run: () -> lens.view.set(Board)",
     "props.router.push(TodoDetailPage.href({id: todo.id}))",
   ]) {
     assert(commandCenter.includes(fragment), `typed Todo command source lost ${fragment}`);
@@ -368,6 +368,8 @@ export default nextConfig;
   );
   for (const fragment of [
     "final planning = TodoPlanning.project(projection.visible);",
+    "final open = projection.visible.filter(todo -> !todo.completed);",
+    "final completed = projection.visible.filter(todo -> todo.completed);",
     "<BarChart",
     "<CartesianGrid",
     "<XAxis",
@@ -655,15 +657,14 @@ async function verifyGeneratedOutput() {
     "sortable rows lost stable React identity",
   );
   for (const boardFragment of [
-    "TodoDiscovery.boardLanes(projection.visible)",
     'className="board-grid" role="group" aria-label="Todo status board"',
     'SortableTodoList.boardLane("open", ',
     'SortableTodoList.boardLane("completed", ',
     'data-board-lane={lane} aria-labelledby={"board-" + lane + "-title"}',
     'data-sortable-list="open-field-notes"',
     'data-sortable-list="completed-field-notes"',
-    "sortable(lanes.open, ",
-    "sortable(lanes.completed, ",
+    "sortable(open, ",
+    "sortable(completed, ",
     "reorder(ids, event)",
   ]) {
     assert(
@@ -724,7 +725,7 @@ async function verifyGeneratedOutput() {
     "Todo command center widened its contextual Todo payload",
   );
   assert(
-    commandCenter.includes("command.run();") && commandCenter.includes('discovery.selectPriority("P0");'),
+    commandCenter.includes("command.run();") && commandCenter.includes('lens.priority[1]("P0");'),
     "Todo command center dispatches cmdk search text instead of its checked Haxe command",
   );
   assert(
@@ -751,19 +752,13 @@ async function verifyGeneratedOutput() {
     path.join(GENERATED, "todoapp/client/TodoDiscovery.tsx"),
     "utf8",
   );
-  assert(discovery.includes('status: "all" | "done" | "open"'));
-  assert(discovery.includes('priority: "P0" | "P1" | "P2" | "all"'));
-  assert(discovery.includes('view: "board" | "list"'));
-  assert(
-    discovery.includes("static boardLanes(visible: Todo[]): TodoBoardLanes"),
-    "todo discovery lost its closed status-lane projection",
-  );
-  for (const exactCallback of [
-    'selectStatus: (arg0: "all" | "done" | "open") => void',
-    'selectPriority: (arg0: "P0" | "P1" | "P2" | "all") => void',
-    'selectView: (arg0: "board" | "list") => void',
+  for (const exactQueryState of [
+    'status: DefaultQueryState<"all" | "done" | "open">',
+    'priority: DefaultQueryState<"P0" | "P1" | "P2" | "all">',
+    'view: DefaultQueryState<"board" | "list">',
+    "search: DefaultQueryState<string>",
   ]) {
-    assert(discovery.includes(exactCallback), `todo discovery widened ${exactCallback}`);
+    assert(discovery.includes(exactQueryState), `todo discovery widened ${exactQueryState}`);
   }
   assert(
     discovery.includes(
@@ -787,17 +782,15 @@ async function verifyGeneratedOutput() {
     "todo discovery leaked compiler witnesses or avoidable parser locals",
   );
   assert(
-    !/select(?:Status|Priority|View): \(arg0: string\)/.test(discovery),
-    "todo discovery widened a closed callback domain",
+    sortableList.includes("query[1](option.value)") &&
+      sortableList.includes('lens.search[1](event.currentTarget.value, {"history": "replace"})'),
+    "todo list lost a direct tuple write of a filter",
   );
   for (const directTupleOperation of [
-    "status[1](next)",
-    "priority[1](next)",
-    "view[1](next)",
-    "status[1](null)",
-    "priority[1](null)",
-    "view[1](null)",
-    "search[1](null)",
+    "lens.status[1](null)",
+    "lens.priority[1](null)",
+    "lens.view[1](null)",
+    "lens.search[1](null)",
   ]) {
     assert(
       discovery.includes(directTupleOperation),

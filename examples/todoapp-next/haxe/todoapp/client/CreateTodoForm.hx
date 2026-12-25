@@ -7,19 +7,11 @@ import showcase.ui.Button.ButtonType;
 import showcase.ui.Card;
 import showcase.ui.Input.InputType;
 import showcase.ui.Textarea.Textarea;
-import todoapp.domain.TodoPriority;
-import todoapp.input.TodoInputCodecs.draftMutationForm;
+import todoapp.input.TodoInputCodecs;
 
 using Lambda;
 
 typedef CreateTodoFormProps = {}
-
-private typedef OptimisticDraft = {
-	final active:Bool;
-	final title:String;
-	final note:String;
-	final priority:TodoPriority;
-}
 
 /**
  * `@:next.clientComponent` is the checked Haxe equivalent of a first-line
@@ -36,35 +28,22 @@ class CreateTodoForm {
 	 * paths. React/Next still own form transport and transition scheduling.
 	 */
 	public static function render(_props:CreateTodoFormProps):Element {
-		final initialDraft:OptimisticDraft = {
-			active: false,
-			title: "",
-			note: "",
-			priority: Important
-		};
-		final draft = useOptimistic(initialDraft, (_current:OptimisticDraft, next:OptimisticDraft) -> next);
+		final draft = useOptimistic((null : Null<TodoDraft>), (_, next) -> next);
 		final mutation = MutationHook.useTodoMutation(ServerFunction.ref(TodoActions.create), Create, "Intake desk ready.",
 			formData -> switch draftMutationForm(formData) {
-				case Decoded(input):
-					draft.apply({
-						active: true,
-						title: input.title,
-						note: input.note,
-						priority: input.priority
-					});
+				case Decoded(input): draft.apply(input);
 				case Rejected(_): {}
 			});
 		// HXX prints direct props when a prop is a local. A property read here
 		// gives a holder object in the TypeScript.
-		final action = mutation.action;
+		final action = mutation.submit;
 		final pending = mutation.pending;
 		final state = mutation.state;
 		final locked = pending || state.retryable;
-		final draftHidden = !draft.value.active;
+		final draftHidden = draft.value == null;
 		final issueRows = state.issues.map(issue ->
 			<li key={issue.path + ":" + issue.code} data-code={issue.code} data-path={issue.path}><code>{issue.path}</code>{issue.message}</li>);
 		final statusMessage = !mutation.online ? "Offline. Reconnect to file or retry this note." : pending ? "Filing an optimistic field note…" : state.message;
-		final failed = state.phase == Rejected || state.phase == TransportFailure;
 		return <Card className="intake-card">
 			<CardHeader className="intake-heading">
 				<div><Badge variant={Outline} className="intake-badge">New field note</Badge><h2>File work while it is clear.</h2></div>
@@ -78,15 +57,15 @@ class CreateTodoForm {
 					<div className="intake-field intake-priority"><label htmlFor="todo-priority">Priority</label><select id="todo-priority" name="priority" defaultValue="P1" disabled={locked} aria-invalid={hasIssue(state.issues, "form.priority")}><option value="P0">P0 / critical</option><option value="P1">P1 / important</option><option value="P2">P2 / routine</option></select></div>
 					<div className="intake-commit">
 						<UiButton type={Submit} disabled={locked} className="intake-submit">{pending ? "Filing…" : "File the note"}</UiButton>
-						<p id="create-todo-status" className={failed ? "mutation-status is-error" : "mutation-status"} data-phase={state.phase} aria-live="polite">{statusMessage}</p>
-						<button type="button" className="mutation-retry" hidden={!state.retryable} disabled={!mutation.canRetry} onClick={_ -> mutation.retry()}>Retry safely</button>
+						<p id="create-todo-status" className={mutation.failed ? "mutation-status is-error" : "mutation-status"} data-phase={state.phase} aria-live="polite">{statusMessage}</p>
+						{MutationHook.retryButton(mutation, "Retry safely")}
 					</div>
 					<ul id="create-todo-issues" className="mutation-issues">{issueRows}</ul>
 				</NextForm>
 				</div>
 				<div className="optimistic-draft" hidden={draftHidden} data-pending={pending} aria-live="polite">
-					<div><span>Pending receipt</span><strong>{draft.value.priority.value()}</strong></div>
-					<h3>{draft.value.title}</h3><p>{draft.value.note}</p>
+					<div><span>Pending receipt</span><strong>{draft.value?.priority}</strong></div>
+					<h3>{draft.value?.title}</h3><p>{draft.value?.note}</p>
 				</div>
 			</CardContent>
 		</Card>;

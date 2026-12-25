@@ -1,7 +1,7 @@
 diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 --- a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 +++ b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,8 @@ package todoapp.client;
  
  import js.Browser;
  import js.lib.Promise;
@@ -10,7 +10,7 @@ diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/example
  import nextjs.client.ActionHook;
  import nextjs.raw.react.React as RawReact;
  import nextjs.raw.server.WebFormData;
-@@ -73,10 +75,11 @@
+@@ -72,10 +74,11 @@ class MutationHook {
  			unconfirmed: TodoMutationStates.transportFailure(operation),
  			optimistic: optimistic
  		});
@@ -24,4 +24,4 @@ diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/example
 +		}, deps(send));
  		return {
  			state: mutation.state,
- 			action: submit,
+ 			submit: submit,

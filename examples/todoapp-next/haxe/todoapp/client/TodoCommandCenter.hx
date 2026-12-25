@@ -12,12 +12,12 @@ import showcase.ui.Command.UiCommandItem;
 import showcase.ui.Command.UiCommandList;
 import showcase.ui.Command.UiCommandSeparator;
 import todoapp.app.TodoDetailPage;
-import todoapp.client.TodoDiscovery.TodoDiscoveryModel;
+import todoapp.client.TodoDiscovery.TodoLens;
 
 typedef TodoCommandCenterProps = {
 	final open:Bool;
 	final setOpen:Bool->Void;
-	final discovery:TodoDiscoveryModel;
+	final lens:TodoLens;
 	final visibleTodos:Array<Todo>;
 	final router:AppRouterInstance;
 }
@@ -69,7 +69,7 @@ function render(props:TodoCommandCenterProps):Element {
 	final open = props.open;
 	final updateOpen = props.setOpen;
 	final moveItems = moveCommands.map(item);
-	final lensItems = lensCommands(props.discovery).map(item);
+	final lensItems = lensCommands(props.lens).map(item);
 	final todoItems = props.visibleTodos.map(todo -> todoCommandItem(todo, props));
 
 	return <section className="command-register" aria-labelledby="command-register-title">
@@ -138,7 +138,7 @@ private final moveCommands:Array<TodoCommand> = [
 ];
 
 /** The commands that change the URL-owned lens. */
-function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
+function lensCommands(lens:TodoLens):Array<TodoCommand> {
 	final statusCopy = "Write the chosen status to the shareable URL.";
 	final priorityCopy = "Write the chosen priority to the shareable URL.";
 	return [
@@ -148,7 +148,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show all work",
 			description: statusCopy,
 			keywords: ["status", "any", "everything"],
-			run: () -> discovery.selectStatus(All)
+			run: () -> lens.status.set(All)
 		},
 		{
 			value: "lens:status:open",
@@ -156,7 +156,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show open work",
 			description: statusCopy,
 			keywords: ["status", "active", "unfinished"],
-			run: () -> discovery.selectStatus(Open)
+			run: () -> lens.status.set(Open)
 		},
 		{
 			value: "lens:status:done",
@@ -164,7 +164,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show completed work",
 			description: statusCopy,
 			keywords: ["status", "done", "complete", "archive"],
-			run: () -> discovery.selectStatus(Done)
+			run: () -> lens.status.set(Done)
 		},
 		{
 			value: "lens:priority:all",
@@ -172,7 +172,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show every priority",
 			description: priorityCopy,
 			keywords: ["priority", "any", "everything"],
-			run: () -> discovery.selectPriority(All)
+			run: () -> lens.priority.set(All)
 		},
 		{
 			value: "lens:priority:P0",
@@ -180,7 +180,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show critical work",
 			description: priorityCopy,
 			keywords: ["priority", "P0", "urgent", "critical"],
-			run: () -> discovery.selectPriority(Critical)
+			run: () -> lens.priority.set(Critical)
 		},
 		{
 			value: "lens:priority:P1",
@@ -188,7 +188,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show important work",
 			description: priorityCopy,
 			keywords: ["priority", "P1", "important"],
-			run: () -> discovery.selectPriority(Important)
+			run: () -> lens.priority.set(Important)
 		},
 		{
 			value: "lens:priority:P2",
@@ -196,7 +196,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show routine work",
 			description: priorityCopy,
 			keywords: ["priority", "P2", "routine"],
-			run: () -> discovery.selectPriority(Routine)
+			run: () -> lens.priority.set(Routine)
 		},
 		{
 			value: "lens:view:list",
@@ -204,7 +204,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Use the ordered list",
 			description: "Return to one sortable ordered ledger.",
 			keywords: ["view", "list", "order", "sortable"],
-			run: () -> discovery.selectView(List)
+			run: () -> lens.view.set(List)
 		},
 		{
 			value: "lens:view:board",
@@ -212,7 +212,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Use the status board",
 			description: "Survey open and completed status lanes.",
 			keywords: ["view", "board", "lanes", "kanban"],
-			run: () -> discovery.selectView(Board)
+			run: () -> lens.view.set(Board)
 		},
 		{
 			value: "lens:reset",
@@ -220,7 +220,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Reset the lens",
 			description: "Return status, priority, view, and search to defaults.",
 			keywords: ["clear", "default", "all", "remove filters"],
-			run: () -> discovery.resetFilters()
+			run: () -> TodoDiscovery.reset(lens)
 		}
 	];
 }

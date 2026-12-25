@@ -11,7 +11,7 @@ diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/example
  import nextjs.raw.server.WebFormData;
  import todoapp.mutations.TodoMutationState;
  import todoapp.mutations.TodoMutationState.TodoMutationOperation;
-@@ -67,7 +65,7 @@
+@@ -66,7 +64,7 @@ class MutationHook {
  	@:genes.reactHook
  	public static function useTodoMutation(action:TodoServerMutation, operation:TodoMutationOperation, readyMessage:String,
  			optimistic:WebFormData->Void):TodoMutationModel {
@@ -20,9 +20,9 @@ diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/example
  		final mutation = ActionHook.useAction(action, {
  			initial: TodoMutationStates.ready(operation, readyMessage),
  			unconfirmed: TodoMutationStates.transportFailure(operation),
-@@ -86,22 +84,4 @@
- 			online: online,
- 			canRetry: mutation.state.retryable && online && !mutation.pending};
+@@ -95,22 +93,4 @@ class MutationHook {
+ 			onClick={_ -> mutation.retry()}
+ 		>{label}</button>;
  	}
 -
 -	static function subscribeOnline(listener:Void->Void):Void->Void {

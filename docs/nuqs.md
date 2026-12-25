@@ -152,15 +152,15 @@ handwritten nuqs TypeScript.
 
 The Todo integration then exposed a separate higher-order form of the same
 source-type erasure: model value fields retained their exact enum-abstract
-unions, while callback fields such as
-`selectStatus:TodoStatusFilter->Void` widened to `string -> void`. That made an
+unions, while callback fields such as the
+former `selectStatus:TodoStatusFilter->Void` widened to `string -> void`. That made an
 otherwise Haxe-proved callback incompatible with nuqs's exact state domain in
 strict TypeScript. [genes-ts PR #37](https://github.com/fullofcaffeine/genes-ts/pull/37)
 captures the pre-erasure source type only for declarations that contain a
 closed enum-abstract leaf and projects it recursively through callbacks,
 arrays, nullability, aliases, anonymous structures, and generic applications.
-The generated Todo model now exposes exact status, priority, and view callbacks
-and continues to call the underlying tuple positions directly. There is no
+The generated Todo model holds one `DefaultQueryState` for each filter, with its
+exact union, and calls the underlying tuple positions directly. There is no
 TypeScript assertion, runtime helper, React/nuqs special case, or widened
 repository-owned boundary.
 

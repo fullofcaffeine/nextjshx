@@ -74,7 +74,7 @@ private typedef TodoCommand = {
 	final run:Void->Void;
 }
 
-function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
+function lensCommands(lens:TodoLens):Array<TodoCommand> {
 	return [
 		{
 			value: "lens:status:open",
@@ -82,7 +82,7 @@ function lensCommands(discovery:TodoDiscoveryModel):Array<TodoCommand> {
 			label: "Show open work",
 			description: "Write the chosen status to the shareable URL.",
 			keywords: ["status", "active", "unfinished"],
-			run: () -> discovery.selectStatus(Open)
+			run: () -> lens.status.set(Open)
 		}
 		// ...
 	];
@@ -101,8 +101,8 @@ final keywords = [command.label, command.description].concat(command.keywords);
 
 `select` calls `command.run()` and then closes the dialog. Each field without
 `?` is required, so a command without a label or an action is a Haxe error.
-The actions call typed APIs such as `selectStatus` and `selectView`, so a value
-outside the closed filter types is an error too. Opening a
+The actions write typed query states such as `lens.status` and `lens.view`, so a
+value outside the closed filter types is an error too. Opening a
 visible Todo uses a separate function whose parameter is the closed `Todo`
 model and whose destination is produced by `TodoDetailPage.href({id: todo.id})`.
 Because an explicit cmdk value replaces text-derived search, the checked label

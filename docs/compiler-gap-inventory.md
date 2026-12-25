@@ -361,9 +361,10 @@ Generic declarations remain generic, existing conservatively widened loop
 temporaries remain unchanged, and neither output profile gains an assertion,
 runtime helper, duplicate evaluation, or framework-specific behavior.
 
-Downstream, `TodoDiscoveryModel` now emits exact status, priority, and view
-fields *and* exact `selectStatus`, `selectPriority`, and `selectView` callback
-parameters. Its nuqs values still use direct tuple `[0]`/`[1]` operations, and
+Downstream, the former `TodoDiscoveryModel` then emitted exact status,
+priority, and view fields *and* exact `selectStatus`, `selectPriority`, and
+`selectView` callback parameters. Today `TodoLens` holds one exact
+`DefaultQueryState` for each filter. Its nuqs values still use direct tuple `[0]`/`[1]` operations, and
 the wrong-domain controls remain Haxe errors rather than TypeScript repairs.
 The focused fixture passes strict TypeScript 5.5, 6.0, and 7.0 plus classic
 runtime parity; the exact reviewed PR #37 head also passed the full hosted

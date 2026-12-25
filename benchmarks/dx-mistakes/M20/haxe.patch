@@ -1,7 +1,7 @@
 diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 --- a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
 +++ b/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx
-@@ -73,7 +73,9 @@
+@@ -72,14 +72,20 @@ class MutationHook {
  			unconfirmed: TodoMutationStates.transportFailure(operation),
  			optimistic: optimistic
  		});
@@ -11,9 +11,8 @@ diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/example
  			formData.set("mutationId", '$operation:${WebCrypto.randomUUID()}');
  			mutation.submit(formData);
  		};
-@@ -81,7 +83,11 @@
+ 		return {
  			state: mutation.state,
- 			action: submit,
  			submit: submit,
 -			retry: mutation.retry,
 +			retry: () -> {
@@ -23,4 +22,4 @@ diff --git a/examples/todoapp-next/haxe/todoapp/client/MutationHook.hx b/example
 +			},
  			pending: mutation.pending,
  			online: online,
- 			canRetry: mutation.state.retryable && online && !mutation.pending};
+ 			failed: mutation.state.phase == Rejected || mutation.state.phase == TransportFailure};

@@ -17,7 +17,7 @@
   },
   "baseCommit": "98afdfc",
   "notes": {
-    "haxe": "Passes discovery.setSearch (String->Void) directly as the search box onChange.",
+    "haxe": "Adds setSearch (String->Void), as in the twin, and passes it directly as the search box onChange.",
     "ts": "Twin-review site components/lens-panel.tsx:52. The twin has no text setter, so the patch adds setSearch = (search: string) => setLens(...) and passes it directly."
   }
 }

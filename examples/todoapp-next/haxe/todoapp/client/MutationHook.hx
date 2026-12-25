@@ -13,12 +13,11 @@ typedef TodoServerMutation = (previous:TodoMutationState, formData:WebFormData) 
 
 typedef TodoMutationModel = {
 	final state:TodoMutationState;
-	final action:WebFormData->Void;
 	final submit:WebFormData->Void;
 	final retry:Void->Void;
 	final pending:Bool;
 	final online:Bool;
-	final canRetry:Bool;
+	final failed:Bool;
 }
 
 @:native("navigator")
@@ -79,12 +78,22 @@ class MutationHook {
 		};
 		return {
 			state: mutation.state,
-			action: submit,
 			submit: submit,
 			retry: mutation.retry,
 			pending: mutation.pending,
 			online: online,
-			canRetry: mutation.state.retryable && online && !mutation.pending};
+			failed: mutation.state.phase == Rejected || mutation.state.phase == TransportFailure};
+	}
+
+	/** The button is hidden unless the server may have missed the change. */
+	public static function retryButton(mutation:TodoMutationModel, label:String):Element {
+		return <button
+			type="button"
+			className="mutation-retry"
+			hidden={!mutation.state.retryable}
+			disabled={!mutation.online || mutation.pending}
+			onClick={_ -> mutation.retry()}
+		>{label}</button>;
 	}
 
 	static function subscribeOnline(listener:Void->Void):Void->Void {
