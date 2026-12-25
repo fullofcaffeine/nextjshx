@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/fullofcaffeine/nextjshx/actions/workflows/governance.yml"><img alt="CI status of the main branch" src="https://github.com/fullofcaffeine/nextjshx/actions/workflows/governance.yml/badge.svg?branch=main" /></a>
-  <a href="#repository-quick-start"><img alt="Status: not released" src="https://img.shields.io/badge/status-not_released-F09A00" /></a>
+  <img alt="Status: not released" src="https://img.shields.io/badge/status-not_released-F09A00" />
   <a href="docs/compatibility.md"><img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-1D2B53" /></a>
   <a href="https://haxe.org"><img alt="Haxe 4.3.7" src="https://img.shields.io/badge/Haxe-4.3.7-1D2B53" /></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2FA39A" /></a>
@@ -180,8 +180,8 @@ See the [CLI dev-loop contract](docs/cli.md#dev) and
 
 ## Explore the examples
 
-Each site below is written in Haxe and runs as a normal Next.js production
-build. Select a picture to open its source. The products, places, and people are
+Each site below is a Haxe app that runs as a normal Next.js production build.
+Select a picture to open its source. The products, places, and people are
 fictional.
 
 <table>
