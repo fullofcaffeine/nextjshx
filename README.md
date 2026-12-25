@@ -1,4 +1,37 @@
-# NextJsHx
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+    <img src="docs/assets/logo-light.svg" alt="NextJsHx" width="420" />
+  </picture>
+</h1>
+
+<p align="center">
+  <strong>Write Next.js apps in typed Haxe. Ship ordinary Next.js.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/fullofcaffeine/nextjshx/actions/workflows/governance.yml"><img alt="CI status of the main branch" src="https://github.com/fullofcaffeine/nextjshx/actions/workflows/governance.yml/badge.svg?branch=main" /></a>
+  <a href="#repository-quick-start"><img alt="Status: not released" src="https://img.shields.io/badge/status-not_released-F09A00" /></a>
+  <a href="docs/compatibility.md"><img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-1D2B53" /></a>
+  <a href="https://haxe.org"><img alt="Haxe 4.3.7" src="https://img.shields.io/badge/Haxe-4.3.7-1D2B53" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2FA39A" /></a>
+</p>
+
+<p align="center">
+  <a href="#why-nextjshx">Why</a> |
+  <a href="#explore-the-examples">Examples</a> |
+  <a href="#repository-quick-start">Quick start</a> |
+  <a href="#what-is-checked-today">What is checked</a> |
+  <a href="docs/README.md">Docs</a>
+</p>
+
+<p align="center">
+  <a href="examples/todoapp-next"><img src="docs/assets/field-ledger.gif" alt="Field Ledger, a sample app: the command dialog finds the board command, the list becomes a board, and a priority filter changes the planning chart" width="820" /></a>
+</p>
+
+<p align="center">
+  <em><a href="examples/todoapp-next">Field Ledger</a>, written in Haxe and running on standard Next.js.</em>
+</p>
 
 NextJsHx is a Next.js-first framework for authoring ordinary Next.js
 applications and reusable modules in typed Haxe. Haxe compiles to
@@ -146,6 +179,21 @@ See the [CLI dev-loop contract](docs/cli.md#dev) and
 [testing evidence](docs/testing.md).
 
 ## Explore the examples
+
+Each site below is written in Haxe and runs as a normal Next.js production
+build. Select a picture to open its source. The products, places, and people are
+fictional.
+
+<table>
+  <tr>
+    <td width="50%"><a href="examples/showcase-landing"><img src="docs/assets/showcase-landing.webp" alt="Pelagic Signal, a landing page for a marine instrument" /></a><br /><strong>Pelagic Signal</strong>: a landing page with an interactive tide dial</td>
+    <td width="50%"><a href="examples/showcase-commerce"><img src="docs/assets/showcase-commerce.webp" alt="Common Ground, a store for growing plants in small spaces" /></a><br /><strong>Common Ground</strong>: a store with filters and a cart</td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="examples/showcase-field-atlas"><img src="docs/assets/showcase-field-atlas.webp" alt="Field Atlas, an ecological research site" /></a><br /><strong>Field Atlas</strong>: a research site with MDX and charts</td>
+    <td width="50%"><a href="examples/showcase-blog"><img src="docs/assets/showcase-blog.webp" alt="Moraine, a field journal" /></a><br /><strong>Moraine</strong>: a journal with typed article routes</td>
+  </tr>
+</table>
 
 The examples form a learning path rather than six versions of the same demo:
 
