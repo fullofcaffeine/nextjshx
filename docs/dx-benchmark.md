@@ -359,7 +359,23 @@ review. The import columns are only its raw data.
 #### Current value after the density work
 
 **No D1 target is met today.** Field Ledger in Haxe needs 1.22 times the
-twin's code tokens. The twin did not change (12,422 code tokens).
+twin's code tokens. With the code that moved into NextJsHx, which D1 does not
+count as free, it needs about 1.28 times. The twin did not change (12,422 code
+tokens).
+
+**The shortening of this app by hand stops here** (owner decision of
+2026-12-26). The targets do not change, and these results are misses:
+
+| Measure | Today | D1 target | Limit of the bet gate |
+| --- | ---: | ---: | ---: |
+| Code, with the moved code | about 1.28 | 0.90 | 1.20 |
+| Code, as the script counts it | 1.22 | 0.90 | 1.20 |
+| Boundary areas | 1.56 | 0.75 | 0.80 |
+
+The reason is balance: fewer tokens are not worth code that is harder to read,
+or a compile-time check that is lost. With these numbers, the gate report
+cannot recommend "continue". The owner makes that decision. D8 measures how
+well agents work with this code, and it has no result yet.
 
 | After | Code | Ratio | Client (area 5) | Boundary | Imports in code |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -388,8 +404,9 @@ twin's code tokens. The twin did not change (12,422 code tokens).
   for the replay check, the receipt, and the cache update. The API Route
   Handler answers with `Todo` and `DecodeIssue`, as the twin does, and not with
   its own copies. For that, `ResponseJson` now accepts abstracts over text, a
-  number, or Bool. The projection was a saving of 293 tokens, and the result is
-  273: a clearer layout of two expressions costs 20. A design where the action
+  number, or Bool. The first plan expected a saving of about 1,100 tokens. A
+  count before the build lowered the projection to 293, and the result is 273:
+  a clearer layout of two expressions costs 20. A design where the action
   gets decoded input was counted as a sketch. It would save about 169 more, so
   it was not built.
 - **What nxhx-s8y.3.37 changed.** The pages share their common imports in
@@ -589,10 +606,9 @@ times in the boundary areas.
 
 The bet gate in the vision uses softer limits: at most 1.2 times overall, and
 at most 0.80 times in the boundary areas. The D1 targets and the bet-gate
-limits read only the measured pairs. Today that is Field Ledger: 1.29 overall
-and 1.77 in the boundary areas (see
-[the current value](#current-value-after-the-density-work)). The Learn dashboard pair joins them when its
-port exists. The supplementary commerce pair and the combined total never
+limits read only the measured pairs. Today that is Field Ledger, and
+[the current value](#current-value-after-the-density-work) misses both limits.
+The Learn dashboard pair joins them when its port exists. The supplementary commerce pair and the combined total never
 count for D1 or the bet gate.
 
 The twins, this script, and the area map are frozen (see [Freeze](#freeze)).
