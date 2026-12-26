@@ -2994,8 +2994,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   if (meter.unpriced.length > 0) {
     harnessFaults.push(`${meter.unpriced.length} model requests were billed but have no known cost${sealed ? "" : `: ${meter.unpriced.join("; ")}`}`);
   }
-  // The provider failed, not the agent, so the design reviewer decides on a rerun.
-  if (result?.providerFault === true) harnessFaults.push(sealed ? "the model API failed" : result.error);
+  const providerFault = providerFaultOf({ result, endReason, refusals: meter.refusals.length, sealed });
+  if (providerFault !== null) harnessFaults.push(providerFault);
   if (!settled.agentStopped) harnessFaults.push(`the agent did not return within ${SETTLE_GRACE_MS / 1000} seconds after the session ended, so it could still send requests`);
   const verdict = graded.failed
     ? harnessFailureVerdict({ endReason, capHit })
@@ -3452,6 +3452,17 @@ export function readApiKey(input = 0) {
   return key;
 }
 
+/**
+ * How the provider, not the agent, spoiled a run, or null. Such a run is a
+ * harness fault, and the design reviewer decides on a rerun. A run that
+ * reached its time limit after a refused request lost time to the wait.
+ */
+export function providerFaultOf({ result, endReason, refusals, sealed }) {
+  if (result?.providerFault === true) return sealed ? "the model API failed" : result.error;
+  if (endReason === "timeout" && refusals > 0) return `the run reached its time limit after the model API turned away ${refusals} requests, so the agent had less time`;
+  return null;
+}
+
 /** Runs every task on both sides of its pair, `runs` times each, one run at a time, and writes the report. */
 export async function runPass(options) {
   if (process.platform !== "darwin" || !fs.existsSync(SANDBOX_EXEC)) {
@@ -3465,7 +3476,7 @@ export async function runPass(options) {
   const paid = options.agent === "messages-api" && !isLocalApi(options.apiBase ?? PAID_API);
   if (paid) {
     const runs = runOrder(taskSet.tasks, { runs: options.runs, seed: 0, sides: options.sides }).length;
-    const problem = paidPassProblem({ ...options, runs, rates: prices.models[options.model] });
+    const problem = paidPassProblem({ ...options, runs, rates: prices.models[options.model], verified: prices.verified });
     if (problem !== null) fail(problem);
   }
   const agent = createAgent(options.agent, {

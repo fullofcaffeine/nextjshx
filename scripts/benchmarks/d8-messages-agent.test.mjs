@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { createAgent } from "./d8-agents.mjs";
 import { isLocalApi, messagesAgent, MESSAGES_SETTINGS, PAID_API, paidPassProblem, passCeilingUsd, TOOLS } from "./d8-messages-agent.mjs";
-import { createMeter, fromAnthropicUsage, parseArguments, readApiKey, renderPrompt, runSession, settleSession } from "./d8-runner.mjs";
+import { createMeter, fromAnthropicUsage, parseArguments, providerFaultOf, readApiKey, renderPrompt, runSession, settleSession } from "./d8-runner.mjs";
 
 // Not a key: a long word that the tests can search for.
 const FAKE_KEY = "not-a-key-".repeat(3);
@@ -93,7 +93,7 @@ test("the tool loop sends exactly the prompt, runs each call through the harness
   assert.deepEqual(one.messages, [{ role: "user", content: given.prompt }]);
   assert.equal(one.system, undefined);
   assert.deepEqual(one.tools, TOOLS.map((tool) => ({ ...tool })));
-  assert.deepEqual([one.model, one.max_tokens, one.output_config, one.cache_control], ["m", 16_000, { effort: "medium" }, { type: "ephemeral" }]);
+  assert.deepEqual([one.model, one.max_tokens, one.output_config, one.inference_geo, one.cache_control], ["m", 16_000, { effort: "medium" }, "global", { type: "ephemeral" }]);
   assert.equal(requests[0].url, "/v1/messages");
   assert.equal(requests[0].headers["anthropic-version"], MESSAGES_SETTINGS.apiVersion);
   // The history only grows, so the cache holds and the thinking blocks stay valid.
@@ -133,7 +133,7 @@ test("the run stops at the budget cap, before it acts on the answer", async (t) 
 });
 
 test("the run stops before a request that would pass the context limit", async (t) => {
-  const { result, requests, session: given } = await run(t, [answer("tool_use", [use("a", "read_file", { path: "big" })])], { contextTokens: 10_000, files: { big: "x".repeat(50_000) } });
+  const { result, requests, session: given } = await run(t, [answer("tool_use", [use("a", "read_file", { path: "big" })])], { contextTokens: 10_000, files: { big: "x".repeat(30_000) } });
   assert.deepEqual(result, { endReason: "context-limit" });
   assert.equal(requests.length, 1);
   assert.equal(given.meter.stopped(), null);
@@ -163,7 +163,7 @@ test("a time limit during a tool call or a wait ends the run with no new request
 
 test("a refused request is sent again, and the meter sees each sending", async (t) => {
   const limited = refusal(429, "rate_limit_error", { "retry-after": "0" });
-  const { result, requests, session: given } = await run(t, [limited, refusal(529, "overloaded_error", { "retry-after": "0" }), done]);
+  const { result, requests, session: given } = await run(t, [limited, refusal(529, "overloaded_error"), done]);
   assert.deepEqual(result, { endReason: "done" });
   assert.equal(requests.length, 3);
   assert.equal(requests[0].text, requests[2].text);
@@ -179,7 +179,7 @@ test("a refusal that a new request cannot help is not sent again", async (t) => 
     refusal(400, "invalid_request_error"),
     refusal(401, "authentication_error"),
     refusal(429, "rate_limit_error", { "x-should-retry": "false" }),
-    refusal(429, "rate_limit_error", { "retry-after": "3600" }),
+    refusal(429, "rate_limit_error", { "retry-after": "61" }),
   ]) {
     const { result, requests, session: given } = await run(t, [first, done]);
     assert.deepEqual([result.endReason, result.providerFault, requests.length], ["error", true, 1]);
@@ -213,13 +213,33 @@ test("an answer of another model is unpriced and stops the run", async (t) => {
 });
 
 test("a refusal, a cut answer, and an empty one are the model's own failures, and no half tool call runs", async (t) => {
-  for (const stop of ["refusal", "max_tokens", "pause_turn", "something_new"]) {
+  for (const stop of ["refusal", "pause_turn", "something_new"]) {
     const { result, session: given } = await run(t, [answer(stop, [use("a", "shell", { command: "rm" })])]);
     assert.deepEqual(result, { endReason: "error", error: `the model stopped with ${stop}` });
     assert.deepEqual([given.log, given.meter.calls.length], [[], 1]);
   }
+  assert.deepEqual((await run(t, [answer("max_tokens", [{ type: "text", text: "I will" }])])).result, { endReason: "error", error: "the model stopped with max_tokens" });
   assert.match((await run(t, [answer("end_turn", [])])).result.error, /said nothing/);
   assert.deepEqual((await run(t, [answer("model_context_window_exceeded", [])])).result, { endReason: "context-limit" });
+});
+
+test("a tool call in an answer that was cut does not run, and the model can go on", async (t) => {
+  const half = [use("a", "write_file", { path: "x", text: "half" }), use("b", "shell", {})];
+  const { result, requests, session: given } = await run(t, [answer("max_tokens", half), done]);
+  assert.deepEqual([result, given.log], [{ endReason: "done" }, []]);
+  const { messages } = requests[1].body;
+  assert.deepEqual(messages[1], { role: "assistant", content: half });
+  assert.deepEqual(messages[2].content.map((entry) => [entry.tool_use_id, entry.is_error]), [["a", true], ["b", true]]);
+  assert.match(messages[2].content[0].content, /cut at 16000 output tokens/);
+});
+
+test("a failure of the provider, or time lost to its refusals, is a harness fault", () => {
+  const fault = (input) => providerFaultOf({ refusals: 0, sealed: false, ...input });
+  assert.equal(fault({ result: { providerFault: true, error: "500: secret detail" }, endReason: "error" }), "500: secret detail");
+  assert.equal(fault({ result: { providerFault: true, error: "500: secret detail" }, endReason: "error", sealed: true }), "the model API failed");
+  assert.match(fault({ result: { endReason: "timeout" }, endReason: "timeout", refusals: 2 }), /turned away 2 requests/);
+  assert.equal(fault({ result: { endReason: "timeout" }, endReason: "timeout" }), null);
+  assert.equal(fault({ result: { endReason: "done" }, endReason: "done", refusals: 2 }), null);
 });
 
 test("a fake API never gets a real key, and an error text never shows one", async (t) => {
@@ -249,12 +269,14 @@ test("the key comes from standard input only", (t) => {
 });
 
 test("the real API needs the owner's cap for the whole pass, and no other host is accepted", () => {
-  const pass = { runs: 12, budgetUsd: 2, contextTokens: 200_000, rates: RATES };
-  // Each run: its cap, and one more request with a full context and a full answer.
-  assert.ok(Math.abs(passCeilingUsd(pass) - 12 * (2 + 0.5 + 0.16)) < 1e-9);
+  const pass = { runs: 12, budgetUsd: 2, contextTokens: 200_000, rates: RATES, verified: true };
+  // Each run: its cap, and one more request with at most twice the context limit and a full answer.
+  assert.ok(Math.abs(passCeilingUsd(pass) - 12 * (2 + 1 + 0.16)) < 1e-9);
   assert.match(paidPassProblem(pass), /--paid-api-usd/);
-  assert.match(paidPassProblem({ ...pass, paidApiUsd: 31 }), /up to \$31\.92 \(12 runs\)/);
-  assert.equal(paidPassProblem({ ...pass, paidApiUsd: 32 }), null);
+  assert.match(paidPassProblem({ ...pass, paidApiUsd: 37 }), /up to \$37\.92 \(12 runs\)/);
+  assert.equal(paidPassProblem({ ...pass, paidApiUsd: 38 }), null);
+  assert.match(paidPassProblem({ ...pass, paidApiUsd: 38, verified: false }), /verified prices/);
+  assert.match(paidPassProblem({ ...pass, paidApiUsd: 38, apiBase: "nonsense" }), /--api-base/);
   assert.match(paidPassProblem({ ...pass, paidApiUsd: 99, apiBase: "https://api.example.com" }), /--api-base/);
   assert.deepEqual(["http://127.0.0.1:1", "http://localhost:1", "http://[::1]:1"].map(isLocalApi), [true, true, true]);
   assert.deepEqual([PAID_API, "http://127.0.0.1.example.com", "http://example.com"].map(isLocalApi), [false, false, false]);

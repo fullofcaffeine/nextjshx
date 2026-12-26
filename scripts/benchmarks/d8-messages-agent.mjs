@@ -26,6 +26,8 @@ const MAX_WAIT_MS = 60_000;
 // The longest text of one tool result, as the harness's shell allows for each stream.
 const RESULT_LIMIT = 100_000;
 
+const CUT_ANSWER = `This call did not run: your answer was cut at ${MESSAGES_SETTINGS.maxTokens} output tokens. Write less in one answer.`;
+
 export const TOOLS = Object.freeze([
   {
     name: "shell",
@@ -67,6 +69,7 @@ export const TOOLS = Object.freeze([
 
 /** Whether `base` is an http address on this machine. Such an API is a fake one and costs nothing. */
 export function isLocalApi(base) {
+  if (!URL.canParse(base)) return false;
   const url = new URL(base);
   return url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
 }
@@ -74,21 +77,26 @@ export function isLocalApi(base) {
 /**
  * The most that a pass can cost at list prices. The meter stops a run after
  * the request that reaches the cap, so each run can pass its cap by one
- * request: a full context, written to the cache, and a full answer.
+ * request, written to the cache, with a full answer. The agent keeps that
+ * request below the context limit with an estimate of two bytes for each
+ * token. No text has more than one token for each byte, so the request has at
+ * most twice the limit.
  */
 export function passCeilingUsd({ runs, budgetUsd, contextTokens, rates }) {
   const input = Math.max(rates.uncachedInput, rates.cacheWrite5m, rates.cacheRead);
-  return runs * (budgetUsd + (contextTokens * input + MESSAGES_SETTINGS.maxTokens * rates.output) / 1_000_000);
+  return runs * (budgetUsd + (2 * contextTokens * input + MESSAGES_SETTINGS.maxTokens * rates.output) / 1_000_000);
 }
 
 /**
  * Why the agent may not use `apiBase`, or null. A paid pass needs the owner's
- * cap for the whole pass, and the pass must not be able to cost more.
+ * cap for the whole pass, and the pass must not be able to cost more. Both
+ * the cap and the meter use the price table, so its rows must be verified.
  */
-export function paidPassProblem({ apiBase = PAID_API, paidApiUsd, runs, budgetUsd, contextTokens, rates }) {
+export function paidPassProblem({ apiBase = PAID_API, paidApiUsd, runs, budgetUsd, contextTokens, rates, verified }) {
   if (isLocalApi(apiBase)) return null;
   if (apiBase !== PAID_API) return `--api-base must be an http address on this machine, or left out for ${PAID_API}`;
   if (paidApiUsd === undefined) return "a pass with the real API costs money: it needs --paid-api-usd <the cap that the owner approved for the whole pass> (nxhx-fpo)";
+  if (verified !== true) return "a pass with the real API needs verified prices in benchmarks/d8-prices.json";
   const ceiling = passCeilingUsd({ runs, budgetUsd, contextTokens, rates });
   if (ceiling > paidApiUsd) return `this pass can cost up to $${ceiling.toFixed(2)} (${runs} runs), more than the approved $${paidApiUsd}`;
   return null;
@@ -188,7 +196,7 @@ async function runTool(tools, { id, name, input }) {
  * `hide`. A fake API on this machine never gets a real key.
  *
  * A run ends with `error` when the model stops without finishing: it refused,
- * its answer was cut, or it said nothing. That is the side's failure. When
+ * its answer was cut with no tool call in it, or it said nothing. That is the side's failure. When
  * the provider fails, the result has `providerFault: true`, and the runner
  * makes the run a harness fault, so the pass is not a measurement.
  */
@@ -241,7 +249,7 @@ export function messagesAgent({ model, fromUsage, apiBase = PAID_API, apiKey }) 
         if (metered.stop) return { end: { endReason: ["budget-cap", "context-limit"].includes(metered.reason) ? metered.reason : session.signal.aborted ? "timeout" : "error" } };
         return { answer };
       }
-      const reason = `the model API answered ${response.status} ${answer?.error?.type ?? ""}`.trim();
+      const reason = hide(`the model API answered ${response.status} ${answer?.error?.type ?? ""}`.trim());
       if (!refused(response.status)) {
         request.abandon(reason);
         return fault(`${reason}: ${answer?.error?.message ?? "no message"}`);
@@ -269,14 +277,15 @@ export function messagesAgent({ model, fromUsage, apiBase = PAID_API, apiKey }) 
         }
         if (stop === "model_context_window_exceeded") return { endReason: "context-limit" };
         const calls = content.filter((block) => block.type === "tool_use");
-        // A cut or refused answer can hold half a tool call, so no other stop reason runs one.
-        if (stop !== "tool_use" || calls.length === 0) return { endReason: "error", error: `the model stopped with ${stop}` };
+        // A cut answer can hold half a tool call, so none of its calls runs. The model hears why and can go on.
+        const wasCut = stop === "max_tokens";
+        if ((stop !== "tool_use" && !wasCut) || calls.length === 0) return { endReason: "error", error: `the model stopped with ${stop}` };
         // The whole content goes back unchanged: the API checks the thinking blocks in it.
         messages.push({ role: "assistant", content });
         const results = [];
-        for (const call of calls) results.push(await runTool(session.tools, call));
+        for (const call of calls) results.push(wasCut ? { type: "tool_result", tool_use_id: call.id, content: CUT_ANSWER, is_error: true } : await runTool(session.tools, call));
         messages.push({ role: "user", content: results });
-        // The next request holds this one, its answer, and the results. Two bytes for each token is more tokens than text or code has.
+        // The next request holds this one, its answer, and the results. Two bytes for each token is more tokens than most text and code has (see passCeilingUsd).
         const { usage } = answer;
         const before = usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + usage.output_tokens;
         if (before + Buffer.byteLength(JSON.stringify(results)) / 2 > session.limits.contextTokens) return { endReason: "context-limit" };

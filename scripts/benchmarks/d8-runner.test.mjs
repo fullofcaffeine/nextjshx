@@ -314,9 +314,9 @@ test("after the session closes, the meter says stop at once, and a late call sti
   assert.equal(meter.stopped(), null);
 });
 
-test("the committed price table is valid, dated, sourced, and unverified until the coordinator prices one pass", () => {
+test("the committed price table is valid, dated, sourced, and verified against the pricing page", () => {
   const prices = checkPrices(JSON.parse(fs.readFileSync(PRICES_PATH, "utf8")));
-  assert.equal(prices.verified, false);
+  assert.equal(prices.verified, true);
   assert.match(prices.source, /pricing/);
   assert.ok(Object.keys(prices.models).length >= 2);
   assert.throws(() => checkPrices({ ...PRICES, source: "" }), /source/);

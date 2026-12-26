@@ -2150,8 +2150,11 @@ A pass with the `messages-api` agent also takes one of these:
   measurement.
 - `--paid-api-usd <n>`: the real API. The number is the cap that the owner
   approved for the whole pass. The runner refuses to start when the pass can
-  cost more: for each run, the run's cap and one more request with a full
-  context and a full answer. It reads the pass's API key from standard input.
+  cost more: for each run, the run's cap and one more request, with an input
+  of twice the context limit and a full answer. The prices must be verified.
+  It reads the pass's API key from standard input, for example from the
+  macOS keychain: `security find-generic-password -w -s <name> | npm run
+  benchmark:d8:run -- ...`. Do not keep the key in a file.
   Do not put the key in the environment or on the command line, because the
   agent's shell runs as the same user and could read it there.
 
@@ -2507,9 +2510,11 @@ for the design reviewer to confirm.
 [`benchmarks/d8-prices.json`](../benchmarks/d8-prices.json) holds the list
 prices: USD per million tokens of uncached input, cache writes with the
 5-minute and the 1-hour TTL, cache reads, and output, for each model, with the
-date and the source. It says `"verified": false` until the coordinator checks
-the rows against the pricing page and prices one pass; then it gets
-`verifiedOn` and `verifiedBy`. A report with unverified prices says so.
+date and the source. `verified`, `verifiedOn`, and `verifiedBy` say who checked
+the rows against the pricing page, and when. A report with unverified prices
+says so, and a pass with the real API refuses them. A model whose price
+depends on the length of the prompt, such as Claude Haiku 5.5, cannot be in
+the table.
 
 The harness counts each model call in four token classes: uncached input,
 cache write, cache read, and output. It prices them itself; an agent adapter
@@ -3287,16 +3292,28 @@ harness, and sends the results back, until the model ends its turn.
   sending is a request on the meter.
 - After a server error, a lost connection, or an answer with no usage, it sends
   nothing more: the provider may bill that request, and its cost is unknown.
-  A failure of the provider makes the run a harness fault. The pass is then
-  not a measurement, and the design reviewer decides on a rerun.
-- A refusal by the model, an answer cut at the output limit, or an empty
-  answer ends the run as `error`, which counts against the side (`not-done`).
-  A tool call in such an answer does not run. The agent does not ask another
-  model after a refusal, because a run measures one model.
+  A failure of the provider makes the run a harness fault. So does a time
+  limit in a run that had a refused request, because the wait took time from
+  the agent. The pass is then not a measurement, and the design reviewer
+  decides on a rerun.
+- A refusal by the model or an empty answer ends the run as `error`, which
+  counts against the side (`not-done`). The agent does not ask another model
+  after a refusal, because a run measures one model.
+- When an answer is cut at the output limit, its tool calls do not run. The
+  model gets an error for each one and can go on. A cut answer with no tool
+  call ends the run as `error`.
 - Before each request after the first, it estimates the input from the last
   usage and the new tool results, at two bytes for each token. It ends the run
-  as `context-limit` when the estimate passes the limit. The estimate is high
-  on purpose, so a run can end somewhat early.
+  as `context-limit` when the estimate passes the limit. For most text and
+  code the estimate is high, so a run can end somewhat early. For dense text,
+  such as hashes, it can be low; the meter then stops the run one request
+  later.
+- **A known effect:** a command that runs for more than 5 minutes outlives the
+  cache, so the next request pays to write the whole context again. The side
+  with slower builds can pay more for this.
+
+**What only a paid request can prove.** The fake API does not check the shape
+of a request. So the first paid pass is one run.
 
 The stub sees only the session, as an agent does. It reads the prompt, runs
 `node --version` in the sandboxed shell, finds its canned change by a text
