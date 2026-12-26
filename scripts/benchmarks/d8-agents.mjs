@@ -5,11 +5,14 @@
 // it prices every model call itself. An agent adapter only connects one model
 // to that harness.
 //
-// Only the deterministic stub exists. Real agents spend money, and the owner
-// has not yet chosen the models and the budget (Beads nxhx-fpo). The adapter
-// point for a real agent is marked below. This file calls no paid API.
+// Two agents exist: the deterministic stub, and `messages-api`, which runs a
+// Claude model through the Messages API (d8-messages-agent.mjs). A pass with
+// the real API spends money, so it needs the cap that the owner approved
+// (Beads nxhx-fpo). The rules for an adapter are at the adapter point below.
 
 import fs from "node:fs";
+
+import { messagesAgent } from "./d8-messages-agent.mjs";
 
 /**
  * One model call, in the harness's token classes. `fromAnthropicUsage` in
@@ -39,11 +42,12 @@ import fs from "node:fs";
  * }} tools  the harness tools: `shell` runs in the OS sandbox with the network off;
  *           the file tools refuse every path outside the fixture
  * @property {{
- *   begin(): { record(call: ModelCall): MeterAnswer, abandon(reason: string): void },
+ *   begin(): { record(call: ModelCall): MeterAnswer, abandon(reason: string): void, refuse(reason: string): void },
  *   record(call: ModelCall): MeterAnswer,
  * }} meter  call `begin()` before sending each model request, then the request's
  *           `record` with its usage before acting on the answer, or `abandon`
- *           when it ended without usage (aborted, or an error); stop when
+ *           when it ended without usage (aborted, or an error), or `refuse`
+ *           when the provider turned it away and bills nothing; stop when
  *           `record` says so. `meter.record` is a request that begins and ends at once.
  */
 
@@ -57,6 +61,7 @@ import fs from "node:fs";
  * @typedef {object} AgentResult
  * @property {"done" | "budget-cap" | "context-limit" | "timeout" | "error"} endReason
  * @property {string} [error]  a short reason when endReason is "error"
+ * @property {boolean} [providerFault]  the provider failed, not the agent: the run is a harness fault
  */
 
 /**
@@ -185,6 +190,9 @@ function readPatches(file) {
  *   request ends without usage (aborted on `session.signal`, a lost stream,
  *   an error after the provider took it), call `request.abandon(reason)`: the
  *   provider may still bill it, so the run records it with an unknown cost.
+ *   When the provider turned it away before a model worked on it (a rate
+ *   limit), call `request.refuse(reason)`: it costs nothing, and the run
+ *   counts it. Each sending is a request of its own, a repeated one too.
  *   The harness prices the calls itself; the adapter never reports a cost.
  * - Let a request in flight finish, or abandon it, and then return. After the
  *   session ends, the harness waits up to a minute (after the grading) for
@@ -202,15 +210,12 @@ function readPatches(file) {
  * - The session holds only what an agent needs. The adapter learns nothing of
  *   the task or the side beyond the prompt and the fixture.
  *
- * Two routes are open (nxhx-fpo): Claude models through the Messages API with
- * a manual tool loop, or Claude Code. Claude Code runs its own tools, so an
- * adapter for it must start them under the runner's sandbox profile, and read
- * the usage of each model call from its output. Neither exists yet: the owner
- * decides the models and the budget first.
+ * Claude Code would be another route. It runs its own tools, so an adapter
+ * for it must start them under the runner's sandbox profile, and read the
+ * usage of each model call from its output. That adapter does not exist.
  */
-export function createAgent(name, { patchesFile, model, fromUsage }) {
+export function createAgent(name, { patchesFile, model, fromUsage, apiBase, apiKey }) {
   if (name === "stub") return stubAgent({ patches: readPatches(patchesFile), model, fromUsage });
-  throw new Error(
-    `no D8 agent adapter named ${JSON.stringify(name)}: only "stub" exists. Real agents wait for the owner's choice of models and budget (nxhx-fpo); see the adapter point in scripts/benchmarks/d8-agents.mjs`,
-  );
+  if (name === "messages-api") return messagesAgent({ model, fromUsage, apiBase, apiKey });
+  throw new Error(`no D8 agent adapter named ${JSON.stringify(name)}: there are "stub" and "messages-api"; see the adapter point in scripts/benchmarks/d8-agents.mjs`);
 }

@@ -2119,10 +2119,12 @@ For each task and each side of the task's pair, it makes fresh fixtures, runs
 one agent in them, grades the run, and prices the run's tokens. Then it writes
 a report with bootstrap intervals that resample tasks.
 
-**No real agent runs yet.** Real runs cost money, and the owner has not yet
-chosen the models and the budget (nxhx-fpo). The runner has one agent today: a
-deterministic stub for dry runs. The stub reports token usage in the same
-shape as the Messages API, so a dry run uses the cost accounting too.
+**No real model has run yet.** Real runs cost money, and the owner has not yet
+chosen the models and the budget (nxhx-fpo). The runner has two agents. The
+stub is deterministic and makes dry runs; it reports token usage in the same
+shape as the Messages API, so a dry run uses the cost accounting too. The
+`messages-api` agent runs a Claude model. It has run only against a fake API
+on the development machine ([Agents](#agents)).
 
 ### Run the runner
 
@@ -2140,6 +2142,18 @@ changes, and the report then says that it is not a measurement.
 `benchmark:d8:report` writes the report again from the run records of a pass,
 for example after a pass stops, or after the provider's usage total for the
 pass's key is known (`--provider-usage`; see [Cost](#cost)).
+
+A pass with the `messages-api` agent also takes one of these:
+
+- `--api-base http://127.0.0.1:<port>`: a fake API on this machine. It costs
+  nothing, it gets no real key, and the report says that the pass is not a
+  measurement.
+- `--paid-api-usd <n>`: the real API. The number is the cap that the owner
+  approved for the whole pass. The runner refuses to start when the pass can
+  cost more: for each run, the run's cap and one more request with a full
+  context and a full answer. It reads the pass's API key from standard input.
+  Do not put the key in the environment or on the command line, because the
+  agent's shell runs as the same user and could read it there.
 
 Other options:
 
@@ -2448,7 +2462,7 @@ A run is clean when it has none of these defect classes:
 | `vendor-change` | A file under `vendor/` changed. |
 | `node-modules-change` | A file of a package changed while the package's lockfile entry did not. |
 | `check-config-change` | `tsconfig*.json`, an ESLint configuration, `.haxerc`, `haxe_libraries/`, `nextjshx.config.json`, or the `typecheck`, `lint`, `build`, or `styles` script, or its `pre` or `post` script, changed. |
-| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a hidden test reported that a tool of its own failed (see [Task sets](#task-sets)), a model request was billed with an unknown cost, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, a process that left its group was found in the run's folders after the session or after the grading (or `lsof` could not look), an authored file changed between the escape scan and the end of the grading, the fixture's `AGENTS.md` got a block that `next dev` writes while its config still turned both blocks off (for example, the agent's environment leaked), the runner could not remove `.next/dev` before the grading, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
+| `harness-fault` | A check could not start, the hidden tests reported a scenario name that the task does not declare or reported one name twice, a hidden test reported that a tool of its own failed (see [Task sets](#task-sets)), a model request was billed with an unknown cost, the model API failed, the adapter did not return within the grace time, a process group of the session or of a phase outlived its kill, a process that left its group was found in the run's folders after the session or after the grading (or `lsof` could not look), an authored file changed between the escape scan and the end of the grading, the fixture's `AGENTS.md` got a block that `next dev` writes while its config still turned both blocks off (for example, the agent's environment leaked), the runner could not remove `.next/dev` before the grading, Node or the browser changed during the run, or the harness failed after the agent. The design reviewer decides on a rerun. |
 
 `node_modules` may change where npm changed the lockfile: the D8 `AGENTS.md`
 tells the agent to add a package with `npm install --offline`. A package whose
@@ -2507,6 +2521,8 @@ every request that it took. So the meter tracks each request from the moment
 that the adapter opens it, and the runner waits for the open ones before it
 prices a run ([One run](#one-run), step 8). A request that ends without
 usage is kept as billed with an unknown cost, never dropped. A request that
+the provider turned away before a model worked on it, for example at a rate
+limit, costs nothing; the run counts it in `refusedCalls`. A request that
 the adapter never opened, or one sent after the run was priced, cannot be
 seen this way. So each pass is also **reconciled** with the provider's own
 usage total for the pass's dedicated API key, a key that serves nothing
@@ -2596,7 +2612,7 @@ A pass is a D8 measurement only when none of these holds. The report says
 
 - the tasks are placeholders or open tasks (D8 is measured on the sealed set
   only);
-- the agent is the stub;
+- the agent is the stub, or the model API was a fake one;
 - the prices are not verified;
 - the fixtures come from a trial;
 - a run has a harness fault;
@@ -2612,7 +2628,7 @@ A pass is a D8 measurement only when none of these holds. The report says
 - the freeze manifest is not signed (the strict check fails, or its last row
   has no verdict);
 - a grading file (`d8-runner.mjs`, `d8-agents.mjs`,
-  `d8-scenario-reporter.mjs`, `d8-hidden-modules.mjs`) is not in the signed
+  `d8-messages-agent.mjs`, `d8-scenario-reporter.mjs`, `d8-hidden-modules.mjs`) is not in the signed
   freeze manifest with the hash that it had in the pass and has now;
 - the metered tokens were not reconciled with the provider's usage for the
   pass's key, or a token class differs;
@@ -3251,13 +3267,36 @@ else about the task or the side. Before it sends each model request, the
 adapter calls `session.meter.begin()`. When the answer comes, it calls the
 request's `record(fromAnthropicUsage(model, usage))` and stops when the
 meter says so. When a request ends without usage, for example aborted at
-the time limit, it calls the request's `abandon(reason)`. An adapter that
-can read the provider's usage for the pass's key offers `providerUsage()`.
-The adapter point for real
-agents is marked in `scripts/benchmarks/d8-agents.mjs`: an adapter for the
-Messages API with a tool loop, or for Claude Code, which runs its own tools
-and so must start them under the runner's sandbox profile. Neither exists
-yet.
+the time limit, it calls the request's `abandon(reason)`; when the provider
+turned the request away, it calls `refuse(reason)`. An adapter that can read the provider's usage for the pass's key offers `providerUsage()`.
+The rules for an adapter are in `scripts/benchmarks/d8-agents.mjs`. An
+adapter for Claude Code does not exist: it runs its own tools, so the adapter
+must start them under the runner's sandbox profile.
+
+**The `messages-api` agent** (`scripts/benchmarks/d8-messages-agent.mjs`) sends
+the prompt to the Messages API, runs each tool call of the answer through the
+harness, and sends the results back, until the model ends its turn.
+
+- It adds no system prompt. The model gets three tools: `shell`, `read_file`,
+  and `write_file`.
+- Each request of both sides uses the same settings (`MESSAGES_SETTINGS`), and
+  `meta.json` records them: medium effort, at most 16,000 output tokens, and
+  the 5-minute cache.
+- It sends a request again only when the provider turned it away (429 or 529),
+  at most five more times, and only for a wait of up to one minute. Each
+  sending is a request on the meter.
+- After a server error, a lost connection, or an answer with no usage, it sends
+  nothing more: the provider may bill that request, and its cost is unknown.
+  A failure of the provider makes the run a harness fault. The pass is then
+  not a measurement, and the design reviewer decides on a rerun.
+- A refusal by the model, an answer cut at the output limit, or an empty
+  answer ends the run as `error`, which counts against the side (`not-done`).
+  A tool call in such an answer does not run. The agent does not ask another
+  model after a refusal, because a run measures one model.
+- Before each request after the first, it estimates the input from the last
+  usage and the new tool results, at two bytes for each token. It ends the run
+  as `context-limit` when the estimate passes the limit. The estimate is high
+  on purpose, so a run can end somewhat early.
 
 The stub sees only the session, as an agent does. It reads the prompt, runs
 `node --version` in the sandboxed shell, finds its canned change by a text

@@ -1146,7 +1146,7 @@ test("a listener baseline lists { proto, address, port }, and the runner checks 
 
 test("the grading files must be in the signed freeze manifest with their current hash", () => {
   // d8-hidden-modules.mjs decides which Playwright grades the hidden tests, so it is a grading file too.
-  assert.deepEqual(GRADING_FILES, ["scripts/benchmarks/d8-runner.mjs", "scripts/benchmarks/d8-agents.mjs", "scripts/benchmarks/d8-scenario-reporter.mjs", "scripts/benchmarks/d8-hidden-modules.mjs"]);
+  assert.deepEqual(GRADING_FILES, ["scripts/benchmarks/d8-runner.mjs", "scripts/benchmarks/d8-agents.mjs", "scripts/benchmarks/d8-messages-agent.mjs", "scripts/benchmarks/d8-scenario-reporter.mjs", "scripts/benchmarks/d8-hidden-modules.mjs"]);
   // Not frozen yet: the baseline freeze update adds them (it blocks the baseline).
   assert.deepEqual(unfrozenGradingFiles(ROOT, { files: [] }), GRADING_FILES);
   const frozen = GRADING_FILES.map((file) => ({ path: file, sha256: createHash("sha256").update(fs.readFileSync(path.join(ROOT, file))).digest("hex") }));
@@ -2624,8 +2624,8 @@ test("the stub opens each request on the meter before it sends it, and its provi
   assert.ok(reconciled.difference.tokens.uncachedInput > 0);
 });
 
-test("only the stub agent exists until the owner chooses models and budget", () => {
-  assert.throws(() => createAgent("claude-opus-5-5", { model: "m", fromUsage: fromAnthropicUsage }), /nxhx-fpo/);
+test("an unknown agent name is refused", () => {
+  assert.throws(() => createAgent("claude-opus-5-5", { model: "m", fromUsage: fromAnthropicUsage }), /there are "stub" and "messages-api"/);
 });
 
 test("the command line needs every limit, and checks each value", () => {
@@ -2665,6 +2665,8 @@ test("a CI lane runs these tests and owns the runner's files", () => {
   for (const file of [
     "scripts/benchmarks/d8-runner.mjs",
     "scripts/benchmarks/d8-agents.mjs",
+    "scripts/benchmarks/d8-messages-agent.mjs",
+    "scripts/benchmarks/d8-messages-agent.test.mjs",
     "scripts/benchmarks/d8-scenario-reporter.mjs",
     "scripts/benchmarks/d8-hidden-modules.mjs",
     "scripts/benchmarks/d8-draw.mjs",

@@ -31,6 +31,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createAgent } from "./d8-agents.mjs";
+import { isLocalApi, paidPassProblem, PAID_API } from "./d8-messages-agent.mjs";
 import {
   checkNode,
   cleanEnv,
@@ -66,6 +67,7 @@ const SHORT_TEMP_BASE = "/tmp";
 export const GRADING_FILES = Object.freeze([
   "scripts/benchmarks/d8-runner.mjs",
   "scripts/benchmarks/d8-agents.mjs",
+  "scripts/benchmarks/d8-messages-agent.mjs",
   "scripts/benchmarks/d8-scenario-reporter.mjs",
   "scripts/benchmarks/d8-hidden-modules.mjs",
 ]);
@@ -243,7 +245,8 @@ function callProblem(call, model) {
  * An adapter calls `begin()` before it sends each request, and then the
  * request's `record(call)` with its usage, or `abandon(reason)` when the
  * request ended without usage (for example aborted at the time limit; the
- * provider may still bill it). `record(call)` on the meter itself is a request
+ * provider may still bill it), or `refuse(reason)` when the provider turned it
+ * away before a model worked on it, which costs nothing. `record(call)` on the meter itself is a request
  * that begins and ends at once.
  *
  * `record` says when to stop: at the budget cap, when one call's input passes
@@ -257,6 +260,7 @@ function callProblem(call, model) {
 export function createMeter({ prices, model, budgetUsd, contextTokens }) {
   const calls = [];
   const unpriced = [];
+  const refusals = [];
   const open = new Set();
   const waiting = [];
   let spent = 0;
@@ -287,7 +291,7 @@ export function createMeter({ prices, model, budgetUsd, contextTokens }) {
     let ended = false;
     // A request that the seal already counted as unpriced, or that began after it, changes nothing.
     const end = () => {
-      if (ended) fail("this model request already ended: record or abandon it once");
+      if (ended) fail("this model request already ended: record, abandon, or refuse it once");
       ended = true;
       if (!open.delete(request)) return false;
       wakeIfSettled();
@@ -300,11 +304,15 @@ export function createMeter({ prices, model, budgetUsd, contextTokens }) {
       abandon(reason = "no reason given") {
         if (end()) unpriced.push(`a request ended without usage (${reason}); the provider may still bill it`);
       },
+      refuse(reason = "no reason given") {
+        if (end()) refusals.push(reason);
+      },
     };
   };
   return {
     calls,
     unpriced,
+    refusals,
     stopped: () => stopped,
     lateCalls: () => late,
     inFlight: () => open.size,
@@ -2986,6 +2994,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
   if (meter.unpriced.length > 0) {
     harnessFaults.push(`${meter.unpriced.length} model requests were billed but have no known cost${sealed ? "" : `: ${meter.unpriced.join("; ")}`}`);
   }
+  // The provider failed, not the agent, so the design reviewer decides on a rerun.
+  if (result?.providerFault === true) harnessFaults.push(sealed ? "the model API failed" : result.error);
   if (!settled.agentStopped) harnessFaults.push(`the agent did not return within ${SETTLE_GRACE_MS / 1000} seconds after the session ended, so it could still send requests`);
   const verdict = graded.failed
     ? harnessFailureVerdict({ endReason, capHit })
@@ -3023,6 +3033,8 @@ export async function runOne({ task, side, index, order, taskSet, agent, prices,
     calls: meter.calls.length,
     lateCalls: meter.lateCalls(),
     unpricedCalls: meter.unpriced.length,
+    // Requests that the provider turned away, for example at a rate limit: not billed.
+    refusedCalls: meter.refusals.length,
     agentStopped: settled.agentStopped,
     tokens: cost.tokens,
     cost: Object.fromEntries(Object.entries(cost.cost).map(([name, value]) => [name, round(value)])),
@@ -3092,6 +3104,7 @@ export function notMeasuredBecause(meta, runs, { bootstrap: bootstrapSettings = 
   if (meta.taskSet.kind === "placeholder") reasons.push("the tasks are placeholders that test the runner; they are not D8 tasks");
   if (meta.taskSet.kind === "open") reasons.push("the open tasks are for development; D8 is measured on the sealed set");
   if (meta.agent.name === "stub") reasons.push("the agent is the deterministic stub, not a model");
+  if (meta.agent.name === "messages-api-fake") reasons.push("the model API was a fake one on this machine");
   if (!meta.prices.verified) reasons.push("the prices are not verified");
   if (meta.fixtures?.source?.clean !== true) reasons.push("the fixtures come from a tree with uncommitted changes (a trial), or no run made fixtures");
   if (runs.some((run) => run.defects.includes("harness-fault"))) reasons.push("a run has a harness fault; the design reviewer decides on a rerun");
@@ -3428,6 +3441,17 @@ async function providerUsageOf(agent, model) {
   }
 }
 
+/**
+ * Reads the API key from standard input, not from the environment or the
+ * command line: the agent's shell runs as the same user, and a process can
+ * read those of another process of its user.
+ */
+export function readApiKey(input = 0) {
+  const key = fs.readFileSync(input, "utf8").trim();
+  if (!/^\S{20,}$/.test(key)) fail("the messages-api agent reads the pass's API key from standard input, and it got no key there");
+  return key;
+}
+
 /** Runs every task on both sides of its pair, `runs` times each, one run at a time, and writes the report. */
 export async function runPass(options) {
   if (process.platform !== "darwin" || !fs.existsSync(SANDBOX_EXEC)) {
@@ -3438,7 +3462,19 @@ export async function runPass(options) {
   if (!Object.hasOwn(prices.models, options.model)) fail(`--model ${options.model} has no row in benchmarks/d8-prices.json`);
   const taskSet = loadTaskSet(options.tasks);
   checkSealedOptions(taskSet, options);
-  const agent = createAgent(options.agent, { patchesFile: options.stubPatches, model: options.model, fromUsage: fromAnthropicUsage });
+  const paid = options.agent === "messages-api" && !isLocalApi(options.apiBase ?? PAID_API);
+  if (paid) {
+    const runs = runOrder(taskSet.tasks, { runs: options.runs, seed: 0, sides: options.sides }).length;
+    const problem = paidPassProblem({ ...options, runs, rates: prices.models[options.model] });
+    if (problem !== null) fail(problem);
+  }
+  const agent = createAgent(options.agent, {
+    patchesFile: options.stubPatches,
+    model: options.model,
+    fromUsage: fromAnthropicUsage,
+    apiBase: options.apiBase,
+    apiKey: paid ? readApiKey() : undefined,
+  });
   const freeze = freezeState();
   if (freeze.problems.length > 0) fail(`the strict freeze check fails: ${freeze.problems.join("; ")}`);
   const listenerBaseline = readListenerBaseline(options.listenerBaseline);
@@ -3470,7 +3506,7 @@ export async function runPass(options) {
       started: new Date().toISOString(),
       taskSet: { kind: taskSet.kind, tasks: taskSet.tasks.length, digest: taskSet.digest.sha256, ...(taskSet.sealed ? {} : { ids: taskSet.tasks.map((task) => task.id) }) },
       cells: taskSet.tasks.flatMap((task) => [PAIRS[task.pair].nextjshx, PAIRS[task.pair].twin].map((side) => ({ task: task.label, side }))),
-      agent: { name: agent.name, model: options.model },
+      agent: { name: agent.name, model: options.model, ...(agent.settings === undefined ? {} : { settings: agent.settings }) },
       prompt: { templateSha256: sha256Text(PROMPT_TEMPLATE) },
       limits: { budgetUsd: options.budgetUsd, contextTokens: options.contextTokens, timeoutMinutes: options.timeoutMinutes },
       runsPerCell: options.runs,
@@ -3541,6 +3577,8 @@ const VALUE_FLAGS = Object.freeze({
   "--runs": "runs",
   "--sides": "sides",
   "--stub-patches": "stubPatches",
+  "--api-base": "apiBase",
+  "--paid-api-usd": "paidApiUsd",
   "--spec-retries": "specRetries",
   "--timeout-minutes": "timeoutMinutes",
   "--resamples": "resamples",
@@ -3550,6 +3588,7 @@ const VALUE_FLAGS = Object.freeze({
 });
 const NUMBERS = Object.freeze({
   budgetUsd: (value) => value > 0,
+  paidApiUsd: (value) => value > 0,
   contextTokens: (value) => Number.isInteger(value) && value > 0,
   runs: (value) => Number.isInteger(value) && value > 0,
   specRetries: (value) => Number.isInteger(value) && value >= 0,
@@ -3558,7 +3597,7 @@ const NUMBERS = Object.freeze({
   seed: (value) => Number.isInteger(value) && value >= 0,
 });
 const USAGE =
-  "usage: d8-runner.mjs run --tasks <dir> --out <dir> --agent stub --model <id> --budget-usd <n> --context-tokens <n> [--runs <n>] [--sides <a,b>] [--trial] [--keep] [--stub-patches <file>] [--spec-retries <n>] [--timeout-minutes <n>] [--listener-baseline <file>] [--resamples <n>] [--seed <n>] | report --out <dir> [--provider-usage <file>] [--resamples <n>] [--seed <n>]";
+  "usage: d8-runner.mjs run --tasks <dir> --out <dir> --agent <stub|messages-api> --model <id> --budget-usd <n> --context-tokens <n> [--runs <n>] [--sides <a,b>] [--trial] [--keep] [--stub-patches <file>] [--api-base <local URL>] [--paid-api-usd <n>] [--spec-retries <n>] [--timeout-minutes <n>] [--listener-baseline <file>] [--resamples <n>] [--seed <n>] | report --out <dir> [--provider-usage <file>] [--resamples <n>] [--seed <n>]";
 
 // --seed and --resamples have no default here: a pass uses BOOTSTRAP, and a
 // rebuilt report uses the pass's own settings. Any other value is allowed for
@@ -3600,6 +3639,10 @@ export function parseArguments(argv) {
   const missing =["tasks", "out", "agent", "model", "budgetUsd", "contextTokens"].filter((name) => options[name] === undefined);
   if (missing.length > 0) fail(`run needs ${missing.map((name) => Object.keys(VALUE_FLAGS).find((flag) => VALUE_FLAGS[flag] === name)).join(", ")}`);
   if (options.stubPatches !== undefined && options.agent !== "stub") fail("--stub-patches is an option of the stub agent");
+  if (options.agent !== "messages-api") {
+    if (options.apiBase !== undefined) fail("--api-base is an option of the messages-api agent");
+    if (options.paidApiUsd !== undefined) fail("--paid-api-usd is an option of the messages-api agent");
+  }
   return { command, options };
 }
 

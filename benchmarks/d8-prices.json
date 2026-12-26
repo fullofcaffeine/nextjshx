@@ -3,16 +3,30 @@
   "schemaVersion": 1,
   "currency": "USD",
   "unit": "per million tokens",
-  "date": "2026-12-03",
-  "source": "Claude API skill model table (cached 2026-11-03): input, output, and cache-read prices; cache writes at 1.25x (5 minutes) and 2x (1 hour) of input, from its prompt-caching guide. To check against https://platform.claude.com/docs/en/about-claude/pricing",
+  "date": "2026-12-26",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing (Claude API list prices, global routing), read on 2026-12-26",
   "verified": false,
   "models": {
+    "claude-opus-5-6": {
+      "uncachedInput": 4,
+      "cacheWrite5m": 5,
+      "cacheWrite1h": 8,
+      "cacheRead": 0.2,
+      "output": 20
+    },
     "claude-opus-5-5": {
       "uncachedInput": 4,
       "cacheWrite5m": 5,
       "cacheWrite1h": 8,
       "cacheRead": 0.2,
       "output": 20
+    },
+    "claude-sonnet-5-6": {
+      "uncachedInput": 2,
+      "cacheWrite5m": 2.5,
+      "cacheWrite1h": 4,
+      "cacheRead": 0.1,
+      "output": 10
     },
     "claude-sonnet-5-5": {
       "uncachedInput": 2,
