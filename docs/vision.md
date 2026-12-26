@@ -11,6 +11,11 @@ Write ordinary Next.js applications with **less code, more safety, and more
 pleasure** than idiomatic TypeScript, while Next.js stays the runtime, router,
 bundler, and deployment model.
 
+NextJsHx is **AI-first**: we design it first for AI agents that work with a
+person. The compiler tells the agent early what is wrong and where, and the
+person reviews short, typed source. What helps an agent must also help a person
+who reads or writes the code.
+
 "Better" is a measured claim. It is not a slogan. Every target below is
 compared with an *equally idiomatic* TypeScript twin of the same application.
 The twin uses Next 16 App Router, strict TypeScript, `typedRoutes` and the
@@ -26,6 +31,11 @@ AI agents, working with a person, will write most NextJsHx code. Our
 hypothesis: for an agent, a strict compiler that knows the project is worth
 more than fluency in the language. This is a bet. D8 tests it, and the bet
 gate can stop it.
+
+We judge the whole loop of an agent: whether the result is correct, how many
+repairs it needs, and what it costs. The token count of the code is one part of
+that cost. We do not give up readable code or a compile-time check to make it
+smaller.
 
 What holds today: Field Ledger uses no `Dynamic`, `cast`, or `untyped`, by
 rule. Diagnostics carry a stable code and the authored position. The Pages

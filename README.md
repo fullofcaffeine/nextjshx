@@ -6,7 +6,8 @@
 </h1>
 
 <p align="center">
-  <strong>Write Next.js apps in typed Haxe. Ship ordinary Next.js.</strong>
+  <strong>Next.js with a compiler for your AI agent.</strong><br />
+  Write Next.js apps in typed Haxe. Ship ordinary Next.js.
 </p>
 
 <p align="center">
@@ -18,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="#built-for-ai-agents-and-the-people-who-review-them">AI agents</a> |
   <a href="#why-nextjshx">Why</a> |
   <a href="#explore-the-examples">Examples</a> |
   <a href="#repository-quick-start">Quick start</a> |
@@ -41,6 +43,34 @@ and exports that Next expects.
 
 The project is in foundation work. It has no supported release yet, and its
 public API and package shape may change.
+
+## Built for AI agents, and the people who review them
+
+NextJsHx is AI-first: we expect AI agents, working with a person, to write
+most of the code. An agent writes plausible code fast. The hard part is to know
+that it is still correct after the tenth change. So we put that knowledge into
+the compiler:
+
+- **One place to change.** The page declares its route, and its links come from
+  that declaration. A data type can give its own decoder. The agent has fewer
+  copies to keep in step.
+- **Errors at the source.** If a page needs an `id`, a link without it does not compile.
+  The error is `Object requires field id`, at that call in the Haxe file. Checks of
+  NextJsHx itself also have a stable code, such as `NXHX-REACT-HOOK-0002`.
+- **A failed edit does not reach the app.** After a failed compilation,
+  `nextjshx dev` keeps the last good version running.
+- **Strict types in practice.** The code of our largest example, Field Ledger,
+  uses no `Dynamic`, `cast`, or `untyped`.
+- **Code that a person can review.** The Haxe source is short and typed, and
+  the output is ordinary TypeScript and React.
+
+**What we do not know yet.** We have not measured whether an agent does better
+here than with TypeScript. Field Ledger needs more code tokens than the same
+app in TypeScript, not fewer: 1.22 to 1.28 times, by how we count. AI models
+have also seen less Haxe than TypeScript. A comparison with the same tasks on both sides is planned, and
+we will publish the result, also if TypeScript wins. The
+[vision](docs/vision.md#built-for-agent-engineering) has the goals, and the
+[measurements](docs/dx-benchmark.md) have the numbers.
 
 ## Why NextJsHx?
 
