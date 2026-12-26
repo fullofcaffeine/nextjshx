@@ -12,9 +12,9 @@ pleasure** than idiomatic TypeScript, while Next.js stays the runtime, router,
 bundler, and deployment model.
 
 NextJsHx is **AI-first**: we design it first for AI agents that work with a
-person. The compiler tells the agent early what is wrong and where, and the
-person reviews short, typed source. What helps an agent must also help a person
-who reads or writes the code.
+person. The aim is that the compiler tells the agent early what is wrong and
+where, and that the person reviews typed source. What helps an agent must also
+help a person who reads or writes the code. This aim is a bet, and D8 tests it.
 
 "Better" is a measured claim. It is not a slogan. Every target below is
 compared with an *equally idiomatic* TypeScript twin of the same application.
@@ -35,7 +35,7 @@ gate can stop it.
 We judge the whole loop of an agent: whether the result is correct, how many
 repairs it needs, and what it costs. The token count of the code is one part of
 that cost. We do not give up readable code or a compile-time check to make it
-smaller.
+smaller. D1 and the bet gate do not change.
 
 What holds today: Field Ledger uses no `Dynamic`, `cast`, or `untyped`, by
 rule. Diagnostics carry a stable code and the authored position. The Pages

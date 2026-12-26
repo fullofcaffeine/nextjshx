@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  <strong>Next.js with a compiler for your AI agent.</strong><br />
+  <strong>Next.js with a compiler that knows your app, built for AI agents.</strong><br />
   Write Next.js apps in typed Haxe. Ship ordinary Next.js.
 </p>
 
@@ -61,16 +61,18 @@ the compiler:
   `nextjshx dev` keeps the last good version running.
 - **Strict types in practice.** The code of our largest example, Field Ledger,
   uses no `Dynamic`, `cast`, or `untyped`.
-- **Code that a person can review.** The Haxe source is short and typed, and
-  the output is ordinary TypeScript and React.
+- **Code that a person can review.** The Haxe source is typed, and the output
+  is ordinary TypeScript and React.
 
 **What we do not know yet.** We have not measured whether an agent does better
-here than with TypeScript. Field Ledger needs more code tokens than the same
-app in TypeScript, not fewer: 1.22 to 1.28 times, by how we count. AI models
-have also seen less Haxe than TypeScript. A comparison with the same tasks on both sides is planned, and
-we will publish the result, also if TypeScript wins. The
-[vision](docs/vision.md#built-for-agent-engineering) has the goals, and the
-[measurements](docs/dx-benchmark.md) have the numbers.
+here than with TypeScript. In a first run of 20 realistic mistakes, NextJsHx
+found 2 earlier than the TypeScript tools, 17 at the same stage, and 1 later.
+Field Ledger needs more code tokens than the same app in TypeScript, not fewer:
+1.22 times as the script counts, and about 1.28 times with the code that moved
+into NextJsHx. AI models have also seen less Haxe than TypeScript. A comparison
+with the same tasks on both sides is planned, and we will publish the result,
+also if TypeScript wins. The [vision](docs/vision.md#built-for-agent-engineering)
+has the goals, and the [measurements](docs/dx-benchmark.md) have the numbers.
 
 ## Why NextJsHx?
 
